@@ -190,6 +190,11 @@ describe('令牌化契约（R6-1）', () => {
     expect(WORKBENCH_STYLE).toContain('.iv-tl{--iv-tl-head:80px')
   })
 
+  it('视频首帧与播放按钮叠在同一格，不再排成上下两行（2026-11-29）', () => {
+    expect(WORKBENCH_STYLE).toContain('.iv-preview-video-thumb{position:relative;width:100%;height:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)')
+    expect(WORKBENCH_STYLE).toContain('.iv-preview-video-thumb video,.iv-preview-video-thumb .iv-preview-play{grid-area:1/1}')
+  })
+
   it('主滚动区预留滚动条槽位，避免"有无滚动条"时内容横向抖动', () => {
     for (const selector of ['.iv-main{', '.iv-list{', '.iv-pop-panel{', '.iv-exports-list{']) {
       const at = WORKBENCH_STYLE.indexOf(selector)
@@ -388,6 +393,28 @@ describe('视觉层级契约（R7）', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-row-main{flex:1 1 auto;min-width:0}')
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-select{flex:none;width:76px;min-width:76px}')
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-row-actions{flex:none}')
+  })
+
+  it('任务卡缩略图保持 64×44，动作按钮在窄面板折行而不是被裁掉（2026-11-29 截图缺陷）', () => {
+    // 起因：`.iv-pane img,video{width:100%}`（给整幅预览用的）优先级高于单类 `.iv-thumb`，
+    // 把任务卡缩略图拉成整行宽 + object-fit:cover，竖屏产物只剩一条 44px 高的上半截。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane img.iv-thumb,.iv-pane video.iv-thumb{width:64px;height:44px')
+    // 动作区原来 flex:none，四个按钮 365px 宽撑在 310px 面板里，最右的「加入时间轴」被裁掉
+    expect(WORKBENCH_STYLE).toContain('.iv-row[data-task-card] .iv-row-actions{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end}')
+  })
+
+  it('缩略图一律 contain（整帧可见），只有时间轴胶片条用 cover（2026-11-29 共性问题）', () => {
+    // 起因：素材列表 72×48、参考图 22×16、任务行 64×44、最近结果 96×96 全是 object-fit:cover，
+    // 竖屏产物一律被裁成一条横带。缩略图的职责是「认得出是哪一张」，不是填满格子。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane .iv-asset-thumb img,.iv-pane .iv-asset-thumb video{width:100%;height:100%;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-ref-thumb{width:22px;height:16px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-ref-picker-thumb{width:64px;height:44px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-last-result-media{width:96px;height:96px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-thumb{width:64px;height:44px;border-radius:var(--iv-r-xs);object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-pane img.iv-thumb,.iv-pane video.iv-thumb{width:64px;height:44px;object-fit:contain')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:contain')
+    // 胶片条铺满整段剪辑宽度，裁切是它的正常表现，不该跟着改成 contain
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover')
   })
 
   it('胶囊 tab 的文字不折行，剧本页四个 tab 按内容宽度排（2026-11-27 截图缺陷）', () => {

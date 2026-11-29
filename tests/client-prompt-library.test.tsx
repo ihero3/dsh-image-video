@@ -88,8 +88,57 @@ describe('提取提示词标签页', () => {
     })
   })
 
-  it('sends the extraction key points and the chosen text model', async () => {
-    const { host, view } = renderStudio()
+  it('lets you reference an output that is not registered as media yet', async () => {
+    // 起因（2026-11-29）：空素材库的项目里「添加引用」是灰的，刚生成的产物必须先手动登记
+    // 才能出现在候选里。提取只认文件路径，输出目录里的产物应当直接可选。
+    const episode: EpisodeRecord = {
+      schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 1, title: '第1集',
+      script: { text: '', updatedAt: STAMP }, segments: [], storyboards: [],
+      resourceRefs: [], assetRefs: [], createdAt: STAMP, updatedAt: STAMP,
+    }
+    const host = fakeApi({
+      episodes: [episode],
+      assets: [],
+      outputs: [{ name: 'fresh.png', path: '/tmp/outputs/fresh.png', kind: 'image', bytes: 2048, modifiedAt: STAMP }],
+    })
+    host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '提示词', createdAt: STAMP, updatedAt: STAMP } as never)
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await openStudio(view)
+
+    const add = view.container.querySelector('[data-studio-add-source="true"]') as HTMLButtonElement
+    expect(add.disabled).toBe(false)
+    fireEvent.click(add)
+
+    const option = view.container.querySelector('[data-studio-option="/tmp/outputs/fresh.png"]')
+    expect(option?.getAttribute('data-studio-option-raw')).toBe('true')
+    expect(option?.querySelector('.iv-ref-picker-meta')?.textContent).toBe('Output')
+    fireEvent.click(option as HTMLElement)
+
+    expect(view.container.querySelectorAll('[data-studio-ref]')).toHaveLength(1)
+
+    fireEvent.click(view.container.querySelector('[data-studio-extract="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.extractInputs[0]).toMatchObject({ path: '/tmp/outputs/fresh.png' }) })
+  })
+
+  it('explains the disabled add button when nothing is available to reference', async () => {
+    const episode: EpisodeRecord = {
+      schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 1, title: '第1集',
+      script: { text: '', updatedAt: STAMP }, segments: [], storyboards: [],
+      resourceRefs: [], assetRefs: [], createdAt: STAMP, updatedAt: STAMP,
+    }
+    const host = fakeApi({ episodes: [episode], assets: [], outputs: [] })
+    host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '提示词', createdAt: STAMP, updatedAt: STAMP } as never)
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await openStudio(view)
+
+    const add = view.container.querySelector('[data-studio-add-source="true"]') as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    // 灰按钮必须说清下一步，不能只是点不动
+    expect(add.getAttribute('title')).toContain('generate an image or video first')
+    expect(view.container.querySelector('[data-studio-sources-missing="true"]')?.textContent).toContain('Nothing to reference yet')
+  })
+
+  it('sends the extraction key points and the chosen text model', async () => {    const { host, view } = renderStudio()
     await openStudio(view)
 
     addSource(view, 'ast-1')

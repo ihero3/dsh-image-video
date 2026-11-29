@@ -48,8 +48,8 @@ const KNOWN: Record<string, Omit<Diagnosis, 'code'>> = {
     actions: ['换成完整构建的 ffmpeg（含 libx264）', '或用 DSH_FFMPEG_PATH 指向完整版'],
   },
   MEDIA_OUTPUT_INVALID: {
-    title: '导出没有产生有效文件',
-    hint: 'ffmpeg 跑完了但输出为空或损坏，常见于磁盘满、权限不足或中途被杀。',
+    title: '导出没有产生有效成片',
+    hint: 'ffmpeg 跑完了但产物为空、损坏，或时长/规格与时间轴不符。常见于磁盘满、权限不足、中途被杀，也可能是素材本身比片段短或解不出来——错误信息里会点名具体片段。',
     actions: ['检查磁盘剩余空间与输出目录权限', '重试一次（timelines/render-retry）', '若反复失败，导出诊断（diagnostics）看宿主日志'],
   },
 }

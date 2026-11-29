@@ -243,6 +243,19 @@ export class WorkflowRunner {
       await this.persist(run, nodeRuns, 'running')
       const nodeStartedAt = Date.now()
       const record = await this.runNode(node, workflow, nodeRuns, signal, run, options)
+      // 产物既落 `outputs/`，也登记成项目素材：画布走的是生成工具，不经过 `tasks/generate`
+      // 那条 RPC，那边的自动登记管不到这里。不登记的话素材库 / 时间轴 / 按素材预览都查不到它。
+      // `attachAsset` 按 (project, path) 幂等，重跑与命中缓存重复登记都不会产生第二条。
+      if (record.status === 'succeeded' && record.outputPath !== undefined) {
+        const assetKind = record.kind === 'video-generate' ? 'video' : record.kind === 'image-generate' ? 'image' : undefined
+        if (assetKind !== undefined && typeof this.deps.store.attachAsset === 'function') {
+          try {
+            await this.deps.store.attachAsset({ projectId: workflow.projectId, path: record.outputPath, kind: assetKind })
+          } catch {
+            // 登记失败（项目不存在 / 落盘异常）不改判运行结论：产物路径已经写进节点记录了
+          }
+        }
+      }
       // `R-QCK-3`：产物落地时，把"这张图用到的创作资源"记成使用记录（同产物同资源只留最新）
       if (record.status === 'succeeded' && record.outputPath !== undefined) {
         const resourceIds = workflow.nodes

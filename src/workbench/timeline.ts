@@ -459,27 +459,20 @@ export function activeClipAt(
     .find(clip => timeMs >= clip.startMs && timeMs < clip.startMs + effectiveDurationMs(clip))
 }
 
-/** 时间轴总时长 = 所有 clip 结束点的最大值（预览与导出口径一致，`R-TML-3`）。 */
+/**
+ * 时间轴总时长 = 所有 clip 结束点的最大值（预览与导出口径一致，`R-TML-3`）。
+ *
+ * 转场**不缩短总时长**（2026-11-29 修正）。早先这里按"两段重叠就扣掉转场时长"算，
+ * 但片段是按绝对位置摆在轴上的：三段 10s + 每处 500ms 转场被算成 29.5s，
+ * 而 ffmpeg 的 xfade 实际只产 28s —— 导出校验于是报"相差超过 1 帧"，用户拿不到成片。
+ * 现在转场在成片里用「A 的末帧 + B 的开头」混叠实现（见 `buildRenderArgs`），
+ * 总长度与轴上的绝对位置一一对应，字幕与音轨也不会跟着漂移。
+ */
 export function timelineDurationMs(tracks: readonly TimelineTrack[]): number {
-  return tracks.reduce(
-    (longest, track) => {
-      const ordered = [...track.clips].sort((left, right) => left.startMs - right.startMs)
-      let end = 0
-      for (let index = 0; index < ordered.length; index += 1) {
-        const clip = ordered[index]!
-        const start = clip.startMs
-        const clipEnd = start + effectiveDurationMs(clip)
-        // 转场让两段重叠：仅当两段首尾相接（无空档）且都在视频轨上时才扣
-        const previous = ordered[index - 1]
-        // 重叠只在视频轨、且两段首尾相接（无空档）时生效——复用 transitionOverlapMs 单一实现
-        const adjacent = previous !== undefined && start <= previous.startMs + effectiveDurationMs(previous) + 1
-        const overlap = track.kind === 'video' && adjacent ? transitionOverlapMs(clip, previous) : 0
-        end = Math.max(end, clipEnd - overlap)
-      }
-      return Math.max(longest, end)
-    },
-    0,
-  )
+  return tracks.reduce((longest, track) => {
+    const end = track.clips.reduce((sum, clip) => Math.max(sum, clip.startMs + effectiveDurationMs(clip)), 0)
+    return Math.max(longest, end)
+  }, 0)
 }
 
 /**

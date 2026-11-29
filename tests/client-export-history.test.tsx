@@ -97,10 +97,11 @@ describe('B-16 export history panel', () => {
     expect(view.container.querySelector('[data-export-record="exp-run"]')?.textContent).toContain(en.statusRunning)
     expect(view.container.querySelector('[data-export-record="exp-que"]')?.textContent).toContain(en.statusQueued)
 
-    // 产物链接走只读 /outputs 路由；字节与耗时按人类可读格式
-    const link = okRow.querySelector('a') as HTMLAnchorElement
-    expect(link.getAttribute('href')).toBe('/outputs/movie.mp4')
-    expect(link.textContent).toBe('movie.mp4')
+    // 产物文件名就是「在文件夹中显示」入口：是个按钮（不再是往新标签页丢的裸链接）
+    const file = okRow.querySelector('[data-export-file="exp-ok"]') as HTMLButtonElement
+    expect(file.textContent).toBe('movie.mp4')
+    expect(file.getAttribute('title')).toContain('/tmp/outputs/movie.mp4')
+    expect(okRow.querySelector('a')).toBeNull()
     expect(okRow.textContent).toContain('2 KB')
     expect(okRow.textContent).toContain('12s')
 
@@ -164,6 +165,67 @@ describe('B-16 export history panel', () => {
     })
     // 新记账排在最前：queued + 原时间轴/原项目
     expect(host.exports[0]).toMatchObject({ id: 'exp-2', projectId: 'prj-1', timelineId: 'tml-1', status: 'queued' })
+  })
+})
+
+describe('B-16 看产物的两种方式', () => {
+  it('opens the containing folder when the output file name is clicked', async () => {
+    const { host, view } = await renderExports({
+      exports: [exportRecord('exp-ok', 'succeeded', { outputPath: '/tmp/outputs/movie.mp4', bytes: 2048 })],
+    })
+    const file = await waitFor(() => {
+      const button = view.container.querySelector('[data-export-file="exp-ok"]') as HTMLButtonElement
+      expect(button).toBeTruthy()
+      return button
+    })
+    fireEvent.click(file)
+    // 走 `exports/reveal`（宿主按平台唤起资源管理器 / Finder 并选中该文件），
+    // 不再把裸 mp4 塞进浏览器新标签页
+    await waitFor(() => { expect(host.calls).toContain('exports/reveal') })
+    expect(view.container.querySelector('[data-export-reveal-error="exp-ok"]')).toBeNull()
+  })
+
+  it('keeps the path on screen and does not claim success when the host cannot reveal', async () => {
+    const { view } = await renderExports({
+      exports: [exportRecord('exp-ok', 'succeeded', { outputPath: '/tmp/outputs/movie.mp4' })],
+      revealResult: { ok: false, path: '/tmp/outputs/movie.mp4', reason: 'spawn explorer ENOENT' },
+    })
+    const reveal = await waitFor(() => {
+      const button = view.container.querySelector('[data-export-reveal="exp-ok"]') as HTMLButtonElement
+      expect(button).toBeTruthy()
+      return button
+    })
+    expect(reveal.textContent).toContain(en.exportsReveal)
+    fireEvent.click(reveal)
+    const note = await waitFor(() => {
+      const element = view.container.querySelector('[data-export-reveal-error="exp-ok"]') as HTMLElement
+      expect(element).toBeTruthy()
+      return element
+    })
+    // 原因原样转述（失败不弹窗、也不假装打开了）
+    expect(note.textContent).toContain('spawn explorer ENOENT')
+    // 完整路径仍在文件名按钮的 title 上，用户能自己复制去打开
+    expect(view.container.querySelector('[data-export-file="exp-ok"]')?.getAttribute('title'))
+      .toContain('/tmp/outputs/movie.mp4')
+  })
+
+  it('plays the export in the in-app preview pane instead of leaving the workbench', async () => {
+    const { view } = await renderExports({
+      exports: [exportRecord('exp-ok', 'succeeded', { outputPath: '/tmp/outputs/movie.mp4' })],
+    })
+    const play = await waitFor(() => {
+      const button = view.container.querySelector('[data-export-play="exp-ok"]') as HTMLButtonElement
+      expect(button).toBeTruthy()
+      return button
+    })
+    expect(play.textContent).toContain(en.exportsPlay)
+    fireEvent.click(play)
+    // 预览面板直接挂带控制的播放器（src 走只读 /outputs 路由），而不是缩略图 + 再点一次播放
+    await waitFor(() => {
+      const video = view.container.querySelector('video[src="/outputs/movie.mp4"]') as HTMLVideoElement
+      expect(video).toBeTruthy()
+      expect(video.hasAttribute('controls')).toBe(true)
+    })
   })
 })
 

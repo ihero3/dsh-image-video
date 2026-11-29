@@ -150,6 +150,14 @@ const MODE_KEYS: Record<WorkbenchMode, WorkbenchLocaleKey> = {
 }
 const MODES: readonly WorkbenchMode[] = ['quick', 'script', 'workflow', 'timeline']
 
+/**
+ * 演示提示条被用户收起的标记（`localStorage`）。
+ *
+ * 提示条是"第一次来"的东西：看过一遍就成了噪音，所以允许关掉并记住；
+ * 关掉不等于删数据——演示项目还在，想再看见提示走「帮助」浮层。
+ */
+const DEMO_BANNER_HIDDEN_KEY = 'image-video:demo-banner-hidden'
+
 /** Mode → icon (segmented switcher). */
 const MODE_ICONS: Record<WorkbenchMode, IconName> = {
   quick: 'bolt', script: 'script', workflow: 'flow', timeline: 'film',
@@ -701,6 +709,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 演示模式：记住自动加载的演示项目 id，顶栏据此显示提示条与清除入口。
   const [demoIds, setDemoIds] = useState<DemoRecordIds | undefined>(undefined)
   const [demoBusy, setDemoBusy] = useState(false)
+  // 提示条可以被用户收起来（"不需要时能关掉"）：关掉后记住，刷新也不再顶出来。
+  // 想找回来去「帮助」浮层，那里有载入 / 恢复提示的入口。
+  const [demoBannerHidden, setDemoBannerHidden] = useState(() => {
+    try {
+      return localStorage.getItem(DEMO_BANNER_HIDDEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   // 工作流文档：画布维度的单一事实源（`T4-1`）。持久化随后端端点接入。
   const [workflow, setWorkflow] = useState<WorkflowRecord | undefined>(undefined)
   const [workflowState, setWorkflowState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
@@ -2838,6 +2855,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // ---- 演示模式：提示条与清除 / 重新载入 ----
   /** 项目被用户删掉后提示条自动切成「载入演示」，不会指着一个不存在的 id。 */
   const demoPresent = demoIds !== undefined && projects.some(project => project.id === demoIds.projectId)
+  /** 收起 / 恢复提示条：记住选择，无痕模式下写不了也不拦路（下次启动会再问一遍）。 */
+  const setDemoBannerVisible = (visible: boolean): void => {
+    setDemoBannerHidden(!visible)
+    try {
+      if (visible) localStorage.removeItem(DEMO_BANNER_HIDDEN_KEY)
+      else localStorage.setItem(DEMO_BANNER_HIDDEN_KEY, '1')
+    } catch {
+      // 无痕模式忽略
+    }
+  }
   const clearDemo = (): void => {
     if (demoIds === undefined || demoBusy) return
     setDemoBusy(true)
@@ -2864,6 +2891,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         markDemoSeeded()
         setDemoIds(ids)
         fillDemoDrafts(ids)
+        // 主动载入演示 = 想看见它，顺手把收起的提示条放回来
+        setDemoBannerVisible(true)
         await loadProjects()
         setNotice({ text: t('demoLoaded'), tone: 'info' })
       } catch (error) {
@@ -3218,7 +3247,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       </header>
 
       {/* ============ 演示模式提示条：说清数据来历，并且随时能清掉 / 再装回来 ============ */}
-      {seedDemo === false ? null : (
+      {seedDemo === false || demoBannerHidden ? null : (
         <div
           className={`iv-demo-banner${demoPresent ? '' : ' iv-demo-banner--idle'}`}
           data-workbench-demo-banner="true"
@@ -3264,6 +3293,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               {t('demoReload')}
             </button>
           </span>
+          {/* 提示条是"第一次来"的东西：看过就成了噪音，给一个能关掉的出口（选择会记住） */}
+          <button
+            type="button"
+            className="iv-demo-banner-close"
+            data-workbench-demo-banner-close="true"
+            aria-label={t('demoBannerDismiss')}
+            title={t('demoBannerDismiss')}
+            onClick={() => setDemoBannerVisible(false)}
+          >
+            <Icon name="x" size={12} />
+          </button>
         </div>
       )}
 
@@ -4236,6 +4276,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       projectId={activeProject?.id ?? ''}
                       episode={activeEpisode}
                       assets={assets}
+                      outputs={outputs}
                       onPreviewAsset={previewAsset}
                       onNotice={(text, tone) => { setNotice({ text, tone }) }}
                       onApplyPrompt={(text) => {
@@ -5410,12 +5451,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className={`iv-chip${renderJob.status === 'succeeded' ? ' iv-chip--ok' : renderJob.status === 'running' ? ' iv-chip--run' : renderJob.status === 'failed' ? ' iv-chip--err' : ''}`}
                             data-timeline-render={renderJob.status}
                             data-timeline-render-percent={String(renderJob.percent)}
+                            title={(renderJob.warnings ?? []).join('\n') || undefined}
                           >
                             <i className="iv-dot" aria-hidden="true" />
                             {t(renderJob.status === 'running' ? 'exportRunning' : renderJob.status === 'succeeded' ? 'exportDone' : 'exportFailed')}
                             {renderJob.status === 'running' ? ` ${renderJob.percent}%` : ''}
                             {renderJob.outputPath === undefined ? '' : ` · ${t('exportResult')} ${baseName(renderJob.outputPath)}`}
                             {renderJob.error === undefined ? '' : ` · ${renderJob.error.slice(0, 90)}`}
+                            {/* 成片能出但素材偏短：同一行给一句，完整清单在 title 里 */}
+                            {renderJob.status === 'succeeded' && (renderJob.warnings?.length ?? 0) > 0
+                              ? ` · ${renderJob.warnings![0]!.slice(0, 80)}`
+                              : ''}
                           </span>
                           {renderJob.status === 'running'
                             ? <span className="iv-progress"><i style={{ width: `${Math.max(2, renderJob.percent)}%` }} /></span>
@@ -5583,6 +5629,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     window.setTimeout(() => { scrollToPane('paneTimeline') }, 0)
                   }}
                   exportHint={t('exportsNeedTimeline')}
+                  // 就地看片：送进右侧预览面板（已折叠就先展开），并直接开始播
+                  onPreview={(path) => {
+                    setDockFolded(current => (current.preview ? { ...current, preview: false } : current))
+                    previewAsset(path, 'video')
+                    // 预览面板在目标变化后会强制回到首帧，等这一轮副作用跑完再放开播放
+                    window.setTimeout(() => { setPreviewPlaying(true) }, 0)
+                  }}
                   t={(key) => t(key as WorkbenchLocaleKey)}
                 />
               </PaneBoundary>
@@ -7059,6 +7112,43 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 <li><span>{t('helpModeWorkflow')}</span></li>
                 <li><span>{t('helpModeTimeline')}</span></li>
               </ul>
+              <h4>{t('helpDemoTitle')}</h4>
+              <div className="iv-help-actions" data-workbench-help-demo="true">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-workbench-help-demo-reload="true"
+                  disabled={demoBusy}
+                  onClick={reloadDemo}
+                >
+                  {t('demoReload')}
+                </button>
+                {demoPresent
+                  ? (
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm"
+                      data-workbench-help-demo-clear="true"
+                      disabled={demoBusy || busy}
+                      onClick={clearDemo}
+                    >
+                      {t('demoClear')}
+                    </button>
+                  )
+                  : null}
+                {demoBannerHidden
+                  ? (
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm iv-btn--ghost"
+                      data-workbench-help-demo-restore="true"
+                      onClick={() => setDemoBannerVisible(true)}
+                    >
+                      {t('demoBannerRestore')}
+                    </button>
+                  )
+                  : null}
+              </div>
               <h4>{t('helpContactTitle')}</h4>
               <ul className="iv-help-list" data-workbench-help-contact="true">
                 <li><span>{t('helpContactOrg')}</span></li>

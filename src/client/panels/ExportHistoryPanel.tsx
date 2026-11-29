@@ -2,7 +2,9 @@
  * B-16 导出历史面板（`A-11` `exports/list|record|update`）。
  *
  * 只读呈现 + 失败重试入口：四种状态（queued/running/succeeded/failed）各一个徽标，
- * 产物路径可点开（`/outputs/<文件名>` 路由，宿主只在 loopback 时注册），
+ * 产物有两种看法——**就地播放**（右侧预览面板，带进度条可拖动，不用离开工作台）
+ * 与**在系统文件管理器里定位**（`exports/reveal`，Windows/macOS 会直接选中该文件）；
+ * 只有循环地址下已注册 `/outputs` 路由时宿主才给得出文件，所以不再往新标签页丢裸链接。
  * 失败原因与耗时原样展示；重试由工作台统一记账（先 `exports/record` 再重渲），
  * 面板不自己发明状态。端点缺失时如实展示宿主错误，不伪造空历史。
  */
@@ -27,6 +29,11 @@ interface ExportHistoryPanelProps {
   readonly onExport?: () => void
   /** 已知没有任何时间轴时的提示（按钮仍可点：点过去由时间轴自己说"还没片段"）。 */
   readonly exportHint?: string
+  /**
+   * 就地看片：把产物送进右侧预览面板播（顶部「原片」位置），不离开工作台。
+   * 缺省时只给「在文件夹中显示」——不假装有播放器。
+   */
+  readonly onPreview?: (path: string) => void
   readonly t: (key: WorkbenchLocaleKey) => string
 }
 
@@ -67,13 +74,17 @@ function statusLabelKey(status: ExportStatus): WorkbenchLocaleKey {
   return 'statusQueued'
 }
 
-export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, onRetry, onExport, exportHint, t }: ExportHistoryPanelProps) {
+export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, onRetry, onExport, exportHint, onPreview, t }: ExportHistoryPanelProps) {
   const [records, setRecords] = useState<readonly ExportRecord[] | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [projectFilter, setProjectFilter] = useState<string>('all')
   /** 手动刷新计数（与父级 refreshTick 共同触发重拉）。 */
   const [manualTick, setManualTick] = useState(0)
+  /** 正在唤起文件管理器的记录（按钮禁用，避免连点弹一串窗口）。 */
+  const [revealingId, setRevealingId] = useState<string | undefined>(undefined)
+  /** 定位失败的行内说明：宿主打不开时给原因 + 路径，用户自己复制去打开。 */
+  const [revealNote, setRevealNote] = useState<{ readonly id: string, readonly text: string } | undefined>(undefined)
   /** timelineId → 名称（记录里只有 id，面板自己补齐显示名）。 */
   const [timelineNames, setTimelineNames] = useState<Readonly<Record<string, string>>>({})
   /** 名称补齐是否跑完：跑完且一条时间轴都没有，才提示"先放片段"。 */
@@ -119,6 +130,30 @@ export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, on
 
   const projectName = (projectId: string): string =>
     projects.find(project => project.id === projectId)?.name ?? projectId
+
+  /**
+   * 在系统文件管理器里定位这条记录的产物（Windows 资源管理器 / Finder 会选中该文件）。
+   * 失败不弹窗、不假装成功：把宿主给的原因和完整路径写在行内。
+   */
+  const reveal = async (record: ExportRecord): Promise<void> => {
+    if (record.outputPath === undefined || revealingId !== undefined) return
+    setRevealingId(record.id)
+    setRevealNote(undefined)
+    try {
+      const result = await api.revealExport(record.id)
+      if (!result.ok) {
+        setRevealNote({
+          id: record.id,
+          text: t('exportsRevealFailed').replace('{reason}', result.reason ?? '—'),
+        })
+      }
+    } catch (thrown) {
+      // 旧宿主没有 `exports/reveal`：如实说端点不可用，同时把路径摆出来
+      setRevealNote({ id: record.id, text: thrown instanceof Error ? thrown.message : String(thrown) })
+    } finally {
+      setRevealingId(undefined)
+    }
+  }
 
   return (
     <div className="iv-exports" data-exports-panel="true">
@@ -188,14 +223,26 @@ export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, on
                     <span>{t('exportsOutput')}: {record.outputPath === undefined
                       ? '—'
                       : (
-                        <a href={`/outputs/${encodeURIComponent(fileName(record.outputPath))}`} target="_blank" rel="noreferrer" title={record.outputPath}>
-                          {fileName(record.outputPath)}
-                        </a>
+                        <button
+                          type="button"
+                          className="iv-exp-file"
+                          data-export-file={record.id}
+                          title={`${record.outputPath}\n${t('exportsReveal')}`}
+                          disabled={revealingId === record.id}
+                          onClick={() => { void reveal(record) }}
+                        >
+                          <Icon name="folder" size={11} />{fileName(record.outputPath)}
+                        </button>
                       )}</span>
                     {record.bytes === undefined ? null : <span>{formatBytes(record.bytes)}</span>}
                     <span>{t('exportsElapsed')}: {formatElapsed(record.elapsedSeconds)}</span>
                     <span>{clockTime(record.startedAt)}</span>
                   </div>
+                  {revealNote === undefined || revealNote.id !== record.id ? null : (
+                    <div className="iv-exp-facts iv-exp-note" data-export-reveal-error={record.id}>
+                      <span>{revealNote.text}</span>
+                    </div>
+                  )}
                   {record.error === undefined ? null : (
                     <div className="iv-exp-facts" data-export-error={record.id}>
                       <span>{t('exportsError')}: {record.error}</span>
@@ -215,6 +262,34 @@ export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, on
                       </div>
                     )
                     : null}
+                  {record.status !== 'succeeded' || record.outputPath === undefined
+                    ? null
+                    : (
+                      <div className="iv-exp-actions">
+                        {onPreview === undefined
+                          ? null
+                          : (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--sm iv-btn--acc"
+                              data-export-play={record.id}
+                              title={record.outputPath}
+                              onClick={() => { onPreview(record.outputPath as string) }}
+                            >
+                              <Icon name="play" size={11} />{t('exportsPlay')}
+                            </button>
+                          )}
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--sm"
+                          data-export-reveal={record.id}
+                          disabled={revealingId === record.id}
+                          onClick={() => { void reveal(record) }}
+                        >
+                          <Icon name="folder" size={11} />{t('exportsReveal')}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )
             })}

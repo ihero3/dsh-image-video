@@ -31,7 +31,7 @@ import {
   NODE_CATALOG, WORKFLOW_SOURCE_HANDLE, WORKFLOW_TARGET_HANDLE, WORKFLOW_TEMPLATES, defaultParams, hasNodeExecutor, nodeSpec,
   portsCompatible, validateWorkflow,
   type NodeGroup, type NodeParamValue, type WorkflowIssue, type WorkflowNodeKind, type WorkflowRecord,
-  type WorkflowRunRecord,
+  type WorkflowRunNodeRecord, type WorkflowRunRecord,
 } from '../workbench/workflow.ts'
 import { CANVAS_STYLE, CANVAS_STYLE_ID } from './canvas-style.ts'
 import { downloadWorkflowFile, parseWorkflowFile, serializeWorkflow } from './workflow-io.ts'
@@ -142,6 +142,23 @@ function nodeStatusKey(status: 'running' | 'succeeded' | 'failed' | 'cancelled' 
   }
 }
 
+/**
+ * 运行日志一行里的「原因」文案。
+ *
+ * 宿主原本直接透出英文原文（`no executor for script in this version`），看起来像报错，
+ * 实际是**这个节点在本版本不执行**（提示词/分镜类只作为数据上游，预览节点画布不做导出）。
+ * 两种约定成句的原因翻成人话，其余（真正的失败）原样给前 60 字。
+ */
+function runNodeReason(
+  node: WorkflowRunNodeRecord,
+  t: (key: WorkbenchLocaleKey) => string,
+): string {
+  if (node.error === undefined) return ''
+  if (node.error.startsWith('no executor for')) return t('runSkippedNoExecutor')
+  if (node.error === 'blocked by an upstream failure') return t('runSkippedBlocked')
+  return node.error.slice(0, 60)
+}
+
 /** 节点种类 → 图标（画布库、节点卡片、参数面板共用）。 */
 const NODE_ICONS: Record<WorkflowNodeKind, IconName> = {
   'creative-input': 'input',
@@ -187,10 +204,20 @@ function runChipClass(status: 'running' | 'succeeded' | 'failed' | 'cancelled'):
   }
 }
 
+/**
+ * 产出路径 → 文件名。
+ *
+ * 宿主在 Windows 上给的是反斜杠路径（`D:\...\outputs\x.png`），只按 `/` 切会把整条
+ * 路径当成文件名，拼出来的 `/outputs/D%3A%5C...` 必然 404——节点缩略图就是这样变成
+ * 破图的。两种分隔符都要认。
+ */
+function outputBaseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path
+}
+
 /** 产出路径 → 预览地址（宿主把产出目录挂在 `/outputs/` 下）。 */
 function outputUrl(path: string): string {
-  const name = path.split('/').pop() ?? path
-  return `/outputs/${encodeURIComponent(name)}`
+  return `/outputs/${encodeURIComponent(outputBaseName(path))}`
 }
 
 /** 产出路径 → 图/视频（决定用 `<img>` 还是播放入口）。 */
@@ -377,7 +404,7 @@ function WorkflowNodeCard({
             type="button"
             className="iv-node-media"
             data-workflow-node-media={outputKind ?? 'image'}
-            title={`${t('canvasOutputPreview')} · ${outputPath.split('/').pop() ?? outputPath}`}
+            title={`${t('canvasOutputPreview')} · ${outputBaseName(outputPath)}`}
             onClick={event => {
               event.stopPropagation()
               if (outputPath !== undefined) onPreview?.(outputPath, outputKind ?? 'image')
@@ -388,7 +415,7 @@ function WorkflowNodeCard({
               : (
                 <>
                   <i className="iv-node-media-play" aria-hidden="true"><Icon name="play" size={12} /></i>
-                  <span className="iv-node-media-name">{outputPath.split('/').pop()}</span>
+                  <span className="iv-node-media-name">{outputBaseName(outputPath)}</span>
                 </>
               )}
           </button>
@@ -1753,16 +1780,27 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                 ? null
                 : (
                   <div className="iv-run-nodes">
-                    {run.latest.nodeRuns.map(node => (
-                      <span key={node.nodeId} className="iv-node-run" data-workflow-node-run={node.nodeId} data-workflow-node-status={node.status}>
-                        <i className="iv-dot" aria-hidden="true" />
-                        <span className="iv-ellipsis">
-                          {node.nodeId} · {t(nodeStatusKey(node.status))}
-                          {node.outputPath === undefined ? '' : ` · ${node.outputPath.split('/').pop() ?? ''}`}
-                          {node.error === undefined ? '' : ` · ${node.error.slice(0, 60)}`}
+                    {run.latest.nodeRuns.map(node => {
+                      const reason = runNodeReason(node, t)
+                      return (
+                        <span
+                          key={node.nodeId}
+                          className="iv-node-run"
+                          data-workflow-node-run={node.nodeId}
+                          data-workflow-node-status={node.status}
+                          data-status={node.status}
+                          title={node.nodeId}
+                        >
+                          <i className="iv-dot" aria-hidden="true" />
+                          <span className="iv-ellipsis">
+                            {t(nodeSpec(node.kind).labelKey as WorkbenchLocaleKey)}
+                            {' · '}{t(nodeStatusKey(node.status))}
+                            {node.outputPath === undefined ? '' : ` · ${outputBaseName(node.outputPath)}`}
+                            {reason === '' ? '' : ` · ${reason}`}
+                          </span>
                         </span>
-                      </span>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
             </div>

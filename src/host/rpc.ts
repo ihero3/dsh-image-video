@@ -184,6 +184,8 @@ export interface WorkbenchRpcDeps {
   defaultModels?: () => { readonly image?: string; readonly video?: string }
   /** 在系统文件管理器里打开本地产物目录（人工清理用；缺省时界面只显示路径）。 */
   revealOutputs?: () => Promise<RevealResult>
+  /** 在系统文件管理器里定位并选中某个产物文件（缺省时界面退回只显示路径）。 */
+  revealFile?: (file: string) => Promise<RevealResult>
   /** 在系统文件管理器里打开技能目录（缺省时界面只显示路径）。 */
   revealPath?: (directory: string) => Promise<RevealResult>
   /** 双技能库（缺省时按工作台数据目录惰性创建）。 */
@@ -2215,6 +2217,27 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       })
       if (updated === undefined) throw new Error(`unknown export: ${String(field(payload, 'id'))}`)
       return { export: updated }
+    }
+    // 在文件管理器里定位某条导出记录的产物（历史里点文件名就是它）
+    case 'exports/reveal': {
+      const id = text(payload, 'id')
+      const record = (await exportHistoryFor(deps).list()).find(entry => entry.id === id)
+      if (record === undefined) throw new Error(`unknown export: ${id}`)
+      const outputPath = record.outputPath
+      if (outputPath === undefined) {
+        return { reveal: { ok: false, path: '', reason: '这条导出还没有产物文件（未跑完或已失败）' } }
+      }
+      // 只允许定位 outputs 目录内的文件：exports.json 是可手改的，
+      // 不能把历史记录当成"宿主替你打开任意路径"的入口
+      const root = resolve(deps.outputsDir)
+      const target = resolve(outputPath)
+      if (target !== root && !target.startsWith(root + sep)) {
+        return { reveal: { ok: false, path: outputPath, reason: '产物不在本机产物目录内，宿主不去打开它' } }
+      }
+      if (deps.revealFile === undefined) {
+        return { reveal: { ok: false, path: outputPath, reason: '宿主未装配文件定位能力' } }
+      }
+      return { reveal: await deps.revealFile(target) }
     }
     // `A-5`：提示词库（独立 JSON 文件，不动项目 schema）
     case 'prompts/list': {

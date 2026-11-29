@@ -293,6 +293,8 @@ export type WorkbenchLocaleKey =
   | 'templateTitle'
   | 'runArtifacts'
   | 'statusSkipped'
+  | 'runSkippedNoExecutor'
+  | 'runSkippedBlocked'
   | 'runNone'
   | 'runTitle'
   | 'runRetry'
@@ -411,6 +413,7 @@ export type WorkbenchLocaleKey =
   | 'addResource'
   | 'alreadyRegistered'
   | 'previewOutput'
+  | 'outputMissing'
   | 'filterAll'
   | 'filterImage'
   | 'filterVideo'
@@ -514,6 +517,9 @@ export type WorkbenchLocaleKey =
   | 'studioSources'
   | 'studioSourcesHint'
   | 'studioSourcesEmpty'
+  | 'studioSourcesMissing'
+  | 'studioSourceAsset'
+  | 'studioSourceOutput'
   | 'studioSourceLimit'
   | 'studioAddSource'
   | 'studioRulesLabel'
@@ -929,6 +935,9 @@ export type WorkbenchLocaleKey =
   | 'exportsRetry'
   | 'exportsRetryDone'
   | 'exportsRetryFailed'
+  | 'exportsPlay'
+  | 'exportsReveal'
+  | 'exportsRevealFailed'
   | 'exportsCount'
   | 'exportsFailedNote'
   | 'exportsCancelledNote'
@@ -1137,6 +1146,9 @@ export type WorkbenchLocaleKey =
   | 'demoLoaded'
   | 'demoCleared'
   | 'demoFailed'
+  | 'demoBannerDismiss'
+  | 'demoBannerRestore'
+  | 'helpDemoTitle'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -1519,6 +1531,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   templateTitle: 'Template',
   runArtifacts: 'artifacts',
   statusSkipped: 'Skipped',
+  runSkippedNoExecutor: 'this node has no executor in this version',
+  runSkippedBlocked: 'skipped: an upstream node failed',
   runNone: 'No run yet',
   runTitle: 'Run',
   runRetry: 'Retry failed nodes',
@@ -1637,6 +1651,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   addResource: 'Add resource',
   alreadyRegistered: 'Already registered in this series',
   previewOutput: 'Preview output',
+  outputMissing: 'Output file is missing from the outputs folder',
   filterAll: 'All media',
   filterImage: 'Images',
   filterVideo: 'Videos',
@@ -1738,8 +1753,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioSkillLabel: 'Reverse skill',
   studioSkillDefault: 'Default Skill',
   studioSources: 'References',
-  studioSourcesHint: 'Images and videos from this episode and the global media library; at most 8.',
+  studioSourcesHint: 'Images and videos from the media library and the output folder; at most 8.',
   studioSourcesEmpty: 'No references yet — add images or videos.',
+  studioSourcesMissing: 'Nothing to reference yet: generate an image or video first, or register outputs as media.',
+  studioSourceAsset: 'Library',
+  studioSourceOutput: 'Output',
   studioSourceLimit: 'At most {n} references',
   studioAddSource: 'Add reference',
   studioRulesLabel: 'Extraction key points',
@@ -2086,7 +2104,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardToCanvasFailed: 'Could not send to canvas',
   storyboardEmptyPrompt: 'This shot has no image prompt yet — write one first.',
   paneExports: 'Export history',
-  exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried.',
+  exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
   exportsNeedTimeline: 'Add clips on the Timeline first, then export',
@@ -2098,6 +2116,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   exportsRetry: 'Retry export',
   exportsRetryDone: 'Retry started for {name}.',
   exportsRetryFailed: 'Retry failed',
+  exportsPlay: 'Play',
+  exportsReveal: 'Show in folder',
+  exportsRevealFailed: 'Could not open the file manager: {reason}',
   exportsCount: '{n} records',
   exportsFailedNote: 'Export failed',
   exportsCancelledNote: 'Export cancelled',
@@ -2292,6 +2313,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   demoLoaded: 'Demo loaded — script, storyboards, canvas and timeline are ready.',
   demoCleared: 'Demo removed. Your own projects were left untouched.',
   demoFailed: 'Demo could not be loaded',
+  demoBannerDismiss: 'Hide this hint',
+  demoBannerRestore: 'Show the demo hint again',
+  helpDemoTitle: 'Demo data',
 }
 
 /** Simplified Chinese copy. */
@@ -2529,7 +2553,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceCardSynthesizing: '合成中…',
   voiceCardSynthesized: '合成完成',
   motionPanelTitle: '轨迹提取',
-  motionPanelDesc: '从剧本规划运镜：选预设一键生成关键帧，也能逐帧改时间、位置与缩放，并编译成可读的运镜提示词。参考 ComfyUI 的 OmniCam / Camera H3。',
+  motionPanelDesc: '从剧本规划运镜：选预设一键生成关键帧，也能逐帧改时间、位置与缩放，并编译成可读的运镜提示词。',
   motionExtractPromptLabel: '轨迹提取提示词',
   motionExtractPromptPlaceholder: '补充要求，例如每个有运动的镜头一条。输出必须保持为 JSON 数组。',
   motionExtractRun: '提取轨迹',
@@ -2790,6 +2814,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   templateTitle: '模板',
   runArtifacts: '个产物',
   statusSkipped: '已跳过',
+  runSkippedNoExecutor: '本版本没有该节点的执行器',
+  runSkippedBlocked: '上游节点失败，未执行',
   runNone: '还没有运行记录',
   runTitle: '运行',
   runRetry: '重试失败节点',
@@ -2908,6 +2934,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   addResource: '新建资源',
   alreadyRegistered: '该产物已登记过',
   previewOutput: '预览产出',
+  outputMissing: '产物文件不在产出目录里',
   filterAll: '全部素材',
   filterImage: '只看图片',
   filterVideo: '只看视频',
@@ -3009,8 +3036,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioSkillLabel: '逆向 Skill',
   studioSkillDefault: '默认 Skill',
   studioSources: '引用素材',
-  studioSourcesHint: '来自本集素材与全局素材的图片或视频；最多 8 个。',
+  studioSourcesHint: '来自素材库与输出目录的图片或视频；最多 8 个。',
   studioSourcesEmpty: '还没有引用——添加图片或视频。',
+  studioSourcesMissing: '还没有可引用的素材：先在「内容生产」生成一张图或一段视频，或到素材面板把产物登记为素材。',
+  studioSourceAsset: '素材',
+  studioSourceOutput: '产物',
   studioSourceLimit: '最多选择 {n} 个素材',
   studioAddSource: '添加引用',
   studioRulesLabel: '提取要点',
@@ -3357,7 +3387,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardToCanvasFailed: '送入画布失败',
   storyboardEmptyPrompt: '这一镜还没有图片提示词——先写一个。',
   paneExports: '导出历史',
-  exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。',
+  exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',
   exportsNeedTimeline: '先到「时间轴」放片段，再来导出',
@@ -3369,6 +3399,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exportsRetry: '重试导出',
   exportsRetryDone: '已为 {name} 重新开始导出。',
   exportsRetryFailed: '重试失败',
+  exportsPlay: '播放',
+  exportsReveal: '在文件夹中显示',
+  exportsRevealFailed: '打不开文件管理器：{reason}',
   exportsCount: '{n} 条记录',
   exportsFailedNote: '导出失败',
   exportsCancelledNote: '导出已取消',
@@ -3446,4 +3479,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   demoLoaded: '演示已载入——剧本、分镜、画布和时间轴都已就绪',
   demoCleared: '演示数据已清除，你自己的剧集不受影响',
   demoFailed: '演示加载失败',
+  demoBannerDismiss: '不再显示这条提示',
+  demoBannerRestore: '重新显示演示提示',
+  helpDemoTitle: '演示数据',
 }

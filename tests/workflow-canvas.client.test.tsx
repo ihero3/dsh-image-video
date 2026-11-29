@@ -584,6 +584,84 @@ describe('工作流画布：节点式编辑器的上手路径', () => {
     fireEvent.click(media)
     expect(onPreview).toHaveBeenCalledWith('/tmp/outputs/cat.png', 'image')
   })
+
+  it('产出路径是 Windows 反斜杠时，缩略图仍指向 /outputs/<文件名>（真机破图的根因）', async () => {
+    const winPath = 'D:\\li\\deepseek-harness\\apps\\desktop\\.desktop-build\\development\\home\\profiles\\desktop\\outputs\\1795930541992-9238539f.png'
+    const record: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [{ id: 'n1', kind: 'image-generate', position: { x: 0, y: 0 }, params: { prompt: '一只猫' } }],
+    }
+    const run: WorkflowCanvasProps['run'] = {
+      latest: {
+        schemaVersion: 1, id: 'run-win', workflowId: 'wfl-1', projectId: 'prj-1', status: 'succeeded',
+        graph: { nodes: [], edges: [] },
+        nodeRuns: [{
+          nodeId: 'n1', kind: 'image-generate', status: 'succeeded',
+          startedAt: '2026-11-29T05:40:00.000Z', outputPath: winPath,
+        }],
+        startedAt: '2026-11-29T05:40:00.000Z',
+      },
+      history: [], busy: false, onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
+    }
+    const view = render(<WorkflowCanvas record={record} onChange={() => {}} t={t} run={run} />)
+    const media = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node-media="image"]')
+      if (element === null) throw new Error('缩略图没出来')
+      return element as HTMLElement
+    })
+    // 只按 `/` 切会把整条路径当文件名，拼出 `/outputs/D%3A%5C...` → 404 → 破图
+    expect(media.querySelector('img')?.getAttribute('src')).toBe('/outputs/1795930541992-9238539f.png')
+    expect(media.getAttribute('title')).toContain('1795930541992-9238539f.png')
+    expect(media.getAttribute('title')).not.toContain('D:\\')
+  })
+})
+
+describe('运行日志：给人读，不是给机器读', () => {
+  it('按节点名 + 本地化原因展示，裸 id 只留在 title 里', async () => {
+    const record: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [
+        { id: 'wfl-1-0', kind: 'script', position: { x: 0, y: 0 }, params: { text: '镜头一' } },
+        { id: 'wfl-1-1', kind: 'image-generate', position: { x: 200, y: 0 }, params: { prompt: '猫' } },
+      ],
+    }
+    const run: WorkflowCanvasProps['run'] = {
+      latest: {
+        schemaVersion: 1, id: 'run-log', workflowId: 'wfl-1', projectId: 'prj-1', status: 'running',
+        graph: { nodes: [], edges: [] },
+        nodeRuns: [
+          {
+            nodeId: 'wfl-1-0', kind: 'script', status: 'skipped',
+            startedAt: '2026-11-29T05:40:00.000Z', error: 'no executor for script in this version',
+          },
+          {
+            nodeId: 'wfl-1-1', kind: 'image-generate', status: 'running',
+            startedAt: '2026-11-29T05:40:01.000Z',
+          },
+        ],
+        startedAt: '2026-11-29T05:40:00.000Z',
+      },
+      history: [], busy: true, onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
+    }
+    const view = render(<WorkflowCanvas record={record} onChange={() => {}} t={t} run={run} />)
+    const skipped = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node-run="wfl-1-0"]')
+      if (element === null) throw new Error('日志行还没出来')
+      return element as HTMLElement
+    })
+    expect(skipped.textContent).toContain(en.nodeScript)
+    expect(skipped.textContent).toContain(en.statusSkipped)
+    expect(skipped.textContent).toContain(en.runSkippedNoExecutor)
+    // 英文原文不再出现在脸上，只在 title 里留节点 id 备查
+    expect(skipped.textContent).not.toContain('no executor for')
+    expect(skipped.textContent).not.toContain('wfl-1-0')
+    expect(skipped.getAttribute('title')).toBe('wfl-1-0')
+    // 状态落到 data-status，日志圆点才会按状态上色（此前只写了 data-workflow-node-status）
+    expect(skipped.getAttribute('data-status')).toBe('skipped')
+    const running = view.container.querySelector('[data-workflow-node-run="wfl-1-1"]') as HTMLElement
+    expect(running.getAttribute('data-status')).toBe('running')
+    expect(running.textContent).toContain(en.statusRunning)
+  })
 })
 
 describe('工作流画布：模型字段是选择器而不是空白输入框', () => {

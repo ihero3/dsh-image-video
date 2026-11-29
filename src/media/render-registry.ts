@@ -324,6 +324,11 @@ export interface RenderJob {
   readonly diagnosis?: Diagnosis
   /** 第几次尝试（`A114`；自动重试会递增）。 */
   readonly attempt?: number
+  /**
+   * 成片出来了、但值得提醒的事（加法字段，2026-11-29）：目前是"素材比片段短、
+   * 尾部用末帧定格补齐"。不改变 `status`，客户端可以只显示成片 + 一条提示。
+   */
+  readonly warnings?: readonly string[]
 }
 
 /** 导出任务表（内存态即可：进程重启后"运行中"的渲染按失败收尾）。 */
@@ -649,6 +654,8 @@ export class RenderRegistry {
         summary: await this.summarise(id, timeline, result),
         ...this.recordSample(timeline, { durationMs: result.durationMs, renderMs: Date.now() - Date.parse(job.startedAt) }),
         outputPath: result.outputPath, bytes: result.bytes, durationMs: result.durationMs,
+        // 成片能出但有话说（素材短、末尾定格）：加法字段，老客户端忽略即可
+        ...result.warnings === undefined || result.warnings.length === 0 ? {} : { warnings: result.warnings },
       })
       this.deps.log?.({
         event: 'render', renderId: id, timelineId: job.timelineId, status: 'succeeded',

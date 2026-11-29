@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-11-29.3'
+export const MODERN_THEME_VERSION = '2026-11-29.7'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -181,6 +181,8 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-notice{padding:10px 12px;border-radius:10px;gap:10px;font-size:12.5px}
 .iv .iv-flow,.iv .iv-node{border-radius:12px}
 .iv .iv-node{box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 6%,transparent)}
+/* 运行中的节点：主题层的基础阴影会盖掉画布的呼吸描边（本表后注入），这里按同一口径补一层 */
+.iv .iv-node[data-workflow-node-run-status=running]{box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-acc) 22%,transparent)}
 .iv .iv-node-head{border-radius:12px 12px 0 0}
 .iv .iv-node-head .iv-ico{color:var(--iv-tx2)}
 .iv .iv-dock-col{border-radius:18px}
@@ -219,7 +221,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-ref-cell[data-ref-drop="true"]{border-color:var(--iv-acc);background:var(--iv-acc-soft)}
 .iv .iv-ref-cell--base{border-color:var(--iv-acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--iv-acc) 20%,transparent)}
 .iv .iv-ref-thumb-wrap{display:block;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:zoom-in}
-.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:cover}
+.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:contain;background:var(--iv-monitor)}
 .iv .iv-ref-base-badge{position:absolute;left:var(--iv-sp-2);bottom:var(--iv-sp-2);padding:1px var(--iv-sp-2);border-radius:var(--iv-r-xs);background:var(--iv-acc);color:var(--iv-on-acc);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-medium);line-height:1.4;pointer-events:none}
 .iv .iv-ref-remove{position:absolute;top:var(--iv-sp-2);right:var(--iv-sp-2);width:20px;height:20px;padding:0;border:0;border-radius:var(--iv-r-xs);background:color-mix(in srgb,#0b0d12 55%,transparent);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;cursor:pointer;transition:opacity var(--iv-dur-2) ease}
 .iv .iv-ref-cell:hover .iv-ref-remove,.iv .iv-ref-remove:focus-visible{opacity:1}
@@ -254,13 +256,16 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-gen-actions .iv-gen-btn.iv-btn--acc+.iv-gen-shortcut{color:color-mix(in srgb,var(--iv-on-acc) 72%,transparent)}
 /* 结果展示按素材自身比例走：固定方形 + cover 会把横图/竖图裁掉一截 */
 .iv .iv-last-result-media{width:auto;height:auto;max-width:min(200px,100%);max-height:160px;object-fit:contain;background:var(--iv-monitor)}
-/* 预览舞台不再钉死 320px：小图按自身尺寸，大图在 420px 内完整收进来 */
-.iv .iv-dock-preview{height:auto;min-height:160px;max-height:min(52vh,420px)}
-.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:auto;height:auto;max-width:100%;max-height:min(52vh,420px);object-fit:contain}
+/* 预览舞台：必须是有确定高度的框，媒体才能 100% + contain 收进来。
+   之前舞台与媒体都写 height:auto，媒体按自身比例撑得比舞台高时被 overflow:hidden 裁掉下半截
+   （竖屏产物、8K 图必现）。定高 + contain 是唯一不依赖内容尺寸的稳定写法。 */
+.iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}
+.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 .iv .iv-dock .iv-dock-preview--expanded img,.iv .iv-dock .iv-dock-preview--expanded video{width:100%;height:100%;max-width:100%;max-height:100%}
 .iv .iv-dock-preview--expanded{min-height:0;max-height:none}
-.iv .iv-preview-video-thumb{height:auto;min-height:160px;aspect-ratio:16/9}
-.iv .iv-preview-video-thumb video{width:100%;height:100%;object-fit:cover}
+/* 视频海报框：框跟着舞台走满，视频在框内 contain；不再用 16:9 的 aspect-ratio 框住竖屏视频 */
+.iv .iv-dock .iv-preview-video-thumb{width:100%;height:100%;min-height:0;max-height:none;aspect-ratio:auto}
+.iv .iv-dock .iv-preview-video-thumb video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 /* 首帧 / 尾帧 / 参考视频槽位：19px 徽章胶囊塞不下可辨认的缩略图，会被压成一条横杠 */
 .iv .iv-slot-row{min-height:48px;gap:var(--iv-sp-2) var(--iv-sp-4)}
 .iv .iv-slot-row>.iv-meta:first-child{flex:none;min-width:64px;color:var(--iv-tx2)}

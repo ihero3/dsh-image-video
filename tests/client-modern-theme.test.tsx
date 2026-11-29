@@ -106,6 +106,17 @@ describe('modern theme coverage', () => {
     expect(shotTextarea).toBeGreaterThan(baseTextarea)
   })
 
+  it('运行中的节点整卡给信号：描边呼吸 + 头部转强调色（2026-11-29）', () => {
+    // 原来只有一个 7px 圆点在脉冲，画布缩到 76% 时看不出哪个节点在跑
+    expect(WORKBENCH_STYLE).toContain('.iv-node[data-workflow-node-run-status=running]{border-color:var(--iv-acc)')
+    expect(WORKBENCH_STYLE).toContain('@keyframes iv-node-running')
+    expect(WORKBENCH_STYLE).toContain('.iv-node[data-workflow-node-run-status=running] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 20%')
+    // 主题层后注入，基础阴影会盖掉画布的描边，必须同样按运行态补一条
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-node[data-workflow-node-run-status=running]{box-shadow')
+    // 减少动效偏好下仍有颜色区分（只是不呼吸）
+    expect(WORKBENCH_STYLE).toContain('@media (prefers-reduced-motion:reduce){.iv-node[data-workflow-node-run-status=running]{animation:none}}')
+  })
+
   it('生图/生视频按钮的 hover 与静止态不同（鼠标移上有明确反馈）', () => {
     // primary（生成分镜脚本）与 soft（一键生图/生视频、逐镜生成）都要有独立 hover 规则
     for (const variant of ['primary', 'soft']) {
@@ -153,11 +164,13 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-qc-field>.iv-qc-field-hint{align-self:flex-start;max-width:56ch')
   })
 
-  it('结果展示按素材自身比例，预览舞台随内容高度自适应（2026-11-26）', () => {
+  it('预览舞台定高、媒体 100%/contain 收进框内，不再被裁成上半截（2026-11-29）', () => {
     // 固定 96×96 + cover 会把横图两侧、竖图上下各裁掉一截，只剩中间一块
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-last-result-media{width:auto;height:auto;max-width:min(200px,100%);max-height:160px;object-fit:contain')
-    // 舞台高度由内容决定（小图不被拉成 320px 高），超大时才封顶
-    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview{height:auto;min-height:160px;max-height:min(52vh,420px)}')
+    // 舞台与媒体都写 height:auto 时，竖屏产物的自身高度会超过舞台，overflow:hidden 正好裁掉下半截。
+    // 舞台必须有确定高度，媒体才谈得上 100% + contain。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}')
     // 双击放大态必须解除上面那套上限，否则放大后反而更小
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview--expanded{min-height:0;max-height:none}')
   })

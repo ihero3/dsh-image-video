@@ -1,6 +1,9 @@
 /**
- * 跨段转场（Track A / A13b）：`xfade` 链、重叠时长折算、真机拼接验证。
- * 与变速同一个坑：转场让两段重叠，总时长必须扣掉重叠，否则成片比时间轴长。
+ * 跨段转场（Track A / A13b）：`xfade` 链、总时长口径、真机拼接验证。
+ *
+ * 口径（2026-11-29 修正）：转场**不缩短**时间轴总时长——片段按绝对位置摆，成片长度必须
+ * 与轴一一对应，否则字幕/音轨会整体前移，导出校验还会判"时长不符"直接失败。
+ * 做法是 A 多给一段尾巴（`tpad` 末帧定格）与 B 的开头混叠，见 `buildRenderArgs`。
  */
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -42,7 +45,7 @@ function timeline(videos: string[], transition = true): TimelineRecord {
 }
 
 describe('transition model (A13b)', () => {
-  it('validates the whitelist and subtracts the overlap from the timeline duration', () => {
+  it('validates the whitelist and keeps the timeline duration intact', () => {
     expect(CLIP_TRANSITIONS).toContain('fade')
     expect(() => normalizeTimelineTracks([{
       id: 'v1', kind: 'video', clips: [
@@ -52,9 +55,8 @@ describe('transition model (A13b)', () => {
     }])).toThrow(/transition must be one of/)
 
     const record = timeline(['/tmp/a.mp4', '/tmp/b.mp4'])
-    // 2 段各 1s，转场 400ms → 成片 1600ms
-    expect(timelineDurationMs(record.tracks)).toBe(1600)
-    // 没有转场时是 2000ms（零回归）
+    // 2 段各 1s：转场只在成片里叠画面，不占用时间轴长度 → 仍是 2000ms
+    expect(timelineDurationMs(record.tracks)).toBe(2000)
     expect(timelineDurationMs(timeline(['/tmp/a.mp4', '/tmp/b.mp4'], false).tracks)).toBe(2000)
   })
 })
@@ -72,7 +74,7 @@ describe('xfade rendering (A13b)', () => {
     expect(plain).toContain('concat=n=2')
   })
 
-  it('exports two 1s clips joined by a 0.4s transition as ~1.6s (真机，零生成花费)', async () => {
+  it('exports two 1s clips joined by a 0.4s transition as ~2s (真机，零生成花费)', async () => {
     const work = await temp('dsh-xfade-work-')
     const outputs = await temp('dsh-xfade-out-')
     const first = await makeVideo(work, 'a.mp4', 1)
@@ -80,6 +82,22 @@ describe('xfade rendering (A13b)', () => {
     const service = new RenderService({ outputsDir: outputs })
     const result = await service.render(timeline([first, second]))
     expect(result.bytes).toBeGreaterThan(1000)
-    expect(Math.abs(result.durationMs - 1600)).toBeLessThanOrEqual(120)
+    // 成片长度 = 时间轴长度：转场叠在 A 的尾巴上，不吞掉任何一段的时间
+    expect(Math.abs(result.durationMs - 2000)).toBeLessThanOrEqual(120)
+  }, 60_000)
+
+  it('pads a clip whose asset is shorter than its slot instead of failing the export (真机)', async () => {
+    const work = await temp('dsh-short-work-')
+    const outputs = await temp('dsh-short-out-')
+    const short = await makeVideo(work, 'short.mp4', 1)
+    const service = new RenderService({ outputsDir: outputs })
+    // 素材只有 1s，片段却占 3s：早先成片只有 1s，导出直接报"时长相差超过 1 帧"
+    const result = await service.render({
+      schemaVersion: 2, id: 'tml-short', projectId: 'prj-1', name: '短素材', frameRate: 30, burnSubtitles: false,
+      tracks: [{ id: 'v1', kind: 'video', clips: [{ id: 'c0', assetPath: short, startMs: 0, durationMs: 3000 }] }],
+      createdAt: '', updatedAt: '',
+    })
+    expect(Math.abs(result.durationMs - 3000)).toBeLessThanOrEqual(120)
+    expect(result.warnings?.[0] ?? '').toContain('c0')
   }, 60_000)
 })

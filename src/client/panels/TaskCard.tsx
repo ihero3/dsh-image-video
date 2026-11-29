@@ -41,6 +41,12 @@ function outputUrl(path: string): string {
 export function TaskCard(props: TaskCardProps) {
   // `T10`：失败原因默认折叠——卡片很密，展开会挤掉其他行；但必须能一键看到原文
   const [errorOpen, setErrorOpen] = useState(false)
+  /**
+   * 缩略图加载失败（产物文件被清理 / 挪走）时记下是哪个路径失败的。
+   * 按路径记而不是记布尔值：同一条任务重跑后 `outputPath` 变了，坏状态会自动失效。
+   * 没这一步的话浏览器会画它自己的破图图标（黑框里一个小三角），看着像界面 bug。
+   */
+  const [brokenPath, setBrokenPath] = useState<string | undefined>(undefined)
   const {
     api, task, projectId, statusLabel, dotClass, metaText, onPreview, onUseAsReference,
     onAddToTimeline, onTasksChanged, onAssetsChanged, onNotice, run, t,
@@ -97,9 +103,12 @@ export function TaskCard(props: TaskCardProps) {
         : task.kind === 'audio'
           // 音频没有画面可截：用图标块占位，预览仍走右侧播放器
           ? <span className="iv-tile" data-task-audio-thumb="true"><Icon name="music" size={13} /></span>
-          : task.kind === 'video'
-            ? <video className="iv-thumb" src={outputUrl(path)} preload="metadata" muted playsInline aria-hidden="true" />
-            : <img className="iv-thumb" src={outputUrl(path)} alt="" />}
+          : brokenPath === path
+            ? <span className="iv-tile" data-task-thumb-missing="true" title={t('outputMissing')}><Icon name="alert" size={13} /></span>
+            : task.kind === 'video'
+              ? <video className="iv-thumb" src={outputUrl(path)} preload="metadata" muted playsInline aria-hidden="true"
+                onError={() => { setBrokenPath(path) }} />
+              : <img className="iv-thumb" src={outputUrl(path)} alt="" onError={() => { setBrokenPath(path) }} />}
       <button
         type="button"
         className="iv-row-btn"
@@ -108,7 +117,8 @@ export function TaskCard(props: TaskCardProps) {
         onClick={() => { if (path !== undefined) onPreview(path, task.kind) }}
         title={task.error ?? task.prompt ?? path ?? ''}
       >
-        {statusLabel}{' · '}{metaText}
+        {/* 面板窄到 300px 时「成功 · 模型 · 大小 · 时间」会逐字换行成竖排，收进单行省略号 */}
+        <span className="iv-ellipsis">{statusLabel}{' · '}{metaText}</span>
       </button>
       <div className="iv-row-actions">
         {task.status === 'running' && (

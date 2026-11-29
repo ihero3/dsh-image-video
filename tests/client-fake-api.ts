@@ -89,6 +89,8 @@ export function fakeApi(options: {
   exports?: ExportRecord[]
   /** 集（剧集四层结构）初始内容（测试替身）。 */
   episodes?: EpisodeRecord[]
+  /** 输出目录里的产物（测试替身）：不给时是 shot.png + clip.mp4。 */
+  outputs?: OutputFile[]
   /** 双技能库初始内容（测试替身）。 */
   skills?: SkillRecord[]
 } = {}) {
@@ -315,6 +317,14 @@ export function fakeApi(options: {
     }
     exportRecords[index] = updated
     return updated
+  },
+  // 导出历史里「在文件夹中显示」：记一条调用并按记录回路径；
+  // `revealResult` 有值就照它返回（用来演打不开文件管理器的情形）。
+  revealExport: async id => {
+    calls.push('exports/reveal')
+    const record = exportRecords.find(entry => entry.id === id)
+    if (record?.outputPath === undefined) return { ok: false, path: '', reason: '这条导出还没有产物文件' }
+    return options.revealResult ?? { ok: true, path: record.outputPath }
   },
     health: async () => {
       calls.push('health')
@@ -1026,7 +1036,7 @@ export function fakeApi(options: {
       tasks[index] = updated
       return updated
     },
-    listOutputs: async () => { calls.push('outputs/list'); return [OUTPUT_IMAGE, OUTPUT_VIDEO] },
+    listOutputs: async () => { calls.push('outputs/list'); return options.outputs ?? [OUTPUT_IMAGE, OUTPUT_VIDEO] },
     getDiagnostics: async () => {
       calls.push('diagnostics')
       return {

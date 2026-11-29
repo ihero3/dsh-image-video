@@ -950,6 +950,11 @@ export interface WorkbenchApi {
     readonly error?: string
     readonly elapsedSeconds?: number
   }) => Promise<ExportRecord>
+  /**
+   * 在系统文件管理器里定位某条导出的产物并选中它（`exports/reveal`）。
+   * 失败时如实返回路径与原因，界面让用户手动打开父目录。
+   */
+  revealExport: (id: string) => Promise<RevealResultView>
   /** Probe ffmpeg (availability, version, encoders); `path` checks a specific copy. */
   probeFfmpeg: (path?: string) => Promise<FfmpegProbe>
   /** `assets/probe`：探测素材真实时长/分辨率，入轨时回填 `durationMs`。 */
@@ -1224,6 +1229,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     },
     recordExport: async input => (await call<{ export: ExportRecord }>('exports/record', input)).export,
     updateExport: async input => (await call<{ export: ExportRecord }>('exports/update', input)).export,
+    revealExport: async id => (await call<{ reveal: RevealResultView }>('exports/reveal', { id })).reveal,
     assignTask: async (id, projectId) => (await call<{ task: TaskRecord }>('tasks/assign', { id, projectId })).task,
     revealOutputs: async () => (await call<{ reveal: RevealResultView }>('outputs/reveal', {})).reveal,
     assetSizeReport: async topN =>

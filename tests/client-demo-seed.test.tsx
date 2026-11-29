@@ -168,6 +168,32 @@ describe('首次启动演示数据', () => {
     expect(() => normalizeTimelineTracks(tracks)).not.toThrow()
   })
 
+  it('lets the user hide the banner, remembers it, and can bring it back from help', async () => {
+    const host = fakeApi()
+    const view = render(<Workbench {...clientProps({ api: host.api })} seedDemo />)
+    await waitFor(() => { expect(host.projects).toHaveLength(1) })
+
+    // 提示条上有关掉的出口：看过一遍就成了噪音，不该一直占着顶栏
+    const close = view.container.querySelector('[data-workbench-demo-banner-close="true"]') as HTMLButtonElement | null
+    expect(close).not.toBeNull()
+    fireEvent.click(close!)
+    await waitFor(() => { expect(view.container.querySelector('[data-workbench-demo-banner="true"]')).toBeNull() })
+    expect(localStorage.getItem('image-video:demo-banner-hidden')).toBe('1')
+
+    // 重新打开也不顶回来（记忆的是"我不想看"，不是本次会话）
+    view.unmount()
+    const again = render(<Workbench {...clientProps({ api: host.api })} seedDemo />)
+    await waitFor(() => { expect(again.container.querySelector('[data-workbench-demo-banner="true"]')).toBeNull() })
+
+    // 想找回来走「帮助」：那里有恢复提示的入口，点完提示条立刻回来
+    fireEvent.click(again.container.querySelector('[data-workbench-help-toggle="true"]') as HTMLButtonElement)
+    const restore = again.container.querySelector('[data-workbench-help-demo-restore="true"]') as HTMLButtonElement | null
+    expect(restore).not.toBeNull()
+    fireEvent.click(restore!)
+    await waitFor(() => { expect(again.container.querySelector('[data-workbench-demo-banner="true"]')).not.toBeNull() })
+    expect(localStorage.getItem('image-video:demo-banner-hidden')).toBeNull()
+  })
+
   it('rolls back the half-built project when a later step fails', async () => {
     const host = fakeApi()
     Object.assign(host.api, {

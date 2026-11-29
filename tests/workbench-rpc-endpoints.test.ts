@@ -28,6 +28,7 @@ const FFMPEG = findFfmpeg()
 async function makeHandler(options: {
   render?: RenderService
   probeCache?: { get: (file: string) => Promise<{ width?: number; height?: number; fps?: number; durationMs?: number; hasAudio: boolean } | undefined> }
+  revealFile?: (file: string) => Promise<{ ok: boolean; path: string; reason?: string }>
 } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-rpc-'))
   const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-out-'))
@@ -53,6 +54,7 @@ async function makeHandler(options: {
   const handler = createWorkbenchHandler({
     provider: 'threevideo', outputsDir, store, registry, runner, renders,
     ...options.probeCache === undefined ? {} : { probeCache: options.probeCache },
+    ...options.revealFile === undefined ? {} : { revealFile: options.revealFile },
     defaults: () => ({
       mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
       videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
@@ -120,6 +122,38 @@ describe('workbench channel endpoints', () => {
     expect(bad.ok).toBe(false)
 
     expect(await ok<{ removed: number }>('maintenance/compact', {})).toEqual({ removed: 0 })
+  })
+
+  it('locates an export artifact in the file manager, and refuses to open paths outside outputs', async () => {
+    const revealed: string[] = []
+    const { ok, handler, outputsDir } = await makeHandler({
+      revealFile: async file => { revealed.push(file); return { ok: true, path: file } },
+    })
+    const created = await ok<{ project: ProjectRecord }>('projects/create', { name: '导出' })
+    const record = await ok<{ export: { id: string } }>('exports/record', {
+      projectId: created.project.id, timelineId: 'tml-1',
+    })
+
+    // 还没跑完：没有产物可定位，如实说，不去猜目录
+    const pending = await ok<{ reveal: { ok: boolean; reason?: string } }>('exports/reveal', { id: record.export.id })
+    expect(pending.reveal.ok).toBe(false)
+    expect(pending.reveal.reason).toContain('产物文件')
+
+    const artifact = join(outputsDir, 'movie.mp4')
+    await ok('exports/update', { id: record.export.id, status: 'succeeded', outputPath: artifact, bytes: 10 })
+    const reveal = await ok<{ reveal: { ok: boolean; path: string } }>('exports/reveal', { id: record.export.id })
+    expect(reveal.reveal).toEqual({ ok: true, path: artifact })
+    expect(revealed).toEqual([artifact])
+
+    // exports.json 是可手改的：产物指向 outputs 之外时宿主不替用户打开任意路径
+    await ok('exports/update', { id: record.export.id, outputPath: join(tmpdir(), 'elsewhere.mp4') })
+    const refused = await ok<{ reveal: { ok: boolean; reason?: string } }>('exports/reveal', { id: record.export.id })
+    expect(refused.reveal.ok).toBe(false)
+    expect(refused.reveal.reason).toContain('产物目录')
+    expect(revealed).toHaveLength(1)
+
+    const unknown = await handler('exports/reveal', { id: 'exp-nope' }, new AbortController().signal, {} as never)
+    expect(unknown.ok).toBe(false)
   })
 
   const itWithFfmpeg = FFMPEG ? it : it.skip

@@ -55,6 +55,10 @@ describe('B-12 task card', () => {
     const card = await cardOf(view, 'tsk-1')
     expect(card.querySelector('img.iv-thumb')?.getAttribute('src')).toBe('/outputs/shot.png')
     expect(card.textContent).toContain('seedream-4')
+    // 摘要收进单行省略号：窄面板里「成功 · 模型 · 大小 · 时间」会逐字竖排（2026-11-29）
+    const label = card.querySelector('.iv-row-btn .iv-ellipsis')
+    expect(label?.textContent).toContain('seedream-4')
+    expect(label?.textContent).not.toMatch(/\n/)
   })
 
   it('appends a video output to the current timeline', async () => {
@@ -92,6 +96,22 @@ describe('B-12 task card', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-generate-ref="/tmp/outputs/face.png"]')).toBeTruthy()
     })
+  })
+
+  it('产物文件已被清理时缩略图退化成占位图标，而不是浏览器的破图（2026-11-29）', async () => {
+    const { view } = renderTasks([task('tsk-gone', {
+      kind: 'image', outputPath: '/tmp/outputs/deleted.png',
+    })])
+    const card = await cardOf(view, 'tsk-gone')
+
+    const thumb = card.querySelector('img.iv-thumb')
+    expect(thumb).toBeTruthy()
+    fireEvent.error(thumb as HTMLImageElement)
+
+    await waitFor(() => {
+      expect(card.querySelector('[data-task-thumb-missing="true"]')).toBeTruthy()
+    })
+    expect(card.querySelector('img.iv-thumb')).toBeNull()
   })
 
   it('regenerates with the original prompt', async () => {
