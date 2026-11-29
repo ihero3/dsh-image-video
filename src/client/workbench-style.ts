@@ -926,6 +926,14 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-issues[data-ok=true]{color:var(--iv-ok);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 28%,transparent)}
 .iv-issues[data-ok=false]{color:var(--iv-danger);background:var(--iv-danger-soft);border-color:color-mix(in srgb,var(--iv-danger) 28%,transparent)}
 .iv-issues span{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
+/* F8：带节点归属的问题做成按钮，点了能跳到那张卡；连线类问题仍是纯文本 */
+.iv-issues .iv-issue{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font:inherit;color:inherit;
+  background:none;border:0;padding:2px 5px;margin:-2px -5px;border-radius:calc(var(--iv-r) - 2px);
+  text-align:left;cursor:pointer;min-width:0}
+.iv-issues .iv-issue:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.iv-issues .iv-issue:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
+.iv-issues .iv-issue[data-workflow-issue-focus=true]{background:color-mix(in srgb,currentColor 20%,transparent);
+  font-weight:var(--iv-fw-medium)}
 .iv-run{display:grid;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);border:1px solid var(--iv-line);border-radius:var(--iv-r);padding:6px 9px;background:var(--iv-panel-2)}
 .iv-run-head{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-run-head strong{font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-bold);letter-spacing:.08em;color:var(--iv-tx3);text-transform:uppercase}
@@ -984,6 +992,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-acc) 20%,transparent)}
 .iv-node[data-workflow-node-availability=planned]{border-style:dashed}
 .iv-node[data-workflow-node-invalid=true]{border-color:var(--iv-danger)}
+/* F8：从问题列表跳过来时的高亮。描边加两下脉冲就停，不长期闪，也不动布局 */
+.iv-node[data-workflow-issue-node=true]{border-color:var(--iv-warn);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-warn) 26%,transparent);animation:iv-issue-focus 1.1s ease-out 2}
+@keyframes iv-issue-focus{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--iv-warn) 60%,transparent)}
+  100%{box-shadow:0 0 0 12px color-mix(in srgb,var(--iv-warn) 0%,transparent)}}
 .iv-node[data-workflow-node-run-status=running]{border-color:color-mix(in srgb,var(--iv-acc) 55%,var(--iv-line-2))}
 .iv-node[data-workflow-node-run-status=failed]{border-color:color-mix(in srgb,var(--iv-danger) 60%,var(--iv-line-2))}
 .iv-node-head{display:flex;align-items:center;gap:var(--iv-sp-3);padding:5px 8px;background:var(--iv-panel-3);

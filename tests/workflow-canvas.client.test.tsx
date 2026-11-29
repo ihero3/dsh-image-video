@@ -668,3 +668,97 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
     expect(Array.from(select.options).map(option => option.value)).toEqual(['', 'vid-b'])
   })
 })
+
+describe('F8 问题定位：点问题能指到节点，但高亮不进图数据', () => {
+  /** 渲染画布并跟踪事实源；`run` 只用来决定顶部工具条在不在。 */
+  function mount(record: WorkflowRecord, run?: WorkflowCanvasProps['run']) {
+    let latest = record
+    const view = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={t} run={run} />)
+    return { view, current: () => latest }
+  }
+
+  const emptyRun = (): WorkflowCanvasProps['run'] => ({
+    history: [], busy: false,
+    onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
+  })
+
+  const issueRow = (view: ReturnType<typeof render>, code: string): HTMLElement =>
+    view.container.querySelector(`[data-workflow-issue="${code}"]`) as HTMLElement
+
+  it('点问题条目 → 高亮该节点、展开日志，记录一个字节都不变', async () => {
+    const { view, current } = mount({
+      ...makeRecord(),
+      nodes: [{ id: 'n1', kind: 'image-generate', position: { x: 40, y: 40 }, params: {} }],
+    })
+    const row = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-issue="missing-required"]')
+      if (element === null) throw new Error('问题条目还没出来')
+      return element as HTMLElement
+    })
+    // 有节点归属的问题做成按钮，连线类问题仍是纯文本
+    expect(row.tagName).toBe('BUTTON')
+    expect(row.getAttribute('data-workflow-issue-target')).toBe('n1')
+    // 还没点之前节点不高亮
+    expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-issue-node'))
+      .toBe('false')
+
+    const before = JSON.stringify(current())
+    fireEvent.click(row)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-issue-node'))
+        .toBe('true')
+    })
+    expect(view.container.querySelector('[data-workflow-flow="true"]')?.getAttribute('data-workflow-issue-focus')).toBe('n1')
+    expect(row.getAttribute('data-workflow-issue-focus')).toBe('true')
+    // 点问题顺带把日志抽屉拉开，不然「跳过去」之后就看不到是哪条了
+    expect(view.container.querySelector('[data-workflow-log]')?.getAttribute('data-workflow-log-open')).toBe('true')
+    // 纯视图态：高亮没混进 node.data，也没因此多一条图快照
+    expect(JSON.stringify(current())).toBe(before)
+
+    // 把必填填上：问题消失，高亮自己退场（不留下一个亮着但已经没问题的节点）
+    // 用键盘激活选中（鼠标 mousedown 会走 d3-drag，jsdom 里拿不到 event.view）
+    const card = view.container.querySelector('[data-workflow-node="image-generate"]') as HTMLElement
+    fireEvent.keyDown(card, { key: 'Enter' })
+    const prompt = await screen.findByLabelText(en.paramPrompt)
+    fireEvent.change(prompt, { target: { value: '一只猫在窗台' } })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-issue-node'))
+        .toBe('false')
+    })
+    expect(view.container.querySelector('[data-workflow-flow="true"]')?.getAttribute('data-workflow-issue-focus')).toBe('')
+  })
+
+  it('「N 个问题」胶囊点一次高亮一条，再点往下走', async () => {
+    const { view } = mount({
+      ...makeRecord(),
+      nodes: [
+        { id: 'n1', kind: 'image-generate', position: { x: 0, y: 0 }, params: {} },
+        { id: 'n2', kind: 'video-generate', position: { x: 260, y: 0 }, params: {} },
+      ],
+    }, emptyRun())
+
+    const chip = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-log-issue-count]')
+      if (element === null) throw new Error('问题胶囊还没出来')
+      return element as HTMLElement
+    })
+    expect(chip.textContent).toContain('2')
+    const focus = (): string | null =>
+      view.container.querySelector('[data-workflow-flow="true"]')?.getAttribute('data-workflow-issue-focus') ?? null
+
+    fireEvent.click(chip)
+    await waitFor(() => { expect(focus()).toBe('n1') })
+    expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-issue-node')).toBe('true')
+    expect(view.container.querySelector('[data-workflow-log]')?.getAttribute('data-workflow-log-open')).toBe('true')
+
+    // 再点一次走到下一个问题节点，而不是原地打转
+    fireEvent.click(chip)
+    await waitFor(() => { expect(focus()).toBe('n2') })
+    expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-issue-node')).toBe('false')
+    expect(view.container.querySelector('[data-workflow-node="video-generate"]')?.getAttribute('data-workflow-issue-node')).toBe('true')
+
+    // 走到头回到第一条
+    fireEvent.click(chip)
+    await waitFor(() => { expect(focus()).toBe('n1') })
+  })
+})

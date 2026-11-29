@@ -306,6 +306,7 @@ export type WorkbenchLocaleKey =
   | 'issueRequired'
   | 'validationOk'
   | 'validationTitle'
+  | 'issueFocusHint'
   | 'paneCanvas'
   | 'canvasEdgesCount'
   | 'canvasNodesCount'
@@ -1523,6 +1524,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   issueRequired: 'required parameter is empty',
   validationOk: 'Graph is runnable',
   validationTitle: 'Graph check',
+  issueFocusHint: 'click to highlight the node',
   paneCanvas: 'Workflow canvas',
   canvasEdgesCount: 'links',
   canvasNodesCount: 'nodes',
@@ -2785,6 +2787,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   issueRequired: '必填参数为空',
   validationOk: '图可运行',
   validationTitle: '图校验',
+  issueFocusHint: '点击高亮对应节点',
   paneCanvas: '工作流画布',
   canvasEdgesCount: '条连线',
   canvasNodesCount: '个节点',
