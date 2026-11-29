@@ -15,7 +15,7 @@
  * @module dsh-image-video/client/workbench-store
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { MotionKeyframe, TaskRecord } from '../workbench/records.ts'
+import type { MediaKind, MotionKeyframe, TaskRecord } from '../workbench/records.ts'
 
 /** 工作台的四种模式。 */
 export type WorkbenchModeName = 'quick' | 'script' | 'workflow' | 'timeline'
@@ -112,7 +112,8 @@ export interface MotionCard {
 /** 预览目标（图片或视频的绝对路径）。 */
 export interface WorkbenchPreviewTarget {
   readonly path: string
-  readonly kind: 'image' | 'video'
+  /** 三种媒体都能进预览（`F12` 加了音频素材）。 */
+  readonly kind: MediaKind
 }
 
 /** 跨挂载存活的状态字段。 */

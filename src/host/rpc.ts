@@ -57,7 +57,7 @@ import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION, MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
 } from '../runtime-defaults.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
-import { listOutputs, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
+import { listOutputs, mediaKindOf, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
 import { dirname, join, resolve, sep } from 'node:path'
 import { stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -128,12 +128,6 @@ export function workbenchRpcStatus(): WorkbenchRpcStatus {
 /** Host facts the channel answers with, plus the store behind the project API. */
 /** 批量登记/导入的单次上限（防一次性放大）。 */
 const MAX_BULK_ATTACH = 200
-
-/** 允许导入的扩展名 → 媒体种类。 */
-const IMPORTABLE_EXTENSIONS: Readonly<Record<string, 'image' | 'video'>> = {
-  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image',
-  '.mp4': 'video', '.mov': 'video', '.webm': 'video',
-}
 
 /**
  * 解析生成产物的命名上下文：当前剧集名 + 选中集数。
@@ -1069,7 +1063,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         if (path === '') continue
         const kind = typeof record.kind === 'string' && record.kind !== ''
           ? record.kind
-          : IMPORTABLE_EXTENSIONS[extname(path).toLowerCase()] ?? 'image'
+          : mediaKindOf(path) ?? 'image'
         const bytes = typeof record.bytes === 'number' ? record.bytes : undefined
         const attached = await deps.store.attachAsset({
           projectId, path, kind,
@@ -1109,9 +1103,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ? listed.find(candidate => candidate.id === explicit)
         : listed[0]
       const target = project ?? await deps.store.createProject('对话素材')
-      const kind = field(payload, 'kind') === 'image' || field(payload, 'kind') === 'video'
-        ? field(payload, 'kind') as 'image' | 'video'
-        : /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' as const : 'video' as const
+      // 显式 kind 优先（图片/视频/音频都收），否则按扩展名推断；推断不出才退回 video
+      const declaredKind = field(payload, 'kind')
+      const kind = declaredKind === 'image' || declaredKind === 'video' || declaredKind === 'audio'
+        ? declaredKind
+        : mediaKindOf(path) ?? 'video'
       // 卡片只给路径，字节数由宿主补：先量一下，量不到就不写
       const { stat } = await import('node:fs/promises')
       const size = await stat(path).then(info => info.size).catch(() => undefined)
@@ -1743,7 +1739,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           const info = await stat(source)
           if (!info.isFile()) { skipped.push({ path: source, reason: '不是普通文件' }); continue }
           const extension = extname(source).toLowerCase()
-          const kind = IMPORTABLE_EXTENSIONS[extension]
+          const kind = mediaKindOf(source)
           if (kind === undefined) { skipped.push({ path: source, reason: `不支持的扩展名 ${extension}` }); continue }
           const safeName = basename(source).replace(/[^\w.-]/gu, '_')
           const target = resolve(root, `${String(Date.now())}-${safeName}`)

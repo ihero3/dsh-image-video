@@ -497,6 +497,16 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-asset-thumb-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;
   width:22px;height:22px;padding-left:2px;border-radius:50%;color:#fff;background:color-mix(in srgb,#000 58%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,#fff 72%,transparent),0 1px 4px color-mix(in srgb,#000 45%,transparent)}
+/* F12：音频素材没有画面，缩略图位改成音符底纹，列表高度与图片/视频一致 */
+.iv-pane .iv-asset-thumb--audio{display:grid;place-items:center;color:var(--iv-tx2);
+  background:linear-gradient(180deg,var(--iv-panel-3),var(--iv-monitor))}
+/* 预览面板里的音频：图标 + 文件名 + 原生播放器，竖排居中 */
+.iv-preview-audio{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--iv-sp-3);
+  width:100%;height:100%;padding:16px 12px;text-align:center}
+.iv-preview-audio-tile{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;
+  color:var(--iv-acc);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--iv-acc) 30%,transparent)}
+.iv-preview-audio audio{width:100%;max-width:360px}
 .iv-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
 .iv-count{margin-left:auto;font-size:var(--iv-fs-meta);color:var(--iv-tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .iv-progress{height:3px;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);overflow:hidden;min-width:70px;flex:1}

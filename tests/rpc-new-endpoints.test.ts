@@ -359,6 +359,15 @@ describe('new endpoint coverage (A136)', () => {
     expect(imported.assets[0]?.path.startsWith(outputsDir)).toBe(true)
     expect(imported.skipped.length).toBe(2)
     expect(imported.skipped.some(entry => entry.reason.includes('不支持的扩展名'))).toBe(true)
+
+    // `F12`：音频也在可导入之列，且登记的是 audio 而不是被当成视频
+    const voice = join(sourceDir, 'voice.wav')
+    await writeFile(voice, 'RIFF')
+    const audio = await ok<{ imported: number; assets: Array<{ kind: string; path: string }> }>(
+      'media/import', { projectId: project.id, paths: [voice] },
+    )
+    expect(audio.imported).toBe(1)
+    expect(audio.assets[0]?.kind).toBe('audio')
   })
 
   it('keeps a reference image on resources (A153)', async () => {

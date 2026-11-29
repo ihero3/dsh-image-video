@@ -10,10 +10,23 @@ import { readdir, rename, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { MediaKind } from './records.ts'
 
-/** Extension → media kind, for the kinds the plugin can produce today. */
+/**
+ * Extension → media kind, for the kinds the plugin can produce or take in today.
+ * 音频（`F12`）进表是为了语音合成产物能被扫到、登记成素材；时间轴音频轨仍只接视频。
+ */
 const MEDIA_EXTENSIONS: Readonly<Record<string, MediaKind>> = {
   '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image',
   '.mp4': 'video', '.mov': 'video', '.webm': 'video', '.mkv': 'video',
+  '.wav': 'audio', '.mp3': 'audio', '.m4a': 'audio', '.aac': 'audio', '.ogg': 'audio', '.flac': 'audio',
+}
+
+/**
+ * 按扩展名判断媒体类型：用于导入与 `attach` 时补全 kind。
+ * @param path - 文件路径或文件名（大小写不敏感）。
+ * @returns media kind；不认识的扩展名返回 `undefined`。
+ */
+export function mediaKindOf(path: string): MediaKind | undefined {
+  return MEDIA_EXTENSIONS[extname(path).toLowerCase()]
 }
 
 /** One file found under the output directory. */

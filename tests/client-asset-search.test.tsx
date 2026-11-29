@@ -81,6 +81,38 @@ describe('素材搜索与排序（T6）', () => {
     await waitFor(() => { expect(rowIds(view.container)).toEqual(['a3', 'a2', 'a1']) })
   })
 
+  it('音频素材能单独筛出来，预览里是播放器而不是图片（F12）', async () => {
+    const host = fakeApi({
+      assets: [
+        mk('a1', '/tmp/outputs/sunset-cat.png', 300, '2026-10-01T00:00:00.000Z'),
+        {
+          schemaVersion: 4, id: 'a4', projectId: 'prj-1', kind: 'audio',
+          path: '/tmp/outputs/dub.wav', bytes: 2048, createdAt: '2026-10-04T00:00:00.000Z',
+        },
+      ],
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '音频项目',
+      createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-04T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await waitFor(() => { expect(rowIds(view.container).sort()).toEqual(['a1', 'a4']) })
+
+    // 过滤条多出一档「只看音频」
+    const filter = view.container.querySelector('.iv-asset-controls select') as HTMLSelectElement
+    expect([...filter.options].map(option => option.value)).toContain('audio')
+    fireEvent.change(filter, { target: { value: 'audio' } })
+    await waitFor(() => { expect(rowIds(view.container)).toEqual(['a4']) })
+
+    // 行内缩略图是音符占位，预览区用原生播放器（音频没有画面可画）
+    expect(view.container.querySelector('[data-asset-kind="audio"] .iv-asset-thumb--audio')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-asset-kind="audio"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-preview-audio]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-preview-audio] audio')?.getAttribute('src')).toBe('/outputs/dub.wav')
+    // 音频没有「送参考图/尾帧/参考视频」这类生成位入口
+    expect(view.container.querySelector('[data-preview-send]')).toBeNull()
+  })
+
   it('无命中时空态提示清空搜索（区别于完全没素材）', async () => {
     const { view } = renderWithAssets()
     await waitFor(() => { expect(rowIds(view.container).length).toBe(3) })

@@ -90,6 +90,10 @@ export type WorkbenchLocaleKey =
   | 'voiceCardRefAudioPlaceholder'
   | 'voiceCardRefPick'
   | 'voiceCardPreviewLabel'
+  | 'voiceCardRegister'
+  | 'voiceCardRegistering'
+  | 'voiceCardRegistered'
+  | 'voiceCardRegisterNeedsProject'
   | 'voiceCardSave'
   | 'voiceCardSaved'
   | 'voiceCardSynthesize'
@@ -409,6 +413,7 @@ export type WorkbenchLocaleKey =
   | 'filterAll'
   | 'filterImage'
   | 'filterVideo'
+  | 'filterAudio'
   | 'kindRole'
   | 'kindCostume'
   | 'kindScene'
@@ -1234,6 +1239,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceCardRefAudioPlaceholder: 'Optional path under outputs, e.g. outputs/voice-ref.wav',
   voiceCardRefPick: 'Choose file',
   voiceCardPreviewLabel: 'Latest synthesis',
+  voiceCardRegister: 'Save to assets',
+  voiceCardRegistering: 'Saving…',
+  voiceCardRegistered: 'Saved to assets',
+  voiceCardRegisterNeedsProject: 'Pick a project first — assets belong to one',
   voiceCardSave: 'Save to library',
   voiceCardSaved: 'Voice saved: {name}',
   voiceCardSynthesize: 'Try synthesis',
@@ -1486,7 +1495,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: 'No clips yet — add from the assets on the right',
   timelineEmptyAction: 'Add from assets',
   dropRejectSubtitle: 'The subtitle track only takes subtitles',
-  dropRejectAudio: 'The audio track only takes video (its audio is extracted)',
+  dropRejectAudio: 'The audio track only takes video (audio is extracted at export); audio assets cannot go on a track yet',
   dropRejectImage: 'Image assets cannot go on the video track yet — export and segment preview only handle video clips',
   dropRejectUnsupported: 'This asset type is not supported on the timeline',
   addSubtitle: 'Add subtitle',
@@ -1621,6 +1630,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   filterAll: 'All media',
   filterImage: 'Images',
   filterVideo: 'Videos',
+  filterAudio: 'Audio',
   kindRole: 'Role',
   kindCostume: 'Costume',
   kindScene: 'Scene',
@@ -2491,6 +2501,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceCardRefAudioPlaceholder: 'outputs 下的路径，如 outputs/voice-ref.wav',
   voiceCardRefPick: '选择文件',
   voiceCardPreviewLabel: '最近一次合成',
+  voiceCardRegister: '存入素材库',
+  voiceCardRegistering: '存入中…',
+  voiceCardRegistered: '已存入素材库',
+  voiceCardRegisterNeedsProject: '先选一个剧集——素材是挂在剧集下的',
   voiceCardSave: '存入资源库',
   voiceCardSaved: '音色已保存：{name}',
   voiceCardSynthesize: '试听合成',
@@ -2743,7 +2757,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: '还没有片段——从右侧素材里加入',
   timelineEmptyAction: '从素材添加',
   dropRejectSubtitle: '字幕轨只能放字幕',
-  dropRejectAudio: '音频轨只接视频（宿主从视频取音）',
+  dropRejectAudio: '音频轨只接视频（导出时从视频取音），音频素材还不能入轨',
   dropRejectImage: '图片素材暂不能放视频轨——导出与逐段预览只处理视频片段',
   dropRejectUnsupported: '时间轴不支持这类素材',
   addSubtitle: '加入字幕',
@@ -2878,6 +2892,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   filterAll: '全部素材',
   filterImage: '只看图片',
   filterVideo: '只看视频',
+  filterAudio: '只看音频',
   kindRole: '角色',
   kindCostume: '服装',
   kindScene: '场景',

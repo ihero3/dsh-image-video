@@ -120,6 +120,9 @@ export function VoicePanel(props: VoicePanelProps) {
   const [refSamples, setRefSamples] = useState<Readonly<Record<string, { name: string; base64: string }>>>({})
   /** 上次成功合成的产物（`F12`：合成完就能当场试听，不必去 outputs 里翻）。 */
   const [preview, setPreview] = useState<{ cardId: string; audioPath: string; voiceId: string } | undefined>(undefined)
+  /** 已登记成素材的产物：音频路径 → 素材 id（`F12`，同一份不重复登记）。 */
+  const [registered, setRegistered] = useState<Readonly<Record<string, string>>>({})
+  const [registering, setRegistering] = useState('')
   const [error, setError] = useState<string>()
   const [importedFiles] = useWorkbenchField(api, 'pipelineImportedFiles')
   const [pipelineScript] = useWorkbenchField(api, 'pipelineScript')
@@ -309,6 +312,29 @@ export function VoicePanel(props: VoicePanelProps) {
       onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
     } finally {
       setSynthesizing('')
+    }
+  }
+
+  /**
+   * 把刚合成出来的音频登记成素材（`F12`）：素材库现在有 `audio` 类型，合成产物
+   * 不必再留在 outputs 里靠手抄路径复用。同一路径重复点会命中宿主的幂等登记。
+   */
+  const registerAudio = async (card: VoiceCard, path: string): Promise<void> => {
+    if (projectId === undefined || registering !== '') return
+    setRegistering(path)
+    try {
+      const prompt = card.prompt.trim()
+      const attached = await api.attachAsset({
+        projectId, path, kind: 'audio',
+        ...prompt === '' ? {} : { prompt },
+      })
+      setRegistered(current => ({ ...current, [path]: attached.asset.id }))
+      onNotice(attached.created ? t('voiceCardRegistered') : t('alreadyRegistered'), 'info')
+      await onCreated()
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+    } finally {
+      setRegistering('')
     }
   }
 
@@ -587,6 +613,24 @@ export function VoicePanel(props: VoicePanelProps) {
                         <audio controls preload="metadata" style={{ width: '100%' }}
                           data-voice-card-audio={card.id}
                           src={voiceAudioSrc(preview.audioPath)} />
+                        {/* `F12`：试听满意就存进素材库（音频素材不进时间轴，只做复用与归档） */}
+                        <div className="iv-add-row">
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--sm"
+                            data-voice-card-register={card.id}
+                            disabled={projectId === undefined
+                              || registering === preview.audioPath
+                              || registered[preview.audioPath] !== undefined}
+                            title={projectId === undefined ? t('voiceCardRegisterNeedsProject') : undefined}
+                            onClick={() => { void registerAudio(card, preview.audioPath) }}
+                          >
+                            <Icon name={registered[preview.audioPath] === undefined ? 'music' : 'check'} size={11} />
+                            {registered[preview.audioPath] !== undefined
+                              ? t('voiceCardRegistered')
+                              : registering === preview.audioPath ? t('voiceCardRegistering') : t('voiceCardRegister')}
+                          </button>
+                        </div>
                       </div>
                     )}
                 </div>

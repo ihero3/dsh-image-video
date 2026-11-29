@@ -161,7 +161,7 @@ export function fakeApi(options: {
     calls.push('assets/attach-many')
     const created: AssetRecord[] = []
     for (const item of input.items) {
-      if (item.kind !== 'image' && item.kind !== 'video') continue
+      if (item.kind !== 'image' && item.kind !== 'video' && item.kind !== 'audio') continue
       if (assets.some(asset => asset.projectId === input.projectId && asset.path === item.path)) continue
       counter += 1
       const asset: AssetRecord = {

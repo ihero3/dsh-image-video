@@ -9,7 +9,7 @@
  * @module dsh-image-video/client/panels/ScriptExtractPanel
  */
 import { useState } from 'react'
-import type { ResourceKind, ResourceRecord } from '../../workbench/records.ts'
+import type { MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import type { ExtractItem } from '../../workbench/entity-extract.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
@@ -70,7 +70,7 @@ export interface ScriptExtractPanelProps {
   /** 生成新素材 / 新任务后刷新素材与任务列表。 */
   readonly onMediaGenerated: () => void | Promise<void>
   /** 角色图缩略图 → 右侧预览。 */
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   /** 顶部提示（成功与失败都走宿主的通知条）。 */
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
 }

@@ -16,7 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the main-panel slot declarations this body registers under.
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import type { AssetRecord, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
+import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { WorkbenchOptions } from '../workbench-contract.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
@@ -752,7 +752,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setTasksRaw(value)
   }
   const [resources, setResources] = useState<readonly ResourceRecord[]>([])
-  const [assetFilter, setAssetFilter] = useState<'all' | 'image' | 'video'>('all')
+  const [assetFilter, setAssetFilter] = useState<'all' | MediaKind>('all')
   /** 本地产物体积（媒体素材面板顶部的"占了多少磁盘"；只展示，清理交给人自己做）。 */
   const [storageSize, setStorageSize] = useState<{ count: number; totalBytes: number } | undefined>(undefined)
   /** 打开目录失败时的提示（含路径，用户可手动打开）。 */
@@ -852,7 +852,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 视频先显示首帧缩略图，点播放后才挂带控制的播放器。 */
   const [previewPlaying, setPreviewPlaying] = useState(false)
   /** 引用列表统一入口：清掉素材行选中（它会覆盖路径预览），再把目标送到右侧预览。 */
-  const previewAsset = (path: string, kind: 'image' | 'video'): void => {
+  const previewAsset = (path: string, kind: MediaKind): void => {
     setSelectedId(undefined)
     setPreviewPath({ path, kind })
     setPreviewPlaying(false)
@@ -5346,11 +5346,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   className="iv-select"
                   aria-label={t('filterAll')}
                   value={assetFilter}
-                  onChange={event => { setAssetFilter(event.target.value as 'all' | 'image' | 'video') }}
+                  onChange={event => { setAssetFilter(event.target.value as 'all' | MediaKind) }}
                 >
                   <option value="all">{t('filterAll')}</option>
                   <option value="image">{t('filterImage')}</option>
                   <option value="video">{t('filterVideo')}</option>
+                  {/* `F12`：合成出来的音频也能在素材库里单独筛出来 */}
+                  <option value="audio">{t('filterAudio')}</option>
                 </select>
                 {/* `T6` 搜索：匹配文件名/提示词/模型名 */}
                 <input
@@ -5439,7 +5441,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   <input
                     type="file"
                     multiple
-                    accept="image/*,video/*"
+                    accept="image/*,video/*,audio/*"
                     style={{ display: 'none' }}
                     onChange={event => {
                       const files = [...(event.target.files ?? [])] as Array<File & { path?: string }>
@@ -5548,19 +5550,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           onChange={() => { toggleAssetSelection(asset.id) }}
                         />
                       </label>
-                      {/* 图片与视频统一用 72×48 缩略图：视频没有封面文件，取首帧（#t=0.1 让浏览器先画一帧） */}
-                      <span className="iv-asset-thumb">
+                      {/* 图片与视频统一用 72×48 缩略图：视频取首帧（#t=0.1 先画一帧），
+                          音频没有画面，用音符底纹占位（`F12`：合成产物登记后也在这张列表里） */}
+                      <span className={`iv-asset-thumb${asset.kind === 'audio' ? ' iv-asset-thumb--audio' : ''}`}>
                         {asset.kind === 'image'
                           ? <img src={`/outputs/${encodeURIComponent(baseName(asset.path))}`} alt="" loading="lazy" />
-                          : (
-                            <video
-                              src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`}
-                              preload="metadata"
-                              muted
-                              playsInline
-                              aria-hidden="true"
-                            />
-                          )}
+                          : asset.kind === 'video'
+                            ? (
+                              <video
+                                src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`}
+                                preload="metadata"
+                                muted
+                                playsInline
+                                aria-hidden="true"
+                              />
+                            )
+                            : <Icon name="music" size={18} />}
                         {asset.kind === 'video'
                           ? <span className="iv-asset-thumb-badge"><Icon name="play" size={12} /></span>
                           : null}
@@ -5596,21 +5601,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               <Icon name="layers" size={12} />
                             </button>
                           )}
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          aria-label={`${t('referenceAsset')} ${baseName(asset.path)}`}
-                          title={t('referenceAsset')}
-                          disabled={busy}
-                          onClick={event => {
-                            event.stopPropagation()
-                            // `F2`：追加进按序参考图列表（图片才是参考图；视频走视频槽）
-                            if (asset.kind === 'image') addReferenceImage(asset.path)
-                            else setGenerateRefVideo(asset.path)
-                          }}
-                        >
-                          <Icon name="plus" size={12} />
-                        </button>
+                        {/* `F12`：音频既不能当参考图也不能当参考视频，这一行不给入口 */}
+                        {asset.kind === 'audio'
+                          ? null
+                          : (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
+                              aria-label={`${t('referenceAsset')} ${baseName(asset.path)}`}
+                              title={t('referenceAsset')}
+                              disabled={busy}
+                              onClick={event => {
+                                event.stopPropagation()
+                                // `F2`：追加进按序参考图列表（图片才是参考图；视频走视频槽）
+                                if (asset.kind === 'image') addReferenceImage(asset.path)
+                                else setGenerateRefVideo(asset.path)
+                              }}
+                            >
+                              <Icon name="plus" size={12} />
+                            </button>
+                          )}
                         <button
                           type="button"
                           // 可访问名带上文件名：同一区域里可能有多个"删除"按钮
@@ -5813,7 +5823,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       )
                       : previewTarget.kind === 'video'
                         ? <video key={previewTarget.path} src={previewSrc} controls autoPlay />
-                        : <img alt={baseName(previewTarget.path)} src={previewSrc} />}
+                        : previewTarget.kind === 'audio'
+                          ? (
+                            <div className="iv-preview-audio" data-preview-audio="true">
+                              <span className="iv-preview-audio-tile"><Icon name="music" size={22} /></span>
+                              <span className="iv-ellipsis">{baseName(previewTarget.path)}</span>
+                              <audio key={previewTarget.path} src={previewSrc} controls autoPlay />
+                            </div>
+                          )
+                          : <img alt={baseName(previewTarget.path)} src={previewSrc} />}
                 </div>
                 {/* `T7` 从预览直接送往生成位：省掉「回素材区选中 → 回上方面板」的往返 */}
                 {previewTarget === undefined
@@ -5847,19 +5865,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             </button>
                           </>
                         )
-                        : (
-                          <button
-                            type="button"
-                            className="iv-btn iv-btn--ghost iv-btn--sm"
-                            data-preview-send="reference-video"
-                            onClick={() => {
-                              setGenerateRefVideo(previewTarget.path)
-                              setNotice({ text: t('previewSentReferenceVideo'), tone: 'info' })
-                            }}
-                          >
-                            {t('previewAsReferenceVideo')}
-                          </button>
-                        )}
+                        : previewTarget.kind === 'video'
+                          ? (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--ghost iv-btn--sm"
+                              data-preview-send="reference-video"
+                              onClick={() => {
+                                setGenerateRefVideo(previewTarget.path)
+                                setNotice({ text: t('previewSentReferenceVideo'), tone: 'info' })
+                              }}
+                            >
+                              {t('previewAsReferenceVideo')}
+                            </button>
+                          )
+                          // 音频没有生成位可送（`F12`）：只做试听，不硬塞一个用不上的入口
+                          : null}
                     </div>
                   )}
               </>

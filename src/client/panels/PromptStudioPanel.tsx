@@ -11,7 +11,7 @@ import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-toke
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import type { WorkbenchApi, ExtractedPrompt, PromptRecord, TextModelOption } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { AssetRecord } from '../../workbench/records.ts'
+import type { AssetRecord, MediaKind } from '../../workbench/records.ts'
 import type { EpisodeRecord } from '../../workbench/episodes.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 
@@ -26,7 +26,7 @@ export interface PromptStudioPanelProps {
   /** 全局素材库（本集素材也在这里，集里只存引用）。 */
   readonly assets: readonly AssetRecord[]
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
   /** 把提示词带进内容生产页的输入框。 */
   readonly onApplyPrompt: (text: string) => void

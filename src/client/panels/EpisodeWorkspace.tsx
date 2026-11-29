@@ -16,7 +16,7 @@ import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
 import type { WorkflowRecord } from '../../workbench/workflow.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { AssetRecord, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
+import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
   distributeDurationToShots, episodeDurationSec, shotsDurationSec,
@@ -67,7 +67,7 @@ export interface EpisodeWorkspaceProps {
   /** 生成了新素材 / 新任务后刷新素材库与任务列表。 */
   readonly onMediaGenerated: () => Promise<void>
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
 }
 
@@ -279,7 +279,7 @@ interface RefPickerProps {
   /** 选择器里的缩略图 / 眼睛按钮也能直接预览，不必先引用。 */
   readonly onPreview: (asset: AssetRecord) => void
   /** 资源没有本地文件；有 `refs` 路径的（如角色首图）用来出缩略图。 */
-  readonly onPreviewPath: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewPath: (path: string, kind: MediaKind) => void
 }
 
 /**

@@ -47,13 +47,21 @@ export function TaskCard(props: TaskCardProps) {
   } = props
   const path = task.outputPath
   const canOperate = path !== undefined && task.status !== 'running' && task.status !== 'queued'
+  /**
+   * 音频产物没有「按图/视频重跑」与「当参考图」两条路（`F12`）：合成参数不在这条
+   * 任务账本里，音频也不能进图片/视频生成的参考槽。留按钮只会发一个注定失败的请求。
+   */
+  const reusable = task.kind !== 'audio'
 
   /** 用原参数重跑一次。 */
   const regenerate = () => {
+    // 先落到局部常量：收窄要跨 `run` 的回调边界生效，必须是一个局部字面量类型
+    const kind = task.kind
+    if (kind === 'audio') return
     const prompt = task.prompt?.trim() ?? ''
     if (prompt === '') { onNotice(t('regenerateNoPrompt'), 'error'); return }
     void run(async () => {
-      await api.generateMedia({ mediaMode: task.kind, prompt, projectId, model: task.model })
+      await api.generateMedia({ mediaMode: kind, prompt, projectId, model: task.model })
       await onTasksChanged()
       await onAssetsChanged()
     })
@@ -85,10 +93,13 @@ export function TaskCard(props: TaskCardProps) {
     <li className="iv-row" data-task-card={task.id}>
       <span className={dotClass} aria-hidden="true" />
       {path === undefined
-        ? <span className="iv-tile"><Icon name={task.kind === 'video' ? 'video' : 'image'} size={13} /></span>
-        : task.kind === 'video'
-          ? <video className="iv-thumb" src={outputUrl(path)} preload="metadata" muted playsInline aria-hidden="true" />
-          : <img className="iv-thumb" src={outputUrl(path)} alt="" />}
+        ? <span className="iv-tile"><Icon name={task.kind === 'audio' ? 'music' : task.kind === 'video' ? 'video' : 'image'} size={13} /></span>
+        : task.kind === 'audio'
+          // 音频没有画面可截：用图标块占位，预览仍走右侧播放器
+          ? <span className="iv-tile" data-task-audio-thumb="true"><Icon name="music" size={13} /></span>
+          : task.kind === 'video'
+            ? <video className="iv-thumb" src={outputUrl(path)} preload="metadata" muted playsInline aria-hidden="true" />
+            : <img className="iv-thumb" src={outputUrl(path)} alt="" />}
       <button
         type="button"
         className="iv-row-btn"
@@ -135,7 +146,7 @@ export function TaskCard(props: TaskCardProps) {
           type="button"
           className="iv-btn iv-btn--sm"
           title={task.prompt === undefined ? t('regenerateNoPrompt') : t('regenerateHint')}
-          disabled={!canOperate}
+          disabled={!canOperate || !reusable}
           onClick={regenerate}
         >
           <Icon name="refresh" size={11} />{t('regenerate')}
@@ -144,7 +155,7 @@ export function TaskCard(props: TaskCardProps) {
           type="button"
           className="iv-btn iv-btn--sm"
           title={t('useAsRefHint')}
-          disabled={!canOperate}
+          disabled={!canOperate || !reusable}
           onClick={() => { if (path !== undefined) onUseAsReference(path, task.kind) }}
         >
           <Icon name="link" size={11} />{t('useAsReference')}

@@ -239,6 +239,41 @@ describe('音色 tab', () => {
     const audio = view.container.querySelector(`[data-voice-card-audio="${cardId}"]`) as HTMLAudioElement
     expect(audio.getAttribute('src')).toBe('/outputs/clone-pick.wav')
   })
+
+  it('合成产物可一键存进素材库，登记为 audio 类型（F12）', async () => {
+    const { host, view } = await renderScript({
+      voiceStatus: {
+        available: true, provider: 'threevideo', defaultVoice: '',
+        voices: [{ id: 'v-female', name: '女声' }],
+      },
+      voiceSynthesize: async input => ({
+        audio: {
+          audioPath: '/tmp/outputs/dub-f12.wav', bytes: 4096, durationMs: 1500, durationEstimated: false,
+          contentType: 'audio/wav', format: 'wav', model: 'speech-2.8-hd', voiceId: input.voiceId ?? '',
+        },
+      }),
+    })
+    fireEvent.click(view.container.querySelector('[data-script-tab="voice"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-voice-panel]')).toBeTruthy() })
+    await waitFor(() => { expect(view.container.querySelector('[data-voice-status="ready"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-voice-extract-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-voice-card-item]').length).toBeGreaterThan(0) })
+    const cardId = view.container.querySelector('[data-voice-card-item]')!.getAttribute('data-voice-card-item')!
+
+    fireEvent.click(view.container.querySelector(`[data-voice-card-synthesize="${cardId}"]`) as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector(`[data-voice-card-register="${cardId}"]`)).toBeTruthy() })
+
+    fireEvent.click(view.container.querySelector(`[data-voice-card-register="${cardId}"]`) as HTMLButtonElement)
+    // 素材库现在认第三种类型：音频登记进去不能再被当成视频
+    await waitFor(() => { expect(host.assets).toHaveLength(1) })
+    expect(host.assets[0]).toMatchObject({ projectId: 'prj-1', kind: 'audio', path: '/tmp/outputs/dub-f12.wav' })
+    // 存过之后按钮转「已存入」并禁用，不会重复点
+    await waitFor(() => {
+      const button = view.container.querySelector(`[data-voice-card-register="${cardId}"]`) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.textContent).toContain(en.voiceCardRegistered)
+    })
+  })
 })
 
 describe('轨迹 tab', () => {

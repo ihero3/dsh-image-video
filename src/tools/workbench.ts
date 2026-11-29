@@ -23,6 +23,7 @@ import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { timelineDurationMs } from '../workbench/timeline.ts'
 import { presetToFormat } from '../workbench/presets.ts'
 import { validateTimeline } from '../workbench/validate.ts'
+import { mediaKindOf } from '../workbench/outputs.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
 
 /** 一次返回给模型的最大行数。 */
@@ -167,7 +168,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       // `A65`：去掉 required —— `probe` 不需要项目上下文；list/attach 在 execute 里各自校验
       projectId: { type: 'string', description: '项目 id（list / attach 必填；先 list workbench_projects）' },
       path: { type: 'string', description: 'attach 时的文件绝对路径' },
-      kind: { type: 'string', description: "attach 时的素材种类：image / video（默认按扩展名推断）" },
+      kind: { type: 'string', description: 'attach 时的素材种类：image / video / audio（默认按扩展名推断）' },
       prompt: { type: 'string', description: 'attach 时记录产生它的提示词（可选）' },
       limit: { type: 'integer', description: `list 最多返回多少行（默认 ${MAX_TOOL_ROWS}）` },
     },
@@ -178,7 +179,9 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       const projectId = typeof input.projectId === 'string' && input.projectId !== '' ? input.projectId : undefined
       if (action === 'list') {
         if (projectId === undefined) throw new Error('workbench_assets list 需要 projectId')
-        const kind = typeof input.kind === 'string' && (input.kind === 'image' || input.kind === 'video') ? input.kind : undefined
+        const kind = typeof input.kind === 'string' && (input.kind === 'image' || input.kind === 'video' || input.kind === 'audio')
+          ? input.kind
+          : undefined
         const rows = (await store.listAssets(projectId))
           .filter(asset => kind === undefined || asset.kind === kind)
           .slice(0, optionalLimit(input))
@@ -198,9 +201,9 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       if (action === 'attach') {
         if (projectId === undefined) throw new Error('workbench_assets attach 需要 projectId')
         const path = requireString(input, 'path', 'workbench_assets attach')
-        const kind = input.kind === 'image' || input.kind === 'video'
+        const kind = input.kind === 'image' || input.kind === 'video' || input.kind === 'audio'
           ? input.kind
-          : /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' as const : 'video' as const
+          : mediaKindOf(path) ?? 'video'
         const attached = await store.attachAsset({
           projectId, path, kind,
           ...typeof input.prompt === 'string' && input.prompt !== '' ? { prompt: input.prompt } : {},
