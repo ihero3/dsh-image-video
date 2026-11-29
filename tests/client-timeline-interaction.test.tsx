@@ -53,12 +53,13 @@ function fireDropWithClientX(
 }
 
 /** 挂载工作台并进入时间轴模式（带一个视频素材）。 */
-async function renderTimeline() {
+async function renderTimeline(assetProbe?: Parameters<typeof fakeApi>[0]['assetProbe']) {
   const host = fakeApi({
     assets: [{
       schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video',
       path: '/tmp/outputs/clip.mp4', bytes: 1024, createdAt: '2026-10-16T00:00:00.000Z',
     }],
+    ...assetProbe === undefined ? {} : { assetProbe },
   })
   host.projects.push({
     schemaVersion: 1, id: 'prj-1', name: '时间轴项目',
@@ -164,6 +165,63 @@ describe('B5 timeline interaction', () => {
     expect(clipLeftPercent(view)).not.toBe('0')
   })
 
+  it('拖拽入轨按素材真实时长回填，监视器总时长跟着变（2026-11-29）', async () => {
+    const { host, view } = await renderTimeline(async path =>
+      path === '/tmp/outputs/clip.mp4' ? { durationMs: 10_000, hasAudio: true } : undefined,
+    )
+    const row = view.container.querySelector('li[data-asset-draggable]') as HTMLElement
+    const transfer = fakeDataTransfer()
+    fireEvent.dragStart(row, { dataTransfer: transfer })
+    const lane = view.container.querySelector('[data-timeline-lane="video"]') as HTMLElement
+    fireDropWithClientX(lane, transfer, 200)
+
+    await waitFor(() => { expect(Number(inspField(view, 'duration').value)).toBe(10_000) })
+    expect(host.probePaths).toContain('/tmp/outputs/clip.mp4')
+    // 落在 x=200 → 起点约 1.5s，加 10s 时长 → 总时长约 11.5s（不再是 3s 兜底）
+    expect(view.container.querySelector('.iv-tc-total')?.textContent).toContain('0:11.5')
+  })
+
+  it('素材选择器入轨同样探测真实时长（2026-11-29）', async () => {
+    const { host, view } = await renderTimeline(() => ({ durationMs: 12_500 }))
+    await addClipViaPicker(view)
+    await waitFor(() => { expect(Number(inspField(view, 'duration').value)).toBe(12_500) })
+    expect(host.probePaths).toContain('/tmp/outputs/clip.mp4')
+  })
+
+  it('探测失败时保留 3s 兜底，不阻断入轨也不弹错（2026-11-29）', async () => {
+    const { view } = await renderTimeline(() => { throw new Error('ffmpeg 不可用') })
+    const row = view.container.querySelector('li[data-asset-draggable]') as HTMLElement
+    const transfer = fakeDataTransfer()
+    fireEvent.dragStart(row, { dataTransfer: transfer })
+    const lane = view.container.querySelector('[data-timeline-lane="video"]') as HTMLElement
+    fireDropWithClientX(lane, transfer, 200)
+
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(1) })
+    expect(Number(inspField(view, 'duration').value)).toBe(3000)
+    expect(view.container.textContent).not.toContain('ffmpeg 不可用')
+  })
+
+  it('音频轨淡入淡出用 ± 按钮改，0–5000ms 夹紧（2026-11-29）', async () => {
+    const { view } = await renderTimeline()
+    const fadeInput = () => view.container.querySelector('[data-timeline-track-fade]') as HTMLInputElement
+    const step = (dir: 'up' | 'down') =>
+      view.container.querySelector(`[data-timeline-track-fade-step="${dir}"]`) as HTMLElement
+
+    expect(Number(fadeInput().value)).toBe(0)
+    fireEvent.click(step('up'))
+    await waitFor(() => { expect(Number(fadeInput().value)).toBe(50) })
+    fireEvent.click(step('down'))
+    await waitFor(() => { expect(Number(fadeInput().value)).toBe(0) })
+    // 下界不能再减
+    fireEvent.click(step('down'))
+    await waitFor(() => { expect(Number(fadeInput().value)).toBe(0) })
+    // 上界不能再加
+    fireEvent.change(fadeInput(), { target: { value: '5000' } })
+    await waitFor(() => { expect(Number(fadeInput().value)).toBe(5000) })
+    fireEvent.click(step('up'))
+    await waitFor(() => { expect(Number(fadeInput().value)).toBe(5000) })
+  })
+
   it('图片素材拖到视频轨：不给落点高亮，松手时说明为什么吃不下（F7）', async () => {
     // 用一个图片素材挂载（渲染真实素材行，dragStart 才会写对种类）
     const host = fakeApi({
@@ -196,7 +254,7 @@ describe('B5 timeline interaction', () => {
     expect(lane.className).not.toContain('iv-t-lane--drop')
   })
 
-  it('音频轨只接视频：拖图片同样给出原因，不静默丢弃（F7）', async () => {
+  it('音频轨拒图片但给原因，不静默丢弃（F7）', async () => {
     const host = fakeApi({
       assets: [
         { schemaVersion: 1, id: 'ast-i', projectId: 'prj-1', kind: 'image', path: '/tmp/outputs/still.png', bytes: 512, createdAt: '2026-10-16T00:00:00.000Z' },
@@ -217,6 +275,73 @@ describe('B5 timeline interaction', () => {
     fireDropWithClientX(lane, transfer, 100)
     await waitFor(() => { expect(view.container.textContent).toContain(en.dropRejectAudio) })
     expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(0)
+  })
+
+  it('独立音频文件可拖入音频轨并出现在素材选择器（2026-11-29）', async () => {
+    const host = fakeApi({
+      assets: [
+        { schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video', path: '/tmp/outputs/clip.mp4', bytes: 1024, createdAt: '2026-10-16T00:00:00.000Z' },
+        { schemaVersion: 1, id: 'ast-a', projectId: 'prj-1', kind: 'audio', path: '/tmp/outputs/narration.mp3', bytes: 512, createdAt: '2026-10-16T00:00:00.000Z' },
+      ],
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '时间轴项目',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="audio"]')).toBeTruthy() })
+    stubLaneRect(view, 'video')
+    stubLaneRect(view, 'audio')
+
+    // 选择器：音频轨同时列出视频与音频素材
+    const picker = view.container.querySelector('[data-timeline-track="audio"] select') as HTMLSelectElement
+    expect(Array.from(picker.options).some(option => option.value === '/tmp/outputs/narration.mp3')).toBe(true)
+
+    // 拖拽：音频素材落到音频轨 → 真的入轨，不出拒收提示
+    const lane = view.container.querySelector('[data-timeline-lane="audio"]') as HTMLElement
+    const audioRow = Array.from(view.container.querySelectorAll('li[data-asset-draggable]'))
+      .find(row => row.textContent?.includes('narration.mp3')) as HTMLElement
+    const transfer = fakeDataTransfer()
+    fireEvent.dragStart(audioRow, { dataTransfer: transfer })
+    fireEvent.dragOver(lane, { dataTransfer: transfer })
+    expect(lane.className).toContain('iv-t-lane--drop')
+    fireDropWithClientX(lane, transfer, 100)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(1) })
+    expect(view.container.textContent).not.toContain(en.dropRejectAudio)
+  })
+
+  it('播放头落在音频片段上时监视器出声并静音视频轨（2026-11-29）', async () => {
+    const host = fakeApi({
+      assets: [
+        { schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video', path: '/tmp/outputs/clip.mp4', bytes: 1024, createdAt: '2026-10-16T00:00:00.000Z' },
+        { schemaVersion: 1, id: 'ast-a', projectId: 'prj-1', kind: 'audio', path: '/tmp/outputs/narration.mp3', bytes: 512, createdAt: '2026-10-16T00:00:00.000Z' },
+      ],
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '时间轴项目',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="audio"]')).toBeTruthy() })
+
+    // 视频轨与音频轨各加一段：音频用选择器（拖拽落点 0，两段同时覆盖播放头）
+    const videoPicker = view.container.querySelector('[data-timeline-track="video"] select') as HTMLSelectElement
+    fireEvent.change(videoPicker, { target: { value: '/tmp/outputs/clip.mp4' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-track="video"] button[aria-label^="Add to track"]') as HTMLElement)
+    const audioPicker = view.container.querySelector('[data-timeline-track="audio"] select') as HTMLSelectElement
+    fireEvent.change(audioPicker, { target: { value: '/tmp/outputs/narration.mp3' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-track="audio"] button[aria-label^="Add to track"]') as HTMLElement)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-monitor-audio]')).toBeTruthy()
+    })
+    const audio = view.container.querySelector('[data-timeline-monitor-audio]') as HTMLAudioElement
+    expect(audio.getAttribute('src')).toContain('narration.mp3')
+    // 成片声音只来自音频轨：监视器的视频被静音（effect 设 DOM property，不是 attribute）
+    const video = view.container.querySelector('[data-timeline-monitor-video]') as HTMLVideoElement
+    await waitFor(() => { expect(video.muted).toBe(true) })
   })
 
   it('moves a clip to a new start when dragged inside the lane', async () => {
@@ -309,6 +434,23 @@ describe('B5 timeline interaction', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-timeline-clip-undo]')).toBeTruthy() })
     fireEvent.click(view.container.querySelector('[data-timeline-clip-undo-button]') as HTMLElement)
     await waitFor(() => { expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(2) })
+  })
+
+  it('检查器字段 Esc 只退出焦点，不误删片段；无归属 Esc 不吞键（§2.4 契约）', async () => {
+    const { view } = await renderTimeline()
+    await addClipViaPicker(view)
+
+    const field = inspField(view, 'start')
+    field.focus()
+    expect(document.activeElement).toBe(field)
+
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(document.activeElement).not.toBe(field)
+    // Esc 不走 Delete 分支：片段还在
+    expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(1)
+
+    // 焦点不在检查器时，Esc 没有归属 → 不 preventDefault
+    expect(fireEvent.keyDown(window, { key: 'Escape' })).toBe(true)
   })
 
   it('splits a clip at the playhead through the domain rule (B17)', async () => {

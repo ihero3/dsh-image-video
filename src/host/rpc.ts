@@ -66,6 +66,7 @@ import { probeFfmpeg } from '../media/ffmpeg.ts'
 import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
+import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
 import { exportProjectPackage, exportResourcePackage, importProjectPackage, importResourcePackage } from '../workbench/package.ts'
@@ -1024,6 +1025,31 @@ function readEntityLibrary(value: unknown): StoryboardEntityLibrary | undefined 
   return { roles, props, scenes }
 }
 
+/**
+ * 入轨时探测素材真实时长（2026-11-29）。
+ *
+ * 与 `assets/probe` 同一套路径边界，但**探测失败不是错误**：ffmpeg 不可用、文件
+ * 还没落盘、格式不认识都返回 `undefined`，调用方回落 3s 兜底，入轨照常完成。
+ */
+async function probedAssetDurationMs(deps: WorkbenchRpcDeps, relative: string): Promise<number | undefined> {
+  try {
+    const absolute = resolve(deps.outputsDir, relative)
+    const known = new Set(await deps.store.referencedAssetPaths())
+    const inside = absolute === deps.outputsDir || absolute.startsWith(`${deps.outputsDir}${sep}`)
+    if (!inside && !known.has(relative)) return undefined
+    // 注入了缓存就直接用（缓存内部已处理 ffmpeg）；没有再自己探一次
+    const spec = deps.probeCache === undefined
+      ? await (async () => {
+        const probe = await probeFfmpeg()
+        return probe.available ? probeMediaSpec(probe.path ?? 'ffmpeg', absolute) : undefined
+      })()
+      : await deps.probeCache.get(absolute)
+    return positiveDurationMs(spec)
+  } catch {
+    return undefined
+  }
+}
+
 async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
   switch (endpoint) {
     case 'health': {
@@ -1133,7 +1159,15 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           { id: 's1', kind: 'subtitle', clips: [] },
         ],
       })
-      const durationMs = typeof field(payload, 'durationMs') === 'number' ? Math.max(1, Math.round(field(payload, 'durationMs') as number)) : 3000
+      // 显式传入优先；没传就按素材真实时长，探测不到才用兜底值
+      const rawDuration = field(payload, 'durationMs')
+      const declaredDurationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+        ? Math.max(1, Math.round(rawDuration))
+        : undefined
+      const probedDurationMs = declaredDurationMs === undefined && (kind === 'video' || kind === 'audio')
+        ? await probedAssetDurationMs(deps, path)
+        : undefined
+      const durationMs = declaredDurationMs ?? probedDurationMs ?? DEFAULT_CLIP_DURATION_MS
       let clipId = ''
       const tracks = base.tracks.map(track => {
         if (track.kind !== 'video') return { ...track, clips: [...track.clips] }

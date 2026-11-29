@@ -27,8 +27,8 @@ function task(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
 }
 
 /** 一个项目 + 给定任务；项目会被自动选中，时间轴动作才可用。 */
-function renderTasks(tasks: TaskRecord[]) {
-  const host = fakeApi({ tasks })
+function renderTasks(tasks: TaskRecord[], assetProbe?: Parameters<typeof fakeApi>[0]['assetProbe']) {
+  const host = fakeApi({ tasks, ...assetProbe === undefined ? {} : { assetProbe } })
   host.projects.push({
     schemaVersion: 1, id: 'prj-1', name: '雨夜',
     createdAt: '2026-10-22T00:00:00.000Z', updatedAt: '2026-10-22T00:00:00.000Z',
@@ -66,6 +66,19 @@ describe('B-12 task card', () => {
     await waitFor(() => { expect(host.timelines).toHaveLength(1) })
     const track = host.timelines[0]?.tracks.find(item => item.kind === 'video')
     expect(track?.clips.map(clip => clip.assetPath)).toEqual(['/tmp/outputs/tsk-1.mp4'])
+  })
+
+  it('加入时间轴时回填产物真实时长，而不是写死 3s（2026-11-29）', async () => {
+    const { host, view } = renderTasks([task('tsk-dur')], () => ({ durationMs: 10_000 }))
+    await cardOf(view, 'tsk-dur')
+
+    fireEvent.click(screen.getByRole('button', { name: en.addToTimeline }))
+
+    await waitFor(() => { expect(host.timelines).toHaveLength(1) })
+    await waitFor(() => {
+      expect(host.timelines[0]?.tracks.find(item => item.kind === 'video')?.clips[0]?.durationMs).toBe(10_000)
+    })
+    expect(host.probePaths).toContain('/tmp/outputs/tsk-dur.mp4')
   })
 
   it('seeds the quick-generate reference picker with an image output', async () => {

@@ -162,6 +162,23 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview--expanded{min-height:0;max-height:none}')
   })
 
+  it('节目监视器按容器等比缩放，不再把 16:9 素材裁成上半截（2026-11-29）', () => {
+    // grid 的 auto 行让媒体 max-height:100% 落空：宽度被 max-width 卡住后高度按
+    // 16:9 撑开，超过监视器 max-height 的部分被 overflow:hidden 裁掉。改 flex + 双向上限。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px);display:flex')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-monitor img,.iv .iv-monitor video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}')
+  })
+
+  it('片段文字按底色取色，淡入淡出数值不再被原生 spinner 吃掉（2026-11-29）', () => {
+    // 浅色片段底上写死白字 = 几乎看不见；白字只在有缩略蒙层时保留
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip-top{position:relative;z-index:1;color:var(--iv-tx)')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top{color:#fff')
+    // .iv .iv-input 的 36px 高度/12px 内边距会覆盖轨头的 compact 规则，必须在这里用更高 specificity 压回去
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-t-fade .iv-input{width:32px;height:18px;padding:0 2px')
+    expect(MODERN_THEME_STYLE).toContain('appearance:textfield;-webkit-appearance:textfield')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-t-head .micro,.iv .iv-ruler b{color:var(--iv-tx)}')
+  })
+
   it('视频槽位（首帧/尾帧/参考视频）给足缩略图尺寸，不被徽章胶囊压扁（2026-11-26）', () => {
     // .iv-chip 是 19px 高的徽章胶囊；槽位直接复用它会把缩略图压成一条横杠
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-slot-row .iv-chip{height:auto;max-width:min(440px,100%)')

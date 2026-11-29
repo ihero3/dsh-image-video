@@ -182,6 +182,14 @@ describe('令牌化契约（R6-1）', () => {
     expect(WORKBENCH_STYLE.match(/z-index:\d/g) ?? []).toEqual([])
   })
 
+  it('音频轨淡入淡出收在轨头内，数值配显式 ± 按钮（2026-11-29）', () => {
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade{display:flex;flex-direction:column;align-items:flex-start')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade .iv-input{width:36px;height:18px')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-row{display:flex;align-items:center')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-btn{width:16px;height:18px')
+    expect(WORKBENCH_STYLE).toContain('.iv-tl{--iv-tl-head:80px')
+  })
+
   it('主滚动区预留滚动条槽位，避免"有无滚动条"时内容横向抖动', () => {
     for (const selector of ['.iv-main{', '.iv-list{', '.iv-pop-panel{', '.iv-exports-list{']) {
       const at = WORKBENCH_STYLE.indexOf(selector)
@@ -342,6 +350,14 @@ describe('视觉层级契约（R7）', () => {
     const exportBtn = view.container.querySelector('[data-timeline-export]') as HTMLButtonElement
     expect(exportBtn.classList.contains('iv-btn--acc')).toBe(true)
     expect(exportBtn.classList.contains('iv-btn--lg')).toBe(true)
+    expect(exportBtn.classList.contains('iv-btn--cta')).toBe(true)
+  })
+
+  it('三页主按钮统一 34px；画布运行组分隔线与空态 CTA 档（2026-11-29 打磨）', () => {
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--cta{height:34px')
+    expect(WORKBENCH_STYLE).toContain('.iv-wf-head-run:not(:empty){padding-left:var(--iv-sp-3);border-left:1px solid var(--iv-line-2)}')
+    expect(ruleOf('.iv-wf-onboard-tpl{')).toContain('min-height:34px')
+    expect(ruleOf('.iv-wf-onboard-hint{')).toContain('var(--iv-tx2)')
   })
 
   it('[hidden] 例外：设了 display 的容器必须显式写回 display:none（2026-11-05 真实缺陷）', () => {

@@ -1129,6 +1129,14 @@ export type WorkbenchLocaleKey =
   | 'episodeSyncConfirmBody'
   | 'episodeSyncUndo'
   | 'episodeSyncDone'
+  // ---- 首次启动演示数据 ----
+  | 'demoBanner'
+  | 'demoBannerMissing'
+  | 'demoClear'
+  | 'demoReload'
+  | 'demoLoaded'
+  | 'demoCleared'
+  | 'demoFailed'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -1496,7 +1504,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: 'No clips yet — add from the assets on the right',
   timelineEmptyAction: 'Add from assets',
   dropRejectSubtitle: 'The subtitle track only takes subtitles',
-  dropRejectAudio: 'The audio track only takes video (audio is extracted at export); audio assets cannot go on a track yet',
+  dropRejectAudio: 'The audio track takes video (audio extracted at export) or audio files; images have no audio to extract',
   dropRejectImage: 'Image assets cannot go on the video track yet — export and segment preview only handle video clips',
   dropRejectUnsupported: 'This asset type is not supported on the timeline',
   addSubtitle: 'Add subtitle',
@@ -2276,6 +2284,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeSyncConfirmBody: 'The current workflow graph will be rebuilt. This can be undone.',
   episodeSyncUndo: 'Undo sync',
   episodeSyncDone: 'Workflow synced',
+  // ---- First-run demo dataset ----
+  demoBanner: 'Demo loaded — script, storyboards, canvas and timeline are all editable, generatable and exportable.',
+  demoBannerMissing: 'Want the guided sample? Load a complete 30-second short-film project.',
+  demoClear: 'Remove demo',
+  demoReload: 'Load demo',
+  demoLoaded: 'Demo loaded — script, storyboards, canvas and timeline are ready.',
+  demoCleared: 'Demo removed. Your own projects were left untouched.',
+  demoFailed: 'Demo could not be loaded',
 }
 
 /** Simplified Chinese copy. */
@@ -2759,7 +2775,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: '还没有片段——从右侧素材里加入',
   timelineEmptyAction: '从素材添加',
   dropRejectSubtitle: '字幕轨只能放字幕',
-  dropRejectAudio: '音频轨只接视频（导出时从视频取音），音频素材还不能入轨',
+  dropRejectAudio: '音频轨只接视频（导出时从视频取音）或音频文件，图片没有音轨可抽',
   dropRejectImage: '图片素材暂不能放视频轨——导出与逐段预览只处理视频片段',
   dropRejectUnsupported: '时间轴不支持这类素材',
   addSubtitle: '加入字幕',
@@ -3422,4 +3438,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeSyncConfirmBody: '当前工作流画布会被重建，操作可撤销。',
   episodeSyncUndo: '撤销同步',
   episodeSyncDone: '已同步到工作流',
+  // ---- 首次启动演示数据 ----
+  demoBanner: '演示数据已载入 · 剧本、分镜、画布、时间轴都可编辑、可生成、可导出',
+  demoBannerMissing: '想看完整演示？载入一支 30 秒短片的全部数据',
+  demoClear: '清除演示',
+  demoReload: '载入演示',
+  demoLoaded: '演示已载入——剧本、分镜、画布和时间轴都已就绪',
+  demoCleared: '演示数据已清除，你自己的剧集不受影响',
+  demoFailed: '演示加载失败',
 }

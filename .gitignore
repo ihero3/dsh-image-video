@@ -8,6 +8,9 @@ lib/
 
 _commit_msg.txt
 
+# 融资/产品介绍材料：本地维护，不入库
+pitch/
+
 # 视觉回归：基线 PNG 入库，新采图与标红图不入库（每次改样式都变）
 docs/ui-baseline/current/
 docs/ui-baseline/diff/

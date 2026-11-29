@@ -14,6 +14,8 @@
 - 宿主 RPC `src/host/rpc.ts`，客户端封装 `src/client/api.ts`；新增端点同步更新 `docs/API-SURFACE.md` 与 `CHANGELOG.md`。
 - 测试替身 `tests/client-fake-api.ts`；全局隔离在 `tests/setup-dom.ts`（`afterEach` 清 `image-video:script-draft:*`，另有 ResizeObserver stub 与 `asyncUtilTimeout: 2000`）。**新增浏览器存储型状态必须在这里清理**，否则用例互相污染（曾导致全量跑 4 例失败）。
 - `data-episode-*` / `data-workflow-*` / `data-pipeline-*` 等定位属性是测试契约，别随手改。
+- 测试替身**不校验**时间轴片段的 `assetPath`；宿主 `normalizeTimelineTracks` 会拒空路径。凡是构造视频/音频片段，必须引用 `outputs/list` 里确实存在的 path，或留空片段；数据层测试要再用宿主校验器过一遍。
+- 剧本页共享输入/导入文件按集存 localStorage（`image-video:script-draft:<episodeId>`）。往某集填草稿前必须先 `switchPipelineEpisode(api, episodeId)`，否则草稿落在空 id 键上，切集后被目标集的空草稿覆盖。
 
 ## 既定设计决策
 
@@ -22,6 +24,8 @@
 - 工作流 JSON 统一入口 `src/client/workflow-io.ts` + 适配层 `src/workbench/workflow-adapters.ts`：兼容 dsh 原生 / ComfyUI UI（`nodes`+`links`，LiblibAI 导出同构）/ ComfyUI API（`class_type`+`inputs`）/ 项目包 `manifest.json`。映射不了的节点保留为 `external`（原始 JSON 存 config），可见可导回但**不可运行**——没有执行引擎就不假装能跑。导出仍为 dsh 原生，**单向兼容**。
 - 画布导入入口：文件选择、拖拽 `.json`/`.png`、Ctrl/Cmd+V 粘贴 JSON、PNG 元数据 `workflow`/`prompt` 还原。
 - 比例/分辨率没有集级数据源，沿用节点默认值；模型与按镜引用写进生成节点（`refs` 元数据参数，不制造端口不匹配的连线）。
+- 时间轴音频轨现在**同时接视频（取音）与独立音频文件（wav/mp3）**。渲染层 `buildRenderArgs` 对每个音轨输入取 `[N:a]`，两种来源同一条 amix→loudnorm→aac 链，不必给 clip 加「来源类型」字段（无消费者）。成片声音只来自音频轨；监视器 `<audio data-timeline-monitor-audio>` 同口径，播放头在音频片段上时视频静音。preview 节点执行器不做（画布只生成素材，成片走时间轴链）。
+- `pitch/` 本地维护、不入库（已加 `.gitignore`）。三份 `*-PANE-REDESIGN.md` 是历史设计稿，代码已由 R1–R13 落地；别按旧纪要回改文档。
 
 ## 用户偏好
 
@@ -32,4 +36,7 @@
 
 - ffmpeg 有两份：宿主托管的 `~/.dsh/tools/ffmpeg/bin/ffmpeg.exe`（9.0.2，`DSH_FFMPEG_PATH` 显式指定，优先级最高）与本机装的 `C:/ffmpeg/bin`（6.1.1，含 xfade/libx264/aac，已在默认候选表与用户 PATH 上）。
 - **新增真机用例一律从 `tests/ffmpeg-path.ts` 取 `FFMPEG`**，别再写死 `/opt/homebrew/bin/ffmpeg`（历史上 14 个文件这么写，跨平台必红）。
-- 基线现在是 **0 失败 / 1434 通过 / 5 跳过**（跳过的是需要真实上游账号的线上契约）。再看到红例，先分清是代码问题还是环境。
+- 基线现在是 **0 失败 / 1447 通过 / 8 跳过**（`live-*` 线上契约的跳过数按 `DSH_IMAGE_VIDEO_LIVE` 等环境变量浮动：R12 时 5 跳过、R13 起 8 跳过，通过数相应此消彼长，别误判成回归）。再看到红例，先分清是代码问题还是环境。
+- 键盘 Esc 分层按**焦点所在 pane**：document 捕获（`useDialogFocus` 浮层）→ window 捕获（时间轴检查器）→ window 冒泡（画布检视器 / 预览）。新增 pane 级快捷键别挂在 window 冒泡，会被前置捕获监听抢走（曾导致 Esc 用例 `window spy: 0`）。
+- 三页主按钮统一类 `.iv-btn--cta`（34px），`--sm/--lg` 只服务普通按钮层级差。改样式字符串必须 bump `WORKBENCH_STYLE_VERSION` / `MODERN_THEME_VERSION`，否则宿主热替换注入旧表。
+- 真机验证入口：DSH 桌面端在 `dsh-app://app/`，CDP 9222 `/json/list` 拿 page 的 `webSocketDebuggerUrl`，用 `Runtime.evaluate` + `Page.captureScreenshot` 实际操作。改完 `lib/` 若卡在 `Loading plugins…`（插件 bundle 404），`touch lib/client/plugin.js` 后刷新触发宿主重扫。

@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-11-27.4'
+export const MODERN_THEME_VERSION = '2026-11-29.3'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -91,6 +91,11 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--lg.iv-btn--icon{width:42px}
 .iv .iv-btn--acc,.iv .iv-btn--acc:hover:not(:disabled){background:var(--iv-solid);border-color:transparent;color:var(--iv-on-solid);font-size:13px;font-weight:600;box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 18%,transparent)}
 .iv .iv-btn--acc:not(.iv-btn--sm):not(.iv-btn--lg){height:38px}
+/* 三页主按钮统一尺寸（2026-11-29）：剧本生成 / 时间轴导出 / 画布运行 都走 34px。
+   --sm/--lg 继续服务普通按钮的层级差，不再充当主按钮的尺寸来源。
+   放在这里是为了盖过上面的 .iv .iv-btn--lg(42px) 与 .iv .iv-btn--sm(26px)。 */
+.iv .iv-btn--cta{height:34px;padding:0 14px;font-size:13px;font-weight:600;border-radius:10px}
+.iv .iv-btn--cta.iv-btn--icon{width:34px;padding:0}
 .iv .iv-btn--acc:active:not(:disabled){transform:translateY(1px)}
 .iv .iv-btn--acc:disabled{background:var(--iv-panel-3);color:var(--iv-tx3);box-shadow:none}
 .iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{background:var(--iv-solid);color:var(--iv-on-solid);box-shadow:none}
@@ -299,8 +304,12 @@ font-size:13px;line-height:1.55;
 .iv .iv-clip-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:1;pointer-events:none}
 .iv .iv-clip-thumb-wrap{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .iv .iv-clip-thumb-wrap::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,#000 62%,transparent),color-mix(in srgb,#000 18%,transparent))}
-.iv .iv-clip-top{position:relative;z-index:1;color:#fff;text-shadow:0 1px 3px color-mix(in srgb,#000 90%,transparent)}
-.iv .iv-clip-dur,.iv .iv-clip-top .iv-ico{color:#fff}
+/* 片段文字：没有缩略底时片段是浅色面板，白字几乎看不见；只有带缩略图（有暗色蒙层）才用白字 */
+.iv .iv-clip-top{position:relative;z-index:1;color:var(--iv-tx);font-weight:var(--iv-fw-medium);text-shadow:none}
+.iv .iv-clip-dur,.iv .iv-clip-top .iv-ico{color:var(--iv-tx2)}
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top{color:#fff;text-shadow:0 1px 3px color-mix(in srgb,#000 90%,transparent)}
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-dur,
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top .iv-ico{color:#fff}
 .iv .iv-clip:focus-visible{outline:2px solid var(--iv-solid);outline-offset:1px}
 /* 分割按钮：默认半透明可见（触屏无 hover，不能靠碰运气发现） */
 .iv .iv-clip-split{position:absolute;right:2px;bottom:2px;z-index:2;display:inline-flex;align-items:center;justify-content:center;
@@ -343,8 +352,15 @@ font-size:13px;line-height:1.55;
   background:var(--iv-panel);box-shadow:var(--iv-shadow-2)}
 .iv .iv-tl-ffmpeg-body .iv-meta{white-space:normal;word-break:break-all}
 /* 监视器吃余量；媒体跟随容器，不再被 200px 上限卡出大片留白 */
-.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px)}
-.iv .iv-monitor img,.iv .iv-monitor video{max-height:100%;width:auto;object-fit:contain}
+.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px);display:flex;align-items:center;justify-content:center}
+/* 媒体按容器等比缩放。grid 的 auto 行让 max-height:100% 落空，16:9 素材会被 overflow:hidden 裁掉下半 */
+.iv .iv-monitor img,.iv .iv-monitor video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+/* 轨头文字要在浅色轨头上有足够对比；音频轨的淡入淡出用显式 ± 按钮，数值本身必须看得见 */
+.iv .iv-t-head .micro,.iv .iv-ruler b{color:var(--iv-tx)}
+.iv .iv-t-kind,.iv .iv-t-fade .micro{color:var(--iv-tx2)}
+.iv .iv-t-fade .iv-input{width:32px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);line-height:1;
+  appearance:textfield;-webkit-appearance:textfield;text-align:center;box-sizing:border-box}
+.iv .iv-t-fade-btn{color:var(--iv-tx)}
 /* 导出条：常驻轨道下方；参数与开关同一行，导出中参数语义禁用（不只透明） */
 .iv .iv-tl{overflow-x:auto;overflow-y:hidden}
 .iv .iv-ruler,.iv .iv-tracks{width:calc(100% * var(--iv-tl-zoom,1));min-width:100%}

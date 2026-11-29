@@ -88,7 +88,14 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 23_000, gzip: 7_800 })
 // 1,666,310 / 363,801（01ce5043 语音分支 1,588,290 / 343,673 与 739a993 重设计
 // 分支 1,599,629 / 348,932 的并集），按新基线占用 98.7% / 97.9%，与历次抬基线的
 // 余量口径一致；增长仍全在「首次打开工作台才下载」的 chunk 里，入口 24,426 B 未变。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_407_000, gzip: 309_700 })
+// 2026-11-29 首次启动演示数据：新增《霓虹雨夜》完整演示数据集（剧本 / 分段 / 分镜 /
+// 资源 / 工作流 / 时间轴）与提示条、三个模式直达入口。实测总产物 1,713,699 / 380,678，
+// 对上一条预算 101% / 102%。这批是**内容型增量**——六组镜头的中英文提示词与资源说明
+// 单批就到 raw +25 KB / gzip +9 KB，超过界面改动的 6 KB / 1.2 KB 单批上限；但它是用户
+// 明确要求的功能数据，且全部落在懒加载的 client.Workbench.js 里，入口 24,426 B 未变，
+// 不属打包失控。按「实测 + 约 1.5% 余量」抬到 1_450_000 / 322_100
+// （预算 1_740_000 / 386_520，实测占 98.5% / 98.5%）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_450_000, gzip: 322_100 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

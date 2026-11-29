@@ -107,8 +107,9 @@ export interface TaskRecord {
  * Media kinds the workbench distinguishes today.
  *
  * `audio` 进素材库是为了让语音合成产物有地方落（`F12`）：以前素材只有图片与视频，
- * 合成出来的 wav 只能留在 outputs 里靠手抄路径复用。音频素材只做「登记 + 试听 +
- * 引用记录」，**不进时间轴音频轨**——那条轨仍只吃视频（导出时从视频取音）。
+ * 合成出来的 wav 只能留在 outputs 里靠手抄路径复用。音频素材除了「登记 + 试听 +
+ * 引用记录」，也能进时间轴音频轨：导出端对音轨输入取 `[N:a]`，视频与纯音频文件
+ * 都有音频流，走同一条混音链（`media/render.ts`），不必为来源另设字段。
  */
 export type MediaKind = 'image' | 'video' | 'audio'
 

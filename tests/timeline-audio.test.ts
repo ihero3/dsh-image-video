@@ -33,12 +33,23 @@ async function makeVideo(dir: string, name: string): Promise<string> {
   return output
 }
 
-/** 造 1 秒 440Hz 音频。 */
+/** 造 1 秒 440Hz 音频（格式由扩展名决定：aac / wav / mp3）。 */
 async function makeAudio(dir: string, name: string): Promise<string> {
   const output = join(dir, name)
   await new Promise<void>((resolve, reject) => {
     execFile(FFMPEG, ['-y', '-hide_banner', '-loglevel', 'error',
       '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', output],
+      error => { error === null ? resolve() : reject(error) })
+  })
+  return output
+}
+
+/** 造 1 秒独立音源文件（wav，非视频取音）——证明独立音频进轨能出片。 */
+async function makeWav(dir: string, name: string): Promise<string> {
+  const output = join(dir, name)
+  await new Promise<void>((resolve, reject) => {
+    execFile(FFMPEG, ['-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'sine=frequency=660:duration=1', '-c:a', 'pcm_s16le', output],
       error => { error === null ? resolve() : reject(error) })
   })
   return output
@@ -115,5 +126,29 @@ describe('导出混音（A1）', () => {
     })
     expect(probe).toMatch(/Audio: aac/)
     expect(Math.abs(result.durationMs - 1000)).toBeLessThanOrEqual(40)
+  }, 60_000)
+
+  it('独立音频文件（wav）进轨能出片，成片带音轨（真机，2026-11-29）', async () => {
+    const work = await temp('dsh-audio-wav-work-')
+    const outputs = await temp('dsh-audio-wav-out-')
+    const video = await makeVideo(work, 'v.mp4')
+    const wav = await makeWav(work, 'narration.wav')
+    const service = new RenderService({ outputsDir: outputs })
+    const result = await service.render(timeline(video, wav, { volume: 0.9 }))
+    expect(result.bytes).toBeGreaterThan(1000)
+
+    const probe = await new Promise<string>(resolve => {
+      execFile(FFMPEG, ['-hide_banner', '-i', result.outputPath], (_error, _stdout, stderr) => { resolve(String(stderr)) })
+    })
+    // 输入是 wav，输出统一编码成 aac（buildRenderArgs 的 -c:a aac）
+    expect(probe).toMatch(/Audio: aac/)
+    expect(Math.abs(result.durationMs - 1000)).toBeLessThanOrEqual(40)
+  }, 60_000)
+
+  it('音频轨素材缺失时报 MEDIA_ASSET_MISSING（不静默出无声片）', async () => {
+    const outputs = await temp('dsh-audio-missing-out-')
+    const service = new RenderService({ outputsDir: outputs })
+    const doc = timeline(await makeVideo(await temp('dsh-audio-missing-work-'), 'v.mp4'), '/tmp/outputs/gone.wav')
+    await expect(service.render(doc)).rejects.toMatchObject({ code: 'MEDIA_ASSET_MISSING' })
   }, 60_000)
 })

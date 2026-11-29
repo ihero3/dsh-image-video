@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-11-27.2'
+export const WORKBENCH_STYLE_VERSION = '2026-11-29.4'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -319,6 +319,16 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 阻塞级：比 error 更响——左红条 + 更大呼吸，用于"已阻止生成" */
 .iv-notice--block{border-left:3px solid var(--iv-danger);padding:var(--iv-sp-4) var(--iv-sp-5);font-weight:var(--iv-fw-medium)}
 .iv-notice .iv-ico{margin-top:2px}
+
+/* 演示模式提示条：常驻一行，说清数据来历并给出清除 / 重新载入入口。
+   取 info 色而非 success：这是持续的状态说明，不是一次性的"操作成功"。 */
+.iv-demo-banner{display:flex;align-items:center;gap:var(--iv-sp-3);flex:none;
+  padding:5px 10px;border-bottom:1px solid var(--iv-line);
+  font-size:var(--iv-fs-micro);color:var(--iv-info);
+  background:color-mix(in srgb,var(--iv-info) 9%,var(--iv-panel))}
+.iv-demo-banner-text{min-width:0;flex:1}
+.iv-demo-banner-actions{display:flex;align-items:center;gap:var(--iv-sp-1);flex:none}
+.iv-demo-banner--idle{color:var(--iv-tx3);background:var(--iv-panel-2)}
 
 /* ============ 生效参数摘要条 + 弹层 ============ */
 /* 摘要条同时是弹层的定位容器：这样弹层宽度按**栏宽**算，窄侧栏里也不会溢出/被裁。 */
@@ -734,19 +744,29 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-tc-total{font-family:var(--iv-mono);font-size:var(--iv-fs-meta);color:var(--iv-tx3);white-space:nowrap}
 .iv-zoom{display:flex;align-items:center;gap:var(--iv-sp-2);margin-left:auto;font-size:var(--iv-fs-meta);color:var(--iv-tx3);white-space:nowrap}
 .iv-zoom .iv-scrub{max-width:64px;flex:none}
-.iv-tl{--iv-tl-head:46px;position:relative;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2);overflow:hidden}
+.iv-tl{--iv-tl-head:80px;position:relative;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2);overflow:hidden}
 .iv-ruler{position:relative;height:16px;margin-left:var(--iv-tl-head);border-bottom:1px solid var(--iv-line-2);
   background:var(--iv-panel-3)}
 .iv-ruler i{position:absolute;top:0;bottom:0;width:1px;background:var(--iv-line-2)}
-.iv-ruler b{position:absolute;top:2px;font-family:var(--iv-mono);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-regular);color:var(--iv-tx3);
+.iv-ruler b{position:absolute;top:2px;font-family:var(--iv-mono);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-regular);color:var(--iv-tx2);
   transform:translateX(-50%);font-variant-numeric:tabular-nums}
 .iv-tracks{position:relative}
 .iv-track{display:grid;grid-template-columns:var(--iv-tl-head) minmax(0,1fr);align-items:stretch;border-bottom:1px solid var(--iv-line)}
 .iv-track:last-child{border-bottom:0}
 .iv-t-head{display:flex;flex-direction:column;justify-content:center;gap:0;padding:5px 0 5px 8px;
   border-right:1px solid var(--iv-line);background:var(--iv-panel-3)}
-.iv-t-head .micro{font-size:var(--iv-fs-micro)}
-.iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
+.iv-t-head .micro{font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+/* 音频轨淡入淡出：轨头窄，数值 + 显式增减按钮必须 Compact，不能靠原生 spinner（会吃掉数值） */
+.iv-t-fade{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
+.iv-t-fade .micro{white-space:nowrap;color:var(--iv-tx2)}
+.iv-t-fade-row{display:flex;align-items:center;gap:var(--iv-sp-1);min-width:0}
+.iv-t-fade-btn{width:16px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
+  color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer}
+.iv-t-fade-btn:hover{background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-t-fade-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
+.iv-t-fade .iv-input{width:36px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);box-sizing:border-box;text-align:center}
+.iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
 .iv-t-lane{position:relative;padding:4px 8px;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:40px}
 /* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道 */
 .iv-t-empty{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-2);min-width:0}
@@ -799,6 +819,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-wf-tpl{display:inline-flex;align-items:center;gap:var(--iv-sp-2);min-width:0}
 .iv-wf-tpl .iv-select{max-width:196px;height:20px}
 .iv-wf-head-run{margin-left:auto;display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* 运行组右置独立成块（D4）：1px 竖线与其他工具组隔开；没有 run 回调时不留孤零零一条线。 */
+.iv-wf-head-run:not(:empty){padding-left:var(--iv-sp-3);border-left:1px solid var(--iv-line-2)}
 .iv-btn-badge{font-family:var(--iv-mono);font-size:var(--iv-fs-micro);line-height:1;color:var(--iv-tx3);font-variant-numeric:tabular-nums}
 .iv-wf-body{display:flex;gap:var(--iv-sp-2);min-width:0;min-height:0;flex:1 1 auto;align-items:stretch}
 /* 节点库：分组 + 检索；窄容器收成图标条（44px），不牺牲画布 */
@@ -863,11 +885,13 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-wf-onboard-eyebrow{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);
   font-weight:var(--iv-fw-bold);letter-spacing:.08em;text-transform:uppercase;color:var(--iv-tx3)}
 .iv-wf-onboard-eyebrow .iv-ico{color:var(--iv-acc)}
-.iv-wf-onboard-hint{margin:0;font-size:var(--iv-fs-meta);line-height:1.5;color:var(--iv-tx3)}
+.iv-wf-onboard-hint{margin:0;font-size:var(--iv-fs-meta);line-height:1.5;color:var(--iv-tx2)}
 .iv-wf-onboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--iv-sp-3)}
-.iv-wf-onboard-tpl{display:flex;flex-direction:column;gap:var(--iv-sp-1);padding:8px 9px;text-align:left;cursor:pointer;
-  border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel-2);color:var(--iv-tx2);
-  font:inherit;transition:border-color var(--iv-dur-1) ease,background var(--iv-dur-1) ease}
+/* 空态模板卡是这张起步卡唯一的主操作，按 CTA 档给到 34px 视觉高度与强调边框（W-e）。 */
+.iv-wf-onboard-tpl{display:flex;flex-direction:column;justify-content:center;gap:var(--iv-sp-1);min-height:34px;
+  padding:8px 12px;text-align:left;cursor:pointer;border:1px solid color-mix(in srgb,var(--iv-acc) 32%,var(--iv-line-2));
+  border-radius:var(--iv-r);background:var(--iv-panel-2);color:var(--iv-tx2);font:inherit;font-weight:var(--iv-fw-medium);
+  transition:border-color var(--iv-dur-1) ease,background var(--iv-dur-1) ease,color var(--iv-dur-1) ease}
 .iv-wf-onboard-tpl:hover{border-color:var(--iv-acc);background:var(--iv-acc-soft);color:var(--iv-tx)}
 .iv-wf-onboard-tpl-name{font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
 .iv-wf-onboard-tpl-meta{font-family:var(--iv-mono);font-size:var(--iv-fs-meta);color:var(--iv-tx3)}

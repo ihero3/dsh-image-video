@@ -579,12 +579,21 @@ export class RenderService {
       )
     }
     const segments = planVideoSegments(snapshot)
-    const missing = await Promise.all(segments
+    // 素材存在性检查要覆盖音频轨：独立音频文件（wav/mp3）现在能入轨，缺失时
+    // 也要给出和视频一致的 MEDIA_ASSET_MISSING，而不是让 ffmpeg 报一句看不懂的 I/O 错。
+    const checkedPaths: { assetPath: string; clipId: string }[] = segments
       .filter((segment): segment is Extract<VideoSegment, { kind: 'clip' }> => segment.kind === 'clip')
-      .map(async segment => ({ segment, exists: await stat(segment.assetPath).then(() => true).catch(() => false) })))
+      .map(segment => ({ assetPath: segment.assetPath, clipId: segment.clipId }))
+    for (const track of planAudioTracks(snapshot)) {
+      for (const segment of track.segments) {
+        if (segment.kind === 'clip') checkedPaths.push({ assetPath: segment.assetPath, clipId: segment.clipId })
+      }
+    }
+    const missing = await Promise.all(checkedPaths
+      .map(async entry => ({ entry, exists: await stat(entry.assetPath).then(() => true).catch(() => false) })))
     const gone = missing.find(entry => !entry.exists)
     if (gone !== undefined) {
-      throw new RenderError('MEDIA_ASSET_MISSING', `素材不存在：${gone.segment.assetPath}（片段 ${gone.segment.clipId}）。重新登记素材或换一个片段。`)
+      throw new RenderError('MEDIA_ASSET_MISSING', `素材不存在：${gone.entry.assetPath}（片段 ${gone.entry.clipId}）。重新登记素材或换一个片段。`)
     }
 
     const stamp = this.deps.now?.() ?? new Date()

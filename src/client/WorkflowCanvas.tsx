@@ -1185,7 +1185,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                   <i className="iv-dot" aria-hidden="true" />
                   {run.latest === undefined ? t('runNone') : t(runStatusKey(run.latest.status))}
                 </span>
-                <button type="button" className="iv-btn iv-btn--acc iv-btn--sm" data-workflow-run-action="start"
+                <button type="button" className="iv-btn iv-btn--acc iv-btn--sm iv-btn--cta" data-workflow-run-action="start"
                   disabled={runBusy || !validation.ok || nodes.length === 0} onClick={run.onStart}>
                   <Icon name="play" size={12} />
                   {run.latest?.status === 'running'
