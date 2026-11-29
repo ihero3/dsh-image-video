@@ -17,6 +17,7 @@
 - 测试替身**不校验**时间轴片段的 `assetPath`；宿主 `normalizeTimelineTracks` 会拒空路径。凡是构造视频/音频片段，必须引用 `outputs/list` 里确实存在的 path，或留空片段；数据层测试要再用宿主校验器过一遍。
 - 剧本页共享输入/导入文件按集存 localStorage（`image-video:script-draft:<episodeId>`）。往某集填草稿前必须先 `switchPipelineEpisode(api, episodeId)`，否则草稿落在空 id 键上，切集后被目标集的空草稿覆盖。
 - **产出路径 → `/outputs/<文件名>` 一律用 `split(/[\\/]/)` 取 basename**（Workbench 的 `baseName()` / 画布的 `outputBaseName()`）。宿主在 Windows 上给反斜杠路径，只按 `/` 切会得到整条路径，`/outputs/D%3A%5C...` 被 `src/media-route.ts` 的单段名校验拒成 404（画布缩略图破图就是这么来的）。
+- **`.iv-top` 是窗口拖拽区（`-webkit-app-region:drag`），Electron 的 drag region 按几何区域算、不看 z-index**：任何铺到顶栏的浮层（`fixed` + `inset:0` 之类）必须整层声明 `-webkit-app-region:no-drag`，否则浮层里的按钮点了会被系统当"拖窗口"。已覆盖 `.iv-details-mask` / `.iv-help-mask` / `.iv-preview-backdrop` / `.iv-dock-preview--expanded` / `.iv-workflow--max` / `.iva-backdrop`，`client-design-system` 有门禁用例。**这类 bug 自动化测不出来**——CDP/jsdom 的点击直接进渲染进程，绕过 OS 拖拽判定，只能真机点或读几何。
 
 ## 既定设计决策
 
@@ -30,6 +31,7 @@
 - **转场不缩短时间轴总时长**（2026-11-29 定案）：`timelineDurationMs` = 各轨 `startMs+effectiveDurationMs` 的最大值，不扣 `xfade` 重叠；成片里 A 段用 `tpad` 末帧多给一段尾巴与 B 开头混叠（offset = A 的内容末端）。否则画布/预览/字幕/音轨全都要跟着漂移，导出校验还会判「时长相差超过 1 帧」。
 - 渲染每段都 `tpad` 末帧补齐 + `trim` 截到段长：**素材比片段短要定格补齐而不是产出短成片**，并用 `warnings`（加法字段）点名片段，别把原因甩给「解码失败」。
 - **缩略图一律 `object-fit:contain`**（2026-11-29 定案）：`.iv-thumb` / `.iv-asset-thumb` / `.iv-ref-thumb` / `.iv-ref-cell .iv-ref-thumb` / `.iv-last-result-media` / `.iv-ref-picker-thumb` 全部 contain + `var(--iv-monitor)` 底色。缩略图职责是「认得出是哪一张」，cover 会把 3:4 / 9:16 产物裁成一条横带。唯一例外 `.iv-clip-thumb`（时间轴胶片条，铺满剪辑宽度）。新加缩略图别再写 cover。
+- **两套间距令牌数值不同，别混用**：`workbench-style.ts` 的 `.iv` 是 2/4/6/8/10/12；`modern-theme.ts` 在 `.iv` 上重定义成 3/6/8/10/14/18（后注入生效）。主题层的 `gap` 想保持原样就换 `--iv-sp-1`（3px），换成 `--iv-sp-2` 会翻倍。`.iva*`（登录浮层）自成作用域，用 `--iva-sp-1/2/3`。
 - **素材引用类候选要同时覆盖素材库与输出目录**：提取提示词的引用只吃文件路径，产物不必先登记；只认 `assets` 会让空库项目的按钮永远灰着。灰按钮必须带 `title` + 旁边一行指路文案。
 
 ## 用户偏好
@@ -41,7 +43,7 @@
 
 - ffmpeg 有两份：宿主托管的 `~/.dsh/tools/ffmpeg/bin/ffmpeg.exe`（9.0.2，`DSH_FFMPEG_PATH` 显式指定，优先级最高）与本机装的 `C:/ffmpeg/bin`（6.1.1，含 xfade/libx264/aac，已在默认候选表与用户 PATH 上）。
 - **新增真机用例一律从 `tests/ffmpeg-path.ts` 取 `FFMPEG`**，别再写死 `/opt/homebrew/bin/ffmpeg`（历史上 14 个文件这么写，跨平台必红）。
-- 基线现在是 **0 失败 / 1470 通过 / 5 跳过**（`live-*` 线上契约的跳过数按 `DSH_IMAGE_VIDEO_LIVE` 等环境变量浮动：R12 时 5 跳过、R13 起 8 跳过，通过数相应此消彼长，别误判成回归）。再看到红例，先分清是代码问题还是环境。
+- 基线现在是 **0 失败 / 1478 通过 / 5 跳过**（`live-*` 线上契约的跳过数按 `DSH_IMAGE_VIDEO_LIVE` 等环境变量浮动：R12 时 5 跳过、R13 起 8 跳过，通过数相应此消彼长，别误判成回归）。再看到红例，先分清是代码问题还是环境。
 - 键盘 Esc 分层按**焦点所在 pane**：document 捕获（`useDialogFocus` 浮层）→ window 捕获（时间轴检查器）→ window 冒泡（画布检视器 / 预览）。新增 pane 级快捷键别挂在 window 冒泡，会被前置捕获监听抢走（曾导致 Esc 用例 `window spy: 0`）。
 - 三页主按钮统一类 `.iv-btn--cta`（34px），`--sm/--lg` 只服务普通按钮层级差。改样式字符串必须 bump `WORKBENCH_STYLE_VERSION` / `MODERN_THEME_VERSION`，否则宿主热替换注入旧表。
 - 真机验证入口：DSH 桌面端在 `dsh-app://app/`，CDP 9222 `/json/list` 拿 page 的 `webSocketDebuggerUrl`，用 `Runtime.evaluate` + `Page.captureScreenshot` 实际操作。改完 `lib/` 若卡在 `Loading plugins…`（插件 bundle 404），`touch lib/client/plugin.js` 后刷新触发宿主重扫。

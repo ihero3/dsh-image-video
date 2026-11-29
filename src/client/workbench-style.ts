@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-11-29.12'
+export const WORKBENCH_STYLE_VERSION = '2026-11-29.14'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -125,6 +125,11 @@ export const WORKBENCH_STYLE = `
   -webkit-app-region:drag;user-select:none;cursor:default}
 .iv-top :is(button,a,input,select,textarea,summary,[role='button'],[role='tab'],[role='menuitem'],
   [role='combobox'],[role='textbox'],[role='switch'],[role='checkbox'],[tabindex]){
+  -webkit-app-region:no-drag}
+/* 浮层会盖住顶栏这段拖拽区，而 Electron 的 drag region 是**按几何区域**算的、不看
+   z-index：浮层画在上面也照样被当成「拖窗口」，里面的按钮点不动（模型详情的关闭按钮
+   就是这么失效的）。所以凡是铺到顶栏的浮层，整层声明 no-drag 把拖拽区挖掉。 */
+:is(.iv-details-mask,.iv-help-mask,.iv-preview-backdrop,.iv-dock-preview--expanded,.iv-workflow--max){
   -webkit-app-region:no-drag}
 .iv-brand{display:flex;align-items:center;gap:var(--iv-sp-4);min-width:0}
 .iv-brand-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
@@ -338,6 +343,24 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-demo-banner-close:hover{opacity:1;background:color-mix(in srgb,currentColor 14%,transparent)}
 .iv-demo-banner-close:focus-visible{opacity:1;outline:2px solid var(--iv-acc);outline-offset:1px}
 
+/* ============ 模型详情弹窗 ============ */
+/* 内容量跟着服务商目录走（12 张卡 + 文本/语音模型），无法预估高度：
+   遮罩 + 定高弹窗 + 正文内部滚动，标题栏固定，关掉就回到工作台。 */
+.iv-details-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;
+  padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent)}
+.iv-details{display:flex;flex-direction:column;width:min(1120px,100%);max-height:84vh;min-height:0;
+  overflow:hidden;border:1px solid var(--iv-line-2);border-radius:var(--iv-r);
+  background:var(--iv-surface);box-shadow:0 10px 32px color-mix(in srgb,var(--iv-tx) 26%,transparent)}
+.iv-details-head{display:flex;flex:none;align-items:center;gap:var(--iv-sp-3);
+  padding:8px var(--iv-sp-5);border-bottom:1px solid var(--iv-line)}
+.iv-details-title{display:inline-flex;align-items:center;gap:var(--iv-sp-2);
+  font-size:var(--iv-fs-strong);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+.iv-details-title .iv-ico{color:var(--iv-acc)}
+.iv-details-head .iv-btn{margin-left:auto}
+/* 正文是唯一的滚动容器：min-height:0 不能省，否则 flex 子项不肯收缩、滚动条不出现 */
+.iv-details-body{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;
+  padding:var(--iv-sp-3) var(--iv-sp-5) var(--iv-sp-5)}
+
 /* ============ 生效参数摘要条 + 弹层 ============ */
 /* 摘要条同时是弹层的定位容器：这样弹层宽度按**栏宽**算，窄侧栏里也不会溢出/被裁。 */
 .iv-defaults{position:relative;container:iv-defaults/inline-size;
@@ -364,9 +387,6 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-defaults-actions .iv-btn{height:28px;padding:0 12px;font-size:var(--iv-fs-body);gap:var(--iv-sp-2)}
 .iv-defaults-actions .iv-btn--ghost{color:var(--iv-tx2)}
 .iv-def{display:inline-flex;align-items:baseline;gap:var(--iv-sp-2);white-space:nowrap}
-/* 壳层级展开块（模型能力）：入口在参数条最右侧，内容紧接参数条下方 */
-.iv-shell-details{border-bottom:1px solid var(--iv-line);background:var(--iv-panel);flex:none}
-.iv-shell-details-body{padding:var(--iv-sp-3) var(--iv-sp-5) var(--iv-sp-5);min-width:0}
 .iv-def i{font-style:normal;color:var(--iv-tx3)}
 /* 参数值可能很长（服务商 / 模型名）：超长时省略，不把参数条顶出视口 */
 .iv-def b{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;

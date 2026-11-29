@@ -157,18 +157,29 @@ describe('页面 · 模块化分区', () => {
     expect(toggle.style.marginLeft).toBe('auto')
     // ② 默认不展开
     expect(view.container.querySelector('[data-model-details]')).toBeNull()
-    // ③ 点一下展开：内容仍是壳层级（不属于任何模块），位置在参数条之后、创建面板之前
+    // ③ 点一下：内容走**弹窗**（内部滚动），不再在参数条下方整块撑开——
+    //    那里没有滚动条，12 张卡加文本/语音模型一屏放不下，还会把工作区挤没
     fireEvent.click(toggle)
     await waitFor(() => { expect(view.container.querySelector('[data-model-details]')).toBeTruthy() })
     const details = view.container.querySelector('[data-model-details]') as HTMLElement
-    expect(view.container.querySelector('[data-module] [data-model-details]')).toBeNull()
-    const pane = view.container.querySelector('[data-workbench-pane="paneCreate"]') as HTMLElement
-    expect(params.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(details.compareDocumentPosition(pane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // ④ 再点一下收起
-    fireEvent.click(toggle)
+    expect(details.getAttribute('role')).toBe('dialog')
+    expect(details.getAttribute('aria-modal')).toBe('true')
+    expect(details.id).toBe(toggle.getAttribute('aria-controls'))
+    expect(toggle.getAttribute('aria-haspopup')).toBe('dialog')
+    // 内容铺在可滚动的正文里（标题栏固定，只有正文滚）
+    const body = details.querySelector('[data-model-details-body]') as HTMLElement
+    expect(body.querySelector('[data-model-cards]')).toBeTruthy()
+    // 遮挡层挡住背后的工作区，点空白处收起
+    const mask = details.parentElement as HTMLElement
+    expect(mask.getAttribute('data-model-details-mask')).toBe('true')
+    fireEvent.click(mask)
     await waitFor(() => { expect(view.container.querySelector('[data-model-details]')).toBeNull() })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    // ④ Esc 也能关（浮层统一走 useDialogFocus）
+    fireEvent.click(toggle)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-details]')).toBeTruthy() })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => { expect(view.container.querySelector('[data-model-details]')).toBeNull() })
   })
 
   it('shows supported text models in the top params strip and shares the selection with module 2', async () => {

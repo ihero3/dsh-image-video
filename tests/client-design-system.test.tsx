@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { BrandMark, ICON_NAMES, Icon } from '../src/client/icons.tsx'
 import { WORKBENCH_STYLE } from '../src/client/workbench-style.ts'
+import { AUTH_STYLE } from '../src/client/auth-style.ts'
 import { MODERN_THEME_STYLE } from '../src/client/modern-theme.ts'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
@@ -139,6 +140,31 @@ describe('结构契约', () => {
     const panes = [...view.container.querySelectorAll('.iv-pane')]
     expect(panes.length).toBeGreaterThan(0)
     expect(view.container.querySelectorAll('.iv-pane .iv-pane')).toHaveLength(0)
+  })
+
+  /**
+   * 顶栏 `.iv-top` 是窗口拖拽区（`-webkit-app-region:drag`）。Electron 的 drag region
+   * 按**几何区域**判定、不看 z-index，所以铺到顶栏的浮层若不声明 no-drag，浮层里的
+   * 按钮点了会被系统当成"拖窗口"——模型详情弹窗的关闭按钮就这么失效过。
+   * 新增铺满视口的浮层时，记得加进这份清单并给它 no-drag。
+   */
+  it('铺到顶栏的浮层整层 no-drag（否则按钮点不动）', () => {
+    const fullScreenOverlays = [
+      '.iv-details-mask',
+      '.iv-help-mask',
+      '.iv-preview-backdrop',
+      '.iv-dock-preview--expanded',
+      '.iv-workflow--max',
+    ]
+    // 按规则块切分：选择器里出现该类名、且同一块内声明了 no-drag 才算数
+    const declaresNoDrag = (css: string, selector: string): boolean =>
+      css.split('}').some(block => block.includes(selector) && block.includes('-webkit-app-region:no-drag'))
+
+    for (const selector of fullScreenOverlays) {
+      expect(declaresNoDrag(WORKBENCH_STYLE, selector), `${selector} 缺少 -webkit-app-region:no-drag`)
+        .toBe(true)
+    }
+    expect(declaresNoDrag(AUTH_STYLE, '.iva-backdrop'), '连接弹层遮罩缺少 no-drag').toBe(true)
   })
 })
 

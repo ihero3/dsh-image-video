@@ -769,7 +769,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [resourceUsage, setResourceUsage] = useState<readonly ResourceUsageRecord[]>([])
   // 默认值编辑草稿（`R-CFG-2`）：undefined = 不在编辑态
   const [defaultsDraft, setDefaultsDraft] = useState<Record<string, string> | undefined>(undefined)
-  /** 模型详情折叠（2026-11-20）：入口移到「当前生效参数」条最右侧，内容仍在参数条下方。 */
+  /**
+   * 模型详情（2026-11-29）：入口在「当前生效参数」条最右侧，内容走**弹窗 + 内部滚动**。
+   * 早先是参数条下方整块展开（`flex:none`），12 张卡片加文本/语音模型远超一屏，
+   * 父壳又是 `overflow:hidden`，结果既没有滚动条、也看不全，还把下面的工作区挤没了。
+   */
   const [modelDetailsOpen, setModelDetailsOpen] = useState(false)
   const [renderJob, setRenderJob] = useState<RenderJob | undefined>(undefined)
   const [health, setHealth] = useState<HealthState>({ status: 'checking' })
@@ -1037,10 +1041,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const helpPanelRef = useRef<HTMLDivElement>(null)
   const defaultsPanelRef = useRef<HTMLDivElement>(null)
+  const modelDetailsRef = useRef<HTMLDivElement>(null)
   const closeHelp = useCallback(() => { setHelpOpen(false) }, [])
   const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
+  const closeModelDetails = useCallback(() => { setModelDetailsOpen(false) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
   useDialogFocus(defaultsDraft !== undefined, defaultsPanelRef, closeDefaults)
+  // 关闭后焦点回到参数条上那个入口，不然 Esc 一次就把人丢回文档开头
+  useDialogFocus(modelDetailsOpen, modelDetailsRef, closeModelDetails, '[data-model-details-toggle="true"]')
 
   /** 生成后刷新当前项目的素材列表。 */
   const refreshAssetsAfterGenerate = async (): Promise<void> => {
@@ -3604,35 +3612,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 </div>
               )}
             </span>
-            {/* 模型详情：折叠入口在参数条最右侧，展开内容紧接参数条下方 */}
+            {/* 模型详情：入口在参数条最右侧，内容在弹窗里（内部滚动） */}
             <button
               type="button"
               className="iv-btn iv-btn--ghost iv-btn--sm"
               data-model-details-toggle="true"
               aria-expanded={modelDetailsOpen}
+              aria-haspopup="dialog"
               aria-controls="iv-model-details"
               style={{ marginLeft: 'auto' }}
               onClick={() => { setModelDetailsOpen(value => !value) }}
             >
               <Icon name="sliders" size={14} />{t('modelDetails')}
               <span aria-hidden="true" style={{ fontSize: 10 }}>{modelDetailsOpen ? '▴' : '▾'}</span>
-            </button>
-            </div>
+            </button>            </div>
           </div>
         )}
 
       {/* ============ 模型能力（公共信息：跟着生效参数展示，不归某个模块）============ */}
-      {/* 模型详情属"当前生效参数"的延伸：折叠按钮在参数条最右侧，展开内容紧接参数条下方 */}
-      {modelDetailsOpen
-        ? (
-          <div className="iv-shell-details" id="iv-model-details" data-model-details="true">
-            <div className="iv-shell-details-body">
-              {/* `B-6` 模型能力卡：可用模型 / 擅长 / 关键限制 / 实时校验徽章 / 刷新 */}
-              <ModelCardsPanel api={apiRef.current} t={t} />
-            </div>
-          </div>
-        )
-        : null}
+      {/* 模型详情是「查阅」面：内容多到一屏放不下，所以走弹窗 + 内部滚动，
+          不再在参数条下方整块撑开（那会把工作区挤掉且没有滚动条）。 */}
 
       {/* ============ 提示条 ============ */}
       {notice === undefined ? null : (
@@ -7093,6 +7092,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             }}
             onDismiss={closeGuide}
           />
+        )
+        : null}
+
+      {/* ============ 模型详情弹窗（B-6 能力卡：选型参考，不参与生成逻辑）============ */}
+      {/* 内容高度不可控（卡片数量跟着服务商目录走），所以是「弹窗 + 内部滚动」：
+          标题栏固定，正文自己滚，不再依赖外层壳的滚动（外层本来是 overflow:hidden）。 */}
+      {modelDetailsOpen
+        ? (
+          <div
+            className="iv-details-mask"
+            data-model-details-mask="true"
+            onClick={event => { if (event.target === event.currentTarget) setModelDetailsOpen(false) }}
+          >
+            <div
+              className="iv-details"
+              id="iv-model-details"
+              ref={modelDetailsRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('modelDetails')}
+              data-model-details="true"
+            >
+              <div className="iv-details-head">
+                <span className="iv-details-title"><Icon name="sliders" size={14} />{t('modelDetails')}</span>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-model-details-close="true"
+                  onClick={() => { setModelDetailsOpen(false) }}
+                >
+                  {t('helpClose')}
+                </button>
+              </div>
+              <div className="iv-details-body" data-model-details-body="true">
+                <ModelCardsPanel api={apiRef.current} t={t} />
+              </div>
+            </div>
+          </div>
         )
         : null}
 
