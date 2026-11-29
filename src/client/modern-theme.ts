@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-11-29.10'
+export const MODERN_THEME_VERSION = '2026-11-29.11'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -190,7 +190,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-progress{height:4px;border-radius:999px}
 .iv .iv-pane--compact{gap:var(--iv-sp-5);padding:var(--iv-sp-6)}
 .iv .iv-quick-tabs--minor{display:flex;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);border-radius:999px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent);align-self:flex-start}
-.iv .iv-quick-tabs--minor .iv-btn{height:24px;padding:0 var(--iv-sp-3);border:0;border-radius:999px;background:transparent;box-shadow:none;font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-regular);color:var(--iv-tx3)}
+/* 与剧本页的 .iv-tab 同规格（height 32 / 12.5px / 左右 12px）：两处都是「分区头的模式页签」，
+   层级相同就不该一个 12px×24 一个 12.5px×32——2026-11-29 用户截图对比时一眼看出偏小。
+   圆角和底色仍留 minor 自己的胶囊形态，那是识别特征，不是尺寸差异。 */
+.iv .iv-quick-tabs--minor .iv-btn{height:32px;padding:0 12px;border:0;border-radius:999px;background:transparent;box-shadow:none;font-size:var(--iv-fs-body);font-weight:var(--iv-fw-regular);color:var(--iv-tx3)}
 .iv .iv-quick-tabs--minor .iv-btn .iv-ico{flex:none;margin-right:var(--iv-sp-1);opacity:.85}
 .iv .iv-quick-tabs--minor .iv-btn:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--iv-tx)}
 .iv .iv-quick-tabs--minor .iv-btn.is-active,.iv .iv-quick-tabs--minor .iv-btn[aria-selected="true"]{color:var(--iv-tx);background:var(--iv-panel);border-color:transparent;font-weight:var(--iv-fw-medium);box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 5%,transparent)}

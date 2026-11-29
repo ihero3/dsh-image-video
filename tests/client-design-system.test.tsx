@@ -415,6 +415,26 @@ describe('视觉层级契约（R7）', () => {
     expect(tabs.getAttribute('aria-label')).toBe(en.modeScript)
   })
 
+  it('分区头两组页签同规格：快速创作与剧本页的字号 / 高度 / 内距一致（2026-11-29）', () => {
+    // 起因：用户把两页的页签截图并排比，发现「内容生产 / 提取提示词」明显小一号
+    // （12px × 24px，内距 8px）而剧本页是 12.5px × 32px、内距 12px。
+    // 两处都是「分区头的模式页签」，层级相同就不该差一号；圆角与底色是各自的识别特征，
+    // 不在本用例约束范围内。
+    const declOf = (selector: string) => {
+      const start = MODERN_THEME_STYLE.indexOf(selector)
+      expect(start, selector).toBeGreaterThan(-1)
+      return MODERN_THEME_STYLE.slice(start, MODERN_THEME_STYLE.indexOf('}', start))
+    }
+    // 主题层有历史裸值，令牌与裸值要能互相比较
+    const value = (rule: string, prop: string) => (rule.match(new RegExp(`${prop}:([^;}]+)`))?.[1] ?? '')
+      .replace('var(--iv-fs-body)', '12.5px')
+    const minor = declOf('.iv .iv-quick-tabs--minor .iv-btn{')
+    const scriptTab = declOf('.iv .iv-tab{')
+    for (const prop of ['height', 'padding', 'font-size']) {
+      expect(value(minor, prop), `${prop} 应与 .iv-tab 一致`).toBe(value(scriptTab, prop))
+    }
+  })
+
   it('[hidden] 例外：设了 display 的容器必须显式写回 display:none（2026-11-05 真实缺陷）', () => {
     // 起因：.iv-module-body{display:flex} 没配 [hidden] 例外，作者样式盖掉了 UA 的
     // [hidden]{display:none} —— 模块点"收起"只是状态变了、内容照旧铺着，看着像没反应。
