@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### 页签靠左 + 剧本生成页去掉重复标题（2026-11-29）
+
+宽栏下这两组页签都被 `margin-left:auto` 推到右边缘，离它们控制的内容隔了半屏空白；剧本页左侧还摆着「图标块 + 剧本生成」，跟顶栏模式页签是同一句话说三遍。
+
+- **快速创作**：「内容生产 / 提取提示词」改为左上角起排（`.iv .iv-quick-tabs--minor` 去掉 `margin-left:auto`，补 `align-self:flex-start`），与下方表单左边缘对齐。
+- **剧本生成**：四个胶囊 tab 紧跟标题左排，并去掉分区头里的图标块与「剧本生成」标题——顶栏模式页签已经写着它。删除后 tab 组本身就是这一区的标题，`role="tablist"` 仍带 `aria-label=剧本生成`，读屏上下文不丢。
+- 新增 `.iv-pane-actions--lead{margin-left:0}`：动作组要贴着标题就显式声明，不再靠 auto 外边距。主题层那条 `.iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs` 优先级 0-3-1，同步改成 `margin-left:0`，否则压不住。
+- **热替换**：`WORKBENCH_STYLE_VERSION` 现为 `2026-11-29.15`，`MODERN_THEME_VERSION` 现为 `2026-11-29.10`。
+- **验证**：真机 CDP 量取——快速创作页签左边缘距 pane 19px（=18px 内边距 + 1px 边框）；剧本页 tab 组距标题 10px、右侧留白 150px（原为贴右边缘）。用例补进 `client-design-system`（含主题层那条高优先级规则，防止以后有人只改 base 层以为生效了）。
+
 ### 浮层被窗口拖拽区吞掉点击（2026-11-29）
 
 「最大化时点模型详情的关闭没反应」不是 React 事件没绑上，而是**按钮落在了窗口拖拽区里**。

@@ -4297,11 +4297,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               ? (
                 <section className="iv-pane" data-workbench-pane="paneScript">
                   <PaneBoundary label={t('modeScript')} t={t}>
-                  {/* 分区头：标题与四个胶囊 tab 同属一行，tab 用完整的 roving 键盘模型 */}
+                  {/* 分区头只剩四个胶囊 tab（2026-11-29）：顶栏模式页签已经写着「剧本生成」，
+                      图标块和标题都只是同一句话的重复；删掉之后 tab 自己靠左就成了这一区的标题，
+                      tablist 仍带 aria-label=剧本生成，读屏不会丢上下文。 */}
                   <div className="iv-pane-head">
-                    <span className="iv-pane-tile"><Icon name="script" size={13} /></span>
-                    <h3 className="iv-pane-title">{t('modeScript')}</h3>
-                    <div className="iv-pane-actions iv-quick-tabs" role="tablist"
+                    <div className="iv-pane-actions iv-pane-actions--lead iv-quick-tabs" role="tablist"
                       aria-label={t('modeScript')} data-script-tabs="true">
                       {/* tab 按内容宽度排，不再 `flex: 1` 均分：均分会在窄栏里把「剧本分镜」压成
                           两行（2026-11-27）。空间不够时让整组换行，标签内部不折行。 */}

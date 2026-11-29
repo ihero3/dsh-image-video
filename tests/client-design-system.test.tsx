@@ -391,6 +391,30 @@ describe('视觉层级契约（R7）', () => {
     expect(ruleOf('.iv-wf-onboard-hint{')).toContain('var(--iv-tx2)')
   })
 
+  it('剧本生成 / 快速创作的页签靠左，剧本页头部不再重复标题与图标（2026-11-29）', async () => {
+    // 起因：宽栏下四个胶囊被 margin-left:auto 推到右边缘，离它们控制的内容隔了半屏空白；
+    // 而左侧还摆着「图标块 + 剧本生成」，跟顶栏模式页签是同一句话说了三遍。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane-actions--lead{margin-left:0}')
+    // 主题层这条优先级更高（0-3-1），不改它的话 --lead 压不住
+    expect(MODERN_THEME_STYLE).toContain(
+      '.iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs{margin-left:0}')
+
+    const host = fakeApi()
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
+    const head = await waitFor(() => {
+      const found = view.container.querySelector('[data-workbench-pane=paneScript] .iv-pane-head')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    expect(head.querySelector('.iv-pane-title')).toBeNull()
+    expect(head.querySelector('.iv-pane-tile')).toBeNull()
+    const tabs = head.querySelector('[data-script-tabs]') as HTMLElement
+    expect(tabs.classList.contains('iv-pane-actions--lead')).toBe(true)
+    // tablist 自己带 aria-label，删掉可见标题后读屏仍有上下文
+    expect(tabs.getAttribute('aria-label')).toBe(en.modeScript)
+  })
+
   it('[hidden] 例外：设了 display 的容器必须显式写回 display:none（2026-11-05 真实缺陷）', () => {
     // 起因：.iv-module-body{display:flex} 没配 [hidden] 例外，作者样式盖掉了 UA 的
     // [hidden]{display:none} —— 模块点"收起"只是状态变了、内容照旧铺着，看着像没反应。

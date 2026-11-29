@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-11-29.14'
+export const WORKBENCH_STYLE_VERSION = '2026-11-29.15'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -496,6 +496,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 次要停靠面板降权：底色退到 surface、边框减淡（保留边界，不做无框） */
 .iv-pane--quiet{background:var(--iv-surface);border-color:color-mix(in srgb,var(--iv-line) 55%,transparent)}
 .iv-pane-actions{margin-left:auto;display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* 贴在标题右侧的动作组（页签导航之类）：不吃 auto 外边距，跟着标题一起靠左。 */
+.iv-pane-actions--lead{margin-left:0}
 /* 子区块：pane 内的一层分组（介于 pane 与卡片之间）。
    原先 7 个区块各自写一套容器（padding 7/8 不一、底色在 panel 与 surface 之间摇摆），
    现在共享同一组声明；新代码直接写 iv-sub，旧类名保留以免打断既有 JSX。
