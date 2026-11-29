@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### 环境与可移植性 · 把「真机用例全红」收成 0 失败（2026-11-29）
+
+这些失败一直被记成「本机没有 ffmpeg」，实际查下来是四个各自独立的问题。
+
+- **真机用例把 ffmpeg 路径写死成 `/opt/homebrew/bin/ffmpeg`**（14 个文件）。换平台就是满屏 `spawn … ENOENT`，看着像功能坏了。新增 `tests/ffmpeg-path.ts`，统一走宿主自己的解析器（`DSH_FFMPEG_PATH` → PATH → 常见安装位置），测试与产品运行时不再各用一套查找逻辑。
+- **`probeFfmpeg({strict:true})` 仍会退回 `DSH_FFMPEG_PATH`**：诊断「这一份副本能不能用」时被别的副本救成 `available: true`，是假阳性。严格模式现在只认传入的候选。
+- **技能导入在 Windows 上全军覆没**：协议判定 `/^[a-z][a-z0-9+.-]*:/` 把盘符 `C:` 当成 scheme，任何绝对路径都被拒成「只支持 https://」。新增 `isWindowsDrivePath`，盘符先行排除；三条 `skills/*` 用例随之转绿。
+- **缺 ffmpeg 被误判成普通渲染失败**：Windows 上 `spawn(..., {shell:true})` 让「可执行文件不存在」变成 cmd 的一句「不是内部或外部命令」+ 退出码 1，`MEDIA_FFMPEG_UNAVAILABLE` 这条机器码永远出不来。改成只对 `.cmd/.bat` 包装走 shell，生产 `.exe` 直接 spawn，ENOENT 才走得到。
+- 本机装了 ffmpeg 6.1.1（含 xfade/libx264/aac）到 `C:/ffmpeg/bin` 并加入用户 PATH；宿主侧另有一份托管副本（`DSH_FFMPEG_PATH` 指向 9.0.2）。
+
+**结果**：全量 **0 失败 / 1434 通过 / 5 跳过**（此前 23 失败 / 1404 通过 / 8 跳过）。
+
 ### F8 · 点问题能定位到节点，且不脏撤销栈（2026-11-29）
 
 顶部「N 个问题」胶囊以前只把日志抽屉拉开，用户还得自己在画布上找那条 `n3: 必填参数为空`。

@@ -12,8 +12,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { EXPORT_PRESETS, presetToFormat } from '../src/workbench/presets.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { RenderService, probeMediaSpec } from '../src/media/render.ts'
+import { FFMPEG } from './ffmpeg-path.ts'
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg'
 const dirs: string[] = []
 afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))) })
 async function temp(prefix: string): Promise<string> {

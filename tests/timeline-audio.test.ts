@@ -12,8 +12,8 @@ import { MAX_TRACK_VOLUME, normalizeTimelineTracks } from '../src/workbench/time
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { RenderService, buildRenderArgs, freezeTimeline, planAudioTracks } from '../src/media/render.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
+import { FFMPEG } from './ffmpeg-path.ts'
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg'
 const dirs: string[] = []
 afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))) })
 async function temp(prefix: string): Promise<string> {

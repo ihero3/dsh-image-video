@@ -480,11 +480,13 @@ export interface RenderRunner {
 /** 默认 runner：spawn ffmpeg、解析 out_time_ms、abort 时杀进程。 */
 export const defaultRenderRunner: RenderRunner = async ({ ffmpegPath, args, signal, onProgress, durationMs }) => {
   await new Promise<void>((resolve, reject) => {
-    // Windows 上 shell spawn 能正确解析 PATH、.exe、以及 fake 脚本里的 .cmd；
-    // Unix 上保持直接 spawn（更干净）。对生产 ffmpeg 路径，shell 只是多一层 cmd.exe/sh，无副作用。
+    // 只有 Windows 的批处理包装（.cmd/.bat）才过 shell——生产 ffmpeg 是 .exe，直接 spawn 更快也更准：
+    // 走了 shell 的话，「可执行文件不存在」会变成 cmd 的一句「不是内部或外部命令」+ 退出码 1，
+    // 于是本该报 `MEDIA_FFMPEG_UNAVAILABLE` 的情况被误判成普通渲染失败。直接 spawn 才有 ENOENT。
+    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/iu.test(ffmpegPath)
     const child = spawn(ffmpegPath, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32',
+      shell: needsShell,
     })
     let stderr = ''
     let settled = false

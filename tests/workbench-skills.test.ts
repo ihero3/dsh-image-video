@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
 import {
-  MAX_SKILL_IMPORT_BYTES, SkillLibrary, normalizeSkillId, normalizeSkillKind, normalizeSkillPrompt,
+  MAX_SKILL_IMPORT_BYTES, SkillLibrary, isWindowsDrivePath, normalizeSkillId, normalizeSkillKind, normalizeSkillPrompt,
 } from '../src/workbench/skills.ts'
 
 const roots: string[] = []
@@ -236,6 +236,15 @@ describe('skills RPC endpoints', () => {
 })
 
 describe('skill validation', () => {
+  it('把 Windows 盘符当路径而不是协议（否则导入全挂在“不支持的协议”上）', () => {
+    expect(isWindowsDrivePath('C:////Users////me////skill.json')).toBe(true)
+    expect(isWindowsDrivePath('d:/bundle.zip')).toBe(true)
+    // 真协议仍然要被拦下
+    expect(isWindowsDrivePath('http://example.com/skill.json')).toBe(false)
+    expect(isWindowsDrivePath('file:///tmp/skill.json')).toBe(false)
+    expect(isWindowsDrivePath('skill.json')).toBe(false)
+  })
+
   it('keeps ids path-safe and prompts non-empty', () => {
     expect(normalizeSkillKind('director')).toBe('director')
     expect(normalizeSkillId('skl-ok_1')).toBe('skl-ok_1')

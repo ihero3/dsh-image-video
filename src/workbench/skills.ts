@@ -236,6 +236,17 @@ export function normalizeSkillDescription(value: unknown): string {
  * @returns 正文。
  * @throws {Error} 非字符串、为空或超长时。
  */
+/**
+ * Windows 盘符前缀：`C://…` / `c:/…`。
+ *
+ * 盘符长得和 URL scheme 一模一样（都是「字母 + 冒号」），协议判定必须先把它们摘出去，
+ * 否则 Windows 上**任何**绝对路径都会被当成「不支持的协议」——导入 JSON / 目录 / zip
+ * 全线失败，而报错信息还在说「只支持 https://」，看不出真正原因。
+ */
+export function isWindowsDrivePath(value: string): boolean {
+  return /^[a-z]:[\\/]/iu.test(value)
+}
+
 export function normalizeSkillPrompt(value: unknown): string {
   if (typeof value !== 'string') throw new Error('技能提示词必须是字符串')
   const prompt = value.trim()
@@ -596,7 +607,8 @@ export class SkillLibrary {
     const trimmed = source.trim()
     if (trimmed === '') throw new Error('导入源不能为空')
     if (/^https:/iu.test(trimmed)) return this.#loadUrl(trimmed)
-    if (/^[a-z][a-z0-9+.-]*:/iu.test(trimmed)) {
+    // 盘符不是协议：`C://bundle.zip` 必须继续走本地分支
+    if (!isWindowsDrivePath(trimmed) && /^[a-z][a-z0-9+.-]*:/iu.test(trimmed)) {
       throw new Error('只支持 https:// 链接或本地路径（http / file 等协议不导入）')
     }
     return this.#loadLocal(trimmed)

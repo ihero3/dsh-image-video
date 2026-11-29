@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { RenderService } from '../src/media/render.ts'
+import { FFMPEG } from './ffmpeg-path.ts'
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg'
 const dirs: string[] = []
 afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
 async function temp(prefix: string): Promise<string> {
