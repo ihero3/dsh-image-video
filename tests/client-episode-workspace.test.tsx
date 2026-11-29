@@ -502,19 +502,22 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => { expect(host.episodes[0]?.segments[1]?.imageModel).toBe(imageModel) })
   })
 
-  it('adds references from the asset-only picker, inserts [@n] into the prompt, and reorders them', async () => {
+  it('adds references from the picker (assets and resources), inserts [@n] into the prompt, and reorders them', async () => {
     const { host, view } = await renderWorkspace()
     // 没有引用时不占右侧空间，分段提示词保持原宽度
     expect(view.container.querySelector('.iv-seg-prompt-row')?.classList.contains('iv-seg-prompt-row--with-refs')).toBe(false)
     expect(view.container.querySelector('[data-segment-refs="seg-1"]')).toBeNull()
-    // 选择器常驻，但只列素材库里的图片与视频；剧集资源（角色/场景）不再混进来
+    // 选择器列素材库的图片与视频，也列剧集资源（`F13`：提取出来的角色/场景得能引用）
     fireEvent.click(view.container.querySelector('[data-segment-ref-add="seg-1"]') as HTMLElement)
     await waitFor(() => {
       expect(view.container.querySelector('[data-ref-picker="seg-1"]')).toBeTruthy()
-      expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeNull()
+      expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeTruthy()
       expect(view.container.querySelector('[data-ref-option="asset:ast-1"]')).toBeTruthy()
       expect(view.container.querySelector('[data-ref-option="asset:ast-2"]')).toBeTruthy()
     })
+    // 资源独立分组，且带「资源」标记（角色没挂定妆照时用占位缩略图）
+    expect(view.container.textContent).toContain(en.segmentRefRoles)
+    expect(view.container.querySelector('[data-ref-option="resource:res-1"]')?.textContent).toContain(en.segmentRefResource)
     // 分组与缩略图：图片用 <img>、视频用 <video> 抽帧，自动命名的文件靠画面辨认
     expect(view.container.textContent).toContain(en.segmentRefImages)
     expect(view.container.textContent).toContain(en.segmentRefVideos)
@@ -551,6 +554,24 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       expect(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-token="1"]')?.textContent).toBe('[@1]')
       expect(view.container.querySelector('[data-ref-chip="ast-1"] [data-ref-token="2"]')?.textContent).toBe('[@2]')
     })
+  })
+
+  it('引用剧集资源后落库、chip 显示资源名，并计入 [@n] 顺序号（F13）', async () => {
+    const { host, view } = await renderWorkspace()
+    fireEvent.click(view.container.querySelector('[data-segment-ref-add="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-ref-option="resource:res-1"]') as HTMLElement)
+
+    // 落库的是 kind=resource（不是 style 一样的 asset），chip 用资源名而不是 id
+    await waitFor(() => {
+      expect(host.episodes[0]?.segments[0]?.refs[0]).toMatchObject({ kind: 'resource', id: 'res-1' })
+      expect(view.container.querySelector('[data-ref-chip="res-1"][data-ref-owner="segment:seg-1"]')).toBeTruthy()
+    })
+    const chip = view.container.querySelector('[data-ref-chip="res-1"]') as HTMLElement
+    expect(chip.textContent).toContain('主角')
+    expect(chip.textContent).toContain('[@1]')
+    // 已引用的资源从候选消失
+    expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeNull()
   })
 
   it('collapses a segment to a prompt preview and expands it back, keeping delete last', async () => {
@@ -611,6 +632,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-ref-option="asset:ast-1"]')).toBeTruthy()
       expect(view.container.querySelector('[data-ref-option="asset:ast-2"]')).toBeNull()
+      // 搜索按文件名，资源名不含 'ref'，也不该命中
       expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeNull()
     })
     fireEvent.change(search, { target: { value: 'zzz' } })

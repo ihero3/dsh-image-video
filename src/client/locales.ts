@@ -88,6 +88,8 @@ export type WorkbenchLocaleKey =
   | 'voiceEmotionNarration'
   | 'voiceCardRefAudio'
   | 'voiceCardRefAudioPlaceholder'
+  | 'voiceCardRefPick'
+  | 'voiceCardPreviewLabel'
   | 'voiceCardSave'
   | 'voiceCardSaved'
   | 'voiceCardSynthesize'
@@ -571,6 +573,11 @@ export type WorkbenchLocaleKey =
   | 'segmentRefPickerEmpty'
   | 'segmentRefImages'
   | 'segmentRefVideos'
+  | 'segmentRefResource'
+  | 'segmentRefRoles'
+  | 'segmentRefScenes'
+  | 'segmentRefProps'
+  | 'segmentRefCostumes'
   | 'segmentGenerateAllImages'
   | 'segmentGenerateAllVideos'
   | 'segmentGenerateAllImagesDone'
@@ -1225,6 +1232,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceEmotionNarration: 'narration',
   voiceCardRefAudio: 'Reference audio',
   voiceCardRefAudioPlaceholder: 'Optional path under outputs, e.g. outputs/voice-ref.wav',
+  voiceCardRefPick: 'Choose file',
+  voiceCardPreviewLabel: 'Latest synthesis',
   voiceCardSave: 'Save to library',
   voiceCardSaved: 'Voice saved: {name}',
   voiceCardSynthesize: 'Try synthesis',
@@ -1776,6 +1785,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRefPickerEmpty: 'No images or videos to add',
   segmentRefImages: 'Images',
   segmentRefVideos: 'Videos',
+  segmentRefResource: 'resource',
+  segmentRefRoles: 'Characters',
+  segmentRefScenes: 'Scenes',
+  segmentRefProps: 'Props',
+  segmentRefCostumes: 'Costumes',
   segmentGenerateAllImages: 'Generate all images',
   segmentGenerateAllVideos: 'Generate all videos',
   segmentGenerateAllImagesDone: 'Generated {done}/{total} images.',
@@ -2475,6 +2489,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceEmotionNarration: '旁白',
   voiceCardRefAudio: '参考音频',
   voiceCardRefAudioPlaceholder: 'outputs 下的路径，如 outputs/voice-ref.wav',
+  voiceCardRefPick: '选择文件',
+  voiceCardPreviewLabel: '最近一次合成',
   voiceCardSave: '存入资源库',
   voiceCardSaved: '音色已保存：{name}',
   voiceCardSynthesize: '试听合成',
@@ -3026,6 +3042,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRefPickerEmpty: '没有可添加的图片或视频',
   segmentRefImages: '图片',
   segmentRefVideos: '视频',
+  segmentRefResource: '资源',
+  segmentRefRoles: '角色',
+  segmentRefScenes: '场景',
+  segmentRefProps: '道具',
+  segmentRefCostumes: '服装',
   segmentGenerateAllImages: '一键生成图片',
   segmentGenerateAllVideos: '一键生成视频',
   segmentGenerateAllImagesDone: '已生成 {done}/{total} 张图片。',

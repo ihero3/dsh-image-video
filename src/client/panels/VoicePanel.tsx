@@ -36,8 +36,12 @@ const EMOTIONS: readonly WorkbenchLocaleKey[] = [
   'voiceEmotionGentle', 'voiceEmotionTense', 'voiceEmotionNarration',
 ]
 
-/** 下拉值 `provider::model` → 请求入参；空值与未知值都当作没选。 */
-function parseModelKey(key: string): { readonly provider: string, readonly model: string } | undefined {
+/** 合成产物在 outputs 下 → 同源只读地址（`/outputs/<文件名>`，与配音卡片同一口径）。 */
+function voiceAudioSrc(path: string): string {
+  return `/outputs/${encodeURIComponent(path.split(/[\\/]/).pop() ?? '')}`
+}
+
+/** 下拉值 `provider::model` → 请求入参；空值与未知值都当作没选。 */function parseModelKey(key: string): { readonly provider: string, readonly model: string } | undefined {
   const separator = key.indexOf('::')
   if (separator <= 0) return undefined
   const provider = key.slice(0, separator)
@@ -112,6 +116,10 @@ export function VoicePanel(props: VoicePanelProps) {
   const [cloning, setCloning] = useState(false)
   const [cloneSample, setCloneSample] = useState<{ name: string; base64: string }>()
   const [cloneName, setCloneName] = useState('')
+  /** 一卡一文件的参考音频（`F12`）：只存文件名与 base64，不写进卡片（卡片只存宿主路径）。 */
+  const [refSamples, setRefSamples] = useState<Readonly<Record<string, { name: string; base64: string }>>>({})
+  /** 上次成功合成的产物（`F12`：合成完就能当场试听，不必去 outputs 里翻）。 */
+  const [preview, setPreview] = useState<{ cardId: string; audioPath: string; voiceId: string } | undefined>(undefined)
   const [error, setError] = useState<string>()
   const [importedFiles] = useWorkbenchField(api, 'pipelineImportedFiles')
   const [pipelineScript] = useWorkbenchField(api, 'pipelineScript')
@@ -260,11 +268,16 @@ export function VoicePanel(props: VoicePanelProps) {
     if (card.voiceId.trim() !== '') return card.voiceId.trim()
     if (typeof api.voiceClone !== 'function') return undefined
     const refPath = (card.refAudioPath ?? '').trim()
-    if (refPath === '' && cloneSample === undefined) return undefined
+    // `F12`：卡上选过参考音频文件时，用这个文件复刻——不要求用户先去 outputs 里找路径
+    const cardSample = refSamples[card.id]
+    if (refPath === '' && cloneSample === undefined && cardSample === undefined) return undefined
     const cloneNameValue = card.name.trim() === '' ? undefined : card.name.trim()
     const result = await api.voiceClone({
       ...refPath !== '' ? { audioPath: refPath } : {},
-      ...refPath === '' && cloneSample !== undefined
+      ...refPath === '' && cardSample !== undefined
+        ? { audioBase64: cardSample.base64, filename: cardSample.name }
+        : {},
+      ...refPath === '' && cardSample === undefined && cloneSample !== undefined
         ? { audioBase64: cloneSample.base64, filename: cloneSample.name }
         : {},
       ...sanitizeVoiceId(card.name) === undefined ? {} : { voiceId: sanitizeVoiceId(card.name) },
@@ -289,6 +302,8 @@ export function VoicePanel(props: VoicePanelProps) {
         pitch: card.pitch,
         ...card.emotion.trim() === '' ? {} : { instruction: card.emotion.trim() },
       })
+      // `F12`：结果留在卡片里当场试听，同时仍给一条可复制的路径通知
+      setPreview({ cardId: card.id, audioPath: result.audio.audioPath, voiceId: result.audio.voiceId })
       onNotice(`${t('voiceCardSynthesized')} · ${result.audio.audioPath}`, 'info')
     } catch (cause) {
       onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
@@ -522,6 +537,33 @@ export function VoicePanel(props: VoicePanelProps) {
                       value={card.refAudioPath ?? ''}
                       onChange={event => { patch(card.id, { refAudioPath: event.target.value }) }} />
                   </label>
+                  {/* `F12`：参考音频也能从本机选文件——不必先把它放进 outputs 再手抄路径 */}
+                  <div className="iv-plan-row" data-voice-card-ref-pick-row={card.id}>
+                    <label className="iv-btn iv-btn--ghost iv-btn--sm" data-voice-card-ref-pick={card.id}>
+                      <Icon name="folder" size={12} />{t('voiceCardRefPick')}
+                      <input
+                        type="file"
+                        accept="audio/*"
+                        data-voice-card-ref-file={card.id}
+                        style={{ display: 'none' }}
+                        onChange={event => {
+                          const file = event.target.files?.[0]
+                          event.target.value = ''
+                          if (file !== undefined) void readFileAsBase64(file).then(base64 => {
+                            if (base64 === '') { onNotice(t('voiceClonePickFile'), 'error'); return }
+                            // 卡片仍只存宿主路径；文件本身留在本面板状态里，复刻时直接上传
+                            setRefSamples(current => ({ ...current, [card.id]: { name: file.name, base64 } }))
+                          })
+                        }} />
+                    </label>
+                    {refSamples[card.id] === undefined
+                      ? null
+                      : (
+                        <span className="iv-meta" data-voice-card-ref-picked={card.id}>
+                          {t('voiceCloneFilePicked').replace('{name}', refSamples[card.id]!.name)}
+                        </span>
+                      )}
+                  </div>
                   <div className="iv-plan-row">
                     <button type="button" className="iv-btn iv-btn--sm" data-voice-card-save={card.id}
                       disabled={projectId === undefined || card.name.trim() === ''}
@@ -536,6 +578,17 @@ export function VoicePanel(props: VoicePanelProps) {
                       {synthesizing === card.id ? t('voiceCardSynthesizing') : t('voiceCardSynthesize')}
                     </button>
                   </div>
+                  {/* `F12`：合成完当场听——以前只弹一条带路径的提示，用户还得自己去 outputs 里找文件 */}
+                  {preview?.cardId !== card.id
+                    ? null
+                    : (
+                      <div className="iv-sb-field" data-voice-card-preview={card.id}>
+                        <span className="iv-meta">{t('voiceCardPreviewLabel')}</span>
+                        <audio controls preload="metadata" style={{ width: '100%' }}
+                          data-voice-card-audio={card.id}
+                          src={voiceAudioSrc(preview.audioPath)} />
+                      </div>
+                    )}
                 </div>
               )}
             </div>
