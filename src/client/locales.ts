@@ -954,6 +954,15 @@ export type WorkbenchLocaleKey =
   | 'helpContactWechat'
   | 'helpVersionTitle'
   | 'helpVersionUnknown'
+  | 'helpUpdateCheck'
+  | 'helpUpdateChecking'
+  | 'helpUpdateAvailable'
+  | 'helpUpdateNow'
+  | 'helpUpdateHint'
+  | 'helpUpdateLatest'
+  | 'helpUpdateFailed'
+  | 'helpUpdateManual'
+  | 'updateChip'
   | 'helpClose'
   | 'exampleProject'
   | 'exampleProjectDone'
@@ -2135,6 +2144,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   helpContactWechat: 'WeChat: i-hero — add me and I will invite you to the group',
   helpVersionTitle: 'Version',
   helpVersionUnknown: 'Host not connected',
+  helpUpdateCheck: 'Check for updates',
+  helpUpdateChecking: 'Checking…',
+  helpUpdateAvailable: 'New version available',
+  helpUpdateNow: 'Update',
+  helpUpdateHint: 'Update opens the Plugins page; refresh after it finishes',
+  helpUpdateLatest: 'Up to date',
+  helpUpdateFailed: 'Could not check for updates',
+  helpUpdateManual: 'Open the Plugins page and update dsh-image-video there',
+  updateChip: 'New version',
   helpClose: 'Close',
   // ---- B-3 融合生图参数化（姿态 / 镜头 / 风格 / 场景裁剪） ----
   fusionPoseLabel: 'Pose',
@@ -3418,6 +3436,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   helpContactWechat: '微信：i-hero，加好友然后拉你入群',
   helpVersionTitle: '版本',
   helpVersionUnknown: '未连接宿主',
+  helpUpdateCheck: '检查更新',
+  helpUpdateChecking: '正在检查…',
+  helpUpdateAvailable: '发现新版本',
+  helpUpdateNow: '去更新',
+  helpUpdateHint: '更新会打开「插件」页；更新完成后刷新页面生效',
+  helpUpdateLatest: '已是最新版本',
+  helpUpdateFailed: '暂时无法检查更新',
+  helpUpdateManual: '请打开左侧「插件」页，找到 dsh-image-video 后更新',
+  updateChip: '新版',
   helpClose: '关闭',
   exampleProject: '示例剧集',
   exampleProjectDone: '示例剧集已建好——去画布试试「快速图片」模板。',

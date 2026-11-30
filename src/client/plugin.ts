@@ -132,6 +132,9 @@ export function apply(ctx: ClientContext): void {
       // 入口不必为它们背文案体积；注册口按 ns 去重（面板重挂载时会再次调用）
       registerExtraLocale,
       bindLocale: (ns) => ctx.locale.bind(ns as never) as unknown as (key: string) => string,
+      // 每天静默查一次新版本，并在帮助浮层里给「去更新」入口（L1，见 docs/UPDATE-NOTICE-PLAN.md）。
+      autoCheckUpdate: true,
+      openPluginPage: () => { openPluginPage(ctx) },
     }),
   }, WorkbenchSeat))
 
@@ -192,4 +195,28 @@ function requireConnection(ctx: ClientContext): ConnectionHandle {
   // 缺少 `ConnectionHandle` 的新成员）；本插件只用 `rpc.call`，运行时形状一致，
   // 显式双重转换避免把版本漂移记成类型错误。
   return connection as unknown as ConnectionHandle
+}
+
+/** DSH「插件」主面板的 id（ui-plugin-manager 注册的 main key）；该插件没装时导航自然退化为无操作。 */
+const PLUGIN_MANAGER_PANEL = 'plugins' as MainPanelId
+
+/**
+ * 把用户送到 DSH「插件」页里的本插件：版本检查后的「去更新」走这里。
+ *
+ * 更新动作**不**由本插件执行（更新会先卸载本插件，弹层连同进度一起消失）：
+ * 交给插件页的官方流程，它负责进度、失败回滚与"重启后生效"的提示。
+ *
+ * 两级回落：`pluginNavigation`（新版宿主，直接定位到本插件）→ `layout`（老版宿主，
+ * 至少打开插件列表）→ 什么都不做（界面已备好"请手动去插件页"的文案）。
+ * @param ctx - client root context.
+ */
+function openPluginPage(ctx: ClientContext): void {
+  const navigation = (ctx as unknown as { get: (name: string) => unknown }).get('pluginNavigation') as
+    { openBundle?: (name: string) => void } | undefined
+  if (typeof navigation?.openBundle === 'function') {
+    navigation.openBundle('dsh-image-video')
+    return
+  }
+  const layout = ctx.get('layout') as { selectPanel?: (id: MainPanelId) => void } | undefined
+  layout?.selectPanel?.(PLUGIN_MANAGER_PANEL)
 }
