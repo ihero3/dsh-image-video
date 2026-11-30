@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>三视创作 · AI 原生影视创作工作台</title>
+<meta name="description" content="三视创作是 AI 原生影视创作工作台：让每个团队都拥有自己的 AI 制片厂。从一句剧本，到一部可交付的短剧；剧本、分镜、生成、配音、剪辑、成片，一个工作台完成。">
+<link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+<script>
+document.documentElement.classList.add('js');
+(function () {
+  var theme = 'dark';
+  try {
+    var saved = localStorage.getItem('sanshi-theme');
+    theme = saved === 'light' || saved === 'dark'
+      ? saved
+      : ((window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark');
+  } catch (e) {}
+  document.documentElement.setAttribute('data-theme', theme);
+})();
+</script>
+<style>
+  :root {
+    --bg: #06090F;
+    --bg-rgb: 6, 9, 15;
+    --bg2: #0B111B;
+    --bg2-rgb: 11, 17, 27;
+    --ink: #EDF1F7;
+    --ink-rgb: 237, 241, 247;
+    --muted: #96A3B8;
+    --muted-rgb: 150, 163, 184;
+    --dim: #6F7C92;
+    --rule: rgba(150, 170, 200, .16);
+    --rule-strong: rgba(150, 170, 200, .3);
+    --accent: #6FA8FF;
+    --accent-rgb: 111, 168, 255;
+    --accent2: #38D9C4;
+    --accent2-rgb: 56, 217, 196;
+    --warm: #E8B56A;
+    --warm-rgb: 232, 181, 106;
+    --on-ink: #05090F;
+    --ink-hover: #FFFFFF;
+    --surface: #10151E;
+    --surface-1: rgba(255, 255, 255, .03);
+    --surface-2: rgba(255, 255, 255, .01);
+    --logo-ring: rgba(255, 255, 255, .14);
+    --logo-shadow: 0 14px 34px rgba(0, 0, 0, .5);
+    --figure-shadow: 0 24px 60px rgba(0, 0, 0, .4);
+    --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', Georgia, serif;
+    --font-sans: 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', 'IBM Plex Mono', Consolas, monospace;
+    --max: 1160px;
+    --nav-h: 64px;
+    /* 统一字号阶梯：标题 / 引导 / 正文 / 卡片 / 微标签 */
+    --fs-h2: clamp(30px, 3.6vw, 44px);
+    --fs-lead: 17px;
+    --fs-body: 15px;
+    --fs-card: 13.5px;
+    --fs-label: 10.5px;
+  }
+  [data-theme="light"] {
+    --bg: #F4F6FA;
+    --bg-rgb: 244, 246, 250;
+    --bg2: #FFFFFF;
+    --bg2-rgb: 255, 255, 255;
+    --ink: #111827;
+    --ink-rgb: 17, 24, 39;
+    --muted: #4B5563;
+    --muted-rgb: 75, 85, 99;
+    --dim: #6B7280;
+    --rule: rgba(17, 24, 39, .12);
+    --rule-strong: rgba(17, 24, 39, .22);
+    --accent: #2563EB;
+    --accent-rgb: 37, 99, 235;
+    --accent2: #0F766E;
+    --accent2-rgb: 15, 118, 110;
+    --warm: #B45309;
+    --warm-rgb: 180, 83, 9;
+    --on-ink: #FFFFFF;
+    --ink-hover: #0B1220;
+    --surface: #FFFFFF;
+    --surface-1: rgba(17, 24, 39, .035);
+    --surface-2: rgba(17, 24, 39, .015);
+    --logo-ring: rgba(17, 24, 39, .18);
+    --logo-shadow: 0 14px 34px rgba(17, 24, 39, .18);
+    --figure-shadow: 0 24px 60px rgba(17, 24, 39, .12);
+  }
+  [data-theme="light"] .hero-bg img { filter: saturate(.85) brightness(.95); }
+  [data-theme="light"] .hero-bg::after { background:
+      radial-gradient(62% 62% at 76% 22%, rgba(var(--bg-rgb), .58), rgba(var(--bg-rgb), .95) 74%),
+      linear-gradient(180deg, rgba(var(--bg-rgb), .92) 0%, rgba(var(--bg-rgb), .82) 42%, var(--bg) 96%),
+      linear-gradient(90deg, var(--bg) 6%, rgba(var(--bg-rgb), .75) 48%, transparent 82%); }
+  [data-theme="light"] .final-bg img { filter: brightness(.82) saturate(.7); }
+  [data-theme="light"] .final-bg::after { background: linear-gradient(180deg, var(--bg) 0%, rgba(var(--bg-rgb), .9) 45%, var(--bg) 100%); }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--font-sans); font-size: 16px; line-height: 1.75;
+    -webkit-font-smoothing: antialiased; overflow-x: hidden;
+    transition: background-color .3s ease, color .3s ease;
+  }
+  ::selection { background: rgba(var(--accent-rgb), .28); color: var(--ink); }
+  a { color: inherit; text-decoration: none; }
+  img, video { max-width: 100%; display: block; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  h1, h2, h3, h4 { font-family: var(--font-serif); font-weight: 700; line-height: 1.22; letter-spacing: -.015em; margin: 0; }
+  h2 { font-size: var(--fs-h2); }
+  h3 { font-size: 21px; }
+  p { margin: 0; }
+  ul, ol { margin: 0; }
+  .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+  .mono { font-family: var(--font-mono); letter-spacing: .06em; }
+
+  .progress { position: fixed; top: 0; left: 0; height: 2px; width: 0; background: var(--accent); z-index: 120; }
+
+  .nav { position: fixed; top: 0; left: 0; right: 0; height: var(--nav-h); z-index: 110; display: flex; align-items: center; border-bottom: 1px solid transparent; transition: background .3s, border-color .3s; }
+  .nav.scrolled { background: rgba(var(--bg-rgb), .88); border-bottom-color: var(--rule); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-logo { width: 26px; height: 26px; flex: none; border-radius: 23%; box-shadow: 0 0 0 1px var(--logo-ring); }
+  .brand-cn { font-family: var(--font-serif); font-size: 16px; font-weight: 700; letter-spacing: .04em; }
+  .brand-en { font-family: var(--font-mono); font-size: 10px; letter-spacing: .16em; color: var(--dim); border-left: 1px solid var(--rule); padding-left: 10px; }
+  .nav-links { display: flex; gap: 26px; font-size: 13.5px; color: var(--muted); }
+  .nav-links a:hover { color: var(--ink); }
+  .nav-cta { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--on-ink); background: linear-gradient(100deg, var(--ink), rgba(var(--ink-rgb), .86)); box-shadow: 0 6px 20px rgba(var(--accent-rgb), .16); transition: box-shadow .2s, background .2s, transform .2s; }
+  .nav-cta:hover { box-shadow: 0 10px 26px rgba(var(--accent-rgb), .28); background: var(--ink-hover); transform: translateY(-1px); }
+  .nav-actions { display: flex; align-items: center; gap: 12px; }
+  .theme-toggle { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--rule-strong); border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; transition: color .2s, border-color .2s, background .2s; }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--ink); background: var(--surface-1); }
+  .theme-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .theme-toggle .ico-moon { display: none; }
+  [data-theme="light"] .theme-toggle .ico-sun { display: none; }
+  [data-theme="light"] .theme-toggle .ico-moon { display: block; }
+
+  .eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+  .eyebrow::before { content: ''; width: 28px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+  .section { padding: 102px 0; border-top: 1px solid var(--rule); }
+  .section-head { max-width: 890px; margin-bottom: 48px; }
+  .section-head h2 { margin-top: 14px; }
+  .section-head p { margin-top: 18px; color: var(--muted); font-size: var(--fs-lead); line-height: 1.85; }
+
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 7px; font-size: 14.5px; font-weight: 600; border: 1px solid transparent; cursor: pointer; transition: transform .2s, background .2s, border-color .2s; }
+  .btn.primary { position: relative; overflow: hidden; background: linear-gradient(100deg, var(--ink), rgba(var(--ink-rgb), .84)); color: var(--on-ink); box-shadow: 0 10px 30px rgba(var(--accent-rgb), .2); }
+  .btn.primary::after { content: ''; position: absolute; top: 0; bottom: 0; left: -70%; width: 45%; background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), .38), transparent); transform: skewX(-18deg); animation: btn-sweep 5s ease-in-out infinite; pointer-events: none; }
+  .btn.primary:hover { background: var(--ink-hover); box-shadow: 0 14px 38px rgba(var(--accent-rgb), .3); transform: translateY(-1px); }
+  @keyframes btn-sweep { 0%, 62% { left: -70%; } 86%, 100% { left: 130%; } }
+  .btn.ghost { border-color: var(--rule-strong); color: var(--ink); }
+  .btn.ghost:hover { border-color: var(--ink); transform: translateY(-1px); }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
+
+  /* hero */
+  .hero { position: relative; padding: calc(var(--nav-h) + 72px) 0 84px; overflow: hidden; }
+  .hero-bg { position: absolute; inset: 0; z-index: 0; }
+  .hero-bg img { width: 100%; height: 100%; object-fit: cover; object-position: 68% 34%; filter: saturate(1) brightness(.78); }
+  /* 极淡网格底纹：让背景不是一张平铺的图，而是有“制作台”的质感 */
+  .hero-bg::before {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(var(--accent-rgb), .055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(var(--accent-rgb), .055) 1px, transparent 1px);
+    background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(78% 72% at 62% 34%, #000 0%, transparent 82%);
+    mask-image: radial-gradient(78% 72% at 62% 34%, #000 0%, transparent 82%);
+  }
+  .hero-bg::after { content: ''; position: absolute; inset: 0; background:
+      radial-gradient(62% 62% at 76% 22%, rgba(var(--bg-rgb), .16), rgba(var(--bg-rgb), .88) 74%),
+      linear-gradient(180deg, rgba(var(--bg-rgb), .86) 0%, rgba(var(--bg-rgb), .72) 42%, var(--bg) 96%),
+      linear-gradient(90deg, var(--bg) 6%, rgba(var(--bg-rgb), .55) 48%, transparent 82%); }
+  .hero .wrap { position: relative; z-index: 1; }
+  .hero-grid { display: grid; grid-template-columns: 1.04fr .96fr; gap: 52px; align-items: center; }
+  .hero-grid > figure { position: relative; top: -14px; }
+  .hero h1 { font-size: clamp(32px, 3.5vw, 49px); line-height: 1.16; margin: 18px 0 22px; letter-spacing: -.03em; }
+  .hero h1 em { font-style: normal; color: var(--accent); }
+  @supports (-webkit-background-clip: text) or (background-clip: text) {
+    .hero h1 em {
+      background: linear-gradient(100deg, var(--accent) 0%, var(--accent2) 78%);
+      -webkit-background-clip: text; background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+  }
+  .lede { max-width: 540px; font-size: var(--fs-lead); color: var(--muted); line-height: 1.9; }
+  .hero .cta-row { margin-top: 30px; }
+  /* 难忘元素：视频时间轴光轨 + 走动的播放头（深浅主题共用） */
+  .signal-track { position: relative; height: 20px; margin-top: 34px; }
+  .signal-line { position: absolute; left: 0; right: 0; top: 9px; height: 2px; background: linear-gradient(90deg, transparent 0%, rgba(var(--accent-rgb), .55) 14%, rgba(var(--accent2-rgb), .55) 66%, transparent 100%); }
+  .signal-line::after { content: ''; position: absolute; inset: -1px 0; background: repeating-linear-gradient(90deg, transparent 0 38px, rgba(var(--accent-rgb), .2) 38px 39px); }
+  .signal-head { position: absolute; top: 4px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 0 3px rgba(var(--accent2-rgb), .14), 0 0 18px 4px rgba(var(--accent2-rgb), .5); animation: signal-run 7s cubic-bezier(.45,0,.25,1) infinite; }
+  .signal-tc { position: absolute; right: 0; top: -1px; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--accent2); }
+  @keyframes signal-run {
+    0% { left: 0; opacity: 1; }
+    92% { left: calc(100% - 12px); opacity: 1; }
+    100% { left: calc(100% - 12px); opacity: 0; }
+  }
+  /* 品牌信息条：四张带图标的能力卡，占满 hero 宽度 */
+  .hero-meta {
+    margin-top: 14px; padding-top: 0;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px;
+  }
+  .hero-meta > span { animation: card-in .55s cubic-bezier(.2,.8,.2,1) backwards; }
+  .hero-meta > span:nth-child(2) { animation-delay: .08s; }
+  .hero-meta > span:nth-child(3) { animation-delay: .16s; }
+  .hero-meta > span:nth-child(4) { animation-delay: .24s; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .hero-meta > span {
+    position: relative; overflow: hidden; min-width: 0;
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px;
+    background: linear-gradient(135deg, var(--surface-1), var(--surface-2));
+    transition: border-color .2s, transform .2s, box-shadow .2s;
+  }
+  .hero-meta > span::before {
+    content: ''; position: absolute; left: 0; top: 0; height: 2px; width: 48%;
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), .85), transparent);
+  }
+  .hero-meta > span:hover { border-color: rgba(var(--accent-rgb), .42); transform: translateY(-2px); box-shadow: 0 12px 30px rgba(var(--bg-rgb), .35); }
+  .hero-meta .ic {
+    width: 38px; height: 38px; flex: none; display: grid; place-items: center;
+    border: 1px solid rgba(var(--accent-rgb), .3); border-radius: 9px;
+    background: rgba(var(--accent-rgb), .1); color: var(--accent);
+  }
+  .hero-meta .ic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .hero-meta .tx { min-width: 0; }
+  .hero-meta b { display: block; font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.4; }
+  .hero-meta small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .hero-meta > span:nth-child(2) .ic { color: var(--accent2); border-color: rgba(var(--accent2-rgb), .34); background: rgba(var(--accent2-rgb), .1); }
+  .hero-meta > span:nth-child(2)::before { background: linear-gradient(90deg, rgba(var(--accent2-rgb), .85), transparent); }
+  .hero-meta > span:nth-child(3) .ic { color: var(--warm); border-color: rgba(var(--warm-rgb), .34); background: rgba(var(--warm-rgb), .1); }
+  .hero-meta > span:nth-child(3)::before { background: linear-gradient(90deg, rgba(var(--warm-rgb), .8), transparent); }
+  .hero-meta > span:nth-child(4) .ic { color: var(--accent); border-color: rgba(var(--accent-rgb), .24); background: rgba(var(--accent-rgb), .07); }
+
+  .figure { position: relative; border: 1px solid var(--rule-strong); border-radius: 10px; overflow: hidden; background: var(--surface); box-shadow: 0 30px 80px rgba(var(--bg-rgb), .55), 0 2px 0 var(--surface-1) inset; }
+  .figure img { width: 100%; height: auto; }
+  .figure-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--rule); background: var(--surface-1); font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--dim); }
+  .figure-bar b { color: var(--muted); font-weight: 600; }
+  .figure-bar i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent2); }
+  figcaption { margin-top: 14px; font-size: 12.5px; color: var(--muted); line-height: 1.75; }
+  figure { margin: 0; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  .stat { padding: 26px 22px; border-left: 1px solid var(--rule); }
+  .stat:first-child { border-left: 0; padding-left: 0; }
+  .stat b { display: block; font-family: var(--font-serif); font-size: clamp(30px, 3.4vw, 44px); line-height: 1.1; letter-spacing: -.02em; text-shadow: 0 0 30px rgba(var(--accent-rgb), .18); }
+  .stat b small { font-family: var(--font-sans); font-size: .42em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+  .stat span { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.65; }
+  .stat em { display: block; margin-top: 6px; font-family: var(--font-mono); font-size: 10px; font-style: normal; color: var(--dim); }
+  .note { margin-top: 18px; font-size: 12.5px; color: var(--muted); line-height: 1.8; }
+
+  /* media pair */
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; align-items: start; max-width: 940px; margin: 0 auto; }
+  .pair .col { display: grid; gap: 8px; }
+  .pair img { width: 100%; height: auto; display: block; }
+  .pair .vwrap { position: relative; padding-bottom: 133.3333%; border-radius: 10px; overflow: hidden; border: 1px solid var(--rule-strong); background: #000; }
+  .pair .vwrap video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .pair .cap { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.7; letter-spacing: .02em; color: var(--muted); }
+  .pair .cap b { color: var(--ink); }
+
+  /* why */
+  .why-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+  .why-card { background: var(--bg); padding: 26px 24px 28px; }
+  .why-card .k { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .1em; color: var(--warm); }
+  .why-card h3 { font-size: 18px; margin: 10px 0 9px; }
+  .why-card p { font-size: 14px; color: var(--muted); line-height: 1.8; }
+  .why-quote { margin-top: 30px; padding: 18px 0 4px 20px; border-left: 2px solid var(--accent); font-family: var(--font-serif); font-size: clamp(18px, 1.8vw, 22px); line-height: 1.7; }
+  .why-quote small { display: block; margin-top: 10px; font-family: var(--font-sans); font-size: 13.5px; color: var(--muted); }
+
+  /* pipeline */
+  .pipe { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; border-top: 1px solid var(--rule); }
+  .pipe-step { padding: 24px 18px 26px 0; border-right: 1px solid var(--rule); }
+  .pipe-step:last-child { border-right: 0; padding-right: 0; }
+  .pipe-step em { display: block; font-family: var(--font-mono); font-size: var(--fs-label); font-style: normal; letter-spacing: .1em; color: var(--accent); }
+  .pipe-step h3 { font-size: 16px; margin: 10px 0 8px; }
+  .pipe-step p { font-size: 13px; color: var(--muted); line-height: 1.75; }
+
+  /* modes */
+  .mode { padding: 46px 0; border-top: 1px solid var(--rule); }
+  .mode:first-of-type { border-top: 0; padding-top: 0; }
+  .mode-head { display: grid; grid-template-columns: .74fr 1.26fr; gap: 40px; align-items: start; margin-bottom: 20px; }
+  .mode-kicker { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .16em; color: var(--accent); margin-bottom: 12px; }
+  .mode h3 { font-size: clamp(23px, 2.2vw, 28px); margin-bottom: 12px; }
+  .mode p { color: var(--muted); font-size: var(--fs-body); line-height: 1.9; }
+  .mode ul { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 9px; }
+  .mode li { position: relative; padding-left: 17px; font-size: 14px; color: var(--ink); line-height: 1.75; }
+  .mode li::before { content: ''; position: absolute; left: 0; top: 10px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent2); }
+  .mode figure { border-radius: 10px; overflow: hidden; border: 1px solid var(--rule-strong); background: #fff; box-shadow: var(--figure-shadow); }
+  .mode figure img { width: 100%; height: auto; display: block; }
+  .mode figure.txt { background: transparent; border: 0; box-shadow: none; overflow: visible; }
+  .mode figcaption { margin-top: 12px; font-size: 12.5px; color: var(--muted); line-height: 1.75; }
+  .node-map { display: flex; align-items: stretch; gap: 8px; padding: 26px 20px; border: 1px solid var(--rule); border-radius: 10px; background: linear-gradient(180deg, var(--surface-1), var(--surface-2)); }
+  .node-map .nd { flex: 1; border: 1px solid var(--rule-strong); border-radius: 6px; padding: 11px 8px; text-align: center; background: var(--surface-1); min-width: 0; }
+  .node-map .nd b { display: block; font-size: 12.5px; color: var(--ink); margin-bottom: 4px; }
+  .node-map .nd span { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--muted); }
+  .node-map .nd.on { border-color: rgba(var(--accent2-rgb), .45); }
+  .node-map .ar { align-self: center; color: var(--dim); font-size: 11px; }
+  /* 传统链路：可读的步骤胶囊，而不是 10px 的小按钮 */
+  .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 26px; }
+  .chain span { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-sans); font-size: 13.5px; letter-spacing: 0; padding: 10px 16px; border: 1px solid var(--rule-strong); border-radius: 8px; color: var(--ink); background: var(--surface-1); }
+  .chain span:first-of-type { border-color: rgba(var(--accent-rgb), .5); color: var(--accent); box-shadow: 0 0 22px rgba(var(--accent-rgb), .12) inset; }
+  .chain span:first-of-type::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .chain span.on { color: var(--accent2); border-color: rgba(var(--accent2-rgb), .45); }
+  .chain i { color: var(--accent); font-style: normal; font-size: 16px; line-height: 1; }
+
+  /* base */
+  .base-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); margin-top: 34px; }
+  .base { background: var(--bg); padding: 24px 20px 26px; }
+  .base .n { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .1em; color: var(--accent); }
+  .base h4 { font-size: 15px; margin: 8px 0 7px; }
+  .base p { font-size: 13px; color: var(--muted); line-height: 1.7; }
+  .matrix td:first-child { width: 26%; }
+  .matrix thead th:last-child, .matrix td:last-child { color: var(--accent2); }
+  .matrix .dot { font-size: 14px; }
+
+  /* capabilities */
+  .caps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+  .cap { background: var(--bg); padding: 30px 26px 32px; }
+  .cap .n { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .12em; color: var(--dim); }
+  .cap h3 { font-size: 19px; margin: 12px 0 10px; }
+  .cap p { font-size: 14px; color: var(--muted); line-height: 1.85; }
+  .cap dl { margin: 18px 0 0; display: grid; gap: 8px; font-size: 13px; }
+  .cap dt { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .06em; color: var(--accent); }
+  .cap dd { margin: 0; color: var(--ink); line-height: 1.7; }
+
+  /* table */
+  .table-wrap { overflow: auto; border: 1px solid var(--rule); border-radius: 10px; }
+  table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 16px 18px; text-align: left; border-bottom: 1px solid var(--rule); vertical-align: top; line-height: 1.7; }
+  thead th { background: var(--surface-1); font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td:first-child { width: 20%; color: var(--ink); font-weight: 600; }
+  td:nth-child(2) { color: var(--dim); }
+  td:nth-child(3) { color: var(--ink); }
+  .mark { color: var(--accent2); font-family: var(--font-mono); font-size: 11px; }
+
+  /* limits */
+  .limits { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  .limits h3 { font-size: 18px; margin-bottom: 14px; }
+  .limits ul { list-style: none; padding: 0; display: grid; gap: 10px; }
+  .limits li { font-size: 14px; color: var(--muted); line-height: 1.75; padding-left: 16px; position: relative; }
+  .limits li::before { content: ''; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); }
+  .limits .ok li::before { background: rgba(var(--accent2-rgb), .8); }
+  .limits .no li::before { background: rgba(232, 181, 106, .8); }
+
+  /* audiences */
+  .aud { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+  .aud-card { background: var(--bg); padding: 26px 22px 28px; }
+  .aud-card h3 { font-size: 16px; margin-bottom: 9px; }
+  .aud-card p { font-size: 13.5px; color: var(--muted); line-height: 1.8; }
+  .aud-card .tag { display: inline-block; margin-top: 14px; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--dim); }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+  .step { background: var(--bg); padding: 26px 22px 28px; }
+  .step .n { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .1em; color: var(--accent); }
+  .step h3 { font-size: 16px; margin: 10px 0 8px; }
+  .step p { font-size: 13.5px; color: var(--muted); line-height: 1.75; }
+
+  /* faq */
+  .faq { border-top: 1px solid var(--rule); }
+  details { border-bottom: 1px solid var(--rule); }
+  summary { list-style: none; cursor: pointer; padding: 20px 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 15.5px; font-weight: 600; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: '+'; color: var(--accent); font-family: var(--font-mono); font-size: 16px; }
+  details[open] summary::after { content: '−'; }
+  details p { padding: 0 0 22px; max-width: 860px; color: var(--muted); font-size: 14.5px; line-height: 1.9; }
+
+  /* final */
+  .final { position: relative; padding: 110px 0; text-align: center; border-top: 1px solid var(--rule); overflow: hidden; }
+  .final-bg { position: absolute; inset: 0; z-index: 0; }
+  .final-bg img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: brightness(.35) saturate(.85); }
+  .final-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, var(--bg) 0%, rgba(var(--bg-rgb), .55) 45%, var(--bg) 100%); }
+  .final-inner { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; padding: 0 28px; }
+  .final-logo { width: 54px; height: 54px; margin: 0 auto 22px; border-radius: 23%; box-shadow: 0 0 0 1px var(--logo-ring), var(--logo-shadow); }
+  .final .eyebrow { justify-content: center; }
+  .final .eyebrow::before { display: none; }
+  .final h2 { margin-top: 14px; }
+  .final p { margin-top: 18px; color: var(--muted); font-size: var(--fs-lead); }
+  .final .cta-row { justify-content: center; margin-top: 30px; }
+  .contact { margin-top: 26px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); letter-spacing: .03em; }
+
+  /* footer */
+  .footer { border-top: 1px solid var(--rule); padding: 56px 0 32px; font-size: 12.5px; color: var(--muted); }
+  .footer-top { display: flex; justify-content: space-between; gap: 40px; flex-wrap: wrap; margin-bottom: 44px; }
+  .footer-brand { max-width: 660px; }
+  .footer-brand .brand-logo { width: 22px; height: 22px; }
+  .footer-brand p { margin-top: 12px; font-size: 12px; color: var(--dim); line-height: 1.85; }
+  .footer-links { display: flex; gap: 48px; flex-wrap: wrap; }
+  .footer-links h4 { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; color: var(--accent); margin-bottom: 12px; }
+  .footer-links a { display: block; font-size: 12px; color: var(--muted); margin-bottom: 7px; }
+  .footer-links a:hover { color: var(--ink); }
+  .sources { border-top: 1px solid var(--rule); padding-top: 22px; }
+  .sources h4 { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .12em; color: var(--muted); margin: 0 0 12px; }
+  .sources ol { padding-left: 1.1rem; font-size: 11.5px; color: var(--dim); display: grid; gap: 6px; }
+  .sources li { line-height: 1.7; overflow-wrap: break-word; }
+  .sources a { color: var(--accent); word-break: break-all; }
+  .copyright { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--dim); }
+
+  .js .reveal { opacity: 0; transform: translateY(16px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.8,.2,1); }
+  .js .reveal.in { opacity: 1; transform: none; }
+
+  /* 卡片：顶部渐变细线 + 轻微交互反馈（不选 .pair .cap，那是图注不是卡片） */
+  .why-card, .caps .cap, .aud-card, .step, .base { position: relative; overflow: hidden; transition: background-color .2s ease; }
+  .why-card::before, .caps .cap::before, .aud-card::before, .step::before, .base::before {
+    content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 2px;
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), .6), rgba(var(--accent2-rgb), .28) 55%, transparent 88%);
+    opacity: .6; transition: opacity .2s; pointer-events: none;
+  }
+  .why-card:hover, .caps .cap:hover, .aud-card:hover, .step:hover, .base:hover { background: var(--surface-1); }
+  .why-card:hover::before, .caps .cap:hover::before, .aud-card:hover::before, .step:hover::before, .base:hover::before { opacity: 1; }
+
+  @media (max-width: 1080px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 40px; }
+    .hero-bg img { object-position: 50% 22%; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat { border-left: 0; border-top: 1px solid var(--rule); padding-left: 0; }
+    .stat:nth-child(odd) { border-right: 1px solid var(--rule); padding-right: 18px; }
+    .stat:first-child, .stat:nth-child(2) { border-top: 0; }
+    .pipe { grid-template-columns: 1fr 1fr; }
+    .pipe-step { border-right: 0; border-bottom: 1px solid var(--rule); padding-right: 18px; }
+    .mode-head { grid-template-columns: 1fr; gap: 16px; }
+    .caps, .aud, .steps { grid-template-columns: 1fr 1fr; }
+    .limits, .pair { grid-template-columns: 1fr; gap: 24px; }
+  }
+  @media (max-width: 900px) {
+    .nav-links { display: none; }
+    .hero-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .hero-meta > span { padding: 12px 13px; gap: 10px; }
+    .hero-meta .ic { width: 34px; height: 34px; }
+  }
+  @media (max-width: 720px) {
+    .wrap { padding: 0 20px; }
+    .section { padding: 72px 0; }
+    .section-head { margin-bottom: 36px; }
+    .section-head p { font-size: 16px; }
+    .hero { padding-top: calc(var(--nav-h) + 48px); padding-bottom: 60px; }
+    .signal-track { margin-top: 26px; }
+    .hero-meta { margin-top: 14px; }
+    .hero-meta b { font-size: 12.5px; }
+    .hero-meta small { font-size: 10.5px; }
+    .stats, .caps, .aud, .steps, .why-grid, .base-grid { grid-template-columns: 1fr; }
+    .stat { border-right: 0 !important; }
+    .pipe { grid-template-columns: 1fr; }
+    .chain { gap: 8px; }
+    .chain span { padding: 9px 12px; font-size: 12.5px; }
+    .chain i { font-size: 14px; }
+    table { font-size: 13px; }
+    .footer-links { gap: 30px; }
+    .cta-row .btn { width: 100%; justify-content: center; }
+  }
+  @media (max-width: 560px) {
+    .hero-meta { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .js .reveal { opacity: 1; transform: none; transition: none; }
+    .signal-head, .btn.primary::after, .hero-meta > span { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+
+<nav class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="三视创作">
+      <img class="brand-logo" src="./assets/logo.svg" alt="" aria-hidden="true">
+      <span class="brand-cn">三视创作</span>
+      <span class="brand-en">THREE VIDEO</span>
+    </a>
+    <div class="nav-links">
+      <a href="#why">为什么是三视</a>
+      <a href="#pipeline">生产链路</a>
+      <a href="#modes">四个模式</a>
+      <a href="#caps">核心机制</a>
+      <a href="#faq">常见问题</a>
+    </div>
+    <div class="nav-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换到白天模式" title="切换到白天模式">
+        <svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <a class="nav-cta" href="#start">申请内测 <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-bg" aria-hidden="true">
+      <img src="./assets/still-01.jpg" alt="">
+    </div>
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow">AI-NATIVE MEDIA PRODUCTION WORKBENCH</p>
+          <h1>让每个团队都拥有自己的<br><em>AI 制片厂</em></h1>
+          <p class="lede">从一句剧本，到一部可交付的短剧。剧本 · 分镜 · 生成 · 配音 · 剪辑 · 成片，一个工作台完成。不是又一个生成器，是生成器之上的 AI 生产系统。</p>
+          <div class="cta-row">
+            <a class="btn primary" href="#start">申请内测 <span aria-hidden="true">→</span></a>
+            <a class="btn ghost" href="#pipeline">看一遍完整链路</a>
+          </div>
+        </div>
+
+        <figure class="reveal">
+          <div class="figure">
+            <div class="figure-bar"><i></i><b>一屏完成</b> · 写剧本、拆分镜、出图出片、进时间轴精剪</div>
+            <img src="./assets/shot-script.jpg" alt="三视创作工作台：剧本生成页，左侧为分段与分镜提示词、引用资源与模型选择，右侧为预览面板，显示第 1 镜的实际生成结果" width="1760" height="1280" loading="eager">
+          </div>
+          <figcaption>实际界面：① 剧本 → 分段 → 分镜；② 逐镜生成；③ 时间轴精剪成片。引用只存 ID，断链可显示、可修复。</figcaption>
+        </figure>
+      </div>
+
+      <div class="signal-track" aria-hidden="true">
+        <span class="signal-line"></span>
+        <span class="signal-head"></span>
+        <span class="signal-tc">00:00:05:00</span>
+      </div>
+
+      <p class="hero-meta reveal">
+        <span>
+          <i class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg></i>
+          <span class="tx"><b>ThreeVideo 生态</b><small>桌面创作端 · 原生工作台</small></span>
+        </span>
+        <span>
+          <i class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M5 8v4a3 3 0 0 0 3 3h2M19 8v4a3 3 0 0 1-3 3h-2"/></svg></i>
+          <span class="tx"><b>4 家服务商</b><small>按任务自动路由模型</small></span>
+        </span>
+        <span>
+          <i class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 3l4 4M14 6l3 3"/></svg></i>
+          <span class="tx"><b>登录免配置 · 本地优先</b><small>一个账号即可，数据不出本机</small></span>
+        </span>
+        <span>
+          <i class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></i>
+          <span class="tx"><b>Windows · macOS</b><small>桌面端原生运行</small></span>
+        </span>
+      </p>
+    </div>
+  </section>
+
+
+  <!-- WHY -->
+  <section class="section" id="why">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">THE BREAK</p>
+        <h2>一条 3 分钟短剧，传统要跨 7 个工具</h2>
+        <p>每一次跨工具，都是一次重新描述、重新抽卡、重新对账。</p>
+      </div>
+      <div class="chain reveal" aria-label="传统链路：剧本、角色设定、分镜、生图、生视频、配音、剪辑导出">
+        <span>剧本</span><i>›</i><span>角色设定</span><i>›</i><span>分镜</span><i>›</i><span>生图</span><i>›</i><span>生视频</span><i>›</i><span>配音</span><i>›</i><span>剪辑导出</span>
+      </div>
+      <div class="why-grid reveal" style="margin-top:28px">
+        <div class="why-card"><span class="k">01 / 穿帮</span><h3>一致性靠抽卡</h3><p>角色脸、服装、场景在每个工具里重新描述。</p></div>
+        <div class="why-card"><span class="k">02 / 返工</span><h3>一镜不满意，整链重来</h3><p>时间与调用成本不可见。</p></div>
+        <div class="why-card"><span class="k">03 / 断链</span><h3>素材无法复用、无法交付</h3><p>散落在文件夹、聊天记录、网盘。</p></div>
+      </div>
+      <div class="why-quote reveal">模型越强，工具越碎，返工越多。<small>真正被浪费的不是生成次数，是「让同一个人、同一个场景、同一套风格保持一致」的协作成本。</small></div>
+    </div>
+  </section>
+
+  <!-- REAL OUTPUT -->
+  <section class="section" id="output">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">REAL OUTPUT</p>
+        <h2>从「抽卡」，到「可复现的镜头生产」</h2>
+        <p>目标：同一个角色，跨 10 集不穿帮。下面两张图来自同一个项目：《霓虹雨夜》第 1 集。左图是第 1 镜生成的定妆级画面，右图是同一条分镜生成的 5 秒视频。定妆照、场景图、道具图一次沉淀，多集复用。</p>
+      </div>
+      <div class="pair reveal">
+        <div class="col">
+          <img src="./assets/still-01.jpg" alt="第 1 镜生成画面：雨夜霓虹街口，角色撑黑伞回头" width="1000" height="1333" loading="lazy" style="border-radius:10px;border:1px solid var(--rule-strong)">
+          <p class="cap"><b>静帧</b> · 1152×1536 · 图生图 · 项目资源：角色「小雨」+ 场景「雨夜霓虹街口」+ 道具「黑伞」</p>
+        </div>
+        <div class="col">
+          <div class="vwrap"><video src="./assets/clip-01.mp4" poster="./assets/poster-01.jpg" controls playsinline preload="metadata"></video></div>
+          <p class="cap"><b>同一条分镜的视频</b> · 768×1024 · 5.2 秒 · 图生视频 · 可按镜头单独重生成，不影响其他镜头</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PIPELINE -->
+  <section class="section" id="pipeline">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">THE SOLUTION</p>
+        <h2>AI 制片厂：一条从剧本到成片的 AI 生产线</h2>
+        <p>不是把工具做得更多，而是把链路收得更短。一个事实源、实体隔离、模型可插拔——每一步都写回同一个项目。</p>
+      </div>
+      <div class="pipe reveal">
+        <div class="pipe-step"><em>01</em><h3>剧本</h3><p>长文本理解，保留原文与引用。</p></div>
+        <div class="pipe-step"><em>02</em><h3>分段·分镜</h3><p>30 / 60 / 180 秒，一键拆镜。</p></div>
+        <div class="pipe-step"><em>03</em><h3>资源库</h3><p>角色 / 场景 / 道具，参考图与定妆照。</p></div>
+        <div class="pipe-step"><em>04</em><h3>逐镜生成</h3><p>图 / 视频，多模型可换。</p></div>
+        <div class="pipe-step"><em>05</em><h3>时间轴</h3><p>三轨剪辑，字幕与配音。</p></div>
+        <div class="pipe-step"><em>06</em><h3>成片</h3><p>成品导出，竖屏预设。</p></div>
+      </div>
+      <div class="caps reveal" style="margin-top:34px">
+        <div class="cap"><span class="n">01 / 一个事实源</span><h3>全局引用资源</h3><p>项目 → 集 → 分段 → 分镜，全局引用资源，断链可显示、可修复。</p></div>
+        <div class="cap"><span class="n">02 / 实体隔离</span><h3>分镜只做拼接</h3><p>每个角色 / 道具 / 场景独立提示词，分镜只做拼接，从源头防穿帮。</p></div>
+        <div class="cap"><span class="n">03 / 模型可插拔</span><h3>不锁死单一模型</h3><p>4 家服务商按家族自动路由，登录免配置，本地优先。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MODES -->
+  <section class="section" id="modes">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">PRODUCT</p>
+        <h2>四个模式，一套项目资源</h2>
+        <p>从一键出图到专业剪辑，共用同一套资源、任务与项目。一个项目，一份事实源；四个模式共用同一套资源与任务账本。</p>
+      </div>
+
+      <article class="mode">
+        <div class="mode-head reveal">
+          <div>
+            <p class="mode-kicker">01 / 轻量 · QUICK CREATE</p>
+            <h3>快速创作</h3>
+          </div>
+          <div>
+            <p>一句话出一镜。对话即创作，结果自动登记进素材库。</p>
+            <ul>
+              <li>文生图 / 图生视频，最多 8 张参考图</li>
+              <li>产物自动入库，可继续看图生视频或加入时间轴</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="reveal">
+          <img src="./assets/shot-quick.jpg" alt="快速创作页：提示词输入、生图与生视频切换、参考图区域与高级参数" width="1700" height="802" loading="lazy">
+          <figcaption>实际界面：一次请求只表达一个画面；生成结果进入项目素材库，而不是散落在下载目录。</figcaption>
+        </figure>
+      </article>
+
+      <article class="mode">
+        <div class="mode-head reveal">
+          <div>
+            <p class="mode-kicker">02 / 核心 · SCRIPT TO SHOT</p>
+            <h3>剧本生成</h3>
+          </div>
+          <div>
+            <p>剧集 → 集 → 分段 → 分镜。逐镜可改、可生成、可追溯；先结构化，再生成，先隔离实体，再拼接分镜。</p>
+            <ul>
+              <li>四步递进抽取：角色 → 道具 → 场景 → 分镜</li>
+              <li>引用语法 <span class="mono">@n</span> 绑定项目资源，断链可显示、可修复</li>
+              <li>男频 / 女频风格路由：男频重爽点与权力关系，女频重情感与微表情</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="reveal">
+          <img src="./assets/shot-script-band.jpg" alt="分镜编辑区：镜头 1 的图片提示词、引用的场景与风格、图像模型选择与生成按钮" width="1780" height="790" loading="lazy">
+          <figcaption>实际界面：一镜之内，图片提示词与视频提示词分开写；<span class="mono">@1</span> 场景、<span class="mono">@2</span> 风格以引用绑定，改风格只改一处。</figcaption>
+        </figure>
+      </article>
+
+      <article class="mode">
+        <div class="mode-head reveal">
+          <div>
+            <p class="mode-kicker">03 / 专业 · NODE WORKFLOW</p>
+            <h3>专业工作流</h3>
+          </div>
+          <div>
+            <p>15 类节点、5 套模板。可编排、可复用、可缓存。</p>
+            <ul>
+              <li>节点级缓存命中就不重跑，失败只重跑该节点及其下游</li>
+              <li>兼容 ComfyUI 的 UI 与 API 两种 JSON，以及本产品的项目包</li>
+              <li>映射不了的节点保留为外部节点：看得见、导得回，但不假装能运行</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="reveal">
+          <img src="./assets/shot-script1.jpg" alt="专业工作流画布：创作输入、剧本、分镜、图片生成、视频生成与预览节点依次连接，右侧预览为真实生成结果" width="2238" height="1257" loading="lazy">
+          <figcaption>实际界面：节点图把产线固定下来，可保存、可套模板、可缓存；右侧预览是真实的生成结果。</figcaption>
+        </figure>
+      </article>
+
+      <article class="mode">
+        <div class="mode-head reveal">
+          <div>
+            <p class="mode-kicker">04 / 交付 · TIMELINE</p>
+            <h3>时间轴 · 成片</h3>
+          </div>
+          <div>
+            <p>最后一公里：在同一个工作台里剪完、配完、导出。生成不是终点，可播放的成片才是。</p>
+            <ul>
+              <li>三轨剪辑：视频 / 音频 / 字幕，分割、复制、裁剪、自动接续</li>
+              <li>字幕导入 / 导出 / 按字数断行；TTS 合成、音色克隆、配音计划与时长估算</li>
+              <li>抖音竖版 / YouTube 1080p 预设，2K / 60fps / 自定义码率</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="reveal">
+          <img src="./assets/shot-timeline.jpg" alt="时间轴页：视频轨一条 30 秒片段，字幕轨三段字幕卡片，下方为片段参数与导出设置" width="1680" height="888" loading="lazy">
+          <figcaption>实际界面：V1 视频轨、A1 音频轨、S1 字幕轨；下方是片段起点 / 时长 / 变速 / 淡入淡出，以及导出规格与「导出成片」。</figcaption>
+        </figure>
+      </article>
+
+      <div class="base-grid reveal">
+        <div class="base"><span class="n">01</span><h4>剧集资源库</h4><p>角色 / 场景 / 道具 / 音色</p></div>
+        <div class="base"><span class="n">02</span><h4>全局素材库</h4><p>图 / 视频 / 音频，跨集复用</p></div>
+        <div class="base"><span class="n">03</span><h4>任务账本</h4><p>状态 / 耗时 / 成本 / 重跑</p></div>
+        <div class="base"><span class="n">04</span><h4>项目包</h4><p>导出 / 导入 / 搬机器</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CAPABILITIES -->
+  <section class="section" id="caps">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">GENERATION & FINISH</p>
+        <h2>模型可换，资源不换，镜头不穿帮</h2>
+        <p>不押注单一模型，也不让用户为换模型重做资源。只有「模型不被该服务商接受」才回退；鉴权、配额、网络错误响亮失败，绝不重复扣费。</p>
+      </div>
+
+      <div class="caps reveal">
+        <div class="cap">
+          <span class="n">01 / ASSETS</span>
+          <h3>实体隔离与防穿帮</h3>
+          <p>角色、场景、道具各自独立提示词，分镜只做拼接，不让模型重写长相。</p>
+          <dl>
+            <dt>四步递进抽取</dt>
+            <dd>角色 → 道具 → 场景 → 分镜，一次只解决一类实体。</dd>
+            <dt>跨集复用</dt>
+            <dd>定妆照、场景图、道具图一次沉淀，多集复用；同一个角色，跨 10 集不穿帮。</dd>
+          </dl>
+        </div>
+        <div class="cap">
+          <span class="n">02 / ROUTING</span>
+          <h3>四家服务商，按家族路由</h3>
+          <p>Threevideo（聚合器 · 默认）· 万象 wanx（阿里云百炼）· MiniMax（官方平台）· Seedance 2.5（火山引擎 Ark）。</p>
+          <dl>
+            <dt>生成能力</dt>
+            <dd>文生图 / 图生图最多 8 张参考图；文生视频 / 图生视频首尾帧驱动；视频编辑与续写。</dd>
+            <dt>可靠性</dt>
+            <dd>幂等键 · 不重复扣费 · 异步轮询 · 取消 · 登录免配置 / 本地优先。</dd>
+          </dl>
+        </div>
+        <div class="cap">
+          <span class="n">03 / DELIVERY</span>
+          <h3>剪完、配完、导出</h3>
+          <p>生成 → 剪辑 → 成片，不再导出来回倒腾。三轨剪辑、字幕烧录可关、TTS 与音色克隆，导出预设就位。</p>
+          <dl>
+            <dt>进度可见</dt>
+            <dd>可取消、可重试；导出历史与失败原因，不抛栈。</dd>
+            <dt>规格受控</dt>
+            <dd>抖音竖版 / YouTube 1080p 预设，2K / 60fps / 自定义码率。</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPARE -->
+  <section class="section" id="compare">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">POSITIONING</p>
+        <h2>最完整的生产线</h2>
+        <p>单点能力容易被追平；跨工具闭环与资源沉淀不会。我们的身位：做「AI 制片厂」的操作系统，而不是再做一个模型。</p>
+      </div>
+      <div class="table-wrap reveal">
+        <table class="matrix">
+          <thead>
+            <tr><th scope="col">维度</th><th scope="col">单点工具常见做法</th><th scope="col">三视创作</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>剧本 → 成片闭环</td><td>跨 7 个工具，重新描述、抽卡、对账</td><td><span class="mark dot">●</span> 一个工作台完成</td></tr>
+            <tr><td>角色 / 场景一致性</td><td>每个工具里重新描述，一致性靠抽卡</td><td><span class="mark dot">●</span> 资源 + 引用，跨集复用</td></tr>
+            <tr><td>多模型路由与兜底</td><td>押注单一模型，换模型重做资源</td><td><span class="mark dot">●</span> 4 家按家族自动路由，登录免配置</td></tr>
+            <tr><td>本地 / 隐私 / 登录免配置</td><td>素材上传第三方，密钥托管</td><td><span class="mark dot">●</span> 本地优先，密钥自带</td></tr>
+            <tr><td>成本可核算、可复用</td><td>分散计费，月底手工对账</td><td><span class="mark dot">●</span> 任务账本记录状态 / 耗时 / 成本 / 重跑</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- AUDIENCE -->
+  <section class="section" id="who">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">WHO IT'S FOR</p>
+        <h2>满足低成本专业成片需求</h2>
+        <p>不是给模型爱好者试参数的工具，是给需要按时交付、需要控制成本、需要复用资源的人用的工作台。</p>
+      </div>
+      <div class="aud reveal">
+        <div class="aud-card">
+          <h3>短剧团队</h3>
+          <p>多集、多角色、强一致性。把跨集返工压到最低，让每一集都接得住上一集。</p>
+          <span class="tag">系列短剧 / 漫剧</span>
+        </div>
+        <div class="aud-card">
+          <h3>品牌与广告</h3>
+          <p>同一产品、同一人物快速出多版创意；改文案不用重拍，换尺寸不用重做。</p>
+          <span class="tag">多版本投放</span>
+        </div>
+        <div class="aud-card">
+          <h3>MCN 与工作室</h3>
+          <p>模板化产线、批量任务、成本可核算。把成熟的一条产线复制给每个小组。</p>
+          <span class="tag">批量交付</span>
+        </div>
+        <div class="aud-card">
+          <h3>独立创作者</h3>
+          <p>一个人也能跑完剧本到成片。没有团队，也能有稳定的产出节奏。</p>
+          <span class="tag">个人 IP</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEPS -->
+  <section class="section" id="start-steps">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">GET STARTED</p>
+        <h2>从安装到第一部成片，只需四步</h2>
+        <p>不需要重构现有流程。先用一个真实项目跑通，再把模板复制到下一部。</p>
+      </div>
+      <div class="steps reveal">
+        <div class="step"><span class="n">STEP 01</span><h3>安装并登录</h3><p>在 DSH 桌面端安装三视创作插件，登录后按提示配置模型服务。</p></div>
+        <div class="step"><span class="n">STEP 02</span><h3>导入剧本</h3><p>粘贴或导入剧本，设定集数、每集段数与目标时长。</p></div>
+        <div class="step"><span class="n">STEP 03</span><h3>拆分镜并生成</h3><p>一键拆成集、分段、分镜；确认实体提示词后逐镜生成。</p></div>
+        <div class="step"><span class="n">STEP 04</span><h3>时间轴出片</h3><p>剪辑、字幕、配音，选好规格直接导出成片。</p></div>
+      </div>
+      <div class="cta-row" style="margin-top:28px">
+        <a class="btn primary" href="mailto:contact@threevideo.com?subject=申请三视创作内测">申请内测 <span aria-hidden="true">→</span></a>
+        <a class="btn ghost" href="mailto:contact@threevideo.com?subject=预约三视创作演示">预约 20 分钟演示</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section" id="faq">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">FAQ</p>
+        <h2>常见问题</h2>
+      </div>
+      <div class="faq reveal">
+        <details open>
+          <summary>和直接用各家模型网页版有什么区别？</summary>
+          <p>网页版解决“生成一次”，这里解决“生成一百次还能对齐”。区别在三处：角色与场景是项目资源而非每次重写的描述；每一镜的提示词、模型与产物都写回同一个项目；剪辑、字幕与导出在同一处完成，不需要跨软件搬运和二次对账。</p>
+        </details>
+        <details>
+          <summary>支持哪些模型？可以自带密钥吗？</summary>
+          <p>已接入四家服务商：Threevideo（聚合器 · 默认）、万象 wanx（阿里云百炼）、MiniMax（官方平台）、Seedance 2.5（火山引擎 Ark）。覆盖文生图 / 图生图（最多 8 张参考图）、文生视频 / 图生视频（首尾帧驱动）与视频编辑。按家族自动路由，聚合器兜底；支持 登录免配置，换模型不需要重做角色与场景资源。</p>
+        </details>
+        <details>
+          <summary>我的素材会被上传吗？</summary>
+          <p>项目与素材默认保存在本机。只有在你发起生成时，才会把该次任务必要的输入（提示词、参考图等）发送给所选服务商。诊断日志不含提示词与绝对路径。</p>
+        </details>
+        <details>
+          <summary>生成失败会重复扣费吗？</summary>
+          <p>不会。提交超时只按 request_id 反查结果；一旦拿到任务 ID，不再重提同样的任务。可重试错误使用退避重试，鉴权、配额、网络等错误会直接报出，不伪装成一次成功。</p>
+        </details>
+        <details>
+          <summary>需要会剪辑吗？</summary>
+          <p>不需要。时间轴按镜头顺序排列，支持分割、复制、裁剪、自动接续与字幕断行；选好竖屏或横屏预设即可导出。会剪辑的人也可以用三轨时间轴做精修，并用预设固定导出规格。</p>
+        </details>
+        <details>
+          <summary>能导出什么规格？</summary>
+          <p>MP4。分辨率、帧率（24 / 25 / 30 / 60）、画面比例与码率均可设定并保存为预设，字幕可选烧录或归一化音量。导出进度可见、可取消；失败保留原因并可重试。</p>
+        </details>
+        <details>
+          <summary>能导入已有的工作流吗？</summary>
+          <p>可以。兼容常见UI 格式（nodes + links，LiblibAI 导出同构）与 API 格式（class_type + inputs），也支持本产品的项目包。无法映射的节点会保留为外部节点：看得见、导得回。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- FINAL -->
+  <section class="final" id="start">
+    <div class="final-bg" aria-hidden="true"><img src="./assets/still-01.jpg" alt=""></div>
+    <div class="final-inner">
+      <img class="final-logo" src="./assets/logo.svg" alt="三视创作" loading="lazy">
+      <p class="eyebrow">START HERE</p>
+      <h2>让每个团队都拥有自己的<br>AI 制片厂</h2>
+      <p>从一句剧本，到一部可交付的短剧。ThreeVideo 生态 · 桌面创作端。</p>
+      <div class="cta-row">
+        <a class="btn primary" href="mailto:contact@threevideo.com?subject=申请三视创作内测">申请内测 <span aria-hidden="true">→</span></a>
+        <a class="btn ghost" href="mailto:contact@threevideo.com?subject=预约三视创作演示">预约演示</a>
+      </div>
+      <p class="contact">contact@threevideo.com · 三视创作 Three Video</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <a class="brand" href="#top"><img class="brand-logo" src="./assets/logo.svg" alt="" aria-hidden="true"><span class="brand-cn">三视创作</span><span class="brand-en">THREE VIDEO</span></a>
+        <p>三视创作 · AI 原生影视创作工作台。ThreeVideo 生态 · 桌面创作端 · 「AI 制片厂」</p>
+      </div>
+      <div class="footer-links">
+        <div>
+          <h4>PRODUCT</h4>
+          <a href="#pipeline">生产链路</a>
+          <a href="#modes">四个模式</a>
+          <a href="#caps">核心机制</a>
+        </div>
+        <div>
+          <h4>USE CASES</h4>
+          <a href="#who">短剧团队</a>
+          <a href="#who">品牌与广告</a>
+          <a href="#who">MCN 与工作室</a>
+        </div>
+        <div>
+          <h4>SUPPORT</h4>
+          <a href="#faq">常见问题</a>
+          <a href="mailto:contact@threevideo.com">联系我们</a>
+        </div>
+      </div>
+    </div>
+
+
+    <p class="copyright">© 2026 ThreeVideo · 三视创作 · AI 原生影视创作工作台</p>
+  </div>
+</footer>
+
+<script src="./assets/app.js"></script>
+</body>
+</html>
