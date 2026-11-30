@@ -88,6 +88,12 @@ export type WorkbenchLocaleKey =
   | 'voiceEmotionNarration'
   | 'voiceCardRefAudio'
   | 'voiceCardRefAudioPlaceholder'
+  | 'voiceCardRefPick'
+  | 'voiceCardPreviewLabel'
+  | 'voiceCardRegister'
+  | 'voiceCardRegistering'
+  | 'voiceCardRegistered'
+  | 'voiceCardRegisterNeedsProject'
   | 'voiceCardSave'
   | 'voiceCardSaved'
   | 'voiceCardSynthesize'
@@ -287,6 +293,8 @@ export type WorkbenchLocaleKey =
   | 'templateTitle'
   | 'runArtifacts'
   | 'statusSkipped'
+  | 'runSkippedNoExecutor'
+  | 'runSkippedBlocked'
   | 'runNone'
   | 'runTitle'
   | 'runRetry'
@@ -300,6 +308,7 @@ export type WorkbenchLocaleKey =
   | 'issueRequired'
   | 'validationOk'
   | 'validationTitle'
+  | 'issueFocusHint'
   | 'paneCanvas'
   | 'canvasEdgesCount'
   | 'canvasNodesCount'
@@ -404,9 +413,11 @@ export type WorkbenchLocaleKey =
   | 'addResource'
   | 'alreadyRegistered'
   | 'previewOutput'
+  | 'outputMissing'
   | 'filterAll'
   | 'filterImage'
   | 'filterVideo'
+  | 'filterAudio'
   | 'kindRole'
   | 'kindCostume'
   | 'kindScene'
@@ -506,6 +517,9 @@ export type WorkbenchLocaleKey =
   | 'studioSources'
   | 'studioSourcesHint'
   | 'studioSourcesEmpty'
+  | 'studioSourcesMissing'
+  | 'studioSourceAsset'
+  | 'studioSourceOutput'
   | 'studioSourceLimit'
   | 'studioAddSource'
   | 'studioRulesLabel'
@@ -571,6 +585,11 @@ export type WorkbenchLocaleKey =
   | 'segmentRefPickerEmpty'
   | 'segmentRefImages'
   | 'segmentRefVideos'
+  | 'segmentRefResource'
+  | 'segmentRefRoles'
+  | 'segmentRefScenes'
+  | 'segmentRefProps'
+  | 'segmentRefCostumes'
   | 'segmentGenerateAllImages'
   | 'segmentGenerateAllVideos'
   | 'segmentGenerateAllImagesDone'
@@ -916,6 +935,9 @@ export type WorkbenchLocaleKey =
   | 'exportsRetry'
   | 'exportsRetryDone'
   | 'exportsRetryFailed'
+  | 'exportsPlay'
+  | 'exportsReveal'
+  | 'exportsRevealFailed'
   | 'exportsCount'
   | 'exportsFailedNote'
   | 'exportsCancelledNote'
@@ -1125,6 +1147,17 @@ export type WorkbenchLocaleKey =
   | 'episodeSyncConfirmBody'
   | 'episodeSyncUndo'
   | 'episodeSyncDone'
+  // ---- 首次启动演示数据 ----
+  | 'demoBanner'
+  | 'demoBannerMissing'
+  | 'demoClear'
+  | 'demoReload'
+  | 'demoLoaded'
+  | 'demoCleared'
+  | 'demoFailed'
+  | 'demoBannerDismiss'
+  | 'demoBannerRestore'
+  | 'helpDemoTitle'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -1234,6 +1267,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceEmotionNarration: 'narration',
   voiceCardRefAudio: 'Reference audio',
   voiceCardRefAudioPlaceholder: 'Optional path under outputs, e.g. outputs/voice-ref.wav',
+  voiceCardRefPick: 'Choose file',
+  voiceCardPreviewLabel: 'Latest synthesis',
+  voiceCardRegister: 'Save to assets',
+  voiceCardRegistering: 'Saving…',
+  voiceCardRegistered: 'Saved to assets',
+  voiceCardRegisterNeedsProject: 'Pick a project first — assets belong to one',
   voiceCardSave: 'Save to library',
   voiceCardSaved: 'Voice saved: {name}',
   voiceCardSynthesize: 'Try synthesis',
@@ -1486,7 +1525,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: 'No clips yet — add from the assets on the right',
   timelineEmptyAction: 'Add from assets',
   dropRejectSubtitle: 'The subtitle track only takes subtitles',
-  dropRejectAudio: 'The audio track only takes video (its audio is extracted)',
+  dropRejectAudio: 'The audio track takes video (audio extracted at export) or audio files; images have no audio to extract',
   dropRejectImage: 'Image assets cannot go on the video track yet — export and segment preview only handle video clips',
   dropRejectUnsupported: 'This asset type is not supported on the timeline',
   addSubtitle: 'Add subtitle',
@@ -1501,6 +1540,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   templateTitle: 'Template',
   runArtifacts: 'artifacts',
   statusSkipped: 'Skipped',
+  runSkippedNoExecutor: 'this node has no executor in this version',
+  runSkippedBlocked: 'skipped: an upstream node failed',
   runNone: 'No run yet',
   runTitle: 'Run',
   runRetry: 'Retry failed nodes',
@@ -1514,6 +1555,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   issueRequired: 'required parameter is empty',
   validationOk: 'Graph is runnable',
   validationTitle: 'Graph check',
+  issueFocusHint: 'click to highlight the node',
   paneCanvas: 'Workflow canvas',
   canvasEdgesCount: 'links',
   canvasNodesCount: 'nodes',
@@ -1618,9 +1660,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   addResource: 'Add resource',
   alreadyRegistered: 'Already registered in this series',
   previewOutput: 'Preview output',
+  outputMissing: 'Output file is missing from the outputs folder',
   filterAll: 'All media',
   filterImage: 'Images',
   filterVideo: 'Videos',
+  filterAudio: 'Audio',
   kindRole: 'Role',
   kindCostume: 'Costume',
   kindScene: 'Scene',
@@ -1718,8 +1762,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioSkillLabel: 'Reverse skill',
   studioSkillDefault: 'Default Skill',
   studioSources: 'References',
-  studioSourcesHint: 'Images and videos from this episode and the global media library; at most 8.',
+  studioSourcesHint: 'Images and videos from the media library and the output folder; at most 8.',
   studioSourcesEmpty: 'No references yet — add images or videos.',
+  studioSourcesMissing: 'Nothing to reference yet: generate an image or video first, or register outputs as media.',
+  studioSourceAsset: 'Library',
+  studioSourceOutput: 'Output',
   studioSourceLimit: 'At most {n} references',
   studioAddSource: 'Add reference',
   studioRulesLabel: 'Extraction key points',
@@ -1785,6 +1832,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRefPickerEmpty: 'No images or videos to add',
   segmentRefImages: 'Images',
   segmentRefVideos: 'Videos',
+  segmentRefResource: 'resource',
+  segmentRefRoles: 'Characters',
+  segmentRefScenes: 'Scenes',
+  segmentRefProps: 'Props',
+  segmentRefCostumes: 'Costumes',
   segmentGenerateAllImages: 'Generate all images',
   segmentGenerateAllVideos: 'Generate all videos',
   segmentGenerateAllImagesDone: 'Generated {done}/{total} images.',
@@ -2061,7 +2113,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardToCanvasFailed: 'Could not send to canvas',
   storyboardEmptyPrompt: 'This shot has no image prompt yet — write one first.',
   paneExports: 'Export history',
-  exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried.',
+  exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
   exportsNeedTimeline: 'Add clips on the Timeline first, then export',
@@ -2073,6 +2125,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   exportsRetry: 'Retry export',
   exportsRetryDone: 'Retry started for {name}.',
   exportsRetryFailed: 'Retry failed',
+  exportsPlay: 'Play',
+  exportsReveal: 'Show in folder',
+  exportsRevealFailed: 'Could not open the file manager: {reason}',
   exportsCount: '{n} records',
   exportsFailedNote: 'Export failed',
   exportsCancelledNote: 'Export cancelled',
@@ -2268,6 +2323,17 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeSyncConfirmBody: 'The current workflow graph will be rebuilt. This can be undone.',
   episodeSyncUndo: 'Undo sync',
   episodeSyncDone: 'Workflow synced',
+  // ---- First-run demo dataset ----
+  demoBanner: 'Demo loaded — script, storyboards, canvas and timeline are all editable, generatable and exportable.',
+  demoBannerMissing: 'Want the guided sample? Load a complete 30-second short-film project.',
+  demoClear: 'Remove demo',
+  demoReload: 'Load demo',
+  demoLoaded: 'Demo loaded — script, storyboards, canvas and timeline are ready.',
+  demoCleared: 'Demo removed. Your own projects were left untouched.',
+  demoFailed: 'Demo could not be loaded',
+  demoBannerDismiss: 'Hide this hint',
+  demoBannerRestore: 'Show the demo hint again',
+  helpDemoTitle: 'Demo data',
 }
 
 /** Simplified Chinese copy. */
@@ -2493,13 +2559,19 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceEmotionNarration: '旁白',
   voiceCardRefAudio: '参考音频',
   voiceCardRefAudioPlaceholder: 'outputs 下的路径，如 outputs/voice-ref.wav',
+  voiceCardRefPick: '选择文件',
+  voiceCardPreviewLabel: '最近一次合成',
+  voiceCardRegister: '存入素材库',
+  voiceCardRegistering: '存入中…',
+  voiceCardRegistered: '已存入素材库',
+  voiceCardRegisterNeedsProject: '先选一个剧集——素材是挂在剧集下的',
   voiceCardSave: '存入资源库',
   voiceCardSaved: '音色已保存：{name}',
   voiceCardSynthesize: '试听合成',
   voiceCardSynthesizing: '合成中…',
   voiceCardSynthesized: '合成完成',
   motionPanelTitle: '轨迹提取',
-  motionPanelDesc: '从剧本规划运镜：选预设一键生成关键帧，也能逐帧改时间、位置与缩放，并编译成可读的运镜提示词。参考 ComfyUI 的 OmniCam / Camera H3。',
+  motionPanelDesc: '从剧本规划运镜：选预设一键生成关键帧，也能逐帧改时间、位置与缩放，并编译成可读的运镜提示词。',
   motionExtractPromptLabel: '轨迹提取提示词',
   motionExtractPromptPlaceholder: '补充要求，例如每个有运动的镜头一条。输出必须保持为 JSON 数组。',
   motionExtractRun: '提取轨迹',
@@ -2745,7 +2817,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineEmpty: '还没有片段——从右侧素材里加入',
   timelineEmptyAction: '从素材添加',
   dropRejectSubtitle: '字幕轨只能放字幕',
-  dropRejectAudio: '音频轨只接视频（宿主从视频取音）',
+  dropRejectAudio: '音频轨只接视频（导出时从视频取音）或音频文件，图片没有音轨可抽',
   dropRejectImage: '图片素材暂不能放视频轨——导出与逐段预览只处理视频片段',
   dropRejectUnsupported: '时间轴不支持这类素材',
   addSubtitle: '加入字幕',
@@ -2760,6 +2832,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   templateTitle: '模板',
   runArtifacts: '个产物',
   statusSkipped: '已跳过',
+  runSkippedNoExecutor: '本版本没有该节点的执行器',
+  runSkippedBlocked: '上游节点失败，未执行',
   runNone: '还没有运行记录',
   runTitle: '运行',
   runRetry: '重试失败节点',
@@ -2773,6 +2847,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   issueRequired: '必填参数为空',
   validationOk: '图可运行',
   validationTitle: '图校验',
+  issueFocusHint: '点击高亮对应节点',
   paneCanvas: '工作流画布',
   canvasEdgesCount: '条连线',
   canvasNodesCount: '个节点',
@@ -2877,9 +2952,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   addResource: '新建资源',
   alreadyRegistered: '该产物已登记过',
   previewOutput: '预览产出',
+  outputMissing: '产物文件不在产出目录里',
   filterAll: '全部素材',
   filterImage: '只看图片',
   filterVideo: '只看视频',
+  filterAudio: '只看音频',
   kindRole: '角色',
   kindCostume: '服装',
   kindScene: '场景',
@@ -2977,8 +3054,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioSkillLabel: '逆向 Skill',
   studioSkillDefault: '默认 Skill',
   studioSources: '引用素材',
-  studioSourcesHint: '来自本集素材与全局素材的图片或视频；最多 8 个。',
+  studioSourcesHint: '来自素材库与输出目录的图片或视频；最多 8 个。',
   studioSourcesEmpty: '还没有引用——添加图片或视频。',
+  studioSourcesMissing: '还没有可引用的素材：先在「内容生产」生成一张图或一段视频，或到素材面板把产物登记为素材。',
+  studioSourceAsset: '素材',
+  studioSourceOutput: '产物',
   studioSourceLimit: '最多选择 {n} 个素材',
   studioAddSource: '添加引用',
   studioRulesLabel: '提取要点',
@@ -3044,6 +3124,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRefPickerEmpty: '没有可添加的图片或视频',
   segmentRefImages: '图片',
   segmentRefVideos: '视频',
+  segmentRefResource: '资源',
+  segmentRefRoles: '角色',
+  segmentRefScenes: '场景',
+  segmentRefProps: '道具',
+  segmentRefCostumes: '服装',
   segmentGenerateAllImages: '一键生成图片',
   segmentGenerateAllVideos: '一键生成视频',
   segmentGenerateAllImagesDone: '已生成 {done}/{total} 张图片。',
@@ -3320,7 +3405,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardToCanvasFailed: '送入画布失败',
   storyboardEmptyPrompt: '这一镜还没有图片提示词——先写一个。',
   paneExports: '导出历史',
-  exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。',
+  exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',
   exportsNeedTimeline: '先到「时间轴」放片段，再来导出',
@@ -3332,6 +3417,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exportsRetry: '重试导出',
   exportsRetryDone: '已为 {name} 重新开始导出。',
   exportsRetryFailed: '重试失败',
+  exportsPlay: '播放',
+  exportsReveal: '在文件夹中显示',
+  exportsRevealFailed: '打不开文件管理器：{reason}',
   exportsCount: '{n} 条记录',
   exportsFailedNote: '导出失败',
   exportsCancelledNote: '导出已取消',
@@ -3410,4 +3498,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeSyncConfirmBody: '当前工作流画布会被重建，操作可撤销。',
   episodeSyncUndo: '撤销同步',
   episodeSyncDone: '已同步到工作流',
+  // ---- 首次启动演示数据 ----
+  demoBanner: '演示数据已载入 · 剧本、分镜、画布、时间轴都可编辑、可生成、可导出',
+  demoBannerMissing: '想看完整演示？载入一支 30 秒短片的全部数据',
+  demoClear: '清除演示',
+  demoReload: '载入演示',
+  demoLoaded: '演示已载入——剧本、分镜、画布和时间轴都已就绪',
+  demoCleared: '演示数据已清除，你自己的剧集不受影响',
+  demoFailed: '演示加载失败',
+  demoBannerDismiss: '不再显示这条提示',
+  demoBannerRestore: '重新显示演示提示',
+  helpDemoTitle: '演示数据',
 }

@@ -69,6 +69,18 @@ describe('ffmpeg probing (T5-4)', () => {
     expect(probe.code).toBe('MEDIA_FFMPEG_UNAVAILABLE')
   })
 
+  it('strict 模式不拿 DSH_FFMPEG_PATH 兜底（诊断不能被别的副本救活）', async () => {
+    const run: RunCommand = async () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }) }
+    const probe = await probeFfmpeg({
+      env: { [FFMPEG_PATH_ENV]: '/elsewhere/ffmpeg' },
+      run,
+      candidates: ['/definitely/not/here/ffmpeg'],
+      strict: true,
+    })
+    expect(probe.available).toBe(false)
+    expect(probe.code).toBe('MEDIA_FFMPEG_UNAVAILABLE')
+  })
+
   it('finds the real ffmpeg on this machine when it exists', async () => {
     const probe = await probeFfmpeg()
     if (probe.available) {

@@ -58,7 +58,7 @@ import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION, MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
 } from '../runtime-defaults.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
-import { listOutputs, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
+import { listOutputs, mediaKindOf, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
 import { dirname, join, resolve, sep } from 'node:path'
 import { stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -67,6 +67,7 @@ import { probeFfmpeg } from '../media/ffmpeg.ts'
 import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
+import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
 import { exportProjectPackage, exportResourcePackage, importProjectPackage, importResourcePackage } from '../workbench/package.ts'
@@ -130,12 +131,6 @@ export function workbenchRpcStatus(): WorkbenchRpcStatus {
 /** 批量登记/导入的单次上限（防一次性放大）。 */
 const MAX_BULK_ATTACH = 200
 
-/** 允许导入的扩展名 → 媒体种类。 */
-const IMPORTABLE_EXTENSIONS: Readonly<Record<string, 'image' | 'video'>> = {
-  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image',
-  '.mp4': 'video', '.mov': 'video', '.webm': 'video',
-}
-
 /**
  * 解析生成产物的命名上下文：当前剧集名 + 选中集数。
  * 项目已被删除时返回 undefined，让产物保持生成工具的原始文件名。
@@ -190,6 +185,8 @@ export interface WorkbenchRpcDeps {
   defaultModels?: () => { readonly image?: string; readonly video?: string }
   /** 在系统文件管理器里打开本地产物目录（人工清理用；缺省时界面只显示路径）。 */
   revealOutputs?: () => Promise<RevealResult>
+  /** 在系统文件管理器里定位并选中某个产物文件（缺省时界面退回只显示路径）。 */
+  revealFile?: (file: string) => Promise<RevealResult>
   /** 在系统文件管理器里打开技能目录（缺省时界面只显示路径）。 */
   revealPath?: (directory: string) => Promise<RevealResult>
   /** 双技能库（缺省时按工作台数据目录惰性创建）。 */
@@ -1036,6 +1033,31 @@ function readEntityLibrary(value: unknown): StoryboardEntityLibrary | undefined 
   return { roles, props, scenes }
 }
 
+/**
+ * 入轨时探测素材真实时长（2026-11-29）。
+ *
+ * 与 `assets/probe` 同一套路径边界，但**探测失败不是错误**：ffmpeg 不可用、文件
+ * 还没落盘、格式不认识都返回 `undefined`，调用方回落 3s 兜底，入轨照常完成。
+ */
+async function probedAssetDurationMs(deps: WorkbenchRpcDeps, relative: string): Promise<number | undefined> {
+  try {
+    const absolute = resolve(deps.outputsDir, relative)
+    const known = new Set(await deps.store.referencedAssetPaths())
+    const inside = absolute === deps.outputsDir || absolute.startsWith(`${deps.outputsDir}${sep}`)
+    if (!inside && !known.has(relative)) return undefined
+    // 注入了缓存就直接用（缓存内部已处理 ffmpeg）；没有再自己探一次
+    const spec = deps.probeCache === undefined
+      ? await (async () => {
+        const probe = await probeFfmpeg()
+        return probe.available ? probeMediaSpec(probe.path ?? 'ffmpeg', absolute) : undefined
+      })()
+      : await deps.probeCache.get(absolute)
+    return positiveDurationMs(spec)
+  } catch {
+    return undefined
+  }
+}
+
 async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
   switch (endpoint) {
     case 'health': {
@@ -1081,7 +1103,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         if (path === '') continue
         const kind = typeof record.kind === 'string' && record.kind !== ''
           ? record.kind
-          : IMPORTABLE_EXTENSIONS[extname(path).toLowerCase()] ?? 'image'
+          : mediaKindOf(path) ?? 'image'
         const bytes = typeof record.bytes === 'number' ? record.bytes : undefined
         const attached = await deps.store.attachAsset({
           projectId, path, kind,
@@ -1121,9 +1143,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ? listed.find(candidate => candidate.id === explicit)
         : listed[0]
       const target = project ?? await deps.store.createProject('对话素材')
-      const kind = field(payload, 'kind') === 'image' || field(payload, 'kind') === 'video'
-        ? field(payload, 'kind') as 'image' | 'video'
-        : /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' as const : 'video' as const
+      // 显式 kind 优先（图片/视频/音频都收），否则按扩展名推断；推断不出才退回 video
+      const declaredKind = field(payload, 'kind')
+      const kind = declaredKind === 'image' || declaredKind === 'video' || declaredKind === 'audio'
+        ? declaredKind
+        : mediaKindOf(path) ?? 'video'
       // 卡片只给路径，字节数由宿主补：先量一下，量不到就不写
       const { stat } = await import('node:fs/promises')
       const size = await stat(path).then(info => info.size).catch(() => undefined)
@@ -1149,7 +1173,15 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           { id: 's1', kind: 'subtitle', clips: [] },
         ],
       })
-      const durationMs = typeof field(payload, 'durationMs') === 'number' ? Math.max(1, Math.round(field(payload, 'durationMs') as number)) : 3000
+      // 显式传入优先；没传就按素材真实时长，探测不到才用兜底值
+      const rawDuration = field(payload, 'durationMs')
+      const declaredDurationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+        ? Math.max(1, Math.round(rawDuration))
+        : undefined
+      const probedDurationMs = declaredDurationMs === undefined && (kind === 'video' || kind === 'audio')
+        ? await probedAssetDurationMs(deps, path)
+        : undefined
+      const durationMs = declaredDurationMs ?? probedDurationMs ?? DEFAULT_CLIP_DURATION_MS
       let clipId = ''
       const tracks = base.tracks.map(track => {
         if (track.kind !== 'video') return { ...track, clips: [...track.clips] }
@@ -1755,7 +1787,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           const info = await stat(source)
           if (!info.isFile()) { skipped.push({ path: source, reason: '不是普通文件' }); continue }
           const extension = extname(source).toLowerCase()
-          const kind = IMPORTABLE_EXTENSIONS[extension]
+          const kind = mediaKindOf(source)
           if (kind === undefined) { skipped.push({ path: source, reason: `不支持的扩展名 ${extension}` }); continue }
           const safeName = basename(source).replace(/[^\w.-]/gu, '_')
           const target = resolve(root, `${String(Date.now())}-${safeName}`)
@@ -2197,6 +2229,27 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       })
       if (updated === undefined) throw new Error(`unknown export: ${String(field(payload, 'id'))}`)
       return { export: updated }
+    }
+    // 在文件管理器里定位某条导出记录的产物（历史里点文件名就是它）
+    case 'exports/reveal': {
+      const id = text(payload, 'id')
+      const record = (await exportHistoryFor(deps).list()).find(entry => entry.id === id)
+      if (record === undefined) throw new Error(`unknown export: ${id}`)
+      const outputPath = record.outputPath
+      if (outputPath === undefined) {
+        return { reveal: { ok: false, path: '', reason: '这条导出还没有产物文件（未跑完或已失败）' } }
+      }
+      // 只允许定位 outputs 目录内的文件：exports.json 是可手改的，
+      // 不能把历史记录当成"宿主替你打开任意路径"的入口
+      const root = resolve(deps.outputsDir)
+      const target = resolve(outputPath)
+      if (target !== root && !target.startsWith(root + sep)) {
+        return { reveal: { ok: false, path: outputPath, reason: '产物不在本机产物目录内，宿主不去打开它' } }
+      }
+      if (deps.revealFile === undefined) {
+        return { reveal: { ok: false, path: outputPath, reason: '宿主未装配文件定位能力' } }
+      }
+      return { reveal: await deps.revealFile(target) }
     }
     // `A-5`：提示词库（独立 JSON 文件，不动项目 schema）
     case 'prompts/list': {

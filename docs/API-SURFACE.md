@@ -20,7 +20,7 @@
 | `auth/reset` | `{provider?}` | `{success,provider,configured}` | 恢复默认配置：清该服务商的接口地址、已存 Key 与「已验证」状态；**不影响登录态** |
 | `auth/invite-link` | — | `{url}` | 注册 / 邀请链接；登录后自动带上邀请码 |
 | `projects/list` / `create` / `remove` / `rename` | 见 TASKS | project 记录 | 删除会级联资源/时间轴/运行记录 |
-| `assets/probe` | `{path}` | `{path,spec{width?,height?,fps?,durationMs?,hasAudio}}` | `A44` 素材探测：**只允许 outputs 目录内或已登记素材**（防任意路径读取） |
+| `assets/probe` | `{path}` | `{path,spec{width?,height?,fps?,durationMs?,hasAudio}}` | `A44` 素材探测：**只允许 outputs 目录内或已登记素材**（防任意路径读取）；客户端 `api.probeAsset(path)` 在音视频素材入轨时回填真实 `durationMs`（探测失败回落 3s，不阻断入轨） |
 | `assets/list` / `attach` / `remove` / `quick-add` | — | asset / `{removed}` / `{projectId,asset,timelineId?}` | `remove` 未带 `force` 时对被引用素材报错并列出引用位置；`quick-add` 供对话卡片使用 |
 | `resources/list` / `create` / `remove` / `usage` | — | resource / `{removed}` / `{usage[]}` | 资源含 `scope`（V1 恒为 `project`）与轨迹关键帧 |
 | `tasks/list` / `assign` / `cancel` | — | task 记录 | 取消会真的中止在飞生成 |
@@ -40,6 +40,7 @@
 | `exports/list` | `{projectId?,limit?}` | `{exports[]}` | **`A-11`** 导出历史（独立 `exports.json`，按项目过滤、默认 50 条）|
 | `exports/record` | `{projectId,timelineId}` | `{export}` | **`A-11`** 记录一次导出（初始 `queued`）|
 | `exports/update` | `{id,status?,outputPath?,bytes?,error?,elapsedSeconds?}` | `{export}` | **`A-11`** 更新导出状态/产物/失败原因 |
+| `exports/reveal` | `{id}` | `{reveal:{ok,path,reason?}}` | **`B-16`** 在文件管理器里定位并选中该条导出的产物（只允许 `outputs/` 内的文件；失败如实给原因）|
 | `prompts/list` | `{projectId?,episodeId?}` | `{prompts[]}` | **`A-5`** 提示词库（独立 `prompts.json`，不动项目 schema）；**`episodeId` 只列本集提示词**（集重构 M4）|
 | `prompts/save` | `{id?,name,text,source?,projectId?,episodeId?}` | `{prompt}` | **`A-5`** 新增/更新提示词（名称/内容不能为空）；带 `episodeId` 即落本集提示词库 |
 | `prompts/remove` | `{id}` | `{removed}` | **`A-5`** 删除 |

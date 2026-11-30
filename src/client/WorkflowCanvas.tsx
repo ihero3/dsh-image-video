@@ -18,7 +18,10 @@
  * CSS 打包链，所以 `@xyflow/react` 的官方样式表由 `scripts/sync-canvas-style.mjs`
  * 内嵌成字符串，在挂载时注入一次。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
+  type DragEvent, type MouseEvent as ReactMouseEvent,
+} from 'react'
 import {
   Background, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, addEdge, useEdgesState, useNodesState,
   useReactFlow, useViewport,
@@ -28,7 +31,7 @@ import {
   NODE_CATALOG, WORKFLOW_SOURCE_HANDLE, WORKFLOW_TARGET_HANDLE, WORKFLOW_TEMPLATES, defaultParams, hasNodeExecutor, nodeSpec,
   portsCompatible, validateWorkflow,
   type NodeGroup, type NodeParamValue, type WorkflowIssue, type WorkflowNodeKind, type WorkflowRecord,
-  type WorkflowRunRecord,
+  type WorkflowRunNodeRecord, type WorkflowRunRecord,
 } from '../workbench/workflow.ts'
 import { CANVAS_STYLE, CANVAS_STYLE_ID } from './canvas-style.ts'
 import { downloadWorkflowFile, parseWorkflowFile, serializeWorkflow } from './workflow-io.ts'
@@ -42,6 +45,15 @@ import { Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
 import { useHistoryStack } from './use-history-stack.ts'
+
+/**
+ * `F8`：从「问题」跳到「节点」时的高亮目标。
+ *
+ * 刻意走 context 而不是塞进 `node.data`：卡片高亮纯属显示层，一旦写进节点数据，
+ * 回写事实源的 effect 就会把每次点击都变成一条撤销记录（而撤销后并无任何变化）。
+ * 用 context 传，React Flow 的节点卡按 id 比较即可，图数据一个字节都不动。
+ */
+const IssueFocusContext = createContext<string | undefined>(undefined)
 
 /** 画布节点携带的数据（xyflow 要求可索引）。 */
 export interface CanvasNodeData extends Record<string, unknown> {
@@ -130,6 +142,23 @@ function nodeStatusKey(status: 'running' | 'succeeded' | 'failed' | 'cancelled' 
   }
 }
 
+/**
+ * 运行日志一行里的「原因」文案。
+ *
+ * 宿主原本直接透出英文原文（`no executor for script in this version`），看起来像报错，
+ * 实际是**这个节点在本版本不执行**（提示词/分镜类只作为数据上游，预览节点画布不做导出）。
+ * 两种约定成句的原因翻成人话，其余（真正的失败）原样给前 60 字。
+ */
+function runNodeReason(
+  node: WorkflowRunNodeRecord,
+  t: (key: WorkbenchLocaleKey) => string,
+): string {
+  if (node.error === undefined) return ''
+  if (node.error.startsWith('no executor for')) return t('runSkippedNoExecutor')
+  if (node.error === 'blocked by an upstream failure') return t('runSkippedBlocked')
+  return node.error.slice(0, 60)
+}
+
 /** 节点种类 → 图标（画布库、节点卡片、参数面板共用）。 */
 const NODE_ICONS: Record<WorkflowNodeKind, IconName> = {
   'creative-input': 'input',
@@ -175,10 +204,20 @@ function runChipClass(status: 'running' | 'succeeded' | 'failed' | 'cancelled'):
   }
 }
 
+/**
+ * 产出路径 → 文件名。
+ *
+ * 宿主在 Windows 上给的是反斜杠路径（`D:\...\outputs\x.png`），只按 `/` 切会把整条
+ * 路径当成文件名，拼出来的 `/outputs/D%3A%5C...` 必然 404——节点缩略图就是这样变成
+ * 破图的。两种分隔符都要认。
+ */
+function outputBaseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path
+}
+
 /** 产出路径 → 预览地址（宿主把产出目录挂在 `/outputs/` 下）。 */
 function outputUrl(path: string): string {
-  const name = path.split('/').pop() ?? path
-  return `/outputs/${encodeURIComponent(name)}`
+  return `/outputs/${encodeURIComponent(outputBaseName(path))}`
 }
 
 /** 产出路径 → 图/视频（决定用 `<img>` 还是播放入口）。 */
@@ -271,6 +310,8 @@ function WorkflowNodeCard({
   onActivate?: (nodeId: string) => void
 }): JSX.Element {
   const [bubbleOpen, setBubbleOpen] = useState(false)
+  /** `F8`：这条卡是不是当前被「问题」指到的那个（只影响样式）。 */
+  const issueFocused = useContext(IssueFocusContext) === id
   const spec = nodeSpec(data.kind)
   const planned = spec.availability !== 'runnable'
   const external = spec.availability === 'external'
@@ -295,6 +336,7 @@ function WorkflowNodeCard({
       data-workflow-node-no-executor={noExecutor ? 'true' : undefined}
       data-workflow-node-group={spec.group}
       data-workflow-node-invalid={data.invalid === true ? 'true' : 'false'}
+      data-workflow-issue-node={issueFocused ? 'true' : 'false'}
       data-workflow-node-run-status={runStatus ?? 'none'}
       role="button"
       tabIndex={0}
@@ -362,7 +404,7 @@ function WorkflowNodeCard({
             type="button"
             className="iv-node-media"
             data-workflow-node-media={outputKind ?? 'image'}
-            title={`${t('canvasOutputPreview')} · ${outputPath.split('/').pop() ?? outputPath}`}
+            title={`${t('canvasOutputPreview')} · ${outputBaseName(outputPath)}`}
             onClick={event => {
               event.stopPropagation()
               if (outputPath !== undefined) onPreview?.(outputPath, outputKind ?? 'image')
@@ -373,7 +415,7 @@ function WorkflowNodeCard({
               : (
                 <>
                   <i className="iv-node-media-play" aria-hidden="true"><Icon name="play" size={12} /></i>
-                  <span className="iv-node-media-name">{outputPath.split('/').pop()}</span>
+                  <span className="iv-node-media-name">{outputBaseName(outputPath)}</span>
                 </>
               )}
           </button>
@@ -585,6 +627,58 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     })
     // 只在"问题节点集合"变化时同步，避免连环渲染
   }, [invalidFingerprint, setNodes])
+
+  // `F8`：问题 → 节点的定位。以下三样都只在视图层：高亮 id、游标、平移，谁都不写进记录。
+  const [issueFocusId, setIssueFocusId] = useState<string | undefined>(undefined)
+  /** 带节点归属的问题按出现顺序排开，「N 个问题」胶囊每点一次往下走一条。 */
+  const issueNodeIds = useMemo(
+    () => validation.issues.flatMap(issue => (issue.nodeId === undefined ? [] : [issue.nodeId])),
+    [validation],
+  )
+  const issueCursor = useRef(-1)
+  /**
+   * 把节点挪进视野。只在它已经跑到视口外时才平移——否则每次点问题都把画布
+   * 强行居中，用户刚摆好的视角就没了。
+   */
+  const revealNode = useCallback((nodeId: string) => {
+    const node = nodes.find(candidate => candidate.id === nodeId)
+    if (node === undefined) return
+    const x = node.position.x + (node.measured?.width ?? 188) / 2
+    const y = node.position.y + (node.measured?.height ?? 64) / 2
+    const flow = flowRef.current
+    if (flow === null) return
+    const matrix = flow.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? ''
+    const scale = Number(/scale\(([\d.]+)\)/.exec(matrix)?.[1] ?? '1')
+    const translate = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(matrix)
+    const screenX = (translate === null ? 0 : Number(translate[1])) + x * scale
+    const screenY = (translate === null ? 0 : Number(translate[2])) + y * scale
+    const margin = 32
+    if (screenX >= margin && screenX <= flow.clientWidth - margin
+      && screenY >= margin && screenY <= flow.clientHeight - margin) return
+    void setCenter(x, y, { zoom, duration: 220 })
+  }, [nodes, setCenter, zoom])
+  /** 点某条问题：展开日志、高亮它的节点、必要时把节点挪进视野。 */
+  const focusIssueNode = useCallback((nodeId: string) => {
+    setLogOpen(true)
+    setIssueFocusId(nodeId)
+    revealNode(nodeId)
+  }, [revealNode])
+  /** 点顶部「N 个问题」胶囊：开日志并轮着高亮，点几次走几条。 */
+  const focusNextIssue = useCallback(() => {
+    setLogOpen(true)
+    if (issueNodeIds.length === 0) return
+    issueCursor.current = (issueCursor.current + 1) % issueNodeIds.length
+    const next = issueNodeIds[issueCursor.current]
+    if (next === undefined) return
+    setIssueFocusId(next)
+    revealNode(next)
+  }, [issueNodeIds, revealNode])
+  // 问题被填平后高亮要自己退场，免得一个已经没问题的节点还亮着
+  const issueFocus = issueFocusId !== undefined && issueNodeIds.includes(issueFocusId) ? issueFocusId : undefined
+  // 状态也一并清掉：否则同一个节点以后再次出问题时，会「凭空」亮起来（不是这次点的）
+  useEffect(() => {
+    if (issueFocusId !== undefined && !issueNodeIds.includes(issueFocusId)) setIssueFocusId(undefined)
+  }, [issueFocusId, issueNodeIds])
 
   // `B4`：把最近一次运行的节点状态/错误/产出同步进卡片数据（运行记录是宿主事实，卡片只镜像）
   const runFingerprint = (run?.latest?.nodeRuns ?? [])
@@ -977,7 +1071,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
   }, [commitHistory, nodes, edges])
 
   // 点空白处：xyflow 会清掉内部选择（→ onSelectionChange([])），这里只清错误提示
-  const onPaneClick = useCallback(() => { setError(undefined) }, [])
+  const onPaneClick = useCallback(() => { setError(undefined); setIssueFocusId(undefined) }, [])
 
   /** 双击空白：在光标处弹出快速添加（ComfyUI 的招牌交互）。 */
   const onCanvasDoubleClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
@@ -1109,7 +1203,8 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                   ? null
                   : (
                     <button type="button" className="iv-chip iv-chip--warn" data-workflow-log-issue-count="true"
-                      title={t('validationTitle')} onClick={() => { setLogOpen(true) }}>
+                      title={`${t('validationTitle')} · ${t('issueFocusHint')}`}
+                      onClick={focusNextIssue}>
                       <Icon name="alert" size={11} />{validation.issues.length}
                     </button>
                   )}
@@ -1117,7 +1212,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                   <i className="iv-dot" aria-hidden="true" />
                   {run.latest === undefined ? t('runNone') : t(runStatusKey(run.latest.status))}
                 </span>
-                <button type="button" className="iv-btn iv-btn--acc iv-btn--sm" data-workflow-run-action="start"
+                <button type="button" className="iv-btn iv-btn--acc iv-btn--sm iv-btn--cta" data-workflow-run-action="start"
                   disabled={runBusy || !validation.ok || nodes.length === 0} onClick={run.onStart}>
                   <Icon name="play" size={12} />
                   {run.latest?.status === 'running'
@@ -1231,41 +1326,44 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
         <div
           ref={flowRef}
           className="iv-flow" data-workflow-flow="true"
+          data-workflow-issue-focus={issueFocus ?? ''}
           data-workflow-drop-import="true" tabIndex={-1}
           onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
           onDrop={event => { importDroppedFile(event); dropNode(event) }}
           onDoubleClick={onCanvasDoubleClick}
         >
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            isValidConnection={isValidConnection}
-            onSelectionChange={onSelectionChange}
-            onNodeDragStop={onNodeDragStop}
-            onPaneClick={onPaneClick}
-            // 多选修饰键两个平台都认（默认值跟 isMacOs 走，Windows 用户按 Cmd 没反应）
-            multiSelectionKeyCode={['Meta', 'Control']}
-            selectionOnDrag
-            snapToGrid
-            snapGrid={[12, 12]}
-            proOptions={{ hideAttribution: false }}
-          >
-            <Background gap={18} />
-            {nodes.length >= 6 ? (
-              <MiniMap
-                pannable zoomable
-                className="iv-flow-minimap"
-                style={{ width: 148, height: 92 }}
-                nodeColor={node => (selectedIds.includes(node.id) ? 'var(--iv-acc)' : 'var(--iv-tx3)')}
-                nodeStrokeWidth={0}
-                maskColor="color-mix(in srgb, var(--iv-panel) 70%, transparent)"
-              />
-            ) : null}
-          </ReactFlow>
+          <IssueFocusContext.Provider value={issueFocus}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              isValidConnection={isValidConnection}
+              onSelectionChange={onSelectionChange}
+              onNodeDragStop={onNodeDragStop}
+              onPaneClick={onPaneClick}
+              // 多选修饰键两个平台都认（默认值跟 isMacOs 走，Windows 用户按 Cmd 没反应）
+              multiSelectionKeyCode={['Meta', 'Control']}
+              selectionOnDrag
+              snapToGrid
+              snapGrid={[12, 12]}
+              proOptions={{ hideAttribution: false }}
+            >
+              <Background gap={18} />
+              {nodes.length >= 6 ? (
+                <MiniMap
+                  pannable zoomable
+                  className="iv-flow-minimap"
+                  style={{ width: 148, height: 92 }}
+                  nodeColor={node => (selectedIds.includes(node.id) ? 'var(--iv-acc)' : 'var(--iv-tx3)')}
+                  nodeStrokeWidth={0}
+                  maskColor="color-mix(in srgb, var(--iv-panel) 70%, transparent)"
+                />
+              ) : null}
+            </ReactFlow>
+          </IssueFocusContext.Provider>
           <div className="iv-flow-zoombadge" data-workflow-zoom={String(Math.round(zoom * 100))}>
             {Math.round(zoom * 100)}%
           </div>
@@ -1605,17 +1703,37 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
             <strong>{t('validationTitle')}</strong>
             {validation.ok
               ? <span data-workflow-validation="ok"><Icon name="check" size={12} />{t('validationOk')}</span>
-              : validation.issues.slice(0, 6).map((issue: WorkflowIssue, index) => (
-                <span key={`${issue.code}-${issue.nodeId ?? issue.edgeId ?? index}`} className="iv-issue"
-                  data-workflow-issue={issue.code} title={issue.message}>
-                  <Icon name="alert" size={12} />{issue.nodeId === undefined ? '' : `${issue.nodeId}: `}
-                  {t(issue.code === 'missing-required' ? 'issueRequired'
-                    : issue.code === 'port-mismatch' ? 'issuePort'
-                      : issue.code === 'self-loop' ? 'issueSelfLoop'
-                        : issue.code === 'dangling-edge' ? 'issueDangling'
-                          : issue.code === 'cycle' ? 'issueCycle' : 'issuePlanned')}
-                </span>
-              ))}
+              : validation.issues.slice(0, 6).map((issue: WorkflowIssue, index) => {
+                const key = `${issue.code}-${issue.nodeId ?? issue.edgeId ?? index}`
+                const label = t(issue.code === 'missing-required' ? 'issueRequired'
+                  : issue.code === 'port-mismatch' ? 'issuePort'
+                    : issue.code === 'self-loop' ? 'issueSelfLoop'
+                      : issue.code === 'dangling-edge' ? 'issueDangling'
+                        : issue.code === 'cycle' ? 'issueCycle' : 'issuePlanned')
+                const nodeId = issue.nodeId
+                // 连线类问题（自环/悬空/成环）没有节点可跳，保持纯文本，不假装能点
+                if (nodeId === undefined) {
+                  return (
+                    <span key={key} className="iv-issue" data-workflow-issue={issue.code} title={issue.message}>
+                      <Icon name="alert" size={12} />{label}
+                    </span>
+                  )
+                }
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className="iv-issue"
+                    data-workflow-issue={issue.code}
+                    data-workflow-issue-target={nodeId}
+                    data-workflow-issue-focus={issueFocus === nodeId ? 'true' : 'false'}
+                    title={`${issue.message} · ${t('issueFocusHint')}`}
+                    onClick={() => { focusIssueNode(nodeId) }}
+                  >
+                    <Icon name="alert" size={12} />{`${nodeId}: ${label}`}
+                  </button>
+                )
+              })}
           </div>
 
           {run === undefined ? null : (
@@ -1662,16 +1780,27 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                 ? null
                 : (
                   <div className="iv-run-nodes">
-                    {run.latest.nodeRuns.map(node => (
-                      <span key={node.nodeId} className="iv-node-run" data-workflow-node-run={node.nodeId} data-workflow-node-status={node.status}>
-                        <i className="iv-dot" aria-hidden="true" />
-                        <span className="iv-ellipsis">
-                          {node.nodeId} · {t(nodeStatusKey(node.status))}
-                          {node.outputPath === undefined ? '' : ` · ${node.outputPath.split('/').pop() ?? ''}`}
-                          {node.error === undefined ? '' : ` · ${node.error.slice(0, 60)}`}
+                    {run.latest.nodeRuns.map(node => {
+                      const reason = runNodeReason(node, t)
+                      return (
+                        <span
+                          key={node.nodeId}
+                          className="iv-node-run"
+                          data-workflow-node-run={node.nodeId}
+                          data-workflow-node-status={node.status}
+                          data-status={node.status}
+                          title={node.nodeId}
+                        >
+                          <i className="iv-dot" aria-hidden="true" />
+                          <span className="iv-ellipsis">
+                            {t(nodeSpec(node.kind).labelKey as WorkbenchLocaleKey)}
+                            {' · '}{t(nodeStatusKey(node.status))}
+                            {node.outputPath === undefined ? '' : ` · ${outputBaseName(node.outputPath)}`}
+                            {reason === '' ? '' : ` · ${reason}`}
+                          </span>
                         </span>
-                      </span>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
             </div>

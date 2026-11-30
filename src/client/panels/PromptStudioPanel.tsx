@@ -2,8 +2,12 @@
  * 提取提示词页：把引用的图片或视频经逆向 Skill / 文本模型提取为可编辑提示词，
  * 并存入本集提示词库；同屏还列出本集分镜的逐镜提示词，便于直接带入生成。
  *
- * 引用交互与分镜（分段 / 镜头）一致：从素材库挑图片或视频，引用列表里同时给出
- * 缩略图与文件名——自动命名的文件只看名字分不出来。
+ * 引用交互与分镜（分段 / 镜头）一致：引用列表里同时给出缩略图与文件名——自动命名的
+ * 文件只看名字分不出来。
+ *
+ * 候选来源是「素材库 + 输出目录」：刚生成完的图片/视频还在输出目录里没登记，只认素材库
+ * 会让「添加引用」在空库项目里一进来就是灰的（2026-11-29 反馈）。提取只看文件路径，
+ * 产物不必先登记也能直接引用。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
@@ -11,12 +15,22 @@ import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-toke
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import type { WorkbenchApi, ExtractedPrompt, PromptRecord, TextModelOption } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { AssetRecord } from '../../workbench/records.ts'
+import type { AssetRecord, MediaKind } from '../../workbench/records.ts'
+import type { OutputFile } from '../../workbench/outputs.ts'
 import type { EpisodeRecord } from '../../workbench/episodes.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 
 /** 引用素材上限（图片 + 视频）。 */
 export const MAX_STUDIO_SOURCES = 8
+
+/** 一条可引用的候选：素材库记录（有 id）或输出目录里的产物（只有路径）。 */
+interface StudioCandidate {
+  readonly key: string
+  readonly path: string
+  readonly kind: MediaKind
+  /** 还没登记成素材，来自输出目录。 */
+  readonly raw: boolean
+}
 
 export interface PromptStudioPanelProps {
   readonly api: WorkbenchApi
@@ -25,8 +39,10 @@ export interface PromptStudioPanelProps {
   readonly episode: EpisodeRecord | undefined
   /** 全局素材库（本集素材也在这里，集里只存引用）。 */
   readonly assets: readonly AssetRecord[]
+  /** 输出目录里最近的产物：没登记成素材的也能直接引用（提取只认路径）。 */
+  readonly outputs: readonly OutputFile[]
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
   /** 把提示词带进内容生产页的输入框。 */
   readonly onApplyPrompt: (text: string) => void
@@ -52,7 +68,7 @@ function SourceThumb(props: { readonly kind: AssetRecord['kind'] | undefined, re
 }
 
 export function PromptStudioPanel(props: PromptStudioPanelProps) {
-  const { api, t, projectId, episode, assets, onPreviewAsset, onNotice, onApplyPrompt } = props
+  const { api, t, projectId, episode, assets, outputs, onPreviewAsset, onNotice, onApplyPrompt } = props
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   const [models, setModels] = useState<readonly TextModelOption[]>([])
   const [modelChoice, setModelChoice] = useState('')
@@ -78,8 +94,18 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
   const pickerRef = useRef<HTMLDivElement | null>(null)
   const pickerAnchor = useRef<HTMLDivElement | null>(null)
 
-  /** 图片与视频都能作为提取输入。 */
-  const sources = assets.filter(asset => asset.kind === 'image' || asset.kind === 'video')
+  /** 图片与视频都能作为提取输入：素材库在前，返回输出目录里没登记的产物。 */
+  const sources: readonly StudioCandidate[] = [
+    ...assets
+      .filter(asset => asset.kind === 'image' || asset.kind === 'video')
+      .map(asset => ({ key: asset.id, path: asset.path, kind: asset.kind, raw: false })),
+    ...((): StudioCandidate[] => {
+      const registered = new Set(assets.map(asset => asset.path))
+      return outputs
+        .filter(file => (file.kind === 'image' || file.kind === 'video') && !registered.has(file.path))
+        .map(file => ({ key: file.path, path: file.path, kind: file.kind, raw: true }))
+    })(),
+  ]
   const skillId = activeSkillId(rules, skills)
   /** 默认提示词名：进入本页就有名字，不必等到提取或保存才补。 */
   const defaultName = episode === undefined ? '' : `${episode.title} ${t('studioDraftNameSuffix')}`.trim()
@@ -329,11 +355,11 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
   const shotCount = episode.storyboards.reduce((total, storyboard) => total + storyboard.shots.length, 0)
 
   const keyword = query.trim().toLowerCase()
-  const candidates = sources.filter(asset => !selected.includes(asset.path)
-    && (keyword === '' || fileName(asset.path).toLowerCase().includes(keyword)))
+  const candidates = sources.filter(candidate => !selected.includes(candidate.path)
+    && (keyword === '' || fileName(candidate.path).toLowerCase().includes(keyword)))
   const groups = [
-    { kind: 'image', title: t('segmentRefImages'), items: candidates.filter(asset => asset.kind === 'image') },
-    { kind: 'video', title: t('segmentRefVideos'), items: candidates.filter(asset => asset.kind === 'video') },
+    { kind: 'image', title: t('segmentRefImages'), items: candidates.filter(candidate => candidate.kind === 'image') },
+    { kind: 'video', title: t('segmentRefVideos'), items: candidates.filter(candidate => candidate.kind === 'video') },
   ].filter(group => group.items.length > 0)
 
   return (
@@ -352,9 +378,10 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
             <button
               type="button"
               ref={addSourceRef}
-              className="iv-btn iv-btn--ghost iv-btn--sm"
+              className="iv-btn iv-btn--sm"
               data-studio-add-source="true"
               disabled={busy || candidates.length === 0}
+              title={candidates.length === 0 ? t('studioSourcesMissing') : undefined}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
               onClick={() => { if (pickerOpen) closePicker(); else setPickerOpen(true) }}
@@ -381,31 +408,39 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
                     onChange={event => { setQuery(event.target.value) }}
                   />
                   {groups.length === 0
-                    ? <span className="iv-ref-picker-empty" data-studio-sources-none="true">{t('segmentRefPickerEmpty')}</span>
+                    ? (
+                        <span className="iv-ref-picker-empty" data-studio-sources-none="true">
+                          {sources.length === 0 ? t('studioSourcesMissing') : t('segmentRefPickerEmpty')}
+                        </span>
+                      )
                     : groups.map(group => (
                         <div className="iv-pop-group" key={group.kind}>
                           <span className="iv-micro iv-pop-group-title">{group.title}</span>
-                          {group.items.map(asset => (
-                            <div className="iv-ref-picker-row" key={asset.id}>
+                          {group.items.map(candidate => (
+                            <div className="iv-ref-picker-row" key={candidate.key}>
                               <button
                                 type="button"
                                 className="iv-ref-picker-item"
-                                data-studio-option={asset.id}
-                                onClick={() => { addSource(asset.path) }}
+                                data-studio-option={candidate.key}
+                                data-studio-option-raw={candidate.raw ? 'true' : 'false'}
+                                title={candidate.raw
+                                  ? `${fileName(candidate.path)} · ${t('studioSourceOutput')}`
+                                  : fileName(candidate.path)}
+                                onClick={() => { addSource(candidate.path) }}
                               >
-                                <SourceThumb kind={asset.kind} path={asset.path} />
-                                <span className="iv-ellipsis" title={fileName(asset.path)}>{fileName(asset.path)}</span>
+                                <SourceThumb kind={candidate.kind} path={candidate.path} />
+                                <span className="iv-ellipsis">{fileName(candidate.path)}</span>
                                 <span className="iv-ref-picker-meta">
-                                  {asset.kind === 'video' ? t('segmentRefVideos') : t('segmentRefImages')}
+                                  {candidate.raw ? t('studioSourceOutput') : t('studioSourceAsset')}
                                 </span>
                               </button>
                               <button
                                 type="button"
                                 className="iv-btn iv-btn--icon iv-btn--sm iv-ref-picker-preview"
-                                data-studio-preview={asset.id}
-                                aria-label={`${t('refPreview')} ${fileName(asset.path)}`}
-                                title={`${t('refPreview')} ${fileName(asset.path)}`}
-                                onClick={() => { closePicker(); onPreviewAsset(asset.path, asset.kind) }}
+                                data-studio-preview={candidate.key}
+                                aria-label={`${t('refPreview')} ${fileName(candidate.path)}`}
+                                title={`${t('refPreview')} ${fileName(candidate.path)}`}
+                                onClick={() => { closePicker(); onPreviewAsset(candidate.path, candidate.kind) }}
                               >
                                 <Icon name="eye" size={11} />
                               </button>
@@ -420,7 +455,14 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
         </div>
         <ul className="iv-ref-list" data-studio-sources="true" ref={sourceListRef}>
           {selected.length === 0
-            ? <li className="iv-meta" data-studio-sources-empty="true">{t('studioSourcesEmpty')}</li>
+            ? (
+                <>
+                  <li className="iv-meta" data-studio-sources-empty="true">{t('studioSourcesEmpty')}</li>
+                  {sources.length === 0
+                    ? <li className="iv-meta iv-studio-sources-missing" data-studio-sources-missing="true">{t('studioSourcesMissing')}</li>
+                    : null}
+                </>
+              )
             : selected.map(path => {
                 const asset = sources.find(candidate => candidate.path === path)
                 return (

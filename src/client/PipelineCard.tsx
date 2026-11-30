@@ -293,7 +293,7 @@ export function PipelineCard(props: PipelineCardProps) {
         <div className="iv-plan-row" data-pipeline-generate="true">
           <button
             type="button"
-            className={`iv-btn iv-btn--action iv-btn--action--${emphasis} iv-sc-generate`}
+            className={`iv-btn iv-btn--action iv-btn--action--${emphasis} iv-sc-generate iv-btn--cta`}
             data-pipeline-script-generate="true"
             disabled={!canGenerate}
             onClick={() => { void generateScript() }}

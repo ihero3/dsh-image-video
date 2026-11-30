@@ -69,8 +69,11 @@ describe('workbench store', () => {
     expect(await store.listAssets(project.id)).toHaveLength(1)
     await expect(store.attachAsset({ projectId: 'nope', path: '/tmp/x.png', kind: 'image' }))
       .rejects.toThrow(/unknown project/)
-    await expect(store.attachAsset({ projectId: project.id, path: '/tmp/x.bin', kind: 'audio' }))
+    // `audio` 现在是合法类型（`F12`）：拿一个真正不存在的类型验校验分支
+    await expect(store.attachAsset({ projectId: project.id, path: '/tmp/x.bin', kind: 'text' }))
       .rejects.toThrow(/media kind/)
+    expect((await store.attachAsset({ projectId: project.id, path: '/tmp/dub.wav', kind: 'audio' })).asset.kind)
+      .toBe('audio')
   })
 
   it('reloads from disk and keeps record-only deletion semantics', async () => {
@@ -159,7 +162,9 @@ describe('workbench store', () => {
 
   it('validates task input', async () => {
     const { store } = await makeStore()
-    await expect(store.recordTask({ kind: 'audio', status: 'succeeded' })).rejects.toThrow(/media kind/)
+    // `audio` 自 `F12` 起是合法类型（语音合成的账本条目以后也走这条），非法值改用它处不存在的类型
+    await expect(store.recordTask({ kind: 'text', status: 'succeeded' })).rejects.toThrow(/media kind/)
+    expect((await store.recordTask({ kind: 'audio', status: 'succeeded' })).kind).toBe('audio')
     await expect(store.recordTask({ kind: 'image', status: 'done' })).rejects.toThrow(/task status/)
   })
 

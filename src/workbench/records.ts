@@ -103,8 +103,18 @@ export interface TaskRecord {
   readonly updatedAt: string
 }
 
-/** Media kinds the workbench distinguishes today. */
-export type MediaKind = 'image' | 'video'
+/**
+ * Media kinds the workbench distinguishes today.
+ *
+ * `audio` 进素材库是为了让语音合成产物有地方落（`F12`）：以前素材只有图片与视频，
+ * 合成出来的 wav 只能留在 outputs 里靠手抄路径复用。音频素材除了「登记 + 试听 +
+ * 引用记录」，也能进时间轴音频轨：导出端对音轨输入取 `[N:a]`，视频与纯音频文件
+ * 都有音频流，走同一条混音链（`media/render.ts`），不必为来源另设字段。
+ */
+export type MediaKind = 'image' | 'video' | 'audio'
+
+/** 三种媒体类型，供「全部/图片/视频/音频」这类列表与校验共用。 */
+export const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'audio']
 
 /**
  * Kinds of reusable creative resource the workbench keeps per project.
@@ -341,9 +351,9 @@ export function normalizeTaskStatus(value: unknown): TaskStatus {
  * Validate a media kind from the client.
  * @param value - raw kind.
  * @returns the kind.
- * @throws {Error} when it is neither `image` nor `video`.
+ * @throws {Error} when it is not `image`, `video` or `audio`.
  */
 export function normalizeMediaKind(value: unknown): MediaKind {
-  if (value === 'image' || value === 'video') return value
-  throw new Error('media kind must be "image" or "video"')
+  if (value === 'image' || value === 'video' || value === 'audio') return value
+  throw new Error('media kind must be "image", "video" or "audio"')
 }

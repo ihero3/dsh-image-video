@@ -11,12 +11,16 @@ import { afterEach } from 'vitest'
 /**
  * 剧本文本草稿会落 localStorage，测试之间必须隔离：否则上一例输入的内容
  * 会被下一例的新组件当作恢复值读回来。只清草稿前缀，不动引导标记 / 上次打开的集。
+ *
+ * 演示提示条"已收起"的标记同理：上一例点过关掉，下一例的提示条就凭空消失，
+ * 断言 `data-workbench-demo-banner` 的用例会无故变红。
  */
+const RESET_STORAGE_PREFIXES: readonly string[] = ['image-video:script-draft:', 'image-video:demo-banner-hidden']
 afterEach(() => {
   if (typeof localStorage === 'undefined') return
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('image-video:script-draft:')) localStorage.removeItem(key)
+      if (RESET_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key)
     }
   } catch { /* 无 localStorage 的环境忽略 */ }
 })

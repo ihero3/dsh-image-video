@@ -16,7 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the main-panel slot declarations this body registers under.
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import type { AssetRecord, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
+import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
@@ -43,6 +43,7 @@ import {
   nudgeDeltaForKey, resizeClipLeft, resizeClipRight,
 } from './timeline-math.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
+import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
 import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
 import type { EpisodeRecord, EpisodeRefCategory } from '../workbench/episodes.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
@@ -52,8 +53,14 @@ import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
-import { switchPipelineEpisode, useWorkbenchField } from './workbench-store.ts'
+import { setWorkbenchField, switchPipelineEpisode, useWorkbenchField } from './workbench-store.ts'
 import type { WorkbenchScriptTab } from './workbench-store.ts'
+import {
+  DEMO_QUICK_PROMPT, DEMO_SCRIPT,
+  buildDemoMotionCards, buildDemoRoleCards, buildDemoVoiceCards,
+  clearDemoSeeded, hasDemoBeenSeeded, markDemoSeeded, seedDemo as seedDemoDataset,
+  type DemoRecordIds,
+} from './demo-data.ts'
 import { isInteractiveTarget, toggleWindowFullscreen } from './window-fullscreen.ts'
 import { useUnifiedPolling } from './use-unified-poll.ts'
 import { useElapsedSeconds } from './use-elapsed.ts'
@@ -122,6 +129,12 @@ export type WorkbenchProps =
    * 测试里通常传 `false`：用例自己摆项目状态，自动建会让"项目数"断言多出一条。
    */
   readonly autoCreateSeries?: boolean
+  /**
+   * 首次启动时自动加载一套完整演示数据（默认开）。
+   * 只在「无任何剧集 + 未加载过演示」时触发，加载一次后写 localStorage 标记。
+   * 测试里通常显式传 `false`，避免用例的项目数 / 集数断言多出演示记录。
+   */
+  readonly seedDemo?: boolean
   }
 
 /** What the header can say about the host. */
@@ -146,6 +159,14 @@ const MODE_KEYS: Record<WorkbenchMode, WorkbenchLocaleKey> = {
   timeline: 'modeTimeline',
 }
 const MODES: readonly WorkbenchMode[] = ['quick', 'script', 'workflow', 'timeline']
+
+/**
+ * 演示提示条被用户收起的标记（`localStorage`）。
+ *
+ * 提示条是"第一次来"的东西：看过一遍就成了噪音，所以允许关掉并记住；
+ * 关掉不等于删数据——演示项目还在，想再看见提示走「帮助」浮层。
+ */
+const DEMO_BANNER_HIDDEN_KEY = 'image-video:demo-banner-hidden'
 
 /** Mode → icon (segmented switcher). */
 const MODE_ICONS: Record<WorkbenchMode, IconName> = {
@@ -274,6 +295,25 @@ function timecode(ms: number): string {
   const seconds = Math.floor(total % 60)
   const tenths = Math.floor((total * 10) % 10)
   return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`
+}
+
+/** 只有音视频文件需要探测时长；图片探测不到时长，没必要起 ffmpeg。 */
+const PROBEABLE_MEDIA = /\.(mp4|mov|webm|mkv|wav|mp3|m4a|aac|ogg|flac)$/i
+
+/**
+ * 素材真实时长 → 片段时长（2026-11-29）。
+ *
+ * 探测失败不是错误：ffmpeg 没装、文件被删、素材还没落盘都走兜底值，入轨照常完成。
+ * 调用方负责在探测返回后把兜底值替换掉（且只在用户没手动改过时才替换）。
+ */
+async function probeClipDurationMs(api: WorkbenchApi, path: string | undefined): Promise<number> {
+  if (path === undefined || !PROBEABLE_MEDIA.test(path)) return DEFAULT_CLIP_DURATION_MS
+  try {
+    const probe = await api.probeAsset(path)
+    return resolveClipDurationMs(probe.spec)
+  } catch {
+    return DEFAULT_CLIP_DURATION_MS
+  }
 }
 
 /** Human-readable size for one asset row. */
@@ -652,7 +692,7 @@ const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 const UPDATE_CHECK_STAMP_KEY = 'image-video:update-checked-at'
 
 export function Workbench(props: WorkbenchProps): ReactNode {
-  const { api, kind, t, maintenancePanes, registerDictionaries, registerExtraLocale, bindLocale, autoCreateSeries } = props
+  const { api, kind, t, maintenancePanes, registerDictionaries, registerExtraLocale, bindLocale, autoCreateSeries, seedDemo } = props
   // N5：chunk 已经载入 → 把完整字典交回入口注册。用 layout effect 保证在首次绘制前完成，
   // 不会出现"闪一下键名"。重复挂载幂等（入口侧只注册一次）。
   useLayoutEffect(() => { registerDictionaries?.(workbenchDictionaries) }, [registerDictionaries])
@@ -682,6 +722,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   apiRef.current = api
 
   const [mode, setMode] = useWorkbenchField(api, 'mode')
+  // 演示模式：记住自动加载的演示项目 id，顶栏据此显示提示条与清除入口。
+  const [demoIds, setDemoIds] = useState<DemoRecordIds | undefined>(undefined)
+  const [demoBusy, setDemoBusy] = useState(false)
+  // 提示条可以被用户收起来（"不需要时能关掉"）：关掉后记住，刷新也不再顶出来。
+  // 想找回来去「帮助」浮层，那里有载入 / 恢复提示的入口。
+  const [demoBannerHidden, setDemoBannerHidden] = useState(() => {
+    try {
+      return localStorage.getItem(DEMO_BANNER_HIDDEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   // 工作流文档：画布维度的单一事实源（`T4-1`）。持久化随后端端点接入。
   const [workflow, setWorkflow] = useState<WorkflowRecord | undefined>(undefined)
   const [workflowState, setWorkflowState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
@@ -733,7 +785,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [resourceUsage, setResourceUsage] = useState<readonly ResourceUsageRecord[]>([])
   // 默认值编辑草稿（`R-CFG-2`）：undefined = 不在编辑态
   const [defaultsDraft, setDefaultsDraft] = useState<Record<string, string> | undefined>(undefined)
-  /** 模型详情折叠（2026-11-20）：入口移到「当前生效参数」条最右侧，内容仍在参数条下方。 */
+  /**
+   * 模型详情（2026-11-29）：入口在「当前生效参数」条最右侧，内容走**弹窗 + 内部滚动**。
+   * 早先是参数条下方整块展开（`flex:none`），12 张卡片加文本/语音模型远超一屏，
+   * 父壳又是 `overflow:hidden`，结果既没有滚动条、也看不全，还把下面的工作区挤没了。
+   */
   const [modelDetailsOpen, setModelDetailsOpen] = useState(false)
   const [renderJob, setRenderJob] = useState<RenderJob | undefined>(undefined)
   const [health, setHealth] = useState<HealthState>({ status: 'checking' })
@@ -768,7 +824,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setTasksRaw(value)
   }
   const [resources, setResources] = useState<readonly ResourceRecord[]>([])
-  const [assetFilter, setAssetFilter] = useState<'all' | 'image' | 'video'>('all')
+  const [assetFilter, setAssetFilter] = useState<'all' | MediaKind>('all')
   /** 本地产物体积（媒体素材面板顶部的"占了多少磁盘"；只展示，清理交给人自己做）。 */
   const [storageSize, setStorageSize] = useState<{ count: number; totalBytes: number } | undefined>(undefined)
   /** 打开目录失败时的提示（含路径，用户可手动打开）。 */
@@ -868,7 +924,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 视频先显示首帧缩略图，点播放后才挂带控制的播放器。 */
   const [previewPlaying, setPreviewPlaying] = useState(false)
   /** 引用列表统一入口：清掉素材行选中（它会覆盖路径预览），再把目标送到右侧预览。 */
-  const previewAsset = (path: string, kind: 'image' | 'video'): void => {
+  const previewAsset = (path: string, kind: MediaKind): void => {
     setSelectedId(undefined)
     setPreviewPath({ path, kind })
     setPreviewPlaying(false)
@@ -1007,10 +1063,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const helpPanelRef = useRef<HTMLDivElement>(null)
   const defaultsPanelRef = useRef<HTMLDivElement>(null)
+  const modelDetailsRef = useRef<HTMLDivElement>(null)
   const closeHelp = useCallback(() => { setHelpOpen(false) }, [])
   const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
+  const closeModelDetails = useCallback(() => { setModelDetailsOpen(false) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
   useDialogFocus(defaultsDraft !== undefined, defaultsPanelRef, closeDefaults)
+  // 关闭后焦点回到参数条上那个入口，不然 Esc 一次就把人丢回文档开头
+  useDialogFocus(modelDetailsOpen, modelDetailsRef, closeModelDetails, '[data-model-details-toggle="true"]')
 
   /**
    * 查一次新版本。
@@ -1501,6 +1561,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const activeVideo = timeline === undefined ? undefined : activeClipAt(timeline.tracks, 'video', playheadMs)
   const activeSubtitle = timeline === undefined ? undefined : activeClipAt(timeline.tracks, 'subtitle', playheadMs)
   /**
+   * 播放头处的活动音频片段（独立音轨支持，2026-11-29）：音频轨现在也接 wav/mp3 等
+   * 独立音频文件（`laneRejects` 已放行）。导出端 `buildRenderArgs` 的成片声音**只来自
+   * 音频轨**（视频轨只出画面），所以监视器也要播音频轨、而不是视频片段自带的声音——
+   * 让"预览听到什么"与"成片听到什么"同口径。多轨同时有片段时只播按轨序的第一条
+   * （浏览器 <audio> 无法还原 ffmpeg 的 amix/crossfade/侧链，导出仍是完整混音）。
+   */
+  const activeAudio = timeline === undefined ? undefined : activeClipAt(timeline.tracks, 'audio', playheadMs)
+  const activeAudioTrack = activeAudio === undefined
+    ? undefined
+    : timeline?.tracks.find(track => track.kind === 'audio' && track.clips.some(clip => clip.id === activeAudio.id))
+  /**
    * 监视器要显示的**源内时间**（`F5`）：入点 + （播放头 − 片段起点）× 速度。
    * 变速片段的 `durationMs` 是源时长，时间轴上占用的是 `effectiveDurationMs`，
    * 所以按播放头线性换算是 `× speed`；结果夹在 [入点, 入点 + 源时长] 内。
@@ -1511,6 +1582,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       const inMs = activeVideo.inMs ?? 0
       const elapsed = (playheadMs - activeVideo.startMs) * (activeVideo.speed ?? 1)
       return Math.max(inMs, Math.min(inMs + activeVideo.durationMs, inMs + elapsed))
+    })()
+  /** 音频片段的源内时间（`F5` 公式复用：入点 + 经过时间 × 速度，夹在源时长内）。 */
+  const audioMonitorMs = activeAudio === undefined
+    ? 0
+    : (() => {
+      const inMs = activeAudio.inMs ?? 0
+      const elapsed = (playheadMs - activeAudio.startMs) * (activeAudio.speed ?? 1)
+      return Math.max(inMs, Math.min(inMs + activeAudio.durationMs, inMs + elapsed))
     })()
   /** 节目监视器跟着视频轨的音量/静音走（导出按同一字段应用，预览不该是另一套）。 */
   const programVideoTrack = timeline?.tracks.find(track => track.kind === 'video')
@@ -1533,14 +1612,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
   const appendClip = (trackId: string, clip: { assetPath?: string; text?: string }): void => {
-    const stamp = new Date().toISOString()
     const newId = `clip-${Date.now().toString(36)}-${(timeline?.tracks.find(track => track.id === trackId)?.clips.length ?? 0)}`
     patchTrack(trackId, track => {
       const end = track.clips.reduce((longest, existing) => Math.max(longest, existing.startMs + existing.durationMs), 0)
       return {
         ...track,
         clips: [...track.clips, {
-          id: newId, startMs: end, durationMs: 3000,
+          id: newId, startMs: end, durationMs: DEFAULT_CLIP_DURATION_MS,
           ...clip.assetPath === undefined ? {} : { assetPath: clip.assetPath },
           ...clip.text === undefined ? {} : { text: clip.text },
         }],
@@ -1548,7 +1626,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
     // 新加的片段直接进入选中态：检查器立刻指向它，而不是停在 fallback 的首段
     setSelectedClipId(newId)
-    void stamp
+    // 先入轨再回填：探测失败不影响片段存在，用户手改过时长也不覆盖
+    if (clip.assetPath !== undefined) {
+      void (async () => {
+        const durationMs = await probeClipDurationMs(apiRef.current, clip.assetPath)
+        patchClip(trackId, newId, current => current.durationMs === DEFAULT_CLIP_DURATION_MS
+          ? { ...current, durationMs }
+          : current)
+      })()
+    }
   }
 
   /**
@@ -1572,7 +1658,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         (longest, clip) => Math.max(longest, clip.startMs + clip.durationMs), 0,
       ) ?? 0
       const clip: TimelineClip = {
-        id: nextClipId(), startMs: end, durationMs: 3000, assetPath: path,
+        id: nextClipId(), startMs: end,
+        durationMs: await probeClipDurationMs(apiRef.current, path), assetPath: path,
       }
       const tracks = videoTrack === undefined
         ? [...doc.tracks, { id: 'track-video', kind: 'video' as const, clips: [clip] }]
@@ -1685,6 +1772,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 与播放头双向对齐，声音也放出来（被拦自动播放时退回静音）。
    */
   const monitorVideoRef = useRef<HTMLVideoElement | null>(null)
+  /**
+   * 节目监视器的独立音轨 `<audio>`：成片声音只来自音频轨，预览也跟着它出声。
+   * 与 `<video>` 共用 playing / seek / 音量口径，但两条轨的媒体元素彼此独立。
+   */
+  const monitorAudioRef = useRef<HTMLAudioElement | null>(null)
   /** 逐段预览播放开关：与监视器互斥，同一时刻只有一个在播。 */
   const [segPlaying, setSegPlaying] = useState(false)
   /** 辅助工具折叠区：外部触发逐段预览时先展开，避免"点了没反应"。 */
@@ -1749,13 +1841,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    *
    * 以前 drop 里直接 `if (asset.kind !== 'video') return`——dragOver 照样亮高亮，
    * 松手却什么都不发生，用户只会以为界面卡了。图片素材现在是**有意拒收**：
-   * 监视器能显示静帧，但导出（`media/render.ts`）与逐段预览都只吃视频，
+   * 监视器能显示静帧，但导出（`media/render.ts`）与逐段预览都只吃视频/音频，
    * 放进来能看不能用，等于把问题推到导出那一刻才爆。
+   *
+   * 音频轨现在同时接受**视频**（沿用的"取视频音"）与**独立音频文件**
+   * （wav/mp3/m4a…）：导出端 `buildRenderArgs` 对每个音轨输入取 `[N:a]`，
+   * 视频与纯音频文件都有音频流，两种来源走同一条混音链，无需模型加来源字段。
    */
   const laneRejects = (trackKind: TimelineTrack['kind'], assetKind: string | undefined): WorkbenchLocaleKey | undefined => {
     if (trackKind === 'subtitle') return 'dropRejectSubtitle'
-    // 音频轨从视频里取音（宿主口径），图片没有音轨可抽
-    if (trackKind === 'audio') return assetKind === 'video' ? undefined : 'dropRejectAudio'
+    // 音频轨吃视频（取音）与独立音频文件；图片/其他没有音轨可抽
+    if (trackKind === 'audio') {
+      if (assetKind === 'video' || assetKind === 'audio') return undefined
+      return 'dropRejectAudio'
+    }
     if (assetKind === 'video') return undefined
     return assetKind === 'image' ? 'dropRejectImage' : 'dropRejectUnsupported'
   }
@@ -1807,7 +1906,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       return
     }
 
-    // 2) 素材入轨：字幕轨不吃素材；音频轨只接视频（宿主从视频取音）
+    // 2) 素材入轨：字幕轨不吃素材；音频轨接视频（取音）与独立音频文件
     const assetPayload = event.dataTransfer.getData(ASSET_DRAG_TYPE) !== ''
       ? event.dataTransfer.getData(ASSET_DRAG_TYPE)
       : event.dataTransfer.getData('text/plain')
@@ -1821,15 +1920,23 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setNotice({ text: t(rejected), tone: 'error' })
       return
     }
+    const clipId = nextClipId()
     patchTrack(track.id, current => ({
       ...current,
       clips: current.clips.concat({
-        id: `clip-${Date.now().toString(36)}-${current.clips.length}`,
+        id: clipId,
         assetPath: asset.path as string,
         startMs: dropMs,
-        durationMs: 3000,
+        durationMs: DEFAULT_CLIP_DURATION_MS,
       }),
     }))
+    // 与素材选择器同一口径：拖拽先落位，探测到真实时长后再回填（失败就留兜底值）
+    void (async () => {
+      const durationMs = await probeClipDurationMs(apiRef.current, asset.path)
+      patchClip(track.id, clipId, current => current.durationMs === DEFAULT_CLIP_DURATION_MS
+        ? { ...current, durationMs }
+        : current)
+    })()
   }
 
   /** 手柄按下：记住起点，随后窗口级 mousemove 实时改片段。 */
@@ -1967,40 +2074,67 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
 
   /**
-   * 把监视器 `<video>` 定位到当前播放头（`F5`）。
+   * 把监视器 `<video>` 与独立音轨 `<audio>` 定位到当前播放头（`F5`）。
    * @param force - `true` = 精确 seek（暂停、元数据到达）；`false` = 播放中只纠正 >250ms 的漂移，
    *   避免每个 tick 都打断解码。
    */
   const seekMonitor = useCallback((force: boolean): void => {
     const video = monitorVideoRef.current
-    if (video === null) return
-    const target = monitorMediaMs / 1000
-    if (!Number.isFinite(target)) return
-    if (!force && Math.abs(video.currentTime - target) <= 0.25) return
-    video.currentTime = target
-  }, [monitorMediaMs])
+    if (video !== null) {
+      const target = monitorMediaMs / 1000
+      if (Number.isFinite(target) && (force || Math.abs(video.currentTime - target) > 0.25)) video.currentTime = target
+    }
+    const audio = monitorAudioRef.current
+    if (audio !== null) {
+      const target = audioMonitorMs / 1000
+      if (Number.isFinite(target) && (force || Math.abs(audio.currentTime - target) > 0.25)) audio.currentTime = target
+    }
+  }, [monitorMediaMs, audioMonitorMs])
 
-  /** 播放状态 / 片段 → 监视器：play/pause + 速度对齐；位置由 `seekMonitor` 负责。 */
+  /**
+   * 播放状态 / 片段 → 监视器：play/pause + 速度对齐；位置由 `seekMonitor` 负责。
+   * 有活动音频片段时视频静音、声音只由 `<audio>` 出，与成片"声音只来自音频轨"同口径。
+   */
   useEffect(() => {
     const video = monitorVideoRef.current
-    if (video === null) return
-    video.playbackRate = Math.min(CLIP_SPEED_RANGE.max, Math.max(CLIP_SPEED_RANGE.min, activeVideo?.speed ?? 1))
-    video.muted = programVideoTrack?.muted === true
-    video.volume = Math.min(1, Math.max(0, programVideoTrack?.volume ?? 1))
-    if (!playing) {
-      // 已经是暂停态就别再调（避免每次重渲染都触发一次无意义的 pause）
-      if (!video.paused) video.pause()
-      return
+    if (video !== null) {
+      video.playbackRate = Math.min(CLIP_SPEED_RANGE.max, Math.max(CLIP_SPEED_RANGE.min, activeVideo?.speed ?? 1))
+      video.muted = programVideoTrack?.muted === true || activeAudio !== undefined
+      video.volume = Math.min(1, Math.max(0, programVideoTrack?.volume ?? 1))
+      if (!playing) {
+        if (!video.paused) video.pause()
+      } else {
+        const started = video.play()
+        if (started !== undefined) {
+          // 没有用户手势时浏览器会拦带声音的自动播放：退回静音，至少画面不冻住
+          void started.catch(() => {
+            video.muted = true
+            const retry = video.play()
+            if (retry !== undefined) void retry.catch(() => {})
+          })
+        }
+      }
     }
-    const started = video.play()
-    if (started === undefined) return
-    // 没有用户手势时浏览器会拦带声音的自动播放：退回静音，至少画面不冻住
-    void started.catch(() => {
-      video.muted = true
-      const retry = video.play()
-      if (retry !== undefined) void retry.catch(() => {})
-    })
-  }, [playing, activeVideo?.id, activeVideo?.speed, programVideoTrack?.muted, programVideoTrack?.volume])
+    const audio = monitorAudioRef.current
+    if (audio !== null) {
+      audio.playbackRate = Math.min(CLIP_SPEED_RANGE.max, Math.max(CLIP_SPEED_RANGE.min, activeAudio?.speed ?? 1))
+      audio.muted = activeAudioTrack?.muted === true
+      audio.volume = Math.min(1, Math.max(0, activeAudioTrack?.volume ?? 1))
+      if (!playing) {
+        if (!audio.paused) audio.pause()
+      } else {
+        const started = audio.play()
+        if (started !== undefined) {
+          void started.catch(() => {
+            audio.muted = true
+            const retry = audio.play()
+            if (retry !== undefined) void retry.catch(() => {})
+          })
+        }
+      }
+    }
+  }, [playing, activeVideo?.id, activeVideo?.speed, programVideoTrack?.muted, programVideoTrack?.volume,
+    activeAudio?.id, activeAudio?.speed, activeAudioTrack?.muted, activeAudioTrack?.volume])
 
   /** 播放头 → 监视器：暂停时精确对齐，播放中按阈值纠偏。 */
   useEffect(() => {
@@ -2049,12 +2183,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (mode !== 'timeline') setPlaying(false)
   }, [mode])
 
-  // B5/B13 时间轴快捷键：空格播放/暂停、Delete 删除选中片段。
-  // 输入控件里不劫持（让用户正常改数字）。
+  // B5/B13 时间轴快捷键：空格播放/暂停、Delete 删除选中片段；检查器字段专属 Esc 退出焦点。
+  // Esc 按 §2.4 契约分层：预览放大有自己的监听（先关最内层浮层），这里只在它没有拦下时
+  // 处理「焦点在片段检查器里 → 退出焦点」；无归属的 Esc 不 preventDefault、不吞键。
+  // 输入控件里不劫持空格/Delete（让用户正常改数字）。
   useEffect(() => {
     if (mode !== 'timeline') return
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null
+      if (event.key === 'Escape') {
+        if (previewExpanded) return // 最内层浮层优先，交给预览放大的监听
+        if (target !== null && typeof target.closest === 'function'
+          && target.closest('[data-timeline-clip-inspector]') !== null) {
+          // 捕获阶段截住：画布检视器的 useDialogFocus 在 document 捕获阶段抢 Esc，
+          // 焦点明明在时间轴检查器里却会关掉画布浮层。按焦点所在 pane 分层才对。
+          event.preventDefault()
+          event.stopPropagation()
+          target.blur()
+        }
+        return
+      }
       if (target !== null && (
         target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
         || target.isContentEditable === true
@@ -2070,8 +2218,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         removeSelectedClip()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => { window.removeEventListener('keydown', onKeyDown) }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => { window.removeEventListener('keydown', onKeyDown, true) }
   })
 
   const selectedAsset = assets.find(asset => asset.id === selectedId)
@@ -2268,6 +2416,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBusy(false)
     }
   }, [])
+
+  /**
+   * 演示数据附带的 UI 草稿：剧本页四个分区与快速创作页的表单。按集隔离，用户可随时改。
+   * 必须先切到演示集再写：否则草稿落在「未选集」的键上，随后 loadEpisodes 选中演示集
+   * 时会从它自己的空 localStorage 草稿恢复，把演示剧本冲掉。
+   */
+  const fillDemoDrafts = useCallback((ids: DemoRecordIds): void => {
+    setActiveId(ids.projectId)
+    setActiveEpisodeId(ids.episodeId)
+    switchPipelineEpisode(apiRef.current, ids.episodeId)
+    setWorkbenchField(apiRef.current, 'pipelineScript', DEMO_SCRIPT)
+    setWorkbenchField(apiRef.current, 'roleCards', buildDemoRoleCards())
+    setWorkbenchField(apiRef.current, 'voiceCards', buildDemoVoiceCards())
+    setWorkbenchField(apiRef.current, 'motionCards', buildDemoMotionCards())
+    setWorkbenchField(apiRef.current, 'generatePrompt', DEMO_QUICK_PROMPT)
+  }, [setActiveEpisodeId])
 
   /** 已经自动建过默认剧集了吗（一次会话只试一次，失败也不反复建）。 */
   const autoSeriesTried = useRef(false)
@@ -2525,8 +2689,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   useEffect(() => {
     void (async () => {
+      let hostOk = false
       try {
         const facts = await apiRef.current.health()
+        hostOk = true
         setHealth({
           status: 'ok', version: facts.version, provider: facts.provider,
           ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
@@ -2537,9 +2703,32 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       } catch (error) {
         setHealth({ status: 'failed', message: error instanceof Error ? error.message : String(error) })
       }
-      await run(async () => { await loadProjects(); await loadOutputs(); await loadTasks() })
+      await run(async () => {
+        // 演示数据只在「宿主可用 + 一台剧集都没有 + 从未试过」时落库。
+        // 失败不阻断正常启动；无论成败都写标记，避免半截项目被反复重试堆出来。
+        if (hostOk && seedDemo !== false && !hasDemoBeenSeeded()) {
+          try {
+            const existing = await apiRef.current.listProjects()
+            if (existing.length === 0) {
+              const ids = await seedDemoDataset(apiRef.current)
+              setDemoIds(ids)
+              // 剧本页四个分区与快速创作页也填上示例：按集隔离的 UI 草稿，
+              // 用户一改就是自己的内容，不会覆盖演示项目以外的任何数据。
+              fillDemoDrafts(ids)
+              setNotice({ text: t('demoLoaded'), tone: 'info' })
+            }
+          } catch (error) {
+            setNotice({ text: `${t('demoFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
+          } finally {
+            markDemoSeeded()
+          }
+        }
+        await loadProjects()
+        await loadOutputs()
+        await loadTasks()
+      })
     })()
-  }, [loadOutputs, loadProjects, loadTasks, run])
+  }, [fillDemoDrafts, loadOutputs, loadProjects, loadTasks, run, seedDemo, t])
 
   // B1 统一轮询：原「导出 2s / 运行 2.5s / 项目 5s」三个定时器收敛成**一个**定时器链
   // （有 running 任务 2s、否则 5s、±20% 抖动、`document.hidden` 停表、恢复可见立即补跳）。
@@ -2746,6 +2935,58 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setGuideOpen(false)
     setGuideDismissed(true)
     try { localStorage.setItem('image-video:guide-done', '1') } catch { /* 无痕模式忽略 */ }
+  }
+
+  // ---- 演示模式：提示条与清除 / 重新载入 ----
+  /** 项目被用户删掉后提示条自动切成「载入演示」，不会指着一个不存在的 id。 */
+  const demoPresent = demoIds !== undefined && projects.some(project => project.id === demoIds.projectId)
+  /** 收起 / 恢复提示条：记住选择，无痕模式下写不了也不拦路（下次启动会再问一遍）。 */
+  const setDemoBannerVisible = (visible: boolean): void => {
+    setDemoBannerHidden(!visible)
+    try {
+      if (visible) localStorage.removeItem(DEMO_BANNER_HIDDEN_KEY)
+      else localStorage.setItem(DEMO_BANNER_HIDDEN_KEY, '1')
+    } catch {
+      // 无痕模式忽略
+    }
+  }
+  const clearDemo = (): void => {
+    if (demoIds === undefined || demoBusy) return
+    setDemoBusy(true)
+    void run(async () => {
+      try {
+        await apiRef.current.removeProject(demoIds.projectId)
+        // 保留标记：否则刷新会被当成首次启动，又自动装一份回来
+        markDemoSeeded()
+        setDemoIds(undefined)
+        await loadProjects()
+        setNotice({ text: t('demoCleared'), tone: 'info' })
+      } finally {
+        setDemoBusy(false)
+      }
+    })
+  }
+  const reloadDemo = (): void => {
+    if (demoBusy) return
+    setDemoBusy(true)
+    void run(async () => {
+      try {
+        clearDemoSeeded()
+        const ids = await seedDemoDataset(apiRef.current)
+        markDemoSeeded()
+        setDemoIds(ids)
+        fillDemoDrafts(ids)
+        // 主动载入演示 = 想看见它，顺手把收起的提示条放回来
+        setDemoBannerVisible(true)
+        await loadProjects()
+        setNotice({ text: t('demoLoaded'), tone: 'info' })
+      } catch (error) {
+        markDemoSeeded()
+        setNotice({ text: `${t('demoFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
+      } finally {
+        setDemoBusy(false)
+      }
+    })
   }
 
   // ---- 引导页派生值 ----
@@ -3103,6 +3344,67 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         </nav>
       </header>
 
+      {/* ============ 演示模式提示条：说清数据来历，并且随时能清掉 / 再装回来 ============ */}
+      {seedDemo === false || demoBannerHidden ? null : (
+        <div
+          className={`iv-demo-banner${demoPresent ? '' : ' iv-demo-banner--idle'}`}
+          data-workbench-demo-banner="true"
+          data-demo-present={String(demoPresent)}
+        >
+          <Icon name="sparkles" size={13} />
+          <span className="iv-demo-banner-text">{demoPresent ? t('demoBanner') : t('demoBannerMissing')}</span>
+          <span className="iv-demo-banner-actions">
+            {demoPresent
+              ? (
+                <>
+                  {/* 三个模式直达：演示的价值在于「走一遍」，不该让用户自己猜去哪看 */}
+                  {(['script', 'workflow', 'timeline'] as const).map(candidate => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      className="iv-btn iv-btn--sm iv-btn--ghost"
+                      data-workbench-demo-goto={candidate}
+                      onClick={() => setMode(candidate)}
+                    >
+                      {t(MODE_KEYS[candidate])}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--sm iv-btn--ghost"
+                    data-workbench-demo-clear="true"
+                    disabled={demoBusy || busy}
+                    onClick={clearDemo}
+                  >
+                    {t('demoClear')}
+                  </button>
+                </>
+              )
+              : null}
+            <button
+              type="button"
+              className="iv-btn iv-btn--sm iv-btn--ghost"
+              data-workbench-demo-reload="true"
+              disabled={demoBusy || busy}
+              onClick={reloadDemo}
+            >
+              {t('demoReload')}
+            </button>
+          </span>
+          {/* 提示条是"第一次来"的东西：看过就成了噪音，给一个能关掉的出口（选择会记住） */}
+          <button
+            type="button"
+            className="iv-demo-banner-close"
+            data-workbench-demo-banner-close="true"
+            aria-label={t('demoBannerDismiss')}
+            title={t('demoBannerDismiss')}
+            onClick={() => setDemoBannerVisible(false)}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
+
       {/* ============ 改名行 ============ */}
       {renaming && activeProject !== undefined
         ? (
@@ -3400,35 +3702,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 </div>
               )}
             </span>
-            {/* 模型详情：折叠入口在参数条最右侧，展开内容紧接参数条下方 */}
+            {/* 模型详情：入口在参数条最右侧，内容在弹窗里（内部滚动） */}
             <button
               type="button"
               className="iv-btn iv-btn--ghost iv-btn--sm"
               data-model-details-toggle="true"
               aria-expanded={modelDetailsOpen}
+              aria-haspopup="dialog"
               aria-controls="iv-model-details"
               style={{ marginLeft: 'auto' }}
               onClick={() => { setModelDetailsOpen(value => !value) }}
             >
               <Icon name="sliders" size={14} />{t('modelDetails')}
               <span aria-hidden="true" style={{ fontSize: 10 }}>{modelDetailsOpen ? '▴' : '▾'}</span>
-            </button>
-            </div>
+            </button>            </div>
           </div>
         )}
 
       {/* ============ 模型能力（公共信息：跟着生效参数展示，不归某个模块）============ */}
-      {/* 模型详情属"当前生效参数"的延伸：折叠按钮在参数条最右侧，展开内容紧接参数条下方 */}
-      {modelDetailsOpen
-        ? (
-          <div className="iv-shell-details" id="iv-model-details" data-model-details="true">
-            <div className="iv-shell-details-body">
-              {/* `B-6` 模型能力卡：可用模型 / 擅长 / 关键限制 / 实时校验徽章 / 刷新 */}
-              <ModelCardsPanel api={apiRef.current} t={t} />
-            </div>
-          </div>
-        )
-        : null}
+      {/* 模型详情是「查阅」面：内容多到一屏放不下，所以走弹窗 + 内部滚动，
+          不再在参数条下方整块撑开（那会把工作区挤掉且没有滚动条）。 */}
 
       {/* ============ 提示条 ============ */}
       {notice === undefined ? null : (
@@ -4072,6 +4365,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       projectId={activeProject?.id ?? ''}
                       episode={activeEpisode}
                       assets={assets}
+                      outputs={outputs}
                       onPreviewAsset={previewAsset}
                       onNotice={(text, tone) => { setNotice({ text, tone }) }}
                       onApplyPrompt={(text) => {
@@ -4093,11 +4387,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               ? (
                 <section className="iv-pane" data-workbench-pane="paneScript">
                   <PaneBoundary label={t('modeScript')} t={t}>
-                  {/* 分区头：标题与四个胶囊 tab 同属一行，tab 用完整的 roving 键盘模型 */}
+                  {/* 分区头只剩四个胶囊 tab（2026-11-29）：顶栏模式页签已经写着「剧本生成」，
+                      图标块和标题都只是同一句话的重复；删掉之后 tab 自己靠左就成了这一区的标题，
+                      tablist 仍带 aria-label=剧本生成，读屏不会丢上下文。 */}
                   <div className="iv-pane-head">
-                    <span className="iv-pane-tile"><Icon name="script" size={13} /></span>
-                    <h3 className="iv-pane-title">{t('modeScript')}</h3>
-                    <div className="iv-pane-actions iv-quick-tabs" role="tablist"
+                    <div className="iv-pane-actions iv-pane-actions--lead iv-quick-tabs" role="tablist"
                       aria-label={t('modeScript')} data-script-tabs="true">
                       {/* tab 按内容宽度排，不再 `flex: 1` 均分：均分会在窄栏里把「剧本分镜」压成
                           两行（2026-11-27）。空间不够时让整组换行，标签内部不折行。 */}
@@ -4569,6 +4863,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             // 换片段后元数据才到，之前设的 currentTime 会被丢掉：到齐后再对齐一次
                             onLoadedMetadata={() => { seekMonitor(true) }} />
                         )}
+                    {/* 独立音轨：成片声音只来自音频轨，监视器也播这条音源 */}
+                    {activeAudio?.assetPath === undefined ? null : (
+                      <audio
+                        ref={monitorAudioRef}
+                        src={`/outputs/${encodeURIComponent(baseName(activeAudio.assetPath))}`}
+                        preload="auto"
+                        data-timeline-monitor-audio="true"
+                        onLoadedMetadata={() => { seekMonitor(true) }} />
+                    )}
                     <span className="iv-mon-tc">{timecode(playheadMs)} / {timecode(timelineTotal)}</span>
                     <span className="iv-mon-badge">{t('monitorProgram')}</span>
                     {activeSubtitle?.text === undefined ? null : (
@@ -4629,16 +4932,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span className="iv-t-kind">{t(trackKindKey(track.kind))}</span>
                             {track.kind === 'audio'
                               ? (
-                                <label className="iv-t-fade">
+                                <div className="iv-t-fade">
                                   <span className="micro">{t('trackFade')}</span>
-                                  <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
-                                    value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
-                                    onChange={event => {
-                                      const fadeMs = Number(event.target.value)
-                                      patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
-                                    }} />
+                                  <span className="iv-t-fade-row">
+                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
+                                      aria-label={`${t('trackFade')} -50ms`} title={`${t('trackFade')} -50ms`}
+                                      onClick={() => patchTrack(track.id, current => ({
+                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) - 50)),
+                                      }))}>−</button>
+                                    <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
+                                      value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
+                                      onChange={event => {
+                                        const fadeMs = Number(event.target.value)
+                                        patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
+                                      }} />
+                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="up"
+                                      aria-label={`${t('trackFade')} +50ms`} title={`${t('trackFade')} +50ms`}
+                                      onClick={() => patchTrack(track.id, current => ({
+                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) + 50)),
+                                      }))}>+</button>
+                                  </span>
                                   <span className="micro">ms</span>
-                                </label>
+                                </div>
                               )
                               : null}
                           </div>
@@ -4813,7 +5128,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     onChange={event => { setClipAssetPath(event.target.value) }}>
                                     <option value=''>{t('pickAsset')}</option>
                                     {assets
-                                      .filter(candidate => track.kind === 'audio' ? candidate.kind === 'video' : candidate.kind === track.kind)
+                                      .filter(candidate => track.kind === 'audio'
+                                        ? candidate.kind === 'video' || candidate.kind === 'audio'
+                                        : candidate.kind === track.kind)
                                       .map(candidate => (
                                         <option key={candidate.id} value={candidate.path}>{baseName(candidate.path)}</option>
                                       ))}
@@ -5182,7 +5499,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </span>
                       )}
 
-                    <button type="button" className={`iv-btn iv-btn--acc iv-btn--lg${renderRunning ? ' iv-btn--busy' : ''}`} data-timeline-export="true"
+                    <button type="button" className={`iv-btn iv-btn--acc iv-btn--lg iv-btn--cta${renderRunning ? ' iv-btn--busy' : ''}`} data-timeline-export="true"
                       aria-busy={renderRunning ? 'true' : undefined}
                       disabled={renderRunning || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
                       onClick={() => {
@@ -5223,12 +5540,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className={`iv-chip${renderJob.status === 'succeeded' ? ' iv-chip--ok' : renderJob.status === 'running' ? ' iv-chip--run' : renderJob.status === 'failed' ? ' iv-chip--err' : ''}`}
                             data-timeline-render={renderJob.status}
                             data-timeline-render-percent={String(renderJob.percent)}
+                            title={(renderJob.warnings ?? []).join('\n') || undefined}
                           >
                             <i className="iv-dot" aria-hidden="true" />
                             {t(renderJob.status === 'running' ? 'exportRunning' : renderJob.status === 'succeeded' ? 'exportDone' : 'exportFailed')}
                             {renderJob.status === 'running' ? ` ${renderJob.percent}%` : ''}
                             {renderJob.outputPath === undefined ? '' : ` · ${t('exportResult')} ${baseName(renderJob.outputPath)}`}
                             {renderJob.error === undefined ? '' : ` · ${renderJob.error.slice(0, 90)}`}
+                            {/* 成片能出但素材偏短：同一行给一句，完整清单在 title 里 */}
+                            {renderJob.status === 'succeeded' && (renderJob.warnings?.length ?? 0) > 0
+                              ? ` · ${renderJob.warnings![0]!.slice(0, 80)}`
+                              : ''}
                           </span>
                           {renderJob.status === 'running'
                             ? <span className="iv-progress"><i style={{ width: `${Math.max(2, renderJob.percent)}%` }} /></span>
@@ -5396,6 +5718,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     window.setTimeout(() => { scrollToPane('paneTimeline') }, 0)
                   }}
                   exportHint={t('exportsNeedTimeline')}
+                  // 就地看片：送进右侧预览面板（已折叠就先展开），并直接开始播
+                  onPreview={(path) => {
+                    setDockFolded(current => (current.preview ? { ...current, preview: false } : current))
+                    previewAsset(path, 'video')
+                    // 预览面板在目标变化后会强制回到首帧，等这一轮副作用跑完再放开播放
+                    window.setTimeout(() => { setPreviewPlaying(true) }, 0)
+                  }}
                   t={(key) => t(key as WorkbenchLocaleKey)}
                 />
               </PaneBoundary>
@@ -5436,11 +5765,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   className="iv-select"
                   aria-label={t('filterAll')}
                   value={assetFilter}
-                  onChange={event => { setAssetFilter(event.target.value as 'all' | 'image' | 'video') }}
+                  onChange={event => { setAssetFilter(event.target.value as 'all' | MediaKind) }}
                 >
                   <option value="all">{t('filterAll')}</option>
                   <option value="image">{t('filterImage')}</option>
                   <option value="video">{t('filterVideo')}</option>
+                  {/* `F12`：合成出来的音频也能在素材库里单独筛出来 */}
+                  <option value="audio">{t('filterAudio')}</option>
                 </select>
                 {/* `T6` 搜索：匹配文件名/提示词/模型名 */}
                 <input
@@ -5529,7 +5860,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   <input
                     type="file"
                     multiple
-                    accept="image/*,video/*"
+                    accept="image/*,video/*,audio/*"
                     style={{ display: 'none' }}
                     onChange={event => {
                       const files = [...(event.target.files ?? [])] as Array<File & { path?: string }>
@@ -5638,19 +5969,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           onChange={() => { toggleAssetSelection(asset.id) }}
                         />
                       </label>
-                      {/* 图片与视频统一用 72×48 缩略图：视频没有封面文件，取首帧（#t=0.1 让浏览器先画一帧） */}
-                      <span className="iv-asset-thumb">
+                      {/* 图片与视频统一用 72×48 缩略图：视频取首帧（#t=0.1 先画一帧），
+                          音频没有画面，用音符底纹占位（`F12`：合成产物登记后也在这张列表里） */}
+                      <span className={`iv-asset-thumb${asset.kind === 'audio' ? ' iv-asset-thumb--audio' : ''}`}>
                         {asset.kind === 'image'
                           ? <img src={`/outputs/${encodeURIComponent(baseName(asset.path))}`} alt="" loading="lazy" />
-                          : (
-                            <video
-                              src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`}
-                              preload="metadata"
-                              muted
-                              playsInline
-                              aria-hidden="true"
-                            />
-                          )}
+                          : asset.kind === 'video'
+                            ? (
+                              <video
+                                src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`}
+                                preload="metadata"
+                                muted
+                                playsInline
+                                aria-hidden="true"
+                              />
+                            )
+                            : <Icon name="music" size={18} />}
                         {asset.kind === 'video'
                           ? <span className="iv-asset-thumb-badge"><Icon name="play" size={12} /></span>
                           : null}
@@ -5686,21 +6020,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               <Icon name="layers" size={12} />
                             </button>
                           )}
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          aria-label={`${t('referenceAsset')} ${baseName(asset.path)}`}
-                          title={t('referenceAsset')}
-                          disabled={busy}
-                          onClick={event => {
-                            event.stopPropagation()
-                            // `F2`：追加进按序参考图列表（图片才是参考图；视频走视频槽）
-                            if (asset.kind === 'image') addReferenceImage(asset.path)
-                            else setGenerateRefVideo(asset.path)
-                          }}
-                        >
-                          <Icon name="plus" size={12} />
-                        </button>
+                        {/* `F12`：音频既不能当参考图也不能当参考视频，这一行不给入口 */}
+                        {asset.kind === 'audio'
+                          ? null
+                          : (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
+                              aria-label={`${t('referenceAsset')} ${baseName(asset.path)}`}
+                              title={t('referenceAsset')}
+                              disabled={busy}
+                              onClick={event => {
+                                event.stopPropagation()
+                                // `F2`：追加进按序参考图列表（图片才是参考图；视频走视频槽）
+                                if (asset.kind === 'image') addReferenceImage(asset.path)
+                                else setGenerateRefVideo(asset.path)
+                              }}
+                            >
+                              <Icon name="plus" size={12} />
+                            </button>
+                          )}
                         <button
                           type="button"
                           // 可访问名带上文件名：同一区域里可能有多个"删除"按钮
@@ -5903,7 +6242,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       )
                       : previewTarget.kind === 'video'
                         ? <video key={previewTarget.path} src={previewSrc} controls autoPlay />
-                        : <img alt={baseName(previewTarget.path)} src={previewSrc} />}
+                        : previewTarget.kind === 'audio'
+                          ? (
+                            <div className="iv-preview-audio" data-preview-audio="true">
+                              <span className="iv-preview-audio-tile"><Icon name="music" size={22} /></span>
+                              <span className="iv-ellipsis">{baseName(previewTarget.path)}</span>
+                              <audio key={previewTarget.path} src={previewSrc} controls autoPlay />
+                            </div>
+                          )
+                          : <img alt={baseName(previewTarget.path)} src={previewSrc} />}
                 </div>
                 {/* `T7` 从预览直接送往生成位：省掉「回素材区选中 → 回上方面板」的往返 */}
                 {previewTarget === undefined
@@ -5937,19 +6284,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             </button>
                           </>
                         )
-                        : (
-                          <button
-                            type="button"
-                            className="iv-btn iv-btn--ghost iv-btn--sm"
-                            data-preview-send="reference-video"
-                            onClick={() => {
-                              setGenerateRefVideo(previewTarget.path)
-                              setNotice({ text: t('previewSentReferenceVideo'), tone: 'info' })
-                            }}
-                          >
-                            {t('previewAsReferenceVideo')}
-                          </button>
-                        )}
+                        : previewTarget.kind === 'video'
+                          ? (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--ghost iv-btn--sm"
+                              data-preview-send="reference-video"
+                              onClick={() => {
+                                setGenerateRefVideo(previewTarget.path)
+                                setNotice({ text: t('previewSentReferenceVideo'), tone: 'info' })
+                              }}
+                            >
+                              {t('previewAsReferenceVideo')}
+                            </button>
+                          )
+                          // 音频没有生成位可送（`F12`）：只做试听，不硬塞一个用不上的入口
+                          : null}
                     </div>
                   )}
               </>
@@ -6835,6 +7185,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         )
         : null}
 
+      {/* ============ 模型详情弹窗（B-6 能力卡：选型参考，不参与生成逻辑）============ */}
+      {/* 内容高度不可控（卡片数量跟着服务商目录走），所以是「弹窗 + 内部滚动」：
+          标题栏固定，正文自己滚，不再依赖外层壳的滚动（外层本来是 overflow:hidden）。 */}
+      {modelDetailsOpen
+        ? (
+          <div
+            className="iv-details-mask"
+            data-model-details-mask="true"
+            onClick={event => { if (event.target === event.currentTarget) setModelDetailsOpen(false) }}
+          >
+            <div
+              className="iv-details"
+              id="iv-model-details"
+              ref={modelDetailsRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('modelDetails')}
+              data-model-details="true"
+            >
+              <div className="iv-details-head">
+                <span className="iv-details-title"><Icon name="sliders" size={14} />{t('modelDetails')}</span>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-model-details-close="true"
+                  onClick={() => { setModelDetailsOpen(false) }}
+                >
+                  {t('helpClose')}
+                </button>
+              </div>
+              <div className="iv-details-body" data-model-details-body="true">
+                <ModelCardsPanel api={apiRef.current} t={t} />
+              </div>
+            </div>
+          </div>
+        )
+        : null}
+
       {/* ============ 连接弹层（账号登录 / 自带 Key，auth/* 端点）============ */}
       {connectOpen ? <ConnectDialog api={api} t={authT} onClose={() => { setConnectOpen(false); void loadAuthLabel() }} /> : null}
 
@@ -6851,6 +7240,43 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 <li><span>{t('helpModeWorkflow')}</span></li>
                 <li><span>{t('helpModeTimeline')}</span></li>
               </ul>
+              <h4>{t('helpDemoTitle')}</h4>
+              <div className="iv-help-actions" data-workbench-help-demo="true">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-workbench-help-demo-reload="true"
+                  disabled={demoBusy}
+                  onClick={reloadDemo}
+                >
+                  {t('demoReload')}
+                </button>
+                {demoPresent
+                  ? (
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm"
+                      data-workbench-help-demo-clear="true"
+                      disabled={demoBusy || busy}
+                      onClick={clearDemo}
+                    >
+                      {t('demoClear')}
+                    </button>
+                  )
+                  : null}
+                {demoBannerHidden
+                  ? (
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm iv-btn--ghost"
+                      data-workbench-help-demo-restore="true"
+                      onClick={() => setDemoBannerVisible(true)}
+                    >
+                      {t('demoBannerRestore')}
+                    </button>
+                  )
+                  : null}
+              </div>
               <h4>{t('helpContactTitle')}</h4>
               <ul className="iv-help-list" data-workbench-help-contact="true">
                 <li><span>{t('helpContactOrg')}</span></li>

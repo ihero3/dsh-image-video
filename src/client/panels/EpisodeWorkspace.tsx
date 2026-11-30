@@ -16,7 +16,7 @@ import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
 import type { WorkflowRecord } from '../../workbench/workflow.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { AssetRecord, ResourceRecord } from '../../workbench/records.ts'
+import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
   distributeDurationToShots, episodeDurationSec, shotsDurationSec,
@@ -67,7 +67,7 @@ export interface EpisodeWorkspaceProps {
   /** 生成了新素材 / 新任务后刷新素材库与任务列表。 */
   readonly onMediaGenerated: () => Promise<void>
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
 }
 
@@ -87,6 +87,30 @@ const SEGMENT_TEXT_SEPARATOR = '\n\n'
 /** 文件路径 → 文件名（素材引用没有名字，用文件名标识）。 */
 function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
+}
+
+/** `/outputs/<文件名>`：宿主把 outputs 目录按文件名暴露给界面（与预览面板同一口径）。 */
+function outputUrl(path: string): string {
+  return `/outputs/${encodeURIComponent(fileName(path))}`
+}
+
+/**
+ * 引用选择器里的资源分组（`F13`）：只列会出现在画面提示词里的三类，
+ * 配音/运镜/风格资源有自己的面板，混进来只会稀释列表。
+ */
+const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titleKey: WorkbenchLocaleKey }[] = [
+  { kind: 'role', titleKey: 'segmentRefRoles' },
+  { kind: 'scene', titleKey: 'segmentRefScenes' },
+  { kind: 'prop', titleKey: 'segmentRefProps' },
+  { kind: 'costume', titleKey: 'segmentRefCostumes' },
+]
+
+/**
+ * 资源没有本地文件，只有挂过定妆照/基准图的才有图；`assetPaths` 为准，
+ * 兼容旧数据的单个 `assetPath`。
+ */
+function resourceThumb(resource: ResourceRecord): string | undefined {
+  return resource.assetPaths?.[0] ?? resource.assetPath
 }
 
 /** 把所有分段提示词拼成总输入框内容。 */
@@ -244,22 +268,28 @@ interface RefPickerProps {
   readonly id: string
   readonly label: string
   readonly assets: readonly AssetRecord[]
+  /** 剧集资源（`F13`）：角色/场景/道具 · 服装，按 kind 分组列在素材之后。 */
+  readonly resources: readonly ResourceRecord[]
   readonly used: readonly SegmentRef[]
   readonly t: (key: WorkbenchLocaleKey) => string
   readonly disabled: boolean
   /** 触发按钮上的定位属性，分段与镜头各一套。 */
   readonly trigger: Readonly<Record<string, string>>
-  readonly onPick: (assetId: string) => void
+  readonly onPick: (kind: SegmentRef['kind'], id: string) => void
   /** 选择器里的缩略图 / 眼睛按钮也能直接预览，不必先引用。 */
   readonly onPreview: (asset: AssetRecord) => void
+  /** 资源没有本地文件；有 `refs` 路径的（如角色首图）用来出缩略图。 */
+  readonly onPreviewPath: (path: string, kind: MediaKind) => void
 }
 
 /**
- * 引用选择面板：只列素材库里的图片与视频（自动命名的文件靠缩略图辨认），
- * 已引用的不再出现。分段与镜头共用同一份交互与搜索。
+ * 引用选择面板：素材库的图片与视频在前（自动命名的文件靠缩略图辨认），剧集资源
+ * （角色/场景/道具·服装）在后，已引用的不再出现。分段与镜头共用同一份交互与搜索。
+ *
+ * `F13`：以前只列素材，剧本提取出来的角色/场景根本没地方引用——提取了等于白提取。
  */
 function RefPicker(props: RefPickerProps) {
-  const { id, label, assets, used, t, disabled, trigger, onPick, onPreview } = props
+  const { id, label, assets, resources, used, t, disabled, trigger, onPick, onPreview, onPreviewPath } = props
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -284,11 +314,18 @@ function RefPicker(props: RefPickerProps) {
   const keyword = query.trim().toLowerCase()
   const candidates = assets.filter(asset => !usedIds.has(`asset:${asset.id}`)
     && (keyword === '' || fileName(asset.path).toLowerCase().includes(keyword)))
+  // 资源按类型分组（顺序与剧本页提取区一致），已引用的排除、搜索匹配名称与备注
+  const resourceCandidates = resources.filter(resource => !usedIds.has(`resource:${resource.id}`)
+    && (keyword === '' || resource.name.toLowerCase().includes(keyword)
+      || (resource.note ?? '').toLowerCase().includes(keyword)))
   const groups = [
     { kind: 'image', title: t('segmentRefImages'), items: candidates.filter(asset => asset.kind === 'image') },
     { kind: 'video', title: t('segmentRefVideos'), items: candidates.filter(asset => asset.kind === 'video') },
   ].filter(group => group.items.length > 0)
-  const empty = groups.length === 0
+  const resourceGroups = RESOURCE_REF_GROUPS
+    .map(group => ({ ...group, items: resourceCandidates.filter(resource => resource.kind === group.kind) }))
+    .filter(group => group.items.length > 0)
+  const empty = groups.length === 0 && resourceGroups.length === 0
 
   return (
     <div className="iv-ref-pop" ref={open ? wrapRef : undefined}>
@@ -328,35 +365,78 @@ function RefPicker(props: RefPickerProps) {
           />
           {empty
             ? <span className="iv-ref-picker-empty" data-ref-picker-empty={id}>{t('segmentRefPickerEmpty')}</span>
-            : groups.map(group => (
-              <div className="iv-pop-group" key={group.kind}>
-                <span className="iv-micro iv-pop-group-title">{group.title}</span>
-                {group.items.map(asset => (
-                  <div className="iv-ref-picker-row" key={asset.id}>
-                    <button
-                      type="button"
-                      className="iv-ref-picker-item"
-                      data-ref-option={`asset:${asset.id}`}
-                      onClick={() => { onPick(asset.id) }}
-                    >
-                      <RefThumb asset={asset} />
-                      <span className="iv-ellipsis" title={fileName(asset.path)}>{fileName(asset.path)}</span>
-                      <span className="iv-ref-picker-meta">{asset.kind}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="iv-btn iv-btn--icon iv-btn--sm iv-ref-picker-preview"
-                      data-ref-preview-option={`asset:${asset.id}`}
-                      aria-label={`${t('refPreview')} ${fileName(asset.path)}`}
-                      title={`${t('refPreview')} ${fileName(asset.path)}`}
-                      onClick={() => { close(); onPreview(asset) }}
-                    >
-                      <Icon name="eye" size={11} />
-                    </button>
+            : (
+              <>
+                {groups.map(group => (
+                  <div className="iv-pop-group" key={group.kind}>
+                    <span className="iv-micro iv-pop-group-title">{group.title}</span>
+                    {group.items.map(asset => (
+                      <div className="iv-ref-picker-row" key={asset.id}>
+                        <button
+                          type="button"
+                          className="iv-ref-picker-item"
+                          data-ref-option={`asset:${asset.id}`}
+                          onClick={() => { onPick('asset', asset.id) }}
+                        >
+                          <RefThumb asset={asset} />
+                          <span className="iv-ellipsis" title={fileName(asset.path)}>{fileName(asset.path)}</span>
+                          <span className="iv-ref-picker-meta">{asset.kind}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--icon iv-btn--sm iv-ref-picker-preview"
+                          data-ref-preview-option={`asset:${asset.id}`}
+                          aria-label={`${t('refPreview')} ${fileName(asset.path)}`}
+                          title={`${t('refPreview')} ${fileName(asset.path)}`}
+                          onClick={() => { close(); onPreview(asset) }}
+                        >
+                          <Icon name="eye" size={11} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 ))}
-              </div>
-            ))}
+                {/* `F13`：剧本提取出的角色/场景/道具·服装在这里可被分镜引用 */}
+                {resourceGroups.map(group => (
+                  <div className="iv-pop-group" key={group.kind} data-ref-resource-group={group.kind}>
+                    <span className="iv-micro iv-pop-group-title">{t(group.titleKey)}</span>
+                    {group.items.map(resource => {
+                      const thumbPath = resourceThumb(resource)
+                      return (
+                        <div className="iv-ref-picker-row" key={resource.id}>
+                          <button
+                            type="button"
+                            className="iv-ref-picker-item"
+                            data-ref-option={`resource:${resource.id}`}
+                            onClick={() => { onPick('resource', resource.id) }}
+                          >
+                            {thumbPath === undefined
+                              ? <span className="iv-ref-thumb iv-ref-thumb--empty"><Icon name="layers" size={12} /></span>
+                              : <span className="iv-ref-thumb"><img src={outputUrl(thumbPath)} alt="" /></span>}
+                            <span className="iv-ellipsis" title={resource.name}>{resource.name}</span>
+                            <span className="iv-ref-picker-meta">{t('segmentRefResource')}</span>
+                          </button>
+                          {thumbPath === undefined
+                            ? null
+                            : (
+                              <button
+                                type="button"
+                                className="iv-btn iv-btn--icon iv-btn--sm iv-ref-picker-preview"
+                                data-ref-preview-option={`resource:${resource.id}`}
+                                aria-label={`${t('refPreview')} ${resource.name}`}
+                                title={`${t('refPreview')} ${resource.name}`}
+                                onClick={() => { close(); onPreviewPath(thumbPath, 'image') }}
+                              >
+                                <Icon name="eye" size={11} />
+                              </button>
+                            )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
+              </>
+            )}
         </div>
       ) : null}
     </div>
@@ -695,16 +775,30 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     return asset === undefined ? `${t('episodeRefMissing')} · ${ref.id}` : fileName(asset.path)
   }
 
-  /** 引用 chip 点选 → 右侧预览面板；资源引用没有可预览文件，静默忽略。 */
+  /**
+   * 引用 chip 点选 → 右侧预览面板。资源没有文件，只有挂过定妆照/基准图的才能预览；
+   * 其余静默忽略（`F13`）。
+   */
   const previewRef = (ref: SegmentRef): void => {
-    if (ref.kind !== 'asset') return
+    if (ref.kind === 'resource') {
+      const thumb = resources.find(resource => resource.id === ref.id)
+      const path = thumb === undefined ? undefined : resourceThumb(thumb)
+      if (path !== undefined) onPreviewAsset(path, 'image')
+      return
+    }
     const asset = assets.find(candidate => candidate.id === ref.id)
     if (asset !== undefined) onPreviewAsset(asset.path, asset.kind)
   }
 
-  /** 引用 chip 的缩略图：素材引用取 `/outputs` 里的图 / 视频首帧，资源引用暂无图。 */
+  /** 引用 chip 的缩略图：素材取 `/outputs` 里的图 / 视频首帧，资源取首张定妆照。 */
   const thumbOf = (ref: SegmentRef): ReactNode => {
-    if (ref.kind !== 'asset') return undefined
+    if (ref.kind === 'resource') {
+      const resource = resources.find(candidate => candidate.id === ref.id)
+      const path = resource === undefined ? undefined : resourceThumb(resource)
+      return path === undefined
+        ? undefined
+        : <RefChipThumb asset={{ path } as AssetRecord} t={t} onPreview={() => { previewRef(ref) }} />
+    }
     const asset = assets.find(candidate => candidate.id === ref.id)
     return asset === undefined ? undefined : <RefChipThumb asset={asset} t={t} onPreview={() => { previewRef(ref) }} />
   }
@@ -718,9 +812,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     void commitSegment(next)
   }
 
-  /** 追加一条引用并保存；面板保持打开，选过的项随即从候选消失。 */
-  const addRef = (segment: SegmentRecord, assetId: string): void => {
-    const next = { ...segment, refs: [...segment.refs, { kind: 'asset' as const, id: assetId, order: segment.refs.length + 1 }] }
+  /** 追加一条引用并保存；面板保持打开，选过的项随即从候选消失。素材与资源同一套。 */
+  const addRef = (segment: SegmentRecord, kind: SegmentRef['kind'], id: string): void => {
+    const next = { ...segment, refs: [...segment.refs, { kind, id, order: segment.refs.length + 1 }] }
     patchSegment(next)
     void commitSegment(next)
   }
@@ -1112,12 +1206,14 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               id={segment.id}
               label={t('segmentAddRef')}
               assets={assets}
+              resources={resources}
               used={segment.refs}
               t={t}
               disabled={busy}
               trigger={{ 'data-segment-ref-add': segment.id }}
-              onPick={assetId => { addRef(segment, assetId) }}
+              onPick={(kind, id) => { addRef(segment, kind, id) }}
               onPreview={asset => { onPreviewAsset(asset.path, asset.kind) }}
+              onPreviewPath={(path, kind) => { onPreviewAsset(path, kind) }}
             />
             {segment.refs.length > 0
               ? (
@@ -1481,18 +1577,20 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           id={shot.id}
                           label={t('shotRefAdd')}
                           assets={assets}
+                          resources={resources}
                           used={shot.refs}
                           t={t}
                           disabled={busy}
                           trigger={{ 'data-shot-ref-add': shot.id }}
-                          onPick={assetId => {
+                          onPick={(kind, id) => {
                             updateStoryboard(segment.id, current => ({
                               ...current,
                               shots: current.shots.map(candidate => (candidate.id === shot.id
-                                ? { ...candidate, refs: [...candidate.refs, { kind: 'asset', id: assetId, order: candidate.refs.length + 1 }] }
+                                ? { ...candidate, refs: [...candidate.refs, { kind, id, order: candidate.refs.length + 1 }] }
                                 : candidate)),
                             }))
                           }}
+                          onPreviewPath={(path, kind) => { onPreviewAsset(path, kind) }}
                           onPreview={asset => { onPreviewAsset(asset.path, asset.kind) }}
                         />
                         {shot.refs.length > 0

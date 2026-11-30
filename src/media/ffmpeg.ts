@@ -101,17 +101,23 @@ export async function probeFfmpeg(options: {
   env?: Record<string, string | undefined>
   run?: RunCommand
   candidates?: readonly string[]
-  /** 只认给定候选（不再退回 PATH/常见安装位置）——"检查指定副本"的诊断用。 */
+  /**
+   * 只认 `candidates` 里给的那几个——"检查指定副本"的诊断用。
+   * 此时**连 `DSH_FFMPEG_PATH` 也不退回**：诊断问的是"这一份能不能用"，
+   * 被别的副本救成 available 就是假阳性。
+   */
   strict?: boolean
 } = {}): Promise<FfmpegProbe> {
   const env = options.env ?? process.env
   const run = options.run ?? defaultRun
   const explicit = env[FFMPEG_PATH_ENV]
-  const candidates = [
-    ...explicit === undefined || explicit === '' ? [] : [explicit],
-    ...options.candidates ?? [],
-    ...DEFAULT_CANDIDATES.slice(options.candidates === undefined ? 0 : DEFAULT_CANDIDATES.length),
-  ]
+  const candidates = options.strict === true
+    ? [...options.candidates ?? []]
+    : [
+      ...explicit === undefined || explicit === '' ? [] : [explicit],
+      ...options.candidates ?? [],
+      ...DEFAULT_CANDIDATES.slice(options.candidates === undefined ? 0 : DEFAULT_CANDIDATES.length),
+    ]
 
   let found: string | undefined
   let sawPermissionProblem = false

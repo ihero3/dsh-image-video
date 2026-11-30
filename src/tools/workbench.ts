@@ -21,8 +21,10 @@ import { DRAMA_TEMPLATES, instantiateTemplate } from '../workbench/drama.ts'
 import { planSubtitleClips } from '../workbench/subtitles.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { timelineDurationMs } from '../workbench/timeline.ts'
+import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { presetToFormat } from '../workbench/presets.ts'
 import { validateTimeline } from '../workbench/validate.ts'
+import { mediaKindOf } from '../workbench/outputs.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
 
 /** 一次返回给模型的最大行数。 */
@@ -167,7 +169,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       // `A65`：去掉 required —— `probe` 不需要项目上下文；list/attach 在 execute 里各自校验
       projectId: { type: 'string', description: '项目 id（list / attach 必填；先 list workbench_projects）' },
       path: { type: 'string', description: 'attach 时的文件绝对路径' },
-      kind: { type: 'string', description: "attach 时的素材种类：image / video（默认按扩展名推断）" },
+      kind: { type: 'string', description: 'attach 时的素材种类：image / video / audio（默认按扩展名推断）' },
       prompt: { type: 'string', description: 'attach 时记录产生它的提示词（可选）' },
       limit: { type: 'integer', description: `list 最多返回多少行（默认 ${MAX_TOOL_ROWS}）` },
     },
@@ -178,7 +180,9 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       const projectId = typeof input.projectId === 'string' && input.projectId !== '' ? input.projectId : undefined
       if (action === 'list') {
         if (projectId === undefined) throw new Error('workbench_assets list 需要 projectId')
-        const kind = typeof input.kind === 'string' && (input.kind === 'image' || input.kind === 'video') ? input.kind : undefined
+        const kind = typeof input.kind === 'string' && (input.kind === 'image' || input.kind === 'video' || input.kind === 'audio')
+          ? input.kind
+          : undefined
         const rows = (await store.listAssets(projectId))
           .filter(asset => kind === undefined || asset.kind === kind)
           .slice(0, optionalLimit(input))
@@ -198,9 +202,9 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       if (action === 'attach') {
         if (projectId === undefined) throw new Error('workbench_assets attach 需要 projectId')
         const path = requireString(input, 'path', 'workbench_assets attach')
-        const kind = input.kind === 'image' || input.kind === 'video'
+        const kind = input.kind === 'image' || input.kind === 'video' || input.kind === 'audio'
           ? input.kind
-          : /\.(png|jpe?g|webp|gif)$/i.test(path) ? 'image' as const : 'video' as const
+          : mediaKindOf(path) ?? 'video'
         const attached = await store.attachAsset({
           projectId, path, kind,
           ...typeof input.prompt === 'string' && input.prompt !== '' ? { prompt: input.prompt } : {},
@@ -244,7 +248,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
             assetPath: { type: 'string', description: '已登记的素材路径（workbench_assets list 里拿）' },
             text: { type: 'string', description: '字幕轨的文本' },
             startMs: { type: 'integer', description: '起点（毫秒），省略则接在末尾' },
-            durationMs: { type: 'integer', description: '时长（毫秒），默认 3000' },
+            durationMs: { type: 'integer', description: '时长（毫秒）；省略则按素材真实时长，探测不到才用 3000' },
           },
         },
       },
@@ -276,29 +280,43 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
         if (rawClips.length > MAX_TOOL_CLIPS) throw new Error(`一次最多加 ${MAX_TOOL_CLIPS} 个片段，收到 ${rawClips.length} 个`)
         const trackKind = input.track === 'audio' || input.track === 'subtitle' ? input.track : 'video'
         // `A67`：项目上下文从时间轴自己取（timeline 知道 projectId），不必逼 Agent 再传一次
-        const knownAssets = new Set((await store.listAssets(current.projectId)).map(asset => asset.path))
+        const assetKinds = new Map((await store.listAssets(current.projectId)).map(asset => [asset.path, asset.kind]))
         const tracks = current.tracks.map(track => ({ ...track, clips: [...track.clips] }))
         const target = tracks.find(track => track.kind === trackKind)
         if (target === undefined) throw new Error(`时间轴 ${timelineId} 没有 ${trackKind} 轨`)
+        // 同一素材批量入轨只探测一次；探测失败不阻断，回落 3s 兜底
+        const probedDurations = new Map<string, number | undefined>()
+        const probeDuration = async (path: string): Promise<number | undefined> => {
+          if (!probedDurations.has(path)) {
+            probedDurations.set(path, positiveDurationMs(await deps.probeAsset?.(path)))
+          }
+          return probedDurations.get(path)
+        }
         for (const [index, raw] of rawClips.entries()) {
           const clip = asRecord(raw)
           const end = target.clips.reduce((longest, item) => Math.max(longest, item.startMs + item.durationMs), 0)
           const startMs = typeof clip.startMs === 'number' && Number.isFinite(clip.startMs) ? Math.round(clip.startMs) : end
-          const durationMs = typeof clip.durationMs === 'number' && Number.isFinite(clip.durationMs) ? Math.round(clip.durationMs) : 3000
+          const rawDuration = clip.durationMs
+          const declaredMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+            ? Math.max(1, Math.round(rawDuration))
+            : undefined
           // 片段 id 必须真唯一：早先 `clip-${毫秒}-${下标}` 在同一毫秒内会撞 id（不同轨道下标都是 0）
           const id = newWorkbenchId('clip')
           if (trackKind === 'subtitle') {
             const text = typeof clip.text === 'string' ? clip.text : ''
             if (text.trim() === '') throw new Error(`第 ${index + 1} 个字幕片段缺 text`)
-            target.clips.push({ id, text, startMs, durationMs })
+            target.clips.push({ id, text, startMs, durationMs: declaredMs ?? DEFAULT_CLIP_DURATION_MS })
             continue
           }
           const assetPath = typeof clip.assetPath === 'string' ? clip.assetPath : ''
           if (assetPath.trim() === '') throw new Error(`第 ${index + 1} 个片段缺 assetPath`)
-          if (!knownAssets.has(assetPath)) {
+          if (!assetKinds.has(assetPath)) {
             throw new Error(`素材 ${assetPath} 不在项目 ${projectId} 的素材里；先用 workbench_assets attach 登记它，别猜路径`)
           }
-          target.clips.push({ id, assetPath, startMs, durationMs })
+          const probedMs = declaredMs === undefined && assetKinds.get(assetPath) !== 'image'
+            ? await probeDuration(assetPath)
+            : undefined
+          target.clips.push({ id, assetPath, startMs, durationMs: declaredMs ?? probedMs ?? DEFAULT_CLIP_DURATION_MS })
         }
         const saved = await store.saveTimeline({
           id: current.id, projectId: current.projectId, name: current.name,

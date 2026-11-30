@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-11-27.2'
+export const WORKBENCH_STYLE_VERSION = '2026-11-29.15'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -126,6 +126,11 @@ export const WORKBENCH_STYLE = `
 .iv-top :is(button,a,input,select,textarea,summary,[role='button'],[role='tab'],[role='menuitem'],
   [role='combobox'],[role='textbox'],[role='switch'],[role='checkbox'],[tabindex]){
   -webkit-app-region:no-drag}
+/* 浮层会盖住顶栏这段拖拽区，而 Electron 的 drag region 是**按几何区域**算的、不看
+   z-index：浮层画在上面也照样被当成「拖窗口」，里面的按钮点不动（模型详情的关闭按钮
+   就是这么失效的）。所以凡是铺到顶栏的浮层，整层声明 no-drag 把拖拽区挖掉。 */
+:is(.iv-details-mask,.iv-help-mask,.iv-preview-backdrop,.iv-dock-preview--expanded,.iv-workflow--max){
+  -webkit-app-region:no-drag}
 .iv-brand{display:flex;align-items:center;gap:var(--iv-sp-4);min-width:0}
 .iv-brand-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .iv-brand-name{font-size:var(--iv-fs-title);font-weight:var(--iv-fw-medium);letter-spacing:.01em;white-space:nowrap}
@@ -203,8 +208,10 @@ export const WORKBENCH_STYLE = `
 .iv-dock .iv-dock-preview img,.iv-dock .iv-dock-preview video{width:100%;height:100%;object-fit:contain;
   border-radius:var(--iv-r-sm);background:transparent}
 /* 引用列表点选后的预览：视频先给首帧缩略图，播放按钮再切到带控制的播放器 */
-.iv-preview-video-thumb{position:relative;width:100%;height:100%;display:grid;place-items:center}
-.iv-preview-video-thumb video{filter:brightness(.76)}
+/* 首帧与播放按钮叠在同一格：默认 grid 自动排布会把按钮排到视频下方（框内还剩半截空白） */
+.iv-preview-video-thumb{position:relative;width:100%;height:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.iv-preview-video-thumb video,.iv-preview-video-thumb .iv-preview-play{grid-area:1/1}
+.iv-preview-video-thumb video{width:100%;height:100%;object-fit:contain;filter:brightness(.76)}
 .iv-preview-play{display:grid;place-items:center;width:56px;height:56px;padding:0;border:1px solid color-mix(in srgb,var(--iv-on-solid) 76%,transparent);
   border-radius:var(--iv-r-pill);background:color-mix(in srgb,var(--iv-solid) 88%,transparent);color:var(--iv-on-solid);
   box-shadow:var(--iv-shadow-2);cursor:pointer;transition:transform var(--iv-dur-2) ease,background var(--iv-dur-2) ease}
@@ -320,6 +327,40 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-notice--block{border-left:3px solid var(--iv-danger);padding:var(--iv-sp-4) var(--iv-sp-5);font-weight:var(--iv-fw-medium)}
 .iv-notice .iv-ico{margin-top:2px}
 
+/* 演示模式提示条：常驻一行，说清数据来历并给出清除 / 重新载入入口。
+   取 info 色而非 success：这是持续的状态说明，不是一次性的"操作成功"。 */
+.iv-demo-banner{display:flex;align-items:center;gap:var(--iv-sp-3);flex:none;
+  padding:5px 10px;border-bottom:1px solid var(--iv-line);
+  font-size:var(--iv-fs-micro);color:var(--iv-info);
+  background:color-mix(in srgb,var(--iv-info) 9%,var(--iv-panel))}
+.iv-demo-banner-text{min-width:0;flex:1}
+.iv-demo-banner-actions{display:flex;align-items:center;gap:var(--iv-sp-1);flex:none}
+.iv-demo-banner--idle{color:var(--iv-tx3);background:var(--iv-panel-2)}
+/* 收起按钮：权重压到最低（平时半透明），不和右侧动作按钮抢注意力 */
+.iv-demo-banner-close{display:inline-flex;flex:none;align-items:center;justify-content:center;
+  width:18px;height:18px;padding:0;border:0;border-radius:var(--iv-r-xs);
+  background:transparent;color:inherit;opacity:.5;cursor:pointer}
+.iv-demo-banner-close:hover{opacity:1;background:color-mix(in srgb,currentColor 14%,transparent)}
+.iv-demo-banner-close:focus-visible{opacity:1;outline:2px solid var(--iv-acc);outline-offset:1px}
+
+/* ============ 模型详情弹窗 ============ */
+/* 内容量跟着服务商目录走（12 张卡 + 文本/语音模型），无法预估高度：
+   遮罩 + 定高弹窗 + 正文内部滚动，标题栏固定，关掉就回到工作台。 */
+.iv-details-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;
+  padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent)}
+.iv-details{display:flex;flex-direction:column;width:min(1120px,100%);max-height:84vh;min-height:0;
+  overflow:hidden;border:1px solid var(--iv-line-2);border-radius:var(--iv-r);
+  background:var(--iv-surface);box-shadow:0 10px 32px color-mix(in srgb,var(--iv-tx) 26%,transparent)}
+.iv-details-head{display:flex;flex:none;align-items:center;gap:var(--iv-sp-3);
+  padding:8px var(--iv-sp-5);border-bottom:1px solid var(--iv-line)}
+.iv-details-title{display:inline-flex;align-items:center;gap:var(--iv-sp-2);
+  font-size:var(--iv-fs-strong);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+.iv-details-title .iv-ico{color:var(--iv-acc)}
+.iv-details-head .iv-btn{margin-left:auto}
+/* 正文是唯一的滚动容器：min-height:0 不能省，否则 flex 子项不肯收缩、滚动条不出现 */
+.iv-details-body{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;
+  padding:var(--iv-sp-3) var(--iv-sp-5) var(--iv-sp-5)}
+
 /* ============ 生效参数摘要条 + 弹层 ============ */
 /* 摘要条同时是弹层的定位容器：这样弹层宽度按**栏宽**算，窄侧栏里也不会溢出/被裁。 */
 .iv-defaults{position:relative;container:iv-defaults/inline-size;
@@ -346,9 +387,6 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-defaults-actions .iv-btn{height:28px;padding:0 12px;font-size:var(--iv-fs-body);gap:var(--iv-sp-2)}
 .iv-defaults-actions .iv-btn--ghost{color:var(--iv-tx2)}
 .iv-def{display:inline-flex;align-items:baseline;gap:var(--iv-sp-2);white-space:nowrap}
-/* 壳层级展开块（模型能力）：入口在参数条最右侧，内容紧接参数条下方 */
-.iv-shell-details{border-bottom:1px solid var(--iv-line);background:var(--iv-panel);flex:none}
-.iv-shell-details-body{padding:var(--iv-sp-3) var(--iv-sp-5) var(--iv-sp-5);min-width:0}
 .iv-def i{font-style:normal;color:var(--iv-tx3)}
 /* 参数值可能很长（服务商 / 模型名）：超长时省略，不把参数条顶出视口 */
 .iv-def b{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;
@@ -366,7 +404,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-storage{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2) var(--iv-sp-3);min-width:0}
 .iv-ref-thumb-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid var(--iv-line-2);
   border-radius:var(--iv-r-xs);background:var(--iv-monitor);cursor:pointer;flex:none}
-.iv-ref-thumb{width:22px;height:16px;object-fit:cover;border-radius:var(--iv-r-xs);display:block}
+.iv-ref-thumb{width:22px;height:16px;object-fit:contain;border-radius:var(--iv-r-xs);display:block;background:var(--iv-monitor)}
 .iv-ref-thumb-btn:hover{border-color:var(--iv-acc)}
 /* 来源徽章只剩「已覆盖」一档（临时改过、重启回退），所以只有强调色这一种形态；
    底色的中性样式留着给其它 data-default-source-label 取值兜底，不至于没样式。 */
@@ -458,6 +496,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 次要停靠面板降权：底色退到 surface、边框减淡（保留边界，不做无框） */
 .iv-pane--quiet{background:var(--iv-surface);border-color:color-mix(in srgb,var(--iv-line) 55%,transparent)}
 .iv-pane-actions{margin-left:auto;display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* 贴在标题右侧的动作组（页签导航之类）：不吃 auto 外边距，跟着标题一起靠左。 */
+.iv-pane-actions--lead{margin-left:0}
 /* 子区块：pane 内的一层分组（介于 pane 与卡片之间）。
    原先 7 个区块各自写一套容器（padding 7/8 不一、底色在 panel 与 surface 之间摇摆），
    现在共享同一组声明；新代码直接写 iv-sub，旧类名保留以免打断既有 JSX。
@@ -492,11 +532,21 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 素材列表缩略图：图片与视频首帧统一成 72×48 的小图，压过上面 .iv-pane img 的满宽规则 */
 .iv-pane .iv-asset-thumb{position:relative;flex:none;display:block;width:72px;height:48px;overflow:hidden;
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-monitor);line-height:0}
-.iv-pane .iv-asset-thumb img,.iv-pane .iv-asset-thumb video{width:100%;height:100%;object-fit:cover;
+.iv-pane .iv-asset-thumb img,.iv-pane .iv-asset-thumb video{width:100%;height:100%;object-fit:contain;
   display:block;border-radius:0}
 .iv-asset-thumb-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;
   width:22px;height:22px;padding-left:2px;border-radius:50%;color:#fff;background:color-mix(in srgb,#000 58%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,#fff 72%,transparent),0 1px 4px color-mix(in srgb,#000 45%,transparent)}
+/* F12：音频素材没有画面，缩略图位改成音符底纹，列表高度与图片/视频一致 */
+.iv-pane .iv-asset-thumb--audio{display:grid;place-items:center;color:var(--iv-tx2);
+  background:linear-gradient(180deg,var(--iv-panel-3),var(--iv-monitor))}
+/* 预览面板里的音频：图标 + 文件名 + 原生播放器，竖排居中 */
+.iv-preview-audio{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--iv-sp-3);
+  width:100%;height:100%;padding:16px 12px;text-align:center}
+.iv-preview-audio-tile{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;
+  color:var(--iv-acc);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--iv-acc) 30%,transparent)}
+.iv-preview-audio audio{width:100%;max-width:360px}
 .iv-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
 .iv-count{margin-left:auto;font-size:var(--iv-fs-meta);color:var(--iv-tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .iv-progress{height:3px;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);overflow:hidden;min-width:70px;flex:1}
@@ -534,8 +584,21 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-tile{width:22px;height:22px;border-radius:var(--iv-r);display:grid;place-items:center;flex:none;
   border:1px solid var(--iv-line);background:var(--iv-panel-2);color:var(--iv-tx2)}
 .iv-tile--video{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 30%,transparent);background:var(--iv-ok-soft)}
-.iv-thumb{width:64px;height:44px;border-radius:var(--iv-r-xs);object-fit:cover;flex:none;background:var(--iv-monitor);
+/* 缩略图一律 contain：缩略图的职责是「认得出是哪一张」，cover 会把竖屏产物裁成一条横带。
+   只有时间轴的胶片条（.iv-clip-thumb）继续用 cover——那条是铺满整段剪辑宽度的装饰条。 */
+.iv-thumb{width:64px;height:44px;border-radius:var(--iv-r-xs);object-fit:contain;flex:none;background:var(--iv-monitor);
   border:1px solid var(--iv-line-2)}
+/* 上面 .iv-pane img,video 的满宽规则是给整幅预览用的，会连列表缩略图一起拉满宽：
+   .iv-thumb 只有单类选择器，压不过它，于是竖屏产物被压成一条 44px 高的横带（只剩上半截）。
+   这里用 img/video + 类名提高优先级，把缩略图钉回 64×44。 */
+.iv-pane img.iv-thumb,.iv-pane video.iv-thumb{width:64px;height:44px;object-fit:contain;border-radius:var(--iv-r-xs)}
+/* 任务卡（B-12）：一行里塞了缩略图 + 状态摘要 + 最多 4 个动作按钮，46px 轨头那样的窄面板
+   放不下。让动作区独占一行并允许内部折行，按钮才不会被面板右边缘裁掉。 */
+/* 产物多是竖屏（9:16 / 3:4），64×44 的横向框配 cover 只会露出中间一条，所以任务卡改用
+   正方形框 + contain：整帧可见，代价是两侧留底色——比"只能看上半截"有用。 */
+.iv-row[data-task-card] .iv-thumb{width:56px;height:56px;object-fit:contain}
+.iv-row[data-task-card] .iv-row-btn{flex:1 1 120px}
+.iv-row[data-task-card] .iv-row-actions{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end}
 .iv-empty{display:flex;flex-direction:column;align-items:center;gap:var(--iv-sp-3);padding:18px 10px;text-align:center;
   color:var(--iv-tx3);font-size:var(--iv-fs-body)}
 .iv-empty-tile{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
@@ -585,7 +648,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-last-result{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-3) var(--iv-sp-5);
   padding:var(--iv-sp-5);border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2)}
 .iv-last-result-label{font-weight:var(--iv-fw-medium)}
-.iv-last-result-media{width:96px;height:96px;object-fit:cover;border-radius:var(--iv-r-sm);
+.iv-last-result-media{width:96px;height:96px;object-fit:contain;border-radius:var(--iv-r-sm);
   border:1px solid var(--iv-line);background:var(--iv-panel);flex:none}
 .iv-last-result-actions{display:flex;align-items:center;gap:var(--iv-sp-3);margin-left:auto}
 .iv-model-pick-note{display:inline-flex;align-items:center;gap:var(--iv-sp-2);color:var(--iv-tx2);
@@ -724,19 +787,29 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-tc-total{font-family:var(--iv-mono);font-size:var(--iv-fs-meta);color:var(--iv-tx3);white-space:nowrap}
 .iv-zoom{display:flex;align-items:center;gap:var(--iv-sp-2);margin-left:auto;font-size:var(--iv-fs-meta);color:var(--iv-tx3);white-space:nowrap}
 .iv-zoom .iv-scrub{max-width:64px;flex:none}
-.iv-tl{--iv-tl-head:46px;position:relative;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2);overflow:hidden}
+.iv-tl{--iv-tl-head:80px;position:relative;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2);overflow:hidden}
 .iv-ruler{position:relative;height:16px;margin-left:var(--iv-tl-head);border-bottom:1px solid var(--iv-line-2);
   background:var(--iv-panel-3)}
 .iv-ruler i{position:absolute;top:0;bottom:0;width:1px;background:var(--iv-line-2)}
-.iv-ruler b{position:absolute;top:2px;font-family:var(--iv-mono);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-regular);color:var(--iv-tx3);
+.iv-ruler b{position:absolute;top:2px;font-family:var(--iv-mono);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-regular);color:var(--iv-tx2);
   transform:translateX(-50%);font-variant-numeric:tabular-nums}
 .iv-tracks{position:relative}
 .iv-track{display:grid;grid-template-columns:var(--iv-tl-head) minmax(0,1fr);align-items:stretch;border-bottom:1px solid var(--iv-line)}
 .iv-track:last-child{border-bottom:0}
 .iv-t-head{display:flex;flex-direction:column;justify-content:center;gap:0;padding:5px 0 5px 8px;
   border-right:1px solid var(--iv-line);background:var(--iv-panel-3)}
-.iv-t-head .micro{font-size:var(--iv-fs-micro)}
-.iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
+.iv-t-head .micro{font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+/* 音频轨淡入淡出：轨头窄，数值 + 显式增减按钮必须 Compact，不能靠原生 spinner（会吃掉数值） */
+.iv-t-fade{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
+.iv-t-fade .micro{white-space:nowrap;color:var(--iv-tx2)}
+.iv-t-fade-row{display:flex;align-items:center;gap:var(--iv-sp-1);min-width:0}
+.iv-t-fade-btn{width:16px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
+  color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer}
+.iv-t-fade-btn:hover{background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-t-fade-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
+.iv-t-fade .iv-input{width:36px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);box-sizing:border-box;text-align:center}
+.iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
 .iv-t-lane{position:relative;padding:4px 8px;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:40px}
 /* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道 */
 .iv-t-empty{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-2);min-width:0}
@@ -789,6 +862,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-wf-tpl{display:inline-flex;align-items:center;gap:var(--iv-sp-2);min-width:0}
 .iv-wf-tpl .iv-select{max-width:196px;height:20px}
 .iv-wf-head-run{margin-left:auto;display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* 运行组右置独立成块（D4）：1px 竖线与其他工具组隔开；没有 run 回调时不留孤零零一条线。 */
+.iv-wf-head-run:not(:empty){padding-left:var(--iv-sp-3);border-left:1px solid var(--iv-line-2)}
 .iv-btn-badge{font-family:var(--iv-mono);font-size:var(--iv-fs-micro);line-height:1;color:var(--iv-tx3);font-variant-numeric:tabular-nums}
 .iv-wf-body{display:flex;gap:var(--iv-sp-2);min-width:0;min-height:0;flex:1 1 auto;align-items:stretch}
 /* 节点库：分组 + 检索；窄容器收成图标条（44px），不牺牲画布 */
@@ -853,11 +928,13 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-wf-onboard-eyebrow{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);
   font-weight:var(--iv-fw-bold);letter-spacing:.08em;text-transform:uppercase;color:var(--iv-tx3)}
 .iv-wf-onboard-eyebrow .iv-ico{color:var(--iv-acc)}
-.iv-wf-onboard-hint{margin:0;font-size:var(--iv-fs-meta);line-height:1.5;color:var(--iv-tx3)}
+.iv-wf-onboard-hint{margin:0;font-size:var(--iv-fs-meta);line-height:1.5;color:var(--iv-tx2)}
 .iv-wf-onboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--iv-sp-3)}
-.iv-wf-onboard-tpl{display:flex;flex-direction:column;gap:var(--iv-sp-1);padding:8px 9px;text-align:left;cursor:pointer;
-  border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel-2);color:var(--iv-tx2);
-  font:inherit;transition:border-color var(--iv-dur-1) ease,background var(--iv-dur-1) ease}
+/* 空态模板卡是这张起步卡唯一的主操作，按 CTA 档给到 34px 视觉高度与强调边框（W-e）。 */
+.iv-wf-onboard-tpl{display:flex;flex-direction:column;justify-content:center;gap:var(--iv-sp-1);min-height:34px;
+  padding:8px 12px;text-align:left;cursor:pointer;border:1px solid color-mix(in srgb,var(--iv-acc) 32%,var(--iv-line-2));
+  border-radius:var(--iv-r);background:var(--iv-panel-2);color:var(--iv-tx2);font:inherit;font-weight:var(--iv-fw-medium);
+  transition:border-color var(--iv-dur-1) ease,background var(--iv-dur-1) ease,color var(--iv-dur-1) ease}
 .iv-wf-onboard-tpl:hover{border-color:var(--iv-acc);background:var(--iv-acc-soft);color:var(--iv-tx)}
 .iv-wf-onboard-tpl-name{font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
 .iv-wf-onboard-tpl-meta{font-family:var(--iv-mono);font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
@@ -916,6 +993,14 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-issues[data-ok=true]{color:var(--iv-ok);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 28%,transparent)}
 .iv-issues[data-ok=false]{color:var(--iv-danger);background:var(--iv-danger-soft);border-color:color-mix(in srgb,var(--iv-danger) 28%,transparent)}
 .iv-issues span{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
+/* F8：带节点归属的问题做成按钮，点了能跳到那张卡；连线类问题仍是纯文本 */
+.iv-issues .iv-issue{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font:inherit;color:inherit;
+  background:none;border:0;padding:2px 5px;margin:-2px -5px;border-radius:calc(var(--iv-r) - 2px);
+  text-align:left;cursor:pointer;min-width:0}
+.iv-issues .iv-issue:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.iv-issues .iv-issue:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
+.iv-issues .iv-issue[data-workflow-issue-focus=true]{background:color-mix(in srgb,currentColor 20%,transparent);
+  font-weight:var(--iv-fw-medium)}
 .iv-run{display:grid;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);border:1px solid var(--iv-line);border-radius:var(--iv-r);padding:6px 9px;background:var(--iv-panel-2)}
 .iv-run-head{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-run-head strong{font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-bold);letter-spacing:.08em;color:var(--iv-tx3);text-transform:uppercase}
@@ -974,7 +1059,19 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-acc) 20%,transparent)}
 .iv-node[data-workflow-node-availability=planned]{border-style:dashed}
 .iv-node[data-workflow-node-invalid=true]{border-color:var(--iv-danger)}
-.iv-node[data-workflow-node-run-status=running]{border-color:color-mix(in srgb,var(--iv-acc) 55%,var(--iv-line-2))}
+/* F8：从问题列表跳过来时的高亮。描边加两下脉冲就停，不长期闪，也不动布局 */
+.iv-node[data-workflow-issue-node=true]{border-color:var(--iv-warn);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-warn) 26%,transparent);animation:iv-issue-focus 1.1s ease-out 2}
+@keyframes iv-issue-focus{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--iv-warn) 60%,transparent)}
+  100%{box-shadow:0 0 0 12px color-mix(in srgb,var(--iv-warn) 0%,transparent)}}
+.iv-node[data-workflow-node-run-status=running]{border-color:var(--iv-acc);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-acc) 22%,transparent);animation:iv-node-running 1.6s ease-in-out infinite}
+/* 运行中的节点整卡给信号：描边呼吸 + 头部底色转成强调色。原来只有一个 7px 圆点在脉冲，
+   画布缩到 76% 时几乎看不见（真机上「到底哪个节点在跑」要靠读日志）。 */
+@keyframes iv-node-running{
+  0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--iv-acc) 30%,transparent)}
+  50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--iv-acc) 6%,transparent)}}
+@media (prefers-reduced-motion:reduce){.iv-node[data-workflow-node-run-status=running]{animation:none}}
 .iv-node[data-workflow-node-run-status=failed]{border-color:color-mix(in srgb,var(--iv-danger) 60%,var(--iv-line-2))}
 .iv-node-head{display:flex;align-items:center;gap:var(--iv-sp-3);padding:5px 8px;background:var(--iv-panel-3);
   border-bottom:1px solid var(--iv-line);border-radius:calc(var(--iv-r) - 1px) calc(var(--iv-r) - 1px) 0 0;
@@ -986,6 +1083,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node[data-workflow-node-group=input] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 11%,var(--iv-panel-3))}
 .iv-node[data-workflow-node-group=finish] .iv-node-head{background:color-mix(in srgb,var(--iv-tx) 6%,var(--iv-panel-3))}
 .iv-node[data-workflow-node-group=finish] .iv-node-head .iv-ico{color:var(--iv-tx2)}
+/* 运行中的卡片头部让位给强调色：比组色更靠后，同优先级时以这条为准 */
+.iv-node[data-workflow-node-run-status=running] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 20%,var(--iv-panel-3))}
+.iv-node[data-workflow-node-run-status=running] .iv-node-head .iv-ico{color:var(--iv-acc)}
 .iv-node-head .iv-ico{color:var(--iv-acc)}
 .iv-node-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .iv-node-planned{margin-left:auto;display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-regular);
@@ -1021,7 +1121,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-cached+.iv-node-planned{margin-left:2px}
 .iv-node-media{display:block;width:100%;padding:0;border:0;border-top:1px solid var(--iv-line);
   background:var(--iv-panel-2);cursor:pointer;position:relative;overflow:hidden}
-.iv-node-media img{display:block;width:100%;height:82px;object-fit:cover}
+/* 缩略图按产出自身的比例缩放，只封顶高度：定高 + cover 会把竖屏产物裁成一条横带 */
+.iv-node-media img{display:block;width:100%;height:auto;max-height:160px;object-fit:contain;
+  background:var(--iv-panel-3)}
 .iv-node-media[data-workflow-node-media=video]{display:flex;align-items:center;gap:var(--iv-sp-3);height:34px;padding:0 8px;
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);text-align:left}
 .iv-node-media:hover{filter:brightness(1.04)}
@@ -1180,7 +1282,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-studio-ref-preview:hover .iv-ellipsis{color:var(--iv-acc)}
 .iv-studio-ref-preview:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 /* 缩略图：自动命名的文件单看名字分不出来，选择器里直接给画面 */
-.iv-ref-picker-thumb{width:64px;height:44px;object-fit:cover;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);flex:none;display:block}
+.iv-ref-picker-thumb{width:64px;height:44px;object-fit:contain;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);flex:none;display:block}
 /* 面板内的通用图片规则会覆盖上面这行，这里按同层级写回固定尺寸（首图不能糊成整行宽） */
 .iv-pane .iv-ref-picker-thumb{width:64px;height:44px}
 .iv-ref-list{list-style:none;margin:var(--iv-sp-3) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--iv-sp-3);max-height:280px;overflow-y:auto}
@@ -1227,6 +1329,12 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-exp-head{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-exp-facts{display:flex;gap:var(--iv-sp-5);flex-wrap:wrap;font-size:var(--iv-fs-meta);color:var(--iv-tx2);font-variant-numeric:tabular-nums}
 .iv-exp-facts a{color:var(--iv-acc)}
+/* 产物文件名即「在文件夹中显示」入口：做成链接样式的按钮，可键盘聚焦、有焦点环 */
+.iv-exp-file{display:inline-flex;align-items:center;gap:var(--iv-sp-2);padding:0;border:0;background:none;font:inherit;color:var(--iv-acc);cursor:pointer;text-align:left}
+.iv-exp-file:hover{text-decoration:underline}
+.iv-exp-file:disabled{color:var(--iv-tx3);cursor:progress}
+.iv-exp-file:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px;border-radius:var(--iv-r-sm)}
+.iv-exp-note{color:var(--iv-warn)}
 .iv-exp-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap}
 /* B-17 帮助浮层 */
 .iv-help-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent)}

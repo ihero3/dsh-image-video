@@ -25,7 +25,11 @@ function findFfmpeg(): string | null {
 const FFMPEG = findFfmpeg()
 
 /** Handler over throwaway directories, plus a helper that unwraps the envelope. */
-async function makeHandler(options: { render?: RenderService } = {}) {
+async function makeHandler(options: {
+  render?: RenderService
+  probeCache?: { get: (file: string) => Promise<{ width?: number; height?: number; fps?: number; durationMs?: number; hasAudio: boolean } | undefined> }
+  revealFile?: (file: string) => Promise<{ ok: boolean; path: string; reason?: string }>
+} = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-rpc-'))
   const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-out-'))
   await writeFile(join(outputsDir, 'shot.png'), 'png')
@@ -49,6 +53,8 @@ async function makeHandler(options: { render?: RenderService } = {}) {
   })
   const handler = createWorkbenchHandler({
     provider: 'threevideo', outputsDir, store, registry, runner, renders,
+    ...options.probeCache === undefined ? {} : { probeCache: options.probeCache },
+    ...options.revealFile === undefined ? {} : { revealFile: options.revealFile },
     defaults: () => ({
       mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
       videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
@@ -116,6 +122,38 @@ describe('workbench channel endpoints', () => {
     expect(bad.ok).toBe(false)
 
     expect(await ok<{ removed: number }>('maintenance/compact', {})).toEqual({ removed: 0 })
+  })
+
+  it('locates an export artifact in the file manager, and refuses to open paths outside outputs', async () => {
+    const revealed: string[] = []
+    const { ok, handler, outputsDir } = await makeHandler({
+      revealFile: async file => { revealed.push(file); return { ok: true, path: file } },
+    })
+    const created = await ok<{ project: ProjectRecord }>('projects/create', { name: '导出' })
+    const record = await ok<{ export: { id: string } }>('exports/record', {
+      projectId: created.project.id, timelineId: 'tml-1',
+    })
+
+    // 还没跑完：没有产物可定位，如实说，不去猜目录
+    const pending = await ok<{ reveal: { ok: boolean; reason?: string } }>('exports/reveal', { id: record.export.id })
+    expect(pending.reveal.ok).toBe(false)
+    expect(pending.reveal.reason).toContain('产物文件')
+
+    const artifact = join(outputsDir, 'movie.mp4')
+    await ok('exports/update', { id: record.export.id, status: 'succeeded', outputPath: artifact, bytes: 10 })
+    const reveal = await ok<{ reveal: { ok: boolean; path: string } }>('exports/reveal', { id: record.export.id })
+    expect(reveal.reveal).toEqual({ ok: true, path: artifact })
+    expect(revealed).toEqual([artifact])
+
+    // exports.json 是可手改的：产物指向 outputs 之外时宿主不替用户打开任意路径
+    await ok('exports/update', { id: record.export.id, outputPath: join(tmpdir(), 'elsewhere.mp4') })
+    const refused = await ok<{ reveal: { ok: boolean; reason?: string } }>('exports/reveal', { id: record.export.id })
+    expect(refused.reveal.ok).toBe(false)
+    expect(refused.reveal.reason).toContain('产物目录')
+    expect(revealed).toHaveLength(1)
+
+    const unknown = await handler('exports/reveal', { id: 'exp-nope' }, new AbortController().signal, {} as never)
+    expect(unknown.ok).toBe(false)
   })
 
   const itWithFfmpeg = FFMPEG ? it : it.skip
@@ -430,6 +468,40 @@ describe('workbench channel endpoints', () => {
     const timeline = timelines.timelines.find(row => row.id === intoTimeline.timelineId)
     const clip = timeline?.tracks.find(track => track.kind === 'video')?.clips.at(-1)
     expect(clip).toMatchObject({ assetPath: path, durationMs: 2500 })
+  })
+
+  it('quick-add fills real asset duration, but an explicit duration still wins (2026-11-29)', async () => {
+    const probed: string[] = []
+    const { ok } = await makeHandler({
+      probeCache: {
+        get: async file => {
+          probed.push(file)
+          return { durationMs: 10_000, hasAudio: true }
+        },
+      },
+    })
+    const created = await ok<{ project: ProjectRecord }>('projects/create', { name: '时长' })
+    const path = '/tmp/outputs/card-duration.mp4'
+    const intoTimeline = await ok<{ timelineId: string; clipId: string }>('assets/quick-add', {
+      path, projectId: created.project.id, intoTimeline: true,
+    })
+    // Windows 上 resolve 会把 /tmp/... 挂到当前盘符，只比文件名
+    expect(probed.some(file => file.endsWith('card-duration.mp4'))).toBe(true)
+    const listed = await ok<{ timelines: Array<{ id: string; tracks: Array<{ kind: string; clips: Array<{ id: string; durationMs: number }> }> }> }>(
+      'timelines/list', { projectId: created.project.id },
+    )
+    const track = listed.timelines.find(row => row.id === intoTimeline.timelineId)?.tracks.find(row => row.kind === 'video')
+    expect(track?.clips.at(-1)?.durationMs).toBe(10_000)
+
+    // 显式指定时长是调用方的明确意图，探测不能覆盖
+    const explicit = await ok<{ timelineId: string; clipId: string }>('assets/quick-add', {
+      path, projectId: created.project.id, intoTimeline: true, durationMs: 2500,
+    })
+    const after = await ok<{ timelines: Array<{ id: string; tracks: Array<{ kind: string; clips: Array<{ id: string; durationMs: number }> }> }> }>(
+      'timelines/list', { projectId: created.project.id },
+    )
+    const clips = after.timelines.find(row => row.id === explicit.timelineId)?.tracks.find(row => row.kind === 'video')?.clips
+    expect(clips?.at(-1)?.durationMs).toBe(2500)
   })
 
   it('stores timelines through the channel and rejects inlined bytes', async () => {

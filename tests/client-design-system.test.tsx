@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { BrandMark, ICON_NAMES, Icon } from '../src/client/icons.tsx'
 import { WORKBENCH_STYLE } from '../src/client/workbench-style.ts'
+import { AUTH_STYLE } from '../src/client/auth-style.ts'
 import { MODERN_THEME_STYLE } from '../src/client/modern-theme.ts'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
@@ -140,6 +141,31 @@ describe('结构契约', () => {
     expect(panes.length).toBeGreaterThan(0)
     expect(view.container.querySelectorAll('.iv-pane .iv-pane')).toHaveLength(0)
   })
+
+  /**
+   * 顶栏 `.iv-top` 是窗口拖拽区（`-webkit-app-region:drag`）。Electron 的 drag region
+   * 按**几何区域**判定、不看 z-index，所以铺到顶栏的浮层若不声明 no-drag，浮层里的
+   * 按钮点了会被系统当成"拖窗口"——模型详情弹窗的关闭按钮就这么失效过。
+   * 新增铺满视口的浮层时，记得加进这份清单并给它 no-drag。
+   */
+  it('铺到顶栏的浮层整层 no-drag（否则按钮点不动）', () => {
+    const fullScreenOverlays = [
+      '.iv-details-mask',
+      '.iv-help-mask',
+      '.iv-preview-backdrop',
+      '.iv-dock-preview--expanded',
+      '.iv-workflow--max',
+    ]
+    // 按规则块切分：选择器里出现该类名、且同一块内声明了 no-drag 才算数
+    const declaresNoDrag = (css: string, selector: string): boolean =>
+      css.split('}').some(block => block.includes(selector) && block.includes('-webkit-app-region:no-drag'))
+
+    for (const selector of fullScreenOverlays) {
+      expect(declaresNoDrag(WORKBENCH_STYLE, selector), `${selector} 缺少 -webkit-app-region:no-drag`)
+        .toBe(true)
+    }
+    expect(declaresNoDrag(AUTH_STYLE, '.iva-backdrop'), '连接弹层遮罩缺少 no-drag').toBe(true)
+  })
 })
 
 describe('令牌化契约（R6-1）', () => {
@@ -180,6 +206,19 @@ describe('令牌化契约（R6-1）', () => {
 
   it('z-index 不再出现裸数字', () => {
     expect(WORKBENCH_STYLE.match(/z-index:\d/g) ?? []).toEqual([])
+  })
+
+  it('音频轨淡入淡出收在轨头内，数值配显式 ± 按钮（2026-11-29）', () => {
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade{display:flex;flex-direction:column;align-items:flex-start')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade .iv-input{width:36px;height:18px')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-row{display:flex;align-items:center')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-btn{width:16px;height:18px')
+    expect(WORKBENCH_STYLE).toContain('.iv-tl{--iv-tl-head:80px')
+  })
+
+  it('视频首帧与播放按钮叠在同一格，不再排成上下两行（2026-11-29）', () => {
+    expect(WORKBENCH_STYLE).toContain('.iv-preview-video-thumb{position:relative;width:100%;height:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)')
+    expect(WORKBENCH_STYLE).toContain('.iv-preview-video-thumb video,.iv-preview-video-thumb .iv-preview-play{grid-area:1/1}')
   })
 
   it('主滚动区预留滚动条槽位，避免"有无滚动条"时内容横向抖动', () => {
@@ -342,6 +381,58 @@ describe('视觉层级契约（R7）', () => {
     const exportBtn = view.container.querySelector('[data-timeline-export]') as HTMLButtonElement
     expect(exportBtn.classList.contains('iv-btn--acc')).toBe(true)
     expect(exportBtn.classList.contains('iv-btn--lg')).toBe(true)
+    expect(exportBtn.classList.contains('iv-btn--cta')).toBe(true)
+  })
+
+  it('三页主按钮统一 34px；画布运行组分隔线与空态 CTA 档（2026-11-29 打磨）', () => {
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--cta{height:34px')
+    expect(WORKBENCH_STYLE).toContain('.iv-wf-head-run:not(:empty){padding-left:var(--iv-sp-3);border-left:1px solid var(--iv-line-2)}')
+    expect(ruleOf('.iv-wf-onboard-tpl{')).toContain('min-height:34px')
+    expect(ruleOf('.iv-wf-onboard-hint{')).toContain('var(--iv-tx2)')
+  })
+
+  it('剧本生成 / 快速创作的页签靠左，剧本页头部不再重复标题与图标（2026-11-29）', async () => {
+    // 起因：宽栏下四个胶囊被 margin-left:auto 推到右边缘，离它们控制的内容隔了半屏空白；
+    // 而左侧还摆着「图标块 + 剧本生成」，跟顶栏模式页签是同一句话说了三遍。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane-actions--lead{margin-left:0}')
+    // 主题层这条优先级更高（0-3-1），不改它的话 --lead 压不住
+    expect(MODERN_THEME_STYLE).toContain(
+      '.iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs{margin-left:0}')
+
+    const host = fakeApi()
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
+    const head = await waitFor(() => {
+      const found = view.container.querySelector('[data-workbench-pane=paneScript] .iv-pane-head')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    expect(head.querySelector('.iv-pane-title')).toBeNull()
+    expect(head.querySelector('.iv-pane-tile')).toBeNull()
+    const tabs = head.querySelector('[data-script-tabs]') as HTMLElement
+    expect(tabs.classList.contains('iv-pane-actions--lead')).toBe(true)
+    // tablist 自己带 aria-label，删掉可见标题后读屏仍有上下文
+    expect(tabs.getAttribute('aria-label')).toBe(en.modeScript)
+  })
+
+  it('分区头两组页签同规格：快速创作与剧本页的字号 / 高度 / 内距一致（2026-11-29）', () => {
+    // 起因：用户把两页的页签截图并排比，发现「内容生产 / 提取提示词」明显小一号
+    // （12px × 24px，内距 8px）而剧本页是 12.5px × 32px、内距 12px。
+    // 两处都是「分区头的模式页签」，层级相同就不该差一号；圆角与底色是各自的识别特征，
+    // 不在本用例约束范围内。
+    const declOf = (selector: string) => {
+      const start = MODERN_THEME_STYLE.indexOf(selector)
+      expect(start, selector).toBeGreaterThan(-1)
+      return MODERN_THEME_STYLE.slice(start, MODERN_THEME_STYLE.indexOf('}', start))
+    }
+    // 主题层有历史裸值，令牌与裸值要能互相比较
+    const value = (rule: string, prop: string) => (rule.match(new RegExp(`${prop}:([^;}]+)`))?.[1] ?? '')
+      .replace('var(--iv-fs-body)', '12.5px')
+    const minor = declOf('.iv .iv-quick-tabs--minor .iv-btn{')
+    const scriptTab = declOf('.iv .iv-tab{')
+    for (const prop of ['height', 'padding', 'font-size']) {
+      expect(value(minor, prop), `${prop} 应与 .iv-tab 一致`).toBe(value(scriptTab, prop))
+    }
   })
 
   it('[hidden] 例外：设了 display 的容器必须显式写回 display:none（2026-11-05 真实缺陷）', () => {
@@ -372,6 +463,28 @@ describe('视觉层级契约（R7）', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-row-main{flex:1 1 auto;min-width:0}')
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-select{flex:none;width:76px;min-width:76px}')
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-row-actions{flex:none}')
+  })
+
+  it('任务卡缩略图保持 64×44，动作按钮在窄面板折行而不是被裁掉（2026-11-29 截图缺陷）', () => {
+    // 起因：`.iv-pane img,video{width:100%}`（给整幅预览用的）优先级高于单类 `.iv-thumb`，
+    // 把任务卡缩略图拉成整行宽 + object-fit:cover，竖屏产物只剩一条 44px 高的上半截。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane img.iv-thumb,.iv-pane video.iv-thumb{width:64px;height:44px')
+    // 动作区原来 flex:none，四个按钮 365px 宽撑在 310px 面板里，最右的「加入时间轴」被裁掉
+    expect(WORKBENCH_STYLE).toContain('.iv-row[data-task-card] .iv-row-actions{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end}')
+  })
+
+  it('缩略图一律 contain（整帧可见），只有时间轴胶片条用 cover（2026-11-29 共性问题）', () => {
+    // 起因：素材列表 72×48、参考图 22×16、任务行 64×44、最近结果 96×96 全是 object-fit:cover，
+    // 竖屏产物一律被裁成一条横带。缩略图的职责是「认得出是哪一张」，不是填满格子。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane .iv-asset-thumb img,.iv-pane .iv-asset-thumb video{width:100%;height:100%;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-ref-thumb{width:22px;height:16px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-ref-picker-thumb{width:64px;height:44px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-last-result-media{width:96px;height:96px;object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-thumb{width:64px;height:44px;border-radius:var(--iv-r-xs);object-fit:contain')
+    expect(WORKBENCH_STYLE).toContain('.iv-pane img.iv-thumb,.iv-pane video.iv-thumb{width:64px;height:44px;object-fit:contain')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:contain')
+    // 胶片条铺满整段剪辑宽度，裁切是它的正常表现，不该跟着改成 contain
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover')
   })
 
   it('胶囊 tab 的文字不折行，剧本页四个 tab 按内容宽度排（2026-11-27 截图缺陷）', () => {

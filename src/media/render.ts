@@ -71,6 +71,11 @@ export interface RenderResult {
   readonly subtitlePath?: string
   /** 成片缩略图（`A124`；抽第 1 秒的一帧）。 */
   readonly thumbnailPath?: string
+  /**
+   * 成片能出但要提醒一句的情况（`A13b` 收尾，2026-11-29）：
+   * 目前只有"素材比片段短、尾部被定格补齐"。不拦导出，但要让用户知道哪几段是静止的。
+   */
+  readonly warnings?: readonly string[]
 }
 
 /** 渲染失败的机器码。 */
@@ -219,8 +224,31 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
 
   const chains: string[] = []
   const labels: string[] = []
+  /** 每段在成片里占的时长（毫秒）：变速折算后的时长；补的黑场就是它的 durationMs。 */
+  const segmentMs = (segment: (typeof segments)[number]): number => segment.kind === 'filler'
+    ? segment.durationMs
+    : Math.max(1, Math.round(segment.durationMs / (segment.speed ?? 1)))
+  /**
+   * 转场重叠（`A13b`）：只发生在视频轨相邻两段都是素材片段时，且不能超过任一侧的一半。
+   * 与 {@link transitionOverlapMs} 同口径（那边按 clip 算，这里按排布好的片段算）。
+   */
+  const overlaps = segments.map((segment, index) => {
+    if (index === 0 || segment.kind !== 'clip') return 0
+    const previous = segments[index - 1]
+    if (previous === undefined || previous.kind !== 'clip') return 0
+    return Math.min(segment.transitionMs ?? 0, Math.floor(Math.min(segmentMs(segment), segmentMs(previous)) / 2))
+  })
+  /**
+   * 尾部余量（毫秒）：下一段与本段有转场时，本段要多给 `o` 毫秒的尾巴。
+   *
+   * 为什么不是"两段重叠、总长缩短"：片段是按绝对位置摆的，缩短会让时间轴后端整体前移
+   * （字幕、音轨就此漂移，总长也对不上——导出校验会直接判失败）。改成 A 多给尾巴、
+   * B 从自己的起点开始混叠，成片时长就与时间轴逐段对齐。
+   */
+  const padMs = (index: number): number => overlaps[index + 1] ?? 0
   segments.forEach((segment, index) => {
     // 每个片段：裁剪 → 变速(setpts) → 淡入淡出 → 帧率 → 缩放补边（`A13`）
+    // → 末帧补尾 + 截到段长（`A13b`/2026-11-29：素材比片段短时定格补齐，不再产出短成片）
     const pre: string[] = []
     if (segment.kind === 'clip') {
       if (segment.crop !== undefined) {
@@ -240,46 +268,43 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
       }
     }
     const prefix = pre.length === 0 ? '' : `${pre.join(',')},`
+    // 段长 = 本段内容 + 转场需要的尾巴；`tpad` 先无条件补足（素材短、静帧都靠它兜住），
+    // `trim` 再截到段长。两者一起把"每段到底多长"变成确定值，成片总长才能与时间轴相等。
+    const slotMs = segmentMs(segment) + padMs(index)
+    const slot = (slotMs / 1000).toFixed(3)
+    const hold = segment.kind === 'clip'
+      ? `,tpad=stop_mode=clone:stop_duration=${slot},trim=duration=${slot}`
+      : ''
     chains.push(
       `[${index}:v]${prefix}scale=${width}:${height}:force_original_aspect_ratio=decrease,`
-      + `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p[v${index}]`,
+      + `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p${hold}[v${index}]`,
     )
     labels.push(`[v${index}]`)
   })
-  /**
-   * 视频拼接（`A13b`）：段间有转场时改用 `xfade` 链（两段重叠 transitionMs），
-   * 没有转场时沿用 `concat`（行为与之前完全一致，零回归）。
-   */
-  const segmentMs = (segment: (typeof segments)[number]): number => segment.kind === 'filler'
-    ? segment.durationMs
-    : Math.max(1, Math.round(segment.durationMs / (segment.speed ?? 1)))
-  const overlaps = segments.map((segment, index) => {
-    if (index === 0 || segment.kind !== 'clip') return 0
-    const previous = segments[index - 1]
-    if (previous === undefined || previous.kind !== 'clip') return 0
-    return Math.min(segment.transitionMs ?? 0, Math.floor(Math.min(segmentMs(segment), segmentMs(previous)) / 2))
-  })
+  /** 视频拼接（`A13b`）：段间有转场时改用 `xfade` 链，没有转场时沿用 `concat`（零回归）。 */
   const hasTransition = overlaps.some(ms => ms > 0)
   if (!hasTransition) {
     const concat = `${labels.join('')}concat=n=${segments.length}:v=1:a=0`
     chains.push(`${concat}[vcat]`)
   } else {
     let accumulator = labels[0]!
-    let accumulatorMs = segmentMs(segments[0]!)
+    // 累加器当前可用的流长度（含本段为此后转场多给的尾巴）
+    let accumulatorMs = segmentMs(segments[0]!) + padMs(0)
     for (let index = 1; index < segments.length; index += 1) {
       const segment = segments[index]!
       const overlapMs = overlaps[index] ?? 0
       const output = `x${index}`
       if (overlapMs > 0) {
         const transition = segment.kind === 'clip' ? segment.transition ?? 'fade' : 'fade'
-        const offset = Math.max(0, (accumulatorMs - overlapMs) / 1000).toFixed(3)
+        // 混叠从 A 的**内容末尾**开始（A 的尾巴正好被这段混叠吃掉，B 从自己的起点接上）
+        const offsetMs = Math.max(0, accumulatorMs - overlapMs)
         chains.push(
-          `${accumulator}[v${index}]xfade=transition=${transition}:duration=${(overlapMs / 1000).toFixed(3)}:offset=${offset}[${output}]`,
+          `${accumulator}[v${index}]xfade=transition=${transition}:duration=${(overlapMs / 1000).toFixed(3)}:offset=${(offsetMs / 1000).toFixed(3)}[${output}]`,
         )
-        accumulatorMs = accumulatorMs + segmentMs(segment) - overlapMs
+        accumulatorMs = offsetMs + segmentMs(segment) + padMs(index)
       } else {
         chains.push(`${accumulator}[v${index}]concat=n=2:v=1:a=0[${output}]`)
-        accumulatorMs += segmentMs(segment)
+        accumulatorMs += segmentMs(segment) + padMs(index)
       }
       accumulator = `[${output}]`
     }
@@ -480,11 +505,13 @@ export interface RenderRunner {
 /** 默认 runner：spawn ffmpeg、解析 out_time_ms、abort 时杀进程。 */
 export const defaultRenderRunner: RenderRunner = async ({ ffmpegPath, args, signal, onProgress, durationMs }) => {
   await new Promise<void>((resolve, reject) => {
-    // Windows 上 shell spawn 能正确解析 PATH、.exe、以及 fake 脚本里的 .cmd；
-    // Unix 上保持直接 spawn（更干净）。对生产 ffmpeg 路径，shell 只是多一层 cmd.exe/sh，无副作用。
+    // 只有 Windows 的批处理包装（.cmd/.bat）才过 shell——生产 ffmpeg 是 .exe，直接 spawn 更快也更准：
+    // 走了 shell 的话，「可执行文件不存在」会变成 cmd 的一句「不是内部或外部命令」+ 退出码 1，
+    // 于是本该报 `MEDIA_FFMPEG_UNAVAILABLE` 的情况被误判成普通渲染失败。直接 spawn 才有 ENOENT。
+    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/iu.test(ffmpegPath)
     const child = spawn(ffmpegPath, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32',
+      shell: needsShell,
     })
     let stderr = ''
     let settled = false
@@ -577,12 +604,21 @@ export class RenderService {
       )
     }
     const segments = planVideoSegments(snapshot)
-    const missing = await Promise.all(segments
+    // 素材存在性检查要覆盖音频轨：独立音频文件（wav/mp3）现在能入轨，缺失时
+    // 也要给出和视频一致的 MEDIA_ASSET_MISSING，而不是让 ffmpeg 报一句看不懂的 I/O 错。
+    const checkedPaths: { assetPath: string; clipId: string }[] = segments
       .filter((segment): segment is Extract<VideoSegment, { kind: 'clip' }> => segment.kind === 'clip')
-      .map(async segment => ({ segment, exists: await stat(segment.assetPath).then(() => true).catch(() => false) })))
+      .map(segment => ({ assetPath: segment.assetPath, clipId: segment.clipId }))
+    for (const track of planAudioTracks(snapshot)) {
+      for (const segment of track.segments) {
+        if (segment.kind === 'clip') checkedPaths.push({ assetPath: segment.assetPath, clipId: segment.clipId })
+      }
+    }
+    const missing = await Promise.all(checkedPaths
+      .map(async entry => ({ entry, exists: await stat(entry.assetPath).then(() => true).catch(() => false) })))
     const gone = missing.find(entry => !entry.exists)
     if (gone !== undefined) {
-      throw new RenderError('MEDIA_ASSET_MISSING', `素材不存在：${gone.segment.assetPath}（片段 ${gone.segment.clipId}）。重新登记素材或换一个片段。`)
+      throw new RenderError('MEDIA_ASSET_MISSING', `素材不存在：${gone.entry.assetPath}（片段 ${gone.entry.clipId}）。重新登记素材或换一个片段。`)
     }
 
     const stamp = this.deps.now?.() ?? new Date()
@@ -592,6 +628,26 @@ export class RenderService {
     const fontFile = snapshot.burnSubtitles && (snapshot.tracks.find(track => track.kind === 'subtitle')?.clips.length ?? 0) > 0
       ? await firstExisting([...(process.env.DSH_SUBTITLE_FONT === undefined ? [] : [process.env.DSH_SUBTITLE_FONT]), ...SUBTITLE_FONT_CANDIDATES])
       : undefined
+    // 素材比片段短：ffmpeg 只会按素材实际长度出片（成片就短了，早先表现为"导出时长与时间轴
+    // 相差超过 1 帧"这种看不出症结的报错）。渲染时会用末帧定格补齐，这里同时把它说清楚。
+    const probePath = probe.path ?? 'ffmpeg'
+    const assetMs = new Map<string, number | undefined>()
+    await Promise.all([...new Set(segments
+      .filter((segment): segment is Extract<VideoSegment, { kind: 'clip' }> => segment.kind === 'clip')
+      .map(segment => segment.assetPath))].map(async assetPath => {
+      assetMs.set(assetPath, (await probeMediaSpec(probePath, assetPath).catch(() => undefined))?.durationMs)
+    }))
+    const tolerance = frameToleranceMs(snapshot.frameRate)
+    const warnings: string[] = []
+    for (const segment of segments) {
+      if (segment.kind !== 'clip') continue
+      const total = assetMs.get(segment.assetPath)
+      if (total === undefined) continue
+      const needed = segment.inMs + segment.durationMs
+      if (needed - total > tolerance + 1) {
+        warnings.push(`片段 ${segment.clipId} 的素材只有 ${(total / 1000).toFixed(1)}s，片段要 ${(needed / 1000).toFixed(1)}s：尾部 ${((needed - total) / 1000).toFixed(1)}s 会用末帧定格补齐，想有画面就换更长的素材。`)
+      }
+    }
     const format = snapshot.exportFormat ?? DEFAULT_EXPORT_FORMAT
     const args = buildRenderArgs(snapshot, { outputPath, format, ...fontFile === undefined ? {} : { fontFile } })
     const run = this.deps.run ?? defaultRenderRunner
@@ -610,11 +666,15 @@ export class RenderService {
     }
     const measured = await measureDuration(probe.path ?? 'ffmpeg', outputPath)
     if (measured !== undefined) {
-      const tolerance = frameToleranceMs(snapshot.frameRate)
       if (Math.abs(measured - snapshot.durationMs) > tolerance + 1) {
+        const delta = Math.round(measured - snapshot.durationMs)
+        // 报错要指向症结：能定位到具体片段就直接点名，别让用户去猜"是不是解码问题"
         throw new RenderError(
           'MEDIA_OUTPUT_INVALID',
-          `导出时长 ${Math.round(measured)}ms 与时间轴 ${snapshot.durationMs}ms 相差超过 1 帧（${tolerance.toFixed(1)}ms）：检查素材是否可解码。`,
+          `导出时长 ${Math.round(measured)}ms 与时间轴 ${snapshot.durationMs}ms 相差 ${Math.abs(delta)}ms（容差 ${tolerance.toFixed(1)}ms）。`
+          + (warnings.length > 0
+            ? `素材比片段短：${warnings.join('；')}`
+            : '先确认素材能正常播放（不是半截文件或损坏的下载），再换掉对应片段重试。'),
         )
       }
     }
@@ -657,6 +717,7 @@ export class RenderService {
       outputPath, bytes: info.size, durationMs: measured ?? snapshot.durationMs,
       ...subtitlePath === undefined ? {} : { subtitlePath },
       ...thumbnailPath === undefined ? {} : { thumbnailPath },
+      ...warnings.length === 0 ? {} : { warnings },
     }
   }
 

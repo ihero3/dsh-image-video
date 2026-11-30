@@ -61,6 +61,8 @@ export function fakeApi(options: {
   runs?: WorkflowRunRecord[]
   timelines?: TimelineRecord[]
   ffmpeg?: { available: boolean; code?: string; message?: string; version?: string; path?: string }
+  /** `assets/probe` 替身：按路径给真实时长；不给/返回 undefined 时入轨回落 3s 兜底。 */
+  assetProbe?: (path: string) => ({ durationMs?: number; hasAudio?: boolean } | undefined) | Promise<{ durationMs?: number; hasAudio?: boolean } | undefined>
   defaults?: Record<string, string | number | null>
   /** 默认值逐字段来源（`T2-15` 之后新增；未给时界面不标来源）。 */
   defaultsSources?: Record<string, 'override' | 'settings' | 'none'>
@@ -89,6 +91,8 @@ export function fakeApi(options: {
   exports?: ExportRecord[]
   /** 集（剧集四层结构）初始内容（测试替身）。 */
   episodes?: EpisodeRecord[]
+  /** 输出目录里的产物（测试替身）：不给时是 shot.png + clip.mp4。 */
+  outputs?: OutputFile[]
   /** 双技能库初始内容（测试替身）。 */
   skills?: SkillRecord[]
 } = {}) {
@@ -111,6 +115,8 @@ export function fakeApi(options: {
   let lastExportOptions: import('../src/client/api.ts').TimelineExportOptions | undefined
   const savedDefaults: Array<Record<string, string | number | null>> = []
   const calls: string[] = []
+  /** `assets/probe` 收到的路径（断言入轨前确实探测过）。 */
+  const probePaths: string[] = []
   /** `tasks/running` 的在飞生成（`F3` 测试替身）：测试可直接改 `startedAt` 推进时间。 */
   const runningGenerations: RunningGeneration[] = [...(options.running ?? [])]
   /** 被时间轴引用的素材 id（`A-2` 测试替身）：不带 force 删这些会进 skipped。 */
@@ -163,7 +169,7 @@ export function fakeApi(options: {
     calls.push('assets/attach-many')
     const created: AssetRecord[] = []
     for (const item of input.items) {
-      if (item.kind !== 'image' && item.kind !== 'video') continue
+      if (item.kind !== 'image' && item.kind !== 'video' && item.kind !== 'audio') continue
       if (assets.some(asset => asset.projectId === input.projectId && asset.path === item.path)) continue
       counter += 1
       const asset: AssetRecord = {
@@ -313,6 +319,14 @@ export function fakeApi(options: {
     }
     exportRecords[index] = updated
     return updated
+  },
+  // 导出历史里「在文件夹中显示」：记一条调用并按记录回路径；
+  // `revealResult` 有值就照它返回（用来演打不开文件管理器的情形）。
+  revealExport: async id => {
+    calls.push('exports/reveal')
+    const record = exportRecords.find(entry => entry.id === id)
+    if (record?.outputPath === undefined) return { ok: false, path: '', reason: '这条导出还没有产物文件' }
+    return options.revealResult ?? { ok: true, path: record.outputPath }
   },
     health: async () => {
       calls.push('health')
@@ -922,6 +936,12 @@ export function fakeApi(options: {
       calls.push('media/ffmpeg')
       return options.ffmpeg ?? { available: true, version: '7.1.1', path: '/opt/homebrew/bin/ffmpeg', encoders: { h264: true, aac: true } }
     },
+    probeAsset: async path => {
+      calls.push('assets/probe')
+      probePaths.push(path)
+      const spec = await options.assetProbe?.(path)
+      return { path, spec: { hasAudio: false, ...spec } }
+    },
     saveDefaults: async (patch) => { calls.push('defaults/save'); savedDefaults.push(patch) },
     listResourceUsage: async () => { calls.push('resources/usage'); return [] },
     renderTimeline: async (timelineId, _projectId, options) => {
@@ -1027,7 +1047,7 @@ export function fakeApi(options: {
       tasks[index] = updated
       return updated
     },
-    listOutputs: async () => { calls.push('outputs/list'); return [OUTPUT_IMAGE, OUTPUT_VIDEO] },
+    listOutputs: async () => { calls.push('outputs/list'); return options.outputs ?? [OUTPUT_IMAGE, OUTPUT_VIDEO] },
     getDiagnostics: async () => {
       calls.push('diagnostics')
       return {
@@ -1150,7 +1170,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
@@ -1171,6 +1191,8 @@ export function clientProps(overrides: { visible?: boolean; fullscreen?: boolean
     ...overrides.registerDictionaries === undefined ? {} : { registerDictionaries: overrides.registerDictionaries },
     // 用例自己摆项目状态：默认关掉"没有剧集就自动建一部"，避免项目数断言多一条
     autoCreateSeries: false,
+    // 同理关掉首次启动演示：用例要显式传 seedDemo: true 才会落演示数据
+    seedDemo: false,
   } as unknown as WorkbenchProps
 }
 

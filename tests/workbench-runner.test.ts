@@ -103,6 +103,41 @@ describe('WorkflowRunner', () => {
     expect(nodeRuns.find(item => item.nodeId === 's')?.error).toMatch(/no executor/)
   })
 
+  it('registers canvas outputs as project assets, and a failing registration never fails the run', async () => {
+    const attached: Array<{ projectId: string; path: string; kind: string }> = []
+    const { store, latest } = fakeStore()
+    const withAttach = Object.assign(store as unknown as Record<string, unknown>, {
+      async attachAsset(input: { projectId: string; path: string; kind: string }) {
+        attached.push({ projectId: input.projectId, path: input.path, kind: input.kind })
+        return { asset: { id: 'ast-1' }, created: true }
+      },
+    }) as unknown as WorkbenchStore
+    const runner = new WorkflowRunner({
+      store: withAttach, newRunId: () => 'run-asset',
+      generateImage: tool({ localPath: '/tmp/out/shot.png' }, []),
+      generateVideo: tool({ videoPath: '/tmp/out/clip.mp4' }, []),
+    })
+    await runner.begin(workflow([node('i', 'image-generate', { prompt: '猫' }), node('v', 'video-generate', { prompt: '动' })]))
+    await vi.waitFor(() => { expect(latest().status).toBe('succeeded') })
+    // 画布执行绕过 tasks/generate，产物必须在这里登记，否则素材库/时间轴查不到
+    expect(attached).toEqual([
+      { projectId: 'prj-1', path: '/tmp/out/shot.png', kind: 'image' },
+      { projectId: 'prj-1', path: '/tmp/out/clip.mp4', kind: 'video' },
+    ])
+
+    const { store: broken, latest: brokenLatest } = fakeStore()
+    Object.assign(broken as unknown as Record<string, unknown>, {
+      async attachAsset() { throw new Error('unknown project: prj-1') },
+    })
+    const runner2 = new WorkflowRunner({
+      store: broken, newRunId: () => 'run-asset-fail',
+      generateImage: tool({ localPath: '/tmp/out/shot.png' }, []), generateVideo: tool({}, []),
+    })
+    await runner2.begin(workflow([node('i', 'image-generate', { prompt: '猫' })]))
+    await vi.waitFor(() => { expect(brokenLatest().status).toBe('succeeded') })
+    expect(brokenLatest().nodeRuns[0]).toMatchObject({ status: 'succeeded', outputPath: '/tmp/out/shot.png' })
+  })
+
   it('reports a node as running while it executes', async () => {
     const states: string[] = []
     let release: (() => void) | undefined

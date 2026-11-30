@@ -78,6 +78,24 @@ describe('agent tool surface (T6-3)', () => {
     expect(saved?.tracks[0]?.clips).toHaveLength(1)
   })
 
+  it('add-clip 省略时长时按素材真实时长排布，显式时长仍优先（2026-11-29）', async () => {
+    const { store, call } = await harness()
+    const project = await store.createProject('时长')
+    const path = 'outputs/good.mp4' // 探测桩认这个路径：真实时长 2000ms
+    await store.attachAsset({ projectId: project.id, path, kind: 'video' })
+    const timeline = await store.saveTimeline({ projectId: project.id, tracks: [{ id: 'v1', kind: 'video', clips: [] }] })
+    await call('workbench_timeline', {
+      action: 'add-clip', timelineId: timeline.id,
+      clips: [{ assetPath: path }, { assetPath: path }, { assetPath: path, durationMs: 777 }],
+    })
+    const clips = (await store.findTimeline(timeline.id))?.tracks[0]?.clips
+    expect(clips?.map(clip => ({ startMs: clip.startMs, durationMs: clip.durationMs }))).toEqual([
+      { startMs: 0, durationMs: 2000 },
+      { startMs: 2000, durationMs: 2000 },
+      { startMs: 4000, durationMs: 777 },
+    ])
+  })
+
   it('probes real media through the tool surface (A63/A65)', async () => {
     const { call } = await harness()
     const result = await call('workbench_assets', { action: 'probe', path: 'outputs/good.mp4' })

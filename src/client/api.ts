@@ -31,6 +31,18 @@ import type {
   AuthEndpointValue, AuthResetValue, AuthInviteValue,
 } from '../host/auth.ts'
 
+/** `assets/probe` 的返回：素材真实规格，供入轨时回填时长（2026-11-29）。 */
+export interface AssetProbeView {
+  readonly path: string
+  readonly spec: {
+    readonly width?: number
+    readonly height?: number
+    readonly fps?: number
+    readonly durationMs?: number
+    readonly hasAudio: boolean
+  }
+}
+
 /** Export parameters the export panel lets the user pick (B6). */
 export interface TimelineExportOptions {
   /** Resolution preset id: `default` | `480` | `768` | `2k`. */
@@ -940,8 +952,15 @@ export interface WorkbenchApi {
     readonly error?: string
     readonly elapsedSeconds?: number
   }) => Promise<ExportRecord>
+  /**
+   * 在系统文件管理器里定位某条导出的产物并选中它（`exports/reveal`）。
+   * 失败时如实返回路径与原因，界面让用户手动打开父目录。
+   */
+  revealExport: (id: string) => Promise<RevealResultView>
   /** Probe ffmpeg (availability, version, encoders); `path` checks a specific copy. */
   probeFfmpeg: (path?: string) => Promise<FfmpegProbe>
+  /** `assets/probe`：探测素材真实时长/分辨率，入轨时回填 `durationMs`。 */
+  probeAsset: (path: string) => Promise<AssetProbeView>
   /** 写运行时默认值覆盖（`R-CFG-2`）：与 composer 的 settings 走同一条路（留空 = 清除覆盖）。 */
   saveDefaults: (patch: Record<string, string | number | null>) => Promise<void>
   /** 资源使用记录（`R-QCK-3`）：资源库据此显示「被哪些素材用过」。 */
@@ -1138,6 +1157,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,
     listRunningTasks: async () => (await call<{ running: RunningGeneration[] }>('tasks/running')).running,
     probeFfmpeg: async path => (await call<{ ffmpeg: FfmpegProbe }>('media/ffmpeg', path === undefined ? {} : { path })).ffmpeg,
+    probeAsset: async path => call<AssetProbeView>('assets/probe', { path }),
     saveDefaults: async patch => {
       const response = await fetch('/image-video/defaults', {
         method: 'POST',
@@ -1212,6 +1232,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     },
     recordExport: async input => (await call<{ export: ExportRecord }>('exports/record', input)).export,
     updateExport: async input => (await call<{ export: ExportRecord }>('exports/update', input)).export,
+    revealExport: async id => (await call<{ reveal: RevealResultView }>('exports/reveal', { id })).reveal,
     assignTask: async (id, projectId) => (await call<{ task: TaskRecord }>('tasks/assign', { id, projectId })).task,
     revealOutputs: async () => (await call<{ reveal: RevealResultView }>('outputs/reveal', {})).reveal,
     assetSizeReport: async topN =>

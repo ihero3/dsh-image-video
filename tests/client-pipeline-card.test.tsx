@@ -84,6 +84,7 @@ describe('PipelineCard · 只生成剧本', () => {
         onEpisodesGenerated={onEpisodesGenerated} />,
     )
     expect(generateButton(container).className).toContain('iv-btn--action--primary')
+    expect(generateButton(container).className).toContain('iv-btn--cta')
 
     fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。林夏抬头。' } })
     fireEvent.click(generateButton(container))

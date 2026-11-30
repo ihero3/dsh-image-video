@@ -10,8 +10,8 @@ import { buildRenderSummary, describeTimeline } from '../src/media/render-summar
 import { RenderService } from '../src/media/render.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
+import { FFMPEG } from './ffmpeg-path.ts'
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg'
 const dirs: string[] = []
 afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))) })
 async function temp(prefix: string): Promise<string> {

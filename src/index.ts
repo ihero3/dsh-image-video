@@ -48,7 +48,7 @@ import { createRuntimeDefaultsStore, resolveDefaultsSources, resolveDefaultsView
 import { registerMediaModeInjection } from './media-mode-injection.ts'
 import { registerWorkbenchRpc, workbenchOptions } from './host/rpc.ts'
 import { resolveEffectiveModel } from './media/builtin-models.ts'
-import { revealDirectory } from './host/reveal.ts'
+import { revealDirectory, revealFile } from './host/reveal.ts'
 import { probeModelRegistry } from './media/model-health.ts'
 import { DiagnosticsCollector } from './host/diagnostics.ts'
 import { registerWorkbenchStatusRoute } from './host/status-route.ts'
@@ -452,6 +452,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
       },
       // 打开本地产物目录：只在文件管理器里定位，不删任何东西（人工清理）
       revealOutputs: () => revealDirectory(outputsDir),
+      // 导出历史里点产物：在文件管理器里定位并选中这个文件
+      revealFile: (file: string) => revealFile(file),
       // 打开技能目录：技能库与 workbench.json 同目录，只唤起文件管理器
       revealPath: (directory: string) => revealDirectory(directory),
       // 模型能力卡的"实时可用性"：现场问服务商模型目录，失败如实返回原因（不伪造可用）

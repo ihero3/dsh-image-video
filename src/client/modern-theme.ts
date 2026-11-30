@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-11-27.4'
+export const MODERN_THEME_VERSION = '2026-11-29.11'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -71,7 +71,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 @container iv-panel (max-width:1060px){.iv .iv-episode .iv-btn-txt{display:none}}
 @container iv-panel (max-width:560px){.iv .iv-brand-text{display:none}.iv .iv-top .iv-select{max-width:104px!important}}
 @container iv-panel (max-width:460px){.iv .iv-modes-txt{display:none}.iv .iv-tools-txt{display:none}.iv .iv-modes-btn{padding:0 11px}}
-.iv .iv-tabs,.iv .iv-quick-tabs,.iv .iv-skill-tabs,.iv .iv-health-tabs{gap:3px;padding:3px;border:0;border-radius:11px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent)}
+.iv .iv-tabs,.iv .iv-quick-tabs,.iv .iv-skill-tabs,.iv .iv-health-tabs{gap:var(--iv-sp-1);padding:3px;border:0;border-radius:11px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent)}
 .iv .iv-tab{flex:none;height:32px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--iv-tx2);font-size:12.5px;font-weight:500}
 .iv .iv-tab:hover{border-color:transparent;color:var(--iv-tx)}
 .iv .iv-tab.on,.iv .iv-tab[aria-selected="true"]{border:.5px solid var(--iv-line);background:var(--iv-panel);color:var(--iv-tx);font-weight:600;box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 12%,transparent)}
@@ -91,6 +91,11 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--lg.iv-btn--icon{width:42px}
 .iv .iv-btn--acc,.iv .iv-btn--acc:hover:not(:disabled){background:var(--iv-solid);border-color:transparent;color:var(--iv-on-solid);font-size:13px;font-weight:600;box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 18%,transparent)}
 .iv .iv-btn--acc:not(.iv-btn--sm):not(.iv-btn--lg){height:38px}
+/* 三页主按钮统一尺寸（2026-11-29）：剧本生成 / 时间轴导出 / 画布运行 都走 34px。
+   --sm/--lg 继续服务普通按钮的层级差，不再充当主按钮的尺寸来源。
+   放在这里是为了盖过上面的 .iv .iv-btn--lg(42px) 与 .iv .iv-btn--sm(26px)。 */
+.iv .iv-btn--cta{height:34px;padding:0 14px;font-size:13px;font-weight:600;border-radius:10px}
+.iv .iv-btn--cta.iv-btn--icon{width:34px;padding:0}
 .iv .iv-btn--acc:active:not(:disabled){transform:translateY(1px)}
 .iv .iv-btn--acc:disabled{background:var(--iv-panel-3);color:var(--iv-tx3);box-shadow:none}
 .iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{background:var(--iv-solid);color:var(--iv-on-solid);box-shadow:none}
@@ -176,14 +181,19 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-notice{padding:10px 12px;border-radius:10px;gap:10px;font-size:12.5px}
 .iv .iv-flow,.iv .iv-node{border-radius:12px}
 .iv .iv-node{box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 6%,transparent)}
+/* 运行中的节点：主题层的基础阴影会盖掉画布的呼吸描边（本表后注入），这里按同一口径补一层 */
+.iv .iv-node[data-workflow-node-run-status=running]{box-shadow:0 0 0 3px color-mix(in srgb,var(--iv-acc) 22%,transparent)}
 .iv .iv-node-head{border-radius:12px 12px 0 0}
 .iv .iv-node-head .iv-ico{color:var(--iv-tx2)}
 .iv .iv-dock-col{border-radius:18px}
 .iv .iv-pane img,.iv .iv-pane video,.iv .iv-pane .iv-asset-thumb{border-radius:10px}
 .iv .iv-progress{height:4px;border-radius:999px}
 .iv .iv-pane--compact{gap:var(--iv-sp-5);padding:var(--iv-sp-6)}
-.iv .iv-quick-tabs--minor{display:flex;align-items:center;gap:var(--iv-sp-1);margin-left:auto;padding:var(--iv-sp-1);border-radius:999px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent)}
-.iv .iv-quick-tabs--minor .iv-btn{height:24px;padding:0 var(--iv-sp-3);border:0;border-radius:999px;background:transparent;box-shadow:none;font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-regular);color:var(--iv-tx3)}
+.iv .iv-quick-tabs--minor{display:flex;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);border-radius:999px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent);align-self:flex-start}
+/* 与剧本页的 .iv-tab 同规格（height 32 / 12.5px / 左右 12px）：两处都是「分区头的模式页签」，
+   层级相同就不该一个 12px×24 一个 12.5px×32——2026-11-29 用户截图对比时一眼看出偏小。
+   圆角和底色仍留 minor 自己的胶囊形态，那是识别特征，不是尺寸差异。 */
+.iv .iv-quick-tabs--minor .iv-btn{height:32px;padding:0 12px;border:0;border-radius:999px;background:transparent;box-shadow:none;font-size:var(--iv-fs-body);font-weight:var(--iv-fw-regular);color:var(--iv-tx3)}
 .iv .iv-quick-tabs--minor .iv-btn .iv-ico{flex:none;margin-right:var(--iv-sp-1);opacity:.85}
 .iv .iv-quick-tabs--minor .iv-btn:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--iv-tx)}
 .iv .iv-quick-tabs--minor .iv-btn.is-active,.iv .iv-quick-tabs--minor .iv-btn[aria-selected="true"]{color:var(--iv-tx);background:var(--iv-panel);border-color:transparent;font-weight:var(--iv-fw-medium);box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 5%,transparent)}
@@ -214,7 +224,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-ref-cell[data-ref-drop="true"]{border-color:var(--iv-acc);background:var(--iv-acc-soft)}
 .iv .iv-ref-cell--base{border-color:var(--iv-acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--iv-acc) 20%,transparent)}
 .iv .iv-ref-thumb-wrap{display:block;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:zoom-in}
-.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:cover}
+.iv .iv-ref-cell .iv-ref-thumb{width:100%;height:100%;border-radius:0;object-fit:contain;background:var(--iv-monitor)}
 .iv .iv-ref-base-badge{position:absolute;left:var(--iv-sp-2);bottom:var(--iv-sp-2);padding:1px var(--iv-sp-2);border-radius:var(--iv-r-xs);background:var(--iv-acc);color:var(--iv-on-acc);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-medium);line-height:1.4;pointer-events:none}
 .iv .iv-ref-remove{position:absolute;top:var(--iv-sp-2);right:var(--iv-sp-2);width:20px;height:20px;padding:0;border:0;border-radius:var(--iv-r-xs);background:color-mix(in srgb,#0b0d12 55%,transparent);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;cursor:pointer;transition:opacity var(--iv-dur-2) ease}
 .iv .iv-ref-cell:hover .iv-ref-remove,.iv .iv-ref-remove:focus-visible{opacity:1}
@@ -249,13 +259,16 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-gen-actions .iv-gen-btn.iv-btn--acc+.iv-gen-shortcut{color:color-mix(in srgb,var(--iv-on-acc) 72%,transparent)}
 /* 结果展示按素材自身比例走：固定方形 + cover 会把横图/竖图裁掉一截 */
 .iv .iv-last-result-media{width:auto;height:auto;max-width:min(200px,100%);max-height:160px;object-fit:contain;background:var(--iv-monitor)}
-/* 预览舞台不再钉死 320px：小图按自身尺寸，大图在 420px 内完整收进来 */
-.iv .iv-dock-preview{height:auto;min-height:160px;max-height:min(52vh,420px)}
-.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:auto;height:auto;max-width:100%;max-height:min(52vh,420px);object-fit:contain}
+/* 预览舞台：必须是有确定高度的框，媒体才能 100% + contain 收进来。
+   之前舞台与媒体都写 height:auto，媒体按自身比例撑得比舞台高时被 overflow:hidden 裁掉下半截
+   （竖屏产物、8K 图必现）。定高 + contain 是唯一不依赖内容尺寸的稳定写法。 */
+.iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}
+.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 .iv .iv-dock .iv-dock-preview--expanded img,.iv .iv-dock .iv-dock-preview--expanded video{width:100%;height:100%;max-width:100%;max-height:100%}
 .iv .iv-dock-preview--expanded{min-height:0;max-height:none}
-.iv .iv-preview-video-thumb{height:auto;min-height:160px;aspect-ratio:16/9}
-.iv .iv-preview-video-thumb video{width:100%;height:100%;object-fit:cover}
+/* 视频海报框：框跟着舞台走满，视频在框内 contain；不再用 16:9 的 aspect-ratio 框住竖屏视频 */
+.iv .iv-dock .iv-preview-video-thumb{width:100%;height:100%;min-height:0;max-height:none;aspect-ratio:auto}
+.iv .iv-dock .iv-preview-video-thumb video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 /* 首帧 / 尾帧 / 参考视频槽位：19px 徽章胶囊塞不下可辨认的缩略图，会被压成一条横杠 */
 .iv .iv-slot-row{min-height:48px;gap:var(--iv-sp-2) var(--iv-sp-4)}
 .iv .iv-slot-row>.iv-meta:first-child{flex:none;min-width:64px;color:var(--iv-tx2)}
@@ -299,8 +312,12 @@ font-size:13px;line-height:1.55;
 .iv .iv-clip-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:1;pointer-events:none}
 .iv .iv-clip-thumb-wrap{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .iv .iv-clip-thumb-wrap::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,#000 62%,transparent),color-mix(in srgb,#000 18%,transparent))}
-.iv .iv-clip-top{position:relative;z-index:1;color:#fff;text-shadow:0 1px 3px color-mix(in srgb,#000 90%,transparent)}
-.iv .iv-clip-dur,.iv .iv-clip-top .iv-ico{color:#fff}
+/* 片段文字：没有缩略底时片段是浅色面板，白字几乎看不见；只有带缩略图（有暗色蒙层）才用白字 */
+.iv .iv-clip-top{position:relative;z-index:1;color:var(--iv-tx);font-weight:var(--iv-fw-medium);text-shadow:none}
+.iv .iv-clip-dur,.iv .iv-clip-top .iv-ico{color:var(--iv-tx2)}
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top{color:#fff;text-shadow:0 1px 3px color-mix(in srgb,#000 90%,transparent)}
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-dur,
+.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top .iv-ico{color:#fff}
 .iv .iv-clip:focus-visible{outline:2px solid var(--iv-solid);outline-offset:1px}
 /* 分割按钮：默认半透明可见（触屏无 hover，不能靠碰运气发现） */
 .iv .iv-clip-split{position:absolute;right:2px;bottom:2px;z-index:2;display:inline-flex;align-items:center;justify-content:center;
@@ -343,8 +360,15 @@ font-size:13px;line-height:1.55;
   background:var(--iv-panel);box-shadow:var(--iv-shadow-2)}
 .iv .iv-tl-ffmpeg-body .iv-meta{white-space:normal;word-break:break-all}
 /* 监视器吃余量；媒体跟随容器，不再被 200px 上限卡出大片留白 */
-.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px)}
-.iv .iv-monitor img,.iv .iv-monitor video{max-height:100%;width:auto;object-fit:contain}
+.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px);display:flex;align-items:center;justify-content:center}
+/* 媒体按容器等比缩放。grid 的 auto 行让 max-height:100% 落空，16:9 素材会被 overflow:hidden 裁掉下半 */
+.iv .iv-monitor img,.iv .iv-monitor video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+/* 轨头文字要在浅色轨头上有足够对比；音频轨的淡入淡出用显式 ± 按钮，数值本身必须看得见 */
+.iv .iv-t-head .micro,.iv .iv-ruler b{color:var(--iv-tx)}
+.iv .iv-t-kind,.iv .iv-t-fade .micro{color:var(--iv-tx2)}
+.iv .iv-t-fade .iv-input{width:32px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);line-height:1;
+  appearance:textfield;-webkit-appearance:textfield;text-align:center;box-sizing:border-box}
+.iv .iv-t-fade-btn{color:var(--iv-tx)}
 /* 导出条：常驻轨道下方；参数与开关同一行，导出中参数语义禁用（不只透明） */
 .iv .iv-tl{overflow-x:auto;overflow-y:hidden}
 .iv .iv-ruler,.iv .iv-tracks{width:calc(100% * var(--iv-tl-zoom,1));min-width:100%}
@@ -371,7 +395,7 @@ font-size:13px;line-height:1.55;
 .iv .iv-monitor .iv-meta{color:var(--iv-tx2)}
 .iv .iv-ruler b:last-child{transform:translateX(-100%)}
 /* 剧本生成页：分区头、设置摘要、溢出菜单与折叠区（复用 iv-disclosure 基类） */
-.iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs{margin-left:auto}
+.iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs{margin-left:0}
 .iv .iv-sc-io{display:flex;flex-direction:column;gap:var(--iv-sp-3)}
 .iv .iv-sc-io .iv-textarea{resize:vertical;min-height:96px}
 .iv .iv-sc-settings{border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-surface);overflow:hidden}

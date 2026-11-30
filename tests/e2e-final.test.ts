@@ -10,8 +10,8 @@ import { RenderService } from '../src/media/render.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { exportProjectPackage, importProjectPackage, inspectProjectPackage } from '../src/workbench/package.ts'
+import { FFMPEG } from './ffmpeg-path.ts'
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg'
 const dirs: string[] = []
 afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
 async function temp(prefix: string): Promise<string> {

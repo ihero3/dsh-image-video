@@ -16,7 +16,7 @@ import { useEffect } from 'react'
 export const AUTH_STYLE_ID = 'dsh-image-video-auth-style'
 
 /** 样式表版本戳：同 id 但版本不同就整表覆盖，避免热替换后旧规则给新结构定位。 */
-export const AUTH_STYLE_VERSION = '2026-11-13.1'
+export const AUTH_STYLE_VERSION = '2026-11-29.2'
 
 /** 连接弹层样式表（类名统一 `iva-` 前缀，作用域根为 `.iva`）。 */
 export const AUTH_STYLE = `
@@ -37,10 +37,16 @@ export const AUTH_STYLE = `
   --iva-danger:var(--iv-danger,var(--dsw-alias-state-error-primary,#e5534b));
   --iva-danger-soft:var(--iv-danger-soft,color-mix(in srgb,var(--iva-danger) 10%,transparent));
   --iva-r:10px;
+  /* 间距令牌：登录浮层挂在 .iva 作用域，口径与主题层一致（3/6/8），
+     这样 tab 胶囊里 3px 的内间距不再是一处孤立的裸数值。 */
+  --iva-sp-1:3px;--iva-sp-2:6px;--iva-sp-3:8px;
   --iva-mono:var(--iv-mono,var(--dsh-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace));
   position:fixed;
   inset:0;
   z-index:var(--iv-z-overlay,60);
+  /* 遮罩铺到顶栏，而顶栏是窗口拖拽区（-webkit-app-region:drag）；Electron 的
+     drag region 不看 z-index，不挖掉的话弹层右上角的关闭按钮点不动。 */
+  -webkit-app-region:no-drag;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -81,7 +87,7 @@ export const AUTH_STYLE = `
 }
 .iva-close:hover{background:var(--iva-fill);color:var(--iva-tx)}
 .iva-close:focus-visible{outline:2px solid var(--iva-acc);outline-offset:1px}
-.iva-tabs{display:flex;gap:3px;padding:3px;border-radius:11px;background:var(--iva-fill)}
+.iva-tabs{display:flex;gap:var(--iva-sp-1);padding:3px;border-radius:11px;background:var(--iva-fill)}
 .iva-tab{
   flex:1;min-width:0;
   height:32px;padding:0 8px;

@@ -88,7 +88,7 @@ export function estimateExport(
     const trackEnd = track.clips.reduce((end, clip) => Math.max(end, clip.startMs + effectiveDurationMs(clip)), 0)
     return Math.max(longest, trackEnd)
   }, 0)
-  // 转场会让总时长略微缩短；校验/导出的精确值走 timelineDurationMs，这里保守用轨道末端
+  // 口径与 timelineDurationMs 一致：转场不缩短总时长（成片按绝对位置逐段对齐）
   const seconds = durationMs / 1000
   const estimatedBytes = Math.round((bitrateKbps * 1000 * seconds) / 8 * 1.02)
   return {

@@ -106,6 +106,17 @@ describe('modern theme coverage', () => {
     expect(shotTextarea).toBeGreaterThan(baseTextarea)
   })
 
+  it('运行中的节点整卡给信号：描边呼吸 + 头部转强调色（2026-11-29）', () => {
+    // 原来只有一个 7px 圆点在脉冲，画布缩到 76% 时看不出哪个节点在跑
+    expect(WORKBENCH_STYLE).toContain('.iv-node[data-workflow-node-run-status=running]{border-color:var(--iv-acc)')
+    expect(WORKBENCH_STYLE).toContain('@keyframes iv-node-running')
+    expect(WORKBENCH_STYLE).toContain('.iv-node[data-workflow-node-run-status=running] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 20%')
+    // 主题层后注入，基础阴影会盖掉画布的描边，必须同样按运行态补一条
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-node[data-workflow-node-run-status=running]{box-shadow')
+    // 减少动效偏好下仍有颜色区分（只是不呼吸）
+    expect(WORKBENCH_STYLE).toContain('@media (prefers-reduced-motion:reduce){.iv-node[data-workflow-node-run-status=running]{animation:none}}')
+  })
+
   it('生图/生视频按钮的 hover 与静止态不同（鼠标移上有明确反馈）', () => {
     // primary（生成分镜脚本）与 soft（一键生图/生视频、逐镜生成）都要有独立 hover 规则
     for (const variant of ['primary', 'soft']) {
@@ -153,13 +164,32 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-qc-field>.iv-qc-field-hint{align-self:flex-start;max-width:56ch')
   })
 
-  it('结果展示按素材自身比例，预览舞台随内容高度自适应（2026-11-26）', () => {
+  it('预览舞台定高、媒体 100%/contain 收进框内，不再被裁成上半截（2026-11-29）', () => {
     // 固定 96×96 + cover 会把横图两侧、竖图上下各裁掉一截，只剩中间一块
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-last-result-media{width:auto;height:auto;max-width:min(200px,100%);max-height:160px;object-fit:contain')
-    // 舞台高度由内容决定（小图不被拉成 320px 高），超大时才封顶
-    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview{height:auto;min-height:160px;max-height:min(52vh,420px)}')
+    // 舞台与媒体都写 height:auto 时，竖屏产物的自身高度会超过舞台，overflow:hidden 正好裁掉下半截。
+    // 舞台必须有确定高度，媒体才谈得上 100% + contain。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}')
     // 双击放大态必须解除上面那套上限，否则放大后反而更小
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview--expanded{min-height:0;max-height:none}')
+  })
+
+  it('节目监视器按容器等比缩放，不再把 16:9 素材裁成上半截（2026-11-29）', () => {
+    // grid 的 auto 行让媒体 max-height:100% 落空：宽度被 max-width 卡住后高度按
+    // 16:9 撑开，超过监视器 max-height 的部分被 overflow:hidden 裁掉。改 flex + 双向上限。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{flex:1 1 auto;min-height:140px;max-height:clamp(160px,calc(100dvh - 520px),420px);display:flex')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-monitor img,.iv .iv-monitor video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}')
+  })
+
+  it('片段文字按底色取色，淡入淡出数值不再被原生 spinner 吃掉（2026-11-29）', () => {
+    // 浅色片段底上写死白字 = 几乎看不见；白字只在有缩略蒙层时保留
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip-top{position:relative;z-index:1;color:var(--iv-tx)')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip:has(.iv-clip-thumb-wrap) .iv-clip-top{color:#fff')
+    // .iv .iv-input 的 36px 高度/12px 内边距会覆盖轨头的 compact 规则，必须在这里用更高 specificity 压回去
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-t-fade .iv-input{width:32px;height:18px;padding:0 2px')
+    expect(MODERN_THEME_STYLE).toContain('appearance:textfield;-webkit-appearance:textfield')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-t-head .micro,.iv .iv-ruler b{color:var(--iv-tx)}')
   })
 
   it('视频槽位（首帧/尾帧/参考视频）给足缩略图尺寸，不被徽章胶囊压扁（2026-11-26）', () => {

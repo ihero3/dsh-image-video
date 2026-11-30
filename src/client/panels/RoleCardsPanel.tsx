@@ -11,7 +11,7 @@ import { useState } from 'react'
 import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { WorkbenchOptions } from '../../workbench-contract.ts'
-import type { ResourceRecord } from '../../workbench/records.ts'
+import type { MediaKind, ResourceRecord } from '../../workbench/records.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
@@ -29,7 +29,7 @@ export interface RoleCardsPanelProps {
   readonly existing: readonly ResourceRecord[]
   readonly cards: readonly RoleCard[]
   readonly onChange: (cards: readonly RoleCard[]) => void
-  readonly onPreviewAsset: (path: string, kind: 'image' | 'video') => void
+  readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   /** 出图后刷新素材、资源与集记录。 */
   readonly onCreated: () => void | Promise<void>
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
