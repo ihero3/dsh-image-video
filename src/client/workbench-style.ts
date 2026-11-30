@@ -1236,6 +1236,16 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-help-list li{display:flex;gap:var(--iv-sp-5);justify-content:space-between;font-size:var(--iv-fs-body);color:var(--iv-tx2)}
 .iv-help-list b{color:var(--iv-tx);font-weight:var(--iv-fw-medium);text-align:right;font-variant-numeric:tabular-nums}
 .iv-help-actions{display:flex;justify-content:flex-end}
+/* 版本行：版本号 + 「检查更新」并排；有新版本时下方给出「去更新」与说明（L1）。 */
+.iv-help-version{display:flex;align-items:center;justify-content:space-between;gap:var(--iv-sp-4)}
+.iv-help-version .iv-meta{margin:0;font-variant-numeric:tabular-nums}
+.iv-help-update{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap;padding:8px 10px;border:1px solid color-mix(in srgb,var(--iv-acc) 38%,transparent);border-radius:var(--iv-r-sm);background:var(--iv-acc-soft)}
+.iv-help-update p{margin:0;font-size:var(--iv-fs-body);color:var(--iv-tx)}
+.iv-help-update b{font-variant-numeric:tabular-nums}
+.iv-help-update .iv-meta{flex-basis:100%;color:var(--iv-tx3)}
+/* 顶栏「有新版本」胶囊：和保存状态、健康状态同排，点开帮助看详情。 */
+.iv-chip--update{cursor:pointer;border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);color:var(--iv-acc);background:var(--iv-acc-soft);font:inherit}
+.iv-chip--update:hover{background:color-mix(in srgb,var(--iv-acc) 16%,transparent)}
 
 /* ============ 连接弹层（账号登录 / 自带 Key） ============ */
 .iv-connect{width:min(480px,100%)}

@@ -8,6 +8,7 @@
 | 端点 | 入参 | 出参 | 备注 |
 | --- | --- | --- | --- |
 | `health` | — | `{plugin,version,channel,provider,outputsDir,at,defaults?,defaultsSources?,options?}` | `defaults` 为 7 字段生效默认值；`defaultsSources` 逐字段标注来源（`override` 工作台/composer 改过 / `settings` 来自 settings 持久默认 / `none` 都没有），界面只在 `override` 时挂「已覆盖」徽章；`options` 是编辑器白名单 |
+| `update/check` | `{force?}` | `{package,installed,latest?,newer,checkedAt,registry?,notesUrl?,problem?,detail?}` | 查 npm 上有没有比运行版本新的 `dsh-image-video`；宿主进程内缓存 30 分钟，`force:true` 跳过；依次问 `registry.npmjs.org` → `registry.npmmirror.com`，失败也返回（`problem` 说明原因），界面据此提示；**只读**，更新动作交给 DSH 插件页 |
 | `auth/health` | — | `{ready,credentials,signedIn,email?,username?,balance?,hasKey,keyLast4?,provider,providerLabel?,providers[{id,label,settable,testable,endpointEditable?}],providerStates?,lastProvider?,local?,registerUrl?,inviteUrl?}` | 登录闭环的宿主状态；`providerStates` 供界面逐行展示「{服务商} 连接正常 / Key 已配置 / 未配置」，其中 `verified` 来自长期配置，关闭弹层或重启后仍在；`registerUrl` 是上游首页（注册按钮直接跳转），`inviteUrl` 是带邀请码的注册页；**App 明文永不下发** |
 | `auth/login` | `{email,password,turnstileToken?}` | `{success,email,username,balance,hasKey,keyLast4?,credentialsWritten,affCode?}` | 账号登录 → 自动创建/复用 Key → 写凭证缝；同一条通道按 `auth/` 前缀分流 |
 | `auth/logout` | — | `{success}` | 清本插件的会话记录（`image-video/auth`）、撤销本插件写入的 Key，并把默认服务商移出「已验证」列表 |

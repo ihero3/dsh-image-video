@@ -13,6 +13,7 @@ import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
+import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
 import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
@@ -77,9 +78,10 @@ export function fakeApi(options: {
   revealResult?: { ok: boolean; path: string; reason?: string }
   duplicates?: AssetDuplicatesReport
   projectStats?: AssetProjectStats
+  /** `update/check` 的答案（测试替身）：缺省「已是最新」；传 Error 模拟查询失败。 */
+  update?: PluginUpdateStatus | Error
   /** 语音可用性（测试替身）：不给时返回「未配置凭证」的可用性；可传函数以模拟克隆后音色变多。 */
-  voiceStatus?: VoiceStatus | (() => VoiceStatus | Promise<VoiceStatus>)
-  /** 合成替身：默认抛错（未配置凭证的宿主就长这样）。 */
+  voiceStatus?: VoiceStatus | (() => VoiceStatus | Promise<VoiceStatus>)  /** 合成替身：默认抛错（未配置凭证的宿主就长这样）。 */
   voiceSynthesize?: (input: VoiceSynthesizeInput) => Promise<{ audio: SpeechAudioView }>
   /** 克隆替身：默认抛错。 */
   voiceClone?: (input: { audioPath?: string; audioBase64?: string; filename?: string; voiceId?: string; name?: string; text?: string }) => Promise<{ clone: VoiceCloneView }>
@@ -322,6 +324,15 @@ export function fakeApi(options: {
         ...options.defaults === undefined ? {} : { defaults: options.defaults },
         ...options.defaultsSources === undefined ? {} : { defaultsSources: options.defaultsSources },
       }
+    },
+    // `L1` 版本检查：默认「已是最新」；需要「有新版本」的用例传 `update`。
+    checkUpdate: async force => {
+      calls.push(force ? 'update/check:force' : 'update/check')
+      const answer = options.update ?? {
+        package: 'dsh-image-video' as const, installed: HEALTH.version, latest: HEALTH.version, newer: false, checkedAt: HEALTH.at,
+      }
+      if (answer instanceof Error) throw answer
+      return answer
     },
     // auth/*：默认是「未登录、凭证缝可用、一个服务商」。连接弹层的用例按需覆盖。
     authHealth: async () => ({
@@ -1143,7 +1154,7 @@ export function fakeApi(options: {
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
-export function clientProps(overrides: { visible?: boolean; fullscreen?: boolean; api?: WorkbenchApi; maintenancePanes?: boolean; registerDictionaries?: (dicts: { zh: Record<string, string>, en: Record<string, string> }) => void } = {}): WorkbenchProps {
+export function clientProps(overrides: { visible?: boolean; fullscreen?: boolean; api?: WorkbenchApi; maintenancePanes?: boolean; autoCheckUpdate?: boolean; openPluginPage?: () => void; registerDictionaries?: (dicts: { zh: Record<string, string>, en: Record<string, string> }) => void } = {}): WorkbenchProps {
   const useTabInfo = () => ({
     sidebar: { expanded: true, fullscreen: overrides.fullscreen ?? false },
     panel: { id: 'pane-1' },
@@ -1155,6 +1166,8 @@ export function clientProps(overrides: { visible?: boolean; fullscreen?: boolean
     useTabInfo,
     api: overrides.api ?? fakeApi().api,
     ...overrides.maintenancePanes === undefined ? {} : { maintenancePanes: overrides.maintenancePanes },
+    ...overrides.autoCheckUpdate === undefined ? {} : { autoCheckUpdate: overrides.autoCheckUpdate },
+    ...overrides.openPluginPage === undefined ? {} : { openPluginPage: overrides.openPluginPage },
     ...overrides.registerDictionaries === undefined ? {} : { registerDictionaries: overrides.registerDictionaries },
     // 用例自己摆项目状态：默认关掉"没有剧集就自动建一部"，避免项目数断言多一条
     autoCreateSeries: false,

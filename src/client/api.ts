@@ -7,7 +7,7 @@
  * the host handler's own tests pin the payloads.
  */
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import { WORKBENCH_RPC_CHANNEL, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
+import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
 import type { AssetRecord, MediaKind, MotionKeyframe, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord } from '../workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../workbench/workflow.ts'
 import type {
@@ -632,6 +632,8 @@ export interface ExtractEntitiesResult {
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
+  /** `update/check`：npm 上有没有比本机新的版本（`force` 跳过宿主缓存）。 */
+  checkUpdate: (force?: boolean) => Promise<PluginUpdateStatus>
   /** `auth/health`：凭证缝是否可用、登录态、余额、Key 末四位与服务商清单。 */
   authHealth: () => Promise<AuthHealthValue>
   /** `auth/login`：账号登录并自动开通/复用 Key（明文只留在宿主）。 */
@@ -1046,6 +1048,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
   }
   return {
     health: () => call<WorkbenchHealth>('health'),
+    checkUpdate: force => call<PluginUpdateStatus>('update/check', force === true ? { force: true } : {}),
     authHealth: () => call<AuthHealthValue>('auth/health'),
     authLogin: input => call<AuthLoginValue>('auth/login', input),
     authLogout: () => call<{ success: true }>('auth/logout'),

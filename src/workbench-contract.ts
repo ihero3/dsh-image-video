@@ -67,3 +67,30 @@ export interface WorkbenchHealth {
   /** 默认值编辑器的可选项（与宿主白名单同源）；缺省时编辑器只给「未设置」。 */
   options?: WorkbenchOptions
 }
+
+/**
+ * 一次「有没有新版本」的答案（`update/check` 端点）。
+ *
+ * 宿主去 npm registry 问本包的最新版本，与运行中的版本比较；界面只读这一份，
+ * 不自己拼 registry 地址（与「服务商名由宿主下发」同一条口径）。
+ */
+export interface PluginUpdateStatus {
+  /** 被查询的包名，固定 `dsh-image-video`。 */
+  package: string
+  /** 当前运行的版本（`src/version.ts`）。 */
+  installed: string
+  /** registry 上 `latest` 的版本；查询失败时缺省。 */
+  latest?: string
+  /** `latest` 是否比 `installed` 新。 */
+  newer: boolean
+  /** 这次检查的时间（ISO 8601）；命中宿主缓存时是缓存时间。 */
+  checkedAt: string
+  /** 回答的 registry 源（便于排障："为什么国内说没有新版"）。 */
+  registry?: string
+  /** 更新说明（npm 包页 / Releases），由宿主下发，界面不写死 URL。 */
+  notesUrl?: string
+  /** 查询失败的原因类别；缺省表示成功。 */
+  problem?: 'network' | 'not-found' | 'unknown'
+  /** 失败的可读细节（不面向最终用户，用于日志与悬停提示）。 */
+  detail?: string
+}

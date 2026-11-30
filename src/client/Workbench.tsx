@@ -18,7 +18,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { AssetRecord, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
-import type { WorkbenchOptions } from '../workbench-contract.ts'
+import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
 import {
   activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
@@ -91,6 +91,16 @@ export interface WorkbenchInjected {
   registerExtraLocale?: (ns: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => void
   /** 按命名空间取一个 `t`（用于引导页这种独立 ns 的组件）。 */
   bindLocale?: (ns: string) => (key: string) => string
+  /**
+   * 宿主是否希望挂载后自动查一次新版本（同一天只查一次）。
+   * 只有真宿主会打开它：测试替身不设这个字段，用例里就不会平白多出外网调用。
+   */
+  autoCheckUpdate?: boolean
+  /**
+   * 打开 DSH「插件」页并定位到本插件，由那边的官方更新流程执行升级。
+   * 宿主没有插件页导航服务时缺省——界面退回「请到插件页手动更新」的文案。
+   */
+  openPluginPage?: () => void
 }
 
 /** The four modes the workbench offers. */
@@ -635,6 +645,12 @@ function onWindowStripDoubleClick(event: ReactMouseEvent<HTMLElement>): void {
   if (!isInteractiveTarget(event.target)) toggleWindowFullscreen()
 }
 
+/** 自动检查新版本的间隔：一天一次就够，天天开面板也不至于反复打 registry。 */
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
+
+/** 上次检查成功的时间戳（localStorage）；隐私模式下读写失败只意味着会多查一次。 */
+const UPDATE_CHECK_STAMP_KEY = 'image-video:update-checked-at'
+
 export function Workbench(props: WorkbenchProps): ReactNode {
   const { api, kind, t, maintenancePanes, registerDictionaries, registerExtraLocale, bindLocale, autoCreateSeries } = props
   // N5：chunk 已经载入 → 把完整字典交回入口注册。用 layout effect 保证在首次绘制前完成，
@@ -901,6 +917,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [exportsTick, setExportsTick] = useState(0)
   // `B-17` 帮助浮层（快捷键 + 模式说明）。
   const [helpOpen, setHelpOpen] = useState(false)
+  // `L1` 版本提示：查 npm 上有没有比本机新的版本（方案见 docs/UPDATE-NOTICE-PLAN.md）。
+  const [updateStatus, setUpdateStatus] = useState<PluginUpdateStatus | null>(null)
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateFailed, setUpdateFailed] = useState(false)
+  /** 宿主没有插件页导航时，「去更新」改为在弹层里给手动路径。 */
+  const [updateManualHint, setUpdateManualHint] = useState(false)
 
   // 集：剧集下的第二层实体。`activeEpisodeId` 指向当前正在编辑的集；
   // 资源面板的「本集已选 / 剧集全部」由 `episodeResourceView` 切换。
@@ -989,6 +1011,61 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
   useDialogFocus(defaultsDraft !== undefined, defaultsPanelRef, closeDefaults)
+
+  /**
+   * 查一次新版本。
+   * @param force - 跳过宿主 30 分钟缓存（用户手动点「检查更新」时才需要）。
+   */
+  const checkUpdate = useCallback(async (force: boolean): Promise<void> => {
+    setUpdateBusy(true)
+    setUpdateFailed(false)
+    try {
+      const status = await apiRef.current.checkUpdate(force)
+      setUpdateStatus(status)
+      // 失败答案也记一次：不然断网时会每次开面板都重试一遍；时间戳只影响"静默检查"的频率。
+      try { localStorage.setItem(UPDATE_CHECK_STAMP_KEY, String(Date.now())) } catch { /* 不记也不影响本次结果 */ }
+    } catch {
+      setUpdateFailed(true)
+    } finally {
+      setUpdateBusy(false)
+    }
+  }, [])
+
+  /**
+   * 「去更新」：交给 DSH 插件页的官方更新流程（有进度、失败会回滚原版本）。
+   *
+   * 不在插件里自己调更新：更新会先卸载本插件，弹层连同它的进度和失败信息一起消失，
+   * 用户只会看到界面卡住。详见 docs/UPDATE-NOTICE-PLAN.md。
+   */
+  const openPluginUpdate = useCallback((): void => {
+    if (updateStatus?.latest === undefined) return
+    if (props.openPluginPage !== undefined) {
+      props.openPluginPage()
+      setHelpOpen(false)
+      return
+    }
+    // 老版宿主没有插件页导航：留在弹层里给出手动路径（提示条会被后台刷新清掉，不能只靠它）。
+    setUpdateManualHint(true)
+  }, [props.openPluginPage, updateStatus?.latest])
+
+  // 每天一次静默检查：用户不点帮助，也能在顶栏看到「有新版本」。
+  useEffect(() => {
+    if (props.autoCheckUpdate !== true || health.status !== 'ok') return
+    let stamp = 0
+    try { stamp = Number(localStorage.getItem(UPDATE_CHECK_STAMP_KEY) ?? '0') } catch { stamp = 0 }
+    if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp < UPDATE_CHECK_INTERVAL_MS) return
+    void checkUpdate(false)
+  }, [props.autoCheckUpdate, health.status, checkUpdate])
+
+  // 打开帮助时补查一次：还没查过才查，宿主缓存兜住 30 分钟内的重复开合。
+  useEffect(() => {
+    if (!helpOpen || health.status !== 'ok' || updateStatus !== null || updateBusy) return
+    void checkUpdate(false)
+  }, [helpOpen, health.status, updateStatus, updateBusy, checkUpdate])
+
+  // 手动路径提示只服务于"这次打开"：关掉弹层就清掉，下次不会留着上一次的提醒。
+  useEffect(() => { if (!helpOpen) setUpdateManualHint(false) }, [helpOpen])
+
 
   /** 生成后刷新当前项目的素材列表。 */
   const refreshAssetsAfterGenerate = async (): Promise<void> => {
@@ -2936,6 +3013,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {healthText}
               </span>
             )}
+            {/* 有新版本时顶栏也留一个入口：不打开帮助的人照样能看见（点击开帮助看详情）。 */}
+            {updateStatus?.newer === true ? (
+              <button
+                type="button"
+                className="iv-chip iv-chip--update"
+                data-workbench-update-chip="true"
+                title={t('helpUpdateHint')}
+                onClick={() => { setHelpOpen(true) }}
+              >
+                <i className="iv-dot" aria-hidden="true" />
+                {t('updateChip')} v{updateStatus.latest}
+              </button>
+            ) : null}
             <button
               type="button"
               className="iv-btn iv-btn--icon iv-btn--ghost iv-btn--sm"
@@ -6767,9 +6857,53 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 <li><span>{t('helpContactWechat')}</span></li>
               </ul>
               <h4>{t('helpVersionTitle')}</h4>
-              <p className="iv-meta" data-workbench-help-version="true">
-                {health.status === 'ok' ? health.version : t('helpVersionUnknown')}
-              </p>
+              <div className="iv-help-version">
+                <p className="iv-meta" data-workbench-help-version="true">
+                  v{health.status === 'ok' ? health.version : t('helpVersionUnknown')}
+                </p>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-workbench-help-check-update="true"
+                  disabled={updateBusy || health.status !== 'ok'}
+                  onClick={() => { void checkUpdate(true) }}
+                >
+                  {updateBusy ? t('helpUpdateChecking') : t('helpUpdateCheck')}
+                </button>
+              </div>
+              {/* 检查结果：有新版本时给出「去更新」；更新本身交给 DSH 插件页（有进度与失败回滚）。 */}
+              {updateStatus?.newer === true
+                ? (
+                  <div className="iv-help-update" data-workbench-help-update="available">
+                    <p>
+                      {t('helpUpdateAvailable')}
+                      {' '}
+                      <b data-workbench-help-update-version="true">v{updateStatus.latest}</b>
+                    </p>
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm iv-btn--acc"
+                      data-workbench-help-update-action="true"
+                      onClick={openPluginUpdate}
+                    >
+                      {t('helpUpdateNow')}
+                    </button>
+                    <p className="iv-meta">{t('helpUpdateHint')}</p>
+                    {updateManualHint
+                      ? <p className="iv-meta iv-meta--warn" data-workbench-help-update-manual="true">{t('helpUpdateManual')}</p>
+                      : null}
+                  </div>
+                )
+                : updateFailed || updateStatus?.problem !== undefined
+                  ? (
+                    <p className="iv-meta iv-meta--warn" data-workbench-help-update="failed" title={updateStatus?.detail}>
+                      {t('helpUpdateFailed')}
+                    </p>
+                  )
+                  : updateStatus === null
+                    ? null
+                    : <p className="iv-meta" data-workbench-help-update="latest">{t('helpUpdateLatest')}</p>
+              }
               <div className="iv-help-actions">
                 <button
                   type="button"

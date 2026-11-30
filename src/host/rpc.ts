@@ -51,7 +51,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
 import { groupRenderSets, retryError } from '../media/render-registry.ts'
 import { PLUGIN_VERSION } from '../version.ts'
-import { WORKBENCH_RPC_CHANNEL, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
+import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
+import { checkForUpdate } from './update-check.ts'
 import type { RevealResult } from './reveal.ts'
 import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION, MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
@@ -209,6 +210,11 @@ export interface WorkbenchRpcDeps {
    * 缺省时选模型提取会如实报错；不选模型仍可退回宿主视觉适配器。
    */
   readonly attachments?: AttachmentStore
+  /**
+   * 版本检查的注入点（`update/check`）：缺省用 {@link checkForUpdate} 真打 registry，
+   * 测试用它给确定答案，避免用例依赖外网。
+   */
+  readonly updateStatus?: (force: boolean) => Promise<PluginUpdateStatus>
 }
 
 /**
@@ -1045,6 +1051,12 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...deps.options === undefined ? {} : { options: deps.options() },
       }
       return value
+    }
+    // 「有没有新版本」只读一端：结果交界面展示，更新动作交给 DSH 插件管理。
+    case 'update/check': {
+      const force = field(payload, 'force') === true
+      const check = deps.updateStatus ?? ((skipCache: boolean) => checkForUpdate({ installed: PLUGIN_VERSION, force: skipCache }))
+      return check(force)
     }
     // ---- 阶段 2 首个切片：项目 / 素材 / 产物清单 ----------------------------------
     case 'projects/list':
