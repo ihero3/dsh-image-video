@@ -95,7 +95,13 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 23_000, gzip: 7_800 })
 // 明确要求的功能数据，且全部落在懒加载的 client.Workbench.js 里，入口 24,426 B 未变，
 // 不属打包失控。按「实测 + 约 1.5% 余量」抬到 1_450_000 / 322_100
 // （预算 1_740_000 / 386_520，实测占 98.5% / 98.5%）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_450_000, gzip: 322_100 })
+// 2026-11-30 1.0.8 收尾抬基线（raw 1_450_000 → 1_463_000，gzip 322_100 → 325_000）：
+// 本轮「更新提示（update/check + 顶栏新版胶囊 + 帮助浮层检查更新）」「模型详情改弹窗」
+// 「导出历史看片/定位」「缩略图统一 contain」「首次演示数据」等界面改动合流后实测
+// 1,750,103 / 387,862，对上一条预算 raw 超 10,103 B、gzip 超 1,342 B（约 0.6%）。
+// 仍无新增依赖，入口 25,783 B 在预算内、增长全在懒加载 chunk，属可解释的功能增长；
+// 按「实测 + 约 1.4% 余量」抬到 1_463_000 / 325_000（预算 1_755_600 / 390_000）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_463_000, gzip: 325_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
