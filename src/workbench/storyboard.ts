@@ -9,6 +9,8 @@
  * @module dsh-image-video/workbench/storyboard
  */
 
+import { withGeneratedFinalPrompt } from './episodes.ts'
+
 /** One planned shot. */
 export interface StoryboardShot {
   /** 1-based shot number. */
@@ -23,6 +25,14 @@ export interface StoryboardShot {
   readonly imagePrompt: string
   /** Video prompt for this shot. */
   readonly videoPrompt: string
+  /** 以下五字段对应 LiblibTV 分镜表；生成时有据可依才写，缺信息就留空。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
+  /** 直接送工作流节点的提示词；生成路径一定会补上。 */
+  readonly finalPrompt?: string
 }
 
 /** Resource projection needed for planning. */
@@ -73,15 +83,19 @@ export function planStoryboard(input: {
     }
     const subject = characters.length === 0 ? '' : `${characters.join('、')}的`
     const where = scene === undefined ? '' : `，场景：${scene}`
-    return {
+    return withGeneratedFinalPrompt({
       index: index + 1,
       shot: text.slice(0, 40),
       characters,
       ...scene === undefined ? {} : { scene },
+      // 规则拆解没有剧情层面的对白/音效信息，那两项不编造；能从固定构图口径推出的写明。
+      shotSize: '中景',
+      lighting: '光影统一',
+      camera: '镜头运动克制，画面连贯',
       imagePrompt: `${subject}${text}${where}；电影感构图，主体清晰，光影统一`,
       // 不写死秒数：每镜时长由 pipeline 侧（默认 6 秒 / 逐镜覆盖）决定，写死会与实际生成时长对不上
       videoPrompt: `${text}${where}；镜头运动克制，画面连贯`,
-    }
+    })
   })
   return { shots, referencedResourceIds: [...referenced] }
 }

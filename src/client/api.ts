@@ -12,8 +12,9 @@ import type { AssetRecord, MediaKind, MotionKeyframe, ProjectRecord, ResourceKin
 import type { WorkflowRecord, WorkflowRunRecord } from '../workbench/workflow.ts'
 import type {
   EpisodeAssetRef, EpisodeInput, EpisodePatch, EpisodeRecord, EpisodeRefAction, EpisodeRefInput,
-  EpisodeResourceRef, SegmentInput, SegmentPatch, SegmentRecord, StoryboardInput, StoryboardRecord,
+  EpisodeResourceRef, FinalPromptSource, SegmentInput, SegmentPatch, SegmentRecord, StoryboardInput, StoryboardRecord,
 } from '../workbench/episodes.ts'
+import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
@@ -160,6 +161,13 @@ export interface StoryboardShot {
   readonly imagePrompt: string
   /** 视频提示词。 */
   readonly videoPrompt: string
+  /** 分镜表结构化字段与最终提示词：生成路径会尽量带上，老规则/老数据可能没有。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
+  readonly finalPrompt?: string
 }
 
 /** `storyboard/plan` 的返回（`A-7` / `B-20`）：镜头表 + 实际引用到的资源 id。 */
@@ -560,6 +568,8 @@ export interface SplitEpisodeInput {
   readonly model: string
   /** 剧本正文；缺省用集记录里已保存的剧本。 */
   readonly script?: string
+  /** 目标段数（1–40）；不填走模型/规则自定。规则模式按句数均分到该段数。 */
+  readonly segments?: number
   /** 新分段继承的图片模型。 */
   readonly imageModel?: string
   /** 新分段继承的视频模型。 */
@@ -781,7 +791,7 @@ export interface WorkbenchApi {
   /** 调文本模型把剧本拆成分段并落库（新建，不覆盖已有分段）。 */
   splitEpisode: (input: SplitEpisodeInput) => Promise<SplitEpisodeResult>
   /** 生成剧本结构：剧本/创意 → 集 → 分段 → 分镜（追加落库，不覆盖已有内容）。 */
-  generateEpisodes: (input: GenerateEpisodesInput) => Promise<GenerateEpisodesResult>
+  generateEpisodes: (input: GenerateEpisodesInput, signal?: AbortSignal) => Promise<GenerateEpisodesResult>
   /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数（不落库）。 */
   suggestEpisodeCounts: (input: SuggestEpisodeCountsInput) => Promise<EpisodeCountSuggestion>
   /** 从剧本提取实体（角色 / 场景 / 道具·服装）：只返回候选，入库逐条走 `createResource`。 */
@@ -907,6 +917,8 @@ export interface WorkbenchApi {
     shots?: number
     provider?: string
     model?: string
+    /** 选中的导演 Skill：宿主的 storyboard/plan 已支持，客户端此前漏传导致选了不生效。 */
+    skillId?: string
   }) => Promise<StoryboardPlan>
   /** 局部重拆（`B-20`）：只重写指定的一镜，其余镜头原样保留。 */
   replanStoryboard: (input: {
@@ -1065,6 +1077,38 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     if (!result.ok) throw new Error(result.error?.message ?? `workbench ${endpoint} failed`)
     return result.value as T
   }
+
+  /**
+   * 集记录里的分镜字段兜底。旧版宿主落库时没有六字段（或给了 null），
+   * 界面属性框会全空；读回时补齐，用户看到的永远是可编辑的结构化字段。
+   */
+  function normalizeEpisode(episode: EpisodeRecord): EpisodeRecord {
+    return {
+      ...episode,
+      storyboards: episode.storyboards.map(storyboard => ({
+        ...storyboard,
+        shots: storyboard.shots.map(shot => withShotFieldFallback(shot)),
+      })),
+    }
+  }
+
+  /** 宿主直接落库的分镜（剧生成 / 集生成）也要把兜底字段写回去，工作流才拿得到提示词。 */
+  async function backfillEpisodeShots(episodes: readonly EpisodeRecord[]): Promise<void> {
+    for (const episode of episodes) {
+      for (const storyboard of episode.storyboards) {
+        const shots = storyboard.shots.map(shot => withShotFieldFallback(shot))
+        if (shots.every((shot, index) => shot === storyboard.shots[index])) continue
+        await call('storyboards/save', {
+          id: storyboard.id,
+          episodeId: episode.id,
+          segmentId: storyboard.segmentId,
+          ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
+          shots,
+        })
+      }
+    }
+  }
+
   return {
     health: () => call<WorkbenchHealth>('health'),
     checkUpdate: force => call<PluginUpdateStatus>('update/check', force === true ? { force: true } : {}),
@@ -1112,10 +1156,11 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       ...projectId === undefined ? {} : { projectId },
       ...episodeId === undefined ? {} : { episodeId },
     })).tasks,
-    listEpisodes: async projectId => (await call<{ episodes: EpisodeRecord[] }>('episodes/list', { projectId })).episodes,
+    listEpisodes: async projectId =>
+      (await call<{ episodes: EpisodeRecord[] }>('episodes/list', { projectId })).episodes.map(normalizeEpisode),
     createEpisode: async (projectId, input) =>
-      (await call<{ episode: EpisodeRecord }>('episodes/create', { projectId, ...(input ?? {}) })).episode,
-    getEpisode: async id => (await call<{ episode: EpisodeRecord }>('episodes/get', { id })).episode,
+      normalizeEpisode((await call<{ episode: EpisodeRecord }>('episodes/create', { projectId, ...(input ?? {}) })).episode),
+    getEpisode: async id => normalizeEpisode((await call<{ episode: EpisodeRecord }>('episodes/get', { id })).episode),
     updateEpisode: async (id, patch) => (await call<{ episode: EpisodeRecord }>('episodes/update', { id, ...patch })).episode,
     removeEpisode: async (id, force) =>
       (await call<{ removed: boolean }>('episodes/remove', force === true ? { id, force: true } : { id })).removed,
@@ -1133,14 +1178,36 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     reorderSegments: async (episodeId, order) =>
       (await call<{ segments: SegmentRecord[] }>('segments/reorder', { episodeId, order })).segments,
     listTextModels: () => call<TextModelCatalog>('llm/models'),
-    splitEpisode: input => call<SplitEpisodeResult>('episodes/split', input),
-    generateEpisodes: input => call<GenerateEpisodesResult>('episodes/generate', { ...input }),
+    splitEpisode: async input => {
+      const result = await call<SplitEpisodeResult>('episodes/split', input)
+      // 回填要用宿主原样返回的镜头比对，先用归一化结果就永远「没变化」了。
+      await backfillEpisodeShots([result.episode])
+      return { ...result, episode: normalizeEpisode(result.episode) }
+    },
+    generateEpisodes: async (input, signal) => {
+      const result = await call<GenerateEpisodesResult>('episodes/generate', { ...input }, signal)
+      await backfillEpisodeShots(result.episodes)
+      return { ...result, episodes: result.episodes.map(normalizeEpisode) }
+    },
     suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
     extractEntities: input => call<ExtractEntitiesResult>('entities/extract', { ...input }),
     listStoryboards: async episodeId =>
-      (await call<{ storyboards: StoryboardRecord[] }>('storyboards/list', { episodeId })).storyboards,
-    getStoryboard: async id => (await call<{ storyboard: StoryboardRecord }>('storyboards/get', { id })).storyboard,
-    saveStoryboard: async input => (await call<{ storyboard: StoryboardRecord }>('storyboards/save', input)).storyboard,
+      (await call<{ storyboards: StoryboardRecord[] }>('storyboards/list', { episodeId })).storyboards.map(storyboard => ({
+        ...storyboard,
+        shots: storyboard.shots.map(shot => withShotFieldFallback(shot)),
+      })),
+    getStoryboard: async id => {
+      const storyboard = (await call<{ storyboard: StoryboardRecord }>('storyboards/get', { id })).storyboard
+      return { ...storyboard, shots: storyboard.shots.map(shot => withShotFieldFallback(shot)) }
+    },
+    saveStoryboard: async input => {
+      const shots = Array.isArray(input.shots)
+        ? input.shots.map(shot => typeof shot === 'object' && shot !== null
+          ? withShotFieldFallback(shot as FinalPromptSource)
+          : shot)
+        : input.shots
+      return (await call<{ storyboard: StoryboardRecord }>('storyboards/save', { ...input, shots })).storyboard
+    },
     removeStoryboard: async id => (await call<{ removed: StoryboardRecord }>('storyboards/remove', { id })).removed,
     listSkills: async (kind, enabledOnly) => (await call<{ skills: SkillRecord[] }>('skills/list', {
       ...kind === undefined ? {} : { kind },
@@ -1214,8 +1281,14 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     generateMedia: input => call<MediaGenerateResult>('media/generate', input),
     composeMedia: input => call<ComposeMediaResult>('media/compose', input),
     extractPrompt: input => call<ExtractedPrompt>('prompts/extract', input),
-    planStoryboard: input => call<StoryboardPlan>('storyboard/plan', input),
-    replanStoryboard: input => call<{ shots: StoryboardShot[] }>('storyboard/replan', input),
+    planStoryboard: async input => {
+      const plan = await call<StoryboardPlan>('storyboard/plan', input)
+      return { ...plan, shots: plan.shots.map(shot => withShotFieldFallback(shot)) }
+    },
+    replanStoryboard: async input => ({
+      shots: (await call<{ shots: StoryboardShot[] }>('storyboard/replan', input)).shots
+        .map(shot => withShotFieldFallback(shot)),
+    }),
     importScript: async input => (await call<{ script: ImportedScriptView }>('scripts/import', input)).script,
     listPrompts: async filter => (await call<{ prompts: PromptRecord[] }>('prompts/list', {
       ...filter?.projectId === undefined ? {} : { projectId: filter.projectId },

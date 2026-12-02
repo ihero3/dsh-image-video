@@ -15,6 +15,7 @@
  * @module dsh-image-video/workbench/storyboard-plan
  */
 
+import { withGeneratedFinalPrompt } from './episodes.ts'
 import type { StoryboardShot } from './storyboard.ts'
 
 /** 分镜上限：与画布规模上限一致（每镜最多 2 个节点）。 */
@@ -53,6 +54,11 @@ export interface StoryboardShotDraft {
   readonly scene?: string
   readonly action: string
   readonly camera: string
+  /** 分镜表结构化字段：模型给了才写，没给就留空，不编造剧情信息。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
 }
 
 /** 角色提示词的固定约束（实体隔离）：不写场景、不写动作，只保证定妆一致。 */
@@ -95,9 +101,10 @@ const STEP_SYSTEM: Readonly<Record<StoryboardStep, string>> = {
   shots: [
     '你是短剧与短视频的分镜师。第四步：基于已确定的角色、道具、场景，把剧本拆成按剧情顺序排列的分镜。',
     '每个分镜要能单独生成 5–30 秒的画面：写清动作与表情、景别与运镜。',
+    '每个分镜尽量同时给出 shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）；没有的字段留空字符串，不要编造。',
     'roles / props / scene 只能引用给定名单里的名字，不要重新描述角色长相、服装或场景细节（那会导致画面穿帮）。',
     '只输出 JSON 数组，不要 Markdown 代码块，不要任何前后缀文字。格式：',
-    '[{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","camera":"景别与运镜"}]',
+    '[{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近"}]',
   ].join('\n'),
 }
 
@@ -200,6 +207,16 @@ function readText(record: Record<string, unknown>, key: string): string | undefi
   return text === '' ? undefined : text
 }
 
+/** 一组可选字符串字段：只收录模型真给了的，空串跳过。 */
+function readOptionalTexts(record: Record<string, unknown>, keys: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const key of keys) {
+    const value = readText(record, key)
+    if (value !== undefined) result[key] = value
+  }
+  return result
+}
+
 /** 字符串数组字段取值：过滤空项并去重。 */
 function readNames(record: Record<string, unknown>, key: string): string[] {
   const value = record[key]
@@ -259,6 +276,7 @@ export function parseStoryboardDrafts(raw: string): StoryboardShotDraft[] {
       ...readText(record, 'scene') === undefined ? {} : { scene: readText(record, 'scene') as string },
       action: readText(record, 'action') ?? shot,
       camera: readText(record, 'camera') ?? '中景，固定机位',
+      ...readOptionalTexts(record, ['shotSize', 'lighting', 'dialogue', 'sound']),
     })
   }
   if (drafts.length === 0) throw new Error('模型没有给出可用的分镜')
@@ -287,8 +305,9 @@ export function buildShotRewritePrompt(input: {
     system: withSkill([
       '你是短剧与短视频的分镜师。只重写指定的**一个**镜头，不要动其他镜头，不要输出数组。',
       'roles / props / scene 只能引用给定名单里的名字，不要重新描述角色长相或场景细节。',
+      '同时给出 shotSize / lighting / dialogue / sound / camera；原镜有值就沿用或改写，没有的留空字符串，不要编造。',
       '只输出一个 JSON 对象，不要 Markdown 代码块，不要任何前后缀文字。格式：',
-      '{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","camera":"景别与运镜"}',
+      '{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近"}',
     ].join('\n'), input.skillPrompt),
     input: [
       `剧本：\n\n${script}`,
@@ -305,6 +324,10 @@ export function buildShotRewritePrompt(input: {
         scene: input.current.scene ?? '',
         action: input.current.action,
         camera: input.current.camera,
+        shotSize: input.current.shotSize ?? '',
+        lighting: input.current.lighting ?? '',
+        dialogue: input.current.dialogue ?? '',
+        sound: input.current.sound ?? '',
       })}`,
       `下一镜：${input.after ?? '（无）'}`,
     ].join('\n'),
@@ -340,6 +363,7 @@ export function parseShotRewrite(raw: string): StoryboardShotDraft {
     ...readText(record, 'scene') === undefined ? {} : { scene: readText(record, 'scene') as string },
     action: readText(record, 'action') ?? shot,
     camera: readText(record, 'camera') ?? '中景，固定机位',
+    ...readOptionalTexts(record, ['shotSize', 'lighting', 'dialogue', 'sound']),
   }
 }
 
@@ -377,13 +401,15 @@ export function assembleStoryboardShots(
       `动作与表情：${draft.action}`,
       `镜头：${draft.camera}`,
     ].filter(part => part !== '')
-    return {
+    return withGeneratedFinalPrompt({
       index: position + 1,
       shot: draft.shot.slice(0, 40),
       characters: draft.roles,
       ...draft.scene === undefined ? {} : { scene: draft.scene },
+      camera: draft.camera,
+      ...readOptionalTexts({ ...draft }, ['shotSize', 'lighting', 'dialogue', 'sound']),
       imagePrompt: `${parts.join('；')}；${IMAGE_SUFFIX}`,
       videoPrompt: `动作与表情：${draft.action}；镜头：${draft.camera}；${VIDEO_SUFFIX}`,
-    }
+    })
   })
 }

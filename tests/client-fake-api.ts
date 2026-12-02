@@ -21,6 +21,8 @@ import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflo
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
 import type { OutputFile } from '../src/workbench/outputs.ts'
 import type { EpisodeRecord, EpisodeRefCategory, SegmentRecord, SegmentRef, ShotRecord, StoryboardRecord } from '../src/workbench/episodes.ts'
+import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/workbench/episodes.ts'
+import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
@@ -270,18 +272,29 @@ export function fakeApi(options: {
     storyboardPayloads.push(input)
     return {
       shots: [
-        {
+        withGeneratedFinalPrompt({
           index: 1, shot: '镜头一：晨光落在杯口', characters: [],
+          shotSize: '近景', lighting: '晨光', camera: '固定机位',
           imagePrompt: '晨光落在杯口；电影感构图，主体清晰，光影统一',
           videoPrompt: '晨光落在杯口；镜头运动克制，画面连贯，时长约 5 秒',
-        },
-        {
+        }),
+        withGeneratedFinalPrompt({
           index: 2, shot: '镜头二：热气缓慢升腾', characters: [],
+          shotSize: '特写', lighting: '柔光', camera: '缓慢推近',
           imagePrompt: '热气缓慢升腾；电影感构图，主体清晰，光影统一',
           videoPrompt: '热气缓慢升腾；镜头运动克制，画面连贯，时长约 5 秒',
-        },
+        }),
       ],
       referencedResourceIds: [],
+    }
+  },
+  // 单镜重拆（测试替身）：只改命中那一镜的两段提示词，其余原样返回。
+  replanStoryboard: async input => {
+    calls.push('storyboard/replan')
+    return {
+      shots: input.shots.map(candidate => candidate.index === input.index
+        ? { ...candidate, imagePrompt: `重拆画面 ${candidate.index}`, videoPrompt: `重拆运镜 ${candidate.index}` }
+        : candidate),
     }
   },
   // `B-16`：导出历史（测试替身）。list 按项目过滤；record 追加 queued；
@@ -666,15 +679,40 @@ export function fakeApi(options: {
     voiceClone: options.voiceClone ?? (async () => { throw new Error('语音服务未配置 API Key') }),
     // 拆段夹具：按空行切分剧本，逐段建记录（真实拆段由宿主调模型完成）。
     splitEpisode: async input => {
-      const chunks = (input.script ?? '').split(/\n{2,}/).map(part => part.trim()).filter(part => part !== '')
+      const source = (input.script ?? '').split(/\n{2,}/).map(part => part.trim()).filter(part => part !== '')
+      // 指定段数时与规则模式同口径：多截少复用，测试替身才能验到 UI 传参。
+      const wanted = input.segments
+      const chunks = wanted === undefined || source.length === 0
+        ? source
+        : Array.from({ length: wanted }, (_, index) => source[index % source.length]!)
       const created: SegmentRecord[] = []
       for (const chunk of chunks) {
-        created.push(await api.createSegment(input.episodeId, {
+        const segment = await api.createSegment(input.episodeId, {
           promptText: chunk,
           imageModel: input.imageModel ?? '',
           videoModel: input.videoModel ?? '',
           skillId: input.skillId ?? '',
+        })
+        created.push(segment)
+        // 与宿主一致：集生成段顺带出分镜，测试里也要能看到六字段与最终提示词。
+        const planned = planStoryboard({ script: chunk })
+        const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
+        const shots: ShotRecord[] = planned.shots.map((shot, index) => withGeneratedFinalPrompt({
+          id: `shot-fake-${segment.id}-${index}`,
+          order: index + 1,
+          durationSec: durations[index]!,
+          imagePrompt: shot.imagePrompt,
+          videoPrompt: shot.videoPrompt,
+          refs: [],
+          ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+          ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+          ...shot.camera === undefined ? {} : { camera: shot.camera },
         }))
+        await api.saveStoryboard({
+          episodeId: input.episodeId, segmentId: segment.id,
+          ...input.skillId === undefined || input.skillId === '' ? {} : { skillId: input.skillId },
+          shots,
+        })
       }
       return { episode: await api.getEpisode(input.episodeId), created }
     },
@@ -764,6 +802,12 @@ export function fakeApi(options: {
               ...typeof entry.imageModel === 'string' ? { imageModel: entry.imageModel } : {},
               ...typeof entry.videoModel === 'string' ? { videoModel: entry.videoModel } : {},
               refs,
+              ...typeof entry.shotSize === 'string' ? { shotSize: entry.shotSize } : {},
+              ...typeof entry.lighting === 'string' ? { lighting: entry.lighting } : {},
+              ...typeof entry.dialogue === 'string' ? { dialogue: entry.dialogue } : {},
+              ...typeof entry.sound === 'string' ? { sound: entry.sound } : {},
+              ...typeof entry.camera === 'string' ? { camera: entry.camera } : {},
+              ...typeof entry.finalPrompt === 'string' ? { finalPrompt: entry.finalPrompt } : {},
             }]
           })
         : []

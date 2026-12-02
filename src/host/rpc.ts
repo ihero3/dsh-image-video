@@ -79,7 +79,8 @@ import {
   type MotionKeyframe,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
-import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM } from '../workbench/script-split.ts'
+import { distributeDurationToShots, withGeneratedFinalPrompt } from '../workbench/episodes.ts'
+import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
 import {
   DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC,
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion, parseEpisodePlan, planEpisodesByRules,
@@ -507,12 +508,16 @@ async function splitEpisode(
   const model = text(payload, 'model')
   const episode = await deps.store.getEpisode(episodeId)
   const supplied = optionalText(payload, 'script')
-  const input = buildSplitInput(supplied === undefined || supplied.trim() === '' ? episode.script.text : supplied)
+  const requestedCount = optionalNumber(payload, 'segments')
+  const input = buildSplitInput(
+    supplied === undefined || supplied.trim() === '' ? episode.script.text : supplied,
+    requestedCount,
+  )
   const prepared = await llm.prepareCall({ provider, model, maxTokens: SPLIT_MAX_TOKENS }, signal)
   const options: GenerateOptions = {
     ...prepared.config,
     messages: [createUserMessage({ content: [{ type: 'text', text: input }], source: { kind: 'user' } })],
-    system: SCRIPT_SPLIT_SYSTEM,
+    system: requestedCount === undefined ? SCRIPT_SPLIT_SYSTEM : SCRIPT_SPLIT_SYSTEM_EXACT,
     ...signal === undefined ? {} : { signal },
   }
   const assembler = new BlockAssembler()
@@ -521,20 +526,60 @@ async function splitEpisode(
     .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
     .map(block => block.text)
     .join('')
-  const proposals = parseSplitProposals(raw)
+  let proposals = parseSplitProposals(raw)
+  // 用户指定了段数：模型多给就截到前 N 段（后续段落被丢掉，符合"按 N 段拆"）；
+  // 模型少给不编造画面，界面按实际回显的段数告知用户。
+  if (requestedCount !== undefined && proposals.length > requestedCount) {
+    proposals = proposals.slice(0, requestedCount)
+  }
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
   const skillId = optionalText(payload, 'skillId')
+  const resources = (await deps.store.listResources(episode.projectId)).map(resource => ({
+    id: resource.id, kind: resource.kind, name: resource.name,
+    ...resource.note === undefined ? {} : { note: resource.note },
+  }))
   const created: SegmentRecord[] = []
   try {
     for (const proposal of proposals) {
-      created.push(await deps.store.createSegment(episodeId, {
+      const segment = await deps.store.createSegment(episodeId, {
         promptText: proposal.promptText,
         ...proposal.durationSec === undefined ? {} : { durationSec: proposal.durationSec },
         ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
         ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
         ...skillId === undefined || skillId === '' ? {} : { skillId },
+      })
+      created.push(segment)
+      // 「集生成段」顺带出分镜：段落提示词走确定性拆解，模型给的五个字段整段继承，
+      // 每镜都补上 finalPrompt，同步到工作流时直接可用，不必再点一次「生成分镜脚本」。
+      const planned = planStoryboard({ script: proposal.promptText, resources })
+      const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
+      const shots = planned.shots.map((shot, index) => withGeneratedFinalPrompt({
+        // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
+        finalPrompt: undefined,
+        id: newWorkbenchId('shot'),
+        order: index + 1,
+        durationSec: durations[index]!,
+        imagePrompt: shot.imagePrompt,
+        videoPrompt: shot.videoPrompt,
+        refs: [],
+        ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+        ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+        ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+        ...shot.sound === undefined ? {} : { sound: shot.sound },
+        ...shot.camera === undefined ? {} : { camera: shot.camera },
+        ...proposal.shotSize === undefined ? {} : { shotSize: proposal.shotSize },
+        ...proposal.lighting === undefined ? {} : { lighting: proposal.lighting },
+        ...proposal.dialogue === undefined ? {} : { dialogue: proposal.dialogue },
+        ...proposal.sound === undefined ? {} : { sound: proposal.sound },
+        ...proposal.camera === undefined ? {} : { camera: proposal.camera },
       }))
+      await deps.store.upsertStoryboard({
+        episodeId,
+        segmentId: segment.id,
+        ...skillId === undefined || skillId === '' ? {} : { skillId },
+        shots,
+      })
     }
   } catch (error) {
     throw new Error(`已创建 ${created.length} 段后失败：${error instanceof Error ? error.message : String(error)}`)
@@ -718,6 +763,12 @@ async function materializeEpisodePlan(
             imagePrompt: shot.imagePrompt,
             videoPrompt: shot.videoPrompt,
             refs: [],
+            ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+            ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+            ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+            ...shot.sound === undefined ? {} : { sound: shot.sound },
+            ...shot.camera === undefined ? {} : { camera: shot.camera },
+            ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
           })),
         })
       }

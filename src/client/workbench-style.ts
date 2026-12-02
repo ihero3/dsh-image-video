@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-11-29.15'
+export const WORKBENCH_STYLE_VERSION = '2026-12-01.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1242,6 +1242,20 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sb-seg-meta>.iv-sb-field{flex:0 0 auto}
 .iv-sb-field .iv-input{width:100%}
 .iv-sb-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end}
+/* 分镜表（LiblibTV 结构化字段）：默认仍是卡片，表格只是可切换的叠加视图 */
+.iv-shot-view-row{display:flex;gap:var(--iv-sp-2);justify-content:flex-end;flex-wrap:wrap}
+.iv-shot-details{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0;padding-top:var(--iv-sp-2);border-top:1px solid var(--iv-line)}
+.iv-shot-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:var(--iv-sp-2)}
+.iv-shot-meta-grid .iv-input{min-height:26px}
+.iv-shot-prompt-tools{flex-wrap:wrap}
+.iv-sb-table-wrap{overflow-x:auto;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
+.iv-sb-table{width:100%;border-collapse:collapse;font-size:var(--iv-fs-body);min-width:1080px}
+.iv-sb-table th,.iv-sb-table td{padding:var(--iv-sp-2);border-bottom:1px solid var(--iv-line);vertical-align:top;text-align:left;min-width:92px}
+.iv-sb-table th{position:sticky;top:0;background:var(--iv-panel);color:var(--iv-tx3);font-weight:var(--iv-fw-medium)}
+.iv-sb-table td .iv-input{width:100%;min-width:88px}
+.iv-sb-table .iv-sb-table-num{max-width:76px}
+.iv-sb-table-prompt{min-height:52px;resize:vertical}
+.iv-shot-table-actions{flex-wrap:nowrap;gap:var(--iv-sp-1)}
 /* 分段卡：标题行动作簇、折叠预览、引用选择面板 */
 .iv-sb-seg-head{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;min-width:0}
 /* 分段标题按钮必须能收缩：长提示词交给省略号，hover 底色和操作簇不得越出卡片边界 */

@@ -57,7 +57,11 @@ function draftOf(shot: StoryboardShot): StoryboardShotDraft {
     props: [],
     ...shot.scene === undefined ? {} : { scene: shot.scene },
     action: shot.videoPrompt,
-    camera: '沿用原镜头',
+    camera: shot.camera ?? '沿用原镜头',
+    ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+    ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+    ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+    ...shot.sound === undefined ? {} : { sound: shot.sound },
   }
 }
 

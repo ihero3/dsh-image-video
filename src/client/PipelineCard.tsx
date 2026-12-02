@@ -10,7 +10,7 @@
  * 导入文件后只展示**全文多少字**：不再按章节切段，也不展示「第几段」下拉与提示，
  * 整篇正文都作为生成剧本的输入。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TextModelOption, WorkbenchApi } from './api.ts'
 import type { EpisodeRecord } from '../workbench/episodes.ts'
 import {
@@ -59,6 +59,16 @@ export function PipelineCard(props: PipelineCardProps) {
   const [planShots, setPlanShots] = useState<PlanCount>('auto')
   /** 「生成剧本」进行态。 */
   const [generatingScript, setGeneratingScript] = useState(false)
+  /** 取消生成：宿主 RPC 已透传 AbortSignal，这里只负责把信号递下去。 */
+  const generateAbort = useRef<AbortController | undefined>(undefined)
+  const [generateElapsedSec, setGenerateElapsedSec] = useState(0)
+  useEffect(() => {
+    if (!generatingScript) return
+    const started = Date.now()
+    setGenerateElapsedSec(0)
+    const timer = setInterval(() => { setGenerateElapsedSec(Math.floor((Date.now() - started) / 1000)) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [generatingScript])
   /** 导演技能：从剧本里的 Skill token 反推，和所有技能入口同一套用法。 */
   const [skillId, setSkillId] = useWorkbenchField(api, 'pipelineSkillId')
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
@@ -180,6 +190,8 @@ export function PipelineCard(props: PipelineCardProps) {
   const generateScript = async (): Promise<void> => {
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '') { setError(t('pipelineGenerateNeedsSource')); return }
+    const controller = new AbortController()
+    generateAbort.current = controller
     setGeneratingScript(true); setError(undefined); setNotice(undefined)
     try {
       const counts = await resolveCounts()
@@ -190,12 +202,14 @@ export function PipelineCard(props: PipelineCardProps) {
         ...selectedModel === undefined ? {} : { provider: selectedModel.provider, model: selectedModel.model },
         ...counts,
         ...skillId === '' ? {} : { skillId },
-      })
+      }, controller.signal)
       setNotice(t('pipelineGenerateDone').replace('{n}', String(result.episodes.length)))
       await props.onEpisodesGenerated?.(result.episodes)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
+      else setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
+      generateAbort.current = undefined
       setGeneratingScript(false)
     }
   }
@@ -301,6 +315,26 @@ export function PipelineCard(props: PipelineCardProps) {
             <Icon name="sparkles" size={13} />
             {generatingScript ? t('pipelineGeneratingScript') : t('pipelineGenerate')}
           </button>
+          {generatingScript
+            ? <>
+              <span
+                className="iv-meta"
+                data-pipeline-generate-progress="true"
+                role="progressbar"
+                aria-valuetext={t('pipelineGenerateElapsed').replace('{sec}', String(generateElapsedSec))}
+              >
+                {t('pipelineGenerateElapsed').replace('{sec}', String(generateElapsedSec))}
+              </span>
+              <button
+                type="button"
+                className="iv-btn iv-btn--ghost iv-btn--sm"
+                data-pipeline-script-cancel="true"
+                onClick={() => { generateAbort.current?.abort() }}
+              >
+                {t('pipelineGenerateCancel')}
+              </button>
+            </>
+            : null}
           {projectId === undefined || projectId === ''
             ? <span className="iv-meta">{t('pipelineNeedsProject')}</span>
             : null}

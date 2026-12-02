@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodePlanPrompt, parseEpisodePlan, planEpisodesByRules,
-  type EpisodePlanRequest,
+  splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
 import { MAX_SCRIPT_LENGTH, normalizeScriptText } from '../src/workbench/episodes.ts'
 
@@ -29,6 +29,34 @@ describe('episode plan', () => {
     expect(prompt).toContain('每集 2 段')
     expect(prompt).toContain('每段 2 个分镜')
     expect(prompt).toContain('第一场 雨夜街头')
+  })
+
+  it('asks for the structured shot fields and carries them into generated shots', () => {
+    const prompt = buildEpisodePlanPrompt(request)
+    for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt']) {
+      expect(prompt).toContain(field)
+    }
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '正文', segments: [{
+          promptText: '雨夜街头',
+          shots: [{
+            shot: '撑伞', imagePrompt: '雨夜街口', videoPrompt: '撑伞走来',
+            shotSize: '中景', lighting: '冷蓝月光', dialogue: '', sound: '雨声', camera: '缓慢推近',
+          }],
+        }],
+      }],
+    })
+    const shot = parseEpisodePlan(raw, request)[0]!.segments[0]!.shots[0]!
+    expect(shot.shotSize).toBe('中景')
+    expect(shot.sound).toBe('雨声')
+    expect(shot.finalPrompt).toContain('光照氛围：冷蓝月光')
+    expect(shot.finalPrompt).toContain('运镜：缓慢推近')
+
+    const byRules = planEpisodesByRules({ ...request, script: '雨夜街头。小雨撑伞走来。' })[0]!
+      .segments[0]!.shots[0]!
+    expect(byRules.shotSize).toBe('中景')
+    expect(byRules.finalPrompt).toContain('图片提示词：')
   })
 
   it('uses the one-line idea when the script is empty', () => {
@@ -89,6 +117,22 @@ describe('episode plan', () => {
 
   it('refuses an empty script when falling back to rules', () => {
     expect(() => planEpisodesByRules({ ...request, script: '  ' })).toThrow(/剧本不能为空/)
+  })
+
+  it('splits an episode script into an explicit number of segments', () => {
+    const script = '第一场：雨夜街头\n\n第二场：清晨客厅\n\n第三场：天台\n\n第四场：地铁'
+    // 不填段数：沿用按空行/句末标点的原文切法
+    expect(splitScriptIntoSegments(script).map(draft => draft.promptText)).toHaveLength(4)
+    // 填了就严格按数量出段，句块均分复用；句块不足也不会少给
+    const two = splitScriptIntoSegments(script, 6, 2)
+    expect(two).toHaveLength(2)
+    expect(two.map(draft => draft.promptText)).toEqual([
+      '第一场：雨夜街头第二场：清晨客厅',
+      '第三场：天台第四场：地铁',
+    ])
+    expect(splitScriptIntoSegments('只有一句。', 6, 4)).toHaveLength(4)
+    expect(splitScriptIntoSegments('', 6, 4)).toEqual([])
+    expect(() => splitScriptIntoSegments(script, 6, 0)).toThrow(/段数必须是正整数/)
   })
 
   it('tolerates missing or non-array model fields', () => {

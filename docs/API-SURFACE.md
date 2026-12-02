@@ -34,7 +34,7 @@
 | `assets/remove-many` | `{ids[],force?}` | `{removed,skipped[{id,reason}]}` | **`A-2`** 批量删除素材（单次 ≤200；不存在的 id 进 skipped 而不报错）|
 | `assets/attach-many` | `{projectId,items[{path,kind?,bytes?}]}` | `{created,assets}` | **`A152`** 批量登记素材（单次 ≤200；kind 缺省按扩展名推断）|
 | `media/import` | `{projectId,paths[]}` | `{imported,assets,skipped[{path,reason}]}` | **`A152`** 从本地路径批量导入媒体：**复制进 outputs**（保证 `/outputs` 预览可用），跳过不支持的类型并说明原因 |
-| `storyboard/plan` | `{projectId,script,shots?,provider?,model?,skillId?}` | `{shots[],referencedResourceIds[],source,warnings[],entities?}` | **`A-7` / `B-20`** 剧本→分镜表：不传模型走确定性拆解（切句→分组→识别资源）；传 `provider`+`model` 走文本模型四步拆解（角色→道具→场景→分镜，实体提示词独立、分镜只引用名字）；模型失败如实回落规则拆解并在 `warnings` 说明 |
+| `storyboard/plan` | `{projectId,script,shots?,provider?,model?,skillId?}` | `{shots[],referencedResourceIds[],source,warnings[],entities?}` | **`A-7` / `B-20`** 剧本→分镜表：不传模型走确定性拆解（切句→分组→识别资源）；传 `provider`+`model` 走文本模型四步拆解（角色→道具→场景→分镜，实体提示词独立、分镜只引用名字）；每镜尽量带 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`（没有就留空，最后一项一定补上）；模型失败如实回落规则拆解并在 `warnings` 说明 |
 | `storyboard/replan` | `{script,index,shots[],provider,model,entities?,skillId?}` | `{shots[]}` | **`B-20`** 局部重拆：只重写指定的一镜，其余镜头原样保留；镜号越界/无模型/无文本模型服务时如实报错 |
 | `scripts/import` | `{path}` 或 `{fileName,base64}`（浏览器上传无真实路径） | `{script{fileName,text,bytes}}` | **`B-20`** 剧本文件导入：宿主解析 txt/md/docx/pdf；PDF 由 `pdfjs-dist` 经字体 `ToUnicode` 解码（中文不再乱码），无文字层的扫描件明确拒绝；单份文本上限 200 万字 |
 | `exports/list` | `{projectId?,limit?}` | `{exports[]}` | **`A-11`** 导出历史（独立 `exports.json`，按项目过滤、默认 50 条）|
@@ -198,8 +198,8 @@
 | `episodes/update` | `{id,no?,title?,remark?,script?}` | `{episode}`（`no` 可改，按剧集内唯一校验；`script` 可传正文或 `{text}`；`remark:null` 清空备注） |
 | `episodes/remove` | `{id,force?}` | `{removed}`（有归属任务时需 `force`；只删元引用，`outputs` 文件保留） |
 | `episodes/reorder` | `{projectId,order}` | `{episodes}`（集号重编为 0..n-1） |
-| `episodes/split` | `{episodeId,provider,model,script?,imageModel?,videoModel?,skillId?}` | `{episode,created}`（把剧本交给所选文本模型按剧情拆段并逐段落库；`script` 缺省用已保存的正文，新段继承传入的模型/Skill；输出不可解析或宿主无文本模型时如实报错，已落库的段保留） |
-| `episodes/generate` | `{projectId,episodeId?,script?,brief?,provider?,model?,episodes?,segments?,shots?,shotDurationSec?,imageModel?,videoModel?,skillId?}` | `{episodes}`（剧本 → 集 → 分段 → 分镜一次落库；有文本模型时由模型写剧本并拆分，数量缺省 1 集 / 3 段 / 4 镜；没有模型时按规则拆已有剧本，只有 `brief` 则如实报错；集号从 0 起、段 / 镜顺序 1..n；结果是追加语义，不覆盖已有分段 / 分镜） |
+| `episodes/split` | `{episodeId,provider,model,script?,segments?,imageModel?,videoModel?,skillId?}` | `{episode,created}`（把剧本交给所选文本模型按剧情拆段并逐段落库；`script` 缺省用已保存的正文，`segments` 给定时要求模型严格拆成 1–40 段、多给截断少给不编造；新段继承传入的模型/Skill，并**顺带自动拆出该段分镜**，每镜带上分镜表结构与最终提示词；输出不可解析或宿主无文本模型时如实报错，已落库的段保留） |
+| `episodes/generate` | `{projectId,episodeId?,script?,brief?,provider?,model?,episodes?,segments?,shots?,shotDurationSec?,imageModel?,videoModel?,skillId?}` | `{episodes}`（剧本 → 集 → 分段 → 分镜一次落库；有文本模型时由模型写剧本并拆分，数量缺省 1 集 / 3 段 / 4 镜；没有模型时按规则拆已有剧本，只有 `brief` 则如实报错；每镜尽量写 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`，没有就留空；集号从 0 起、段 / 镜顺序 1..n；结果是追加语义，不覆盖已有分段 / 分镜） |
 | `entities/extract` | `{script,category,provider,model}` | `{items}`（剧本实体提取：`category` = `role/scene/prop`，把当前集剧本交给文本模型，返回 `{name,note}` 候选；同名去重、最多 20 条；剧本为空、无文本模型、输出不可解析时如实报错） |
 | `episodes/resources` | `{id,action,resourceId?,category?,order?}` | `{refs}`（`action` = `list/add/remove/move`；剧集级资源库引用，只存 id） |
 | `episodes/assets` | `{id,action,assetId?,category?,order?}` | `{refs}`（全局素材库引用，只存 id） |

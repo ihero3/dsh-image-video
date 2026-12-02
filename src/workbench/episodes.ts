@@ -38,6 +38,9 @@ export const MAX_SCRIPT_LENGTH = 200_000
 /** 一条分段提示词上限。 */
 export const MAX_SEGMENT_PROMPT_LENGTH = 20_000
 
+/** 分镜结构化元数据（景别 / 光照 / 对白 / 音效 / 运镜）单项上限。 */
+export const MAX_SHOT_META_LENGTH = 500
+
 /** 集内顺序号从 1 起。 */
 export const FIRST_ORDER = 1
 
@@ -84,6 +87,14 @@ export interface ShotRecord {
   readonly imageModel?: string
   readonly videoModel?: string
   readonly refs: readonly SegmentRef[]
+  /** 以下五个字段来自 LiblibTV 分镜表：按镜头拆开记，缺省为空，老数据原样可用。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
+  /** 合成后的最终提示词：由结构化字段 + 两段提示词拼出，可手工再改。 */
+  readonly finalPrompt?: string
 }
 
 /** 一个分段对应的一组分镜。 */
@@ -292,6 +303,25 @@ export function normalizePromptText(value: unknown): string {
 }
 
 /**
+ * 校验分镜结构化元数据（景别 / 光照 / 对白 / 音效 / 运镜）。
+ *
+ * 缺省返回空串，超长或非字符串一律拒绝——和分镜其它字段一样不做静默截断。
+ * @param value - 原始输入。
+ * @param label - 出错信息里的字段名。
+ * @returns 去空白后的文本。
+ * @throws {Error} 非字符串或超长时。
+ */
+export function normalizeShotMeta(value: unknown, label: string): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new Error(`${label}必须是字符串`)
+  const text = value.trim()
+  if (text.length > MAX_SHOT_META_LENGTH) {
+    throw new Error(`${label}最多 ${MAX_SHOT_META_LENGTH} 个字符（收到 ${text.length}）`)
+  }
+  return text
+}
+
+/**
  * 校验引用分类。
  * @param value - 原始输入；缺省落到「未分组」。
  * @returns 固定分类之一。
@@ -349,6 +379,12 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       : index + FIRST_ORDER
     const imageModel = normalizeOptionalId(entry.imageModel, '镜头图片模型')
     const videoModel = normalizeOptionalId(entry.videoModel, '镜头视频模型')
+    const shotSize = normalizeShotMeta(entry.shotSize, '景别')
+    const lighting = normalizeShotMeta(entry.lighting, '光照氛围')
+    const dialogue = normalizeShotMeta(entry.dialogue, '对白/旁白')
+    const sound = normalizeShotMeta(entry.sound, '音效')
+    const camera = normalizeShotMeta(entry.camera, '运镜')
+    const finalPrompt = normalizePromptText(entry.finalPrompt)
     return {
       id,
       order,
@@ -358,6 +394,12 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
       refs: normalizeSegmentRefs(entry.refs),
+      ...shotSize === '' ? {} : { shotSize },
+      ...lighting === '' ? {} : { lighting },
+      ...dialogue === '' ? {} : { dialogue },
+      ...sound === '' ? {} : { sound },
+      ...camera === '' ? {} : { camera },
+      ...finalPrompt === '' ? {} : { finalPrompt },
     }
   })
   return shots
@@ -377,6 +419,107 @@ export function episodeDurationSec(segments: readonly SegmentRecord[]): number {
 /** 一组分镜的时长之和。 */
 export function shotsDurationSec(shots: readonly ShotRecord[]): number {
   return shots.reduce((total, shot) => total + shot.durationSec, 0)
+}
+
+/** `composeFinalPrompt` 的字段名；由界面按当前语言传入，数据层不内置部署文案。 */
+export interface FinalPromptLabels {
+  readonly shotSize: string
+  readonly lighting: string
+  readonly dialogue: string
+  readonly sound: string
+  readonly camera: string
+  readonly imagePrompt: string
+  readonly videoPrompt: string
+}
+
+/** 合成只需要这七个字段，分镜表草案与落库镜头都满足。 */
+export interface FinalPromptSource {
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
+  readonly imagePrompt: string
+  readonly videoPrompt: string
+  readonly finalPrompt?: string
+}
+
+/**
+ * 生成路径写最终提示词时用的固定字段名。
+ *
+ * 这是**送模型的文本**而不是界面文案，所以不跟随界面语言变化：中文短剧模型读中文标签，
+ * 也让用户在中英界面下同步到工作流看到同一份提示词。界面手点的「合成」仍用本地化标签。
+ */
+export const GENERATED_FINAL_PROMPT_LABELS: FinalPromptLabels = {
+  shotSize: '景别',
+  lighting: '光照氛围',
+  dialogue: '对白/旁白',
+  sound: '音效',
+  camera: '运镜',
+  imagePrompt: '图片提示词',
+  videoPrompt: '视频提示词',
+}
+
+/**
+ * 把一镜的结构化字段与两段提示词拼成「最终提示词」。
+ *
+ * 纯字符串拼接，不调用模型：用户随时可以一键重算，也可以在结果上继续手改。
+ * 空字段整行略过，重复调用结果一致（幂等），不改动原始镜头。
+ *
+ * @param shot - 当前镜头。
+ * @param labels - 各字段名（由调用方按语言提供）。
+ * @returns 可直接复制或送生成模型的提示词。
+ */
+export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptLabels): string {
+  const lines: string[] = []
+  const append = (label: string, value: string | undefined): void => {
+    const text = value?.trim() ?? ''
+    if (text !== '') lines.push(`${label}：${text}`)
+  }
+  append(labels.shotSize, shot.shotSize)
+  append(labels.lighting, shot.lighting)
+  append(labels.dialogue, shot.dialogue)
+  append(labels.sound, shot.sound)
+  append(labels.camera, shot.camera)
+  append(labels.imagePrompt, shot.imagePrompt)
+  append(labels.videoPrompt, shot.videoPrompt)
+  return lines.join('\n')
+}
+
+/**
+ * 生成路径的统一收尾：模型/规则给了 `finalPrompt` 就照用，否则按固定字段名合成一份。
+ * 保证同步到工作流的每一镜都有提示词可用，且用户已经手改过的最终提示词不会被覆盖。
+ * @param shot - 生成出来的镜头（可能是尚未落库的草案）。
+ * @returns 带最终提示词的镜头。
+ */
+export function withGeneratedFinalPrompt<T extends FinalPromptSource>(shot: T): T {
+  // 宿主旧版本可能落 null（不是 undefined），这里一并按「没有」处理，别让 .trim() 炸掉。
+  const existing = typeof shot.finalPrompt === 'string' ? shot.finalPrompt.trim() : ''
+  if (existing !== '') return shot
+  return { ...shot, finalPrompt: composeFinalPrompt(shot, GENERATED_FINAL_PROMPT_LABELS) }
+}
+
+/**
+ * 生成路径的字段兜底：模型/旧宿主没给的结构化字段，用确定性规则值补上，再补最终提示词。
+ *
+ * 只补 `shotSize` / `lighting` / `camera` 三项能安全给的默认值；对白与音效无法凭空编造，
+ * 保持空着由用户填。用户或模型已经给的值一律不覆盖；没有变化时返回原对象（幂等）。
+ * 客户端在读集与生成结果上做这层兜底，避免旧版宿主返回的对象让属性框全空。
+ */
+export function withShotFieldFallback<T extends FinalPromptSource>(shot: T): T {
+  const hasText = (value: unknown): value is string =>
+    typeof value === 'string' && value.trim() !== ''
+  const hasFinal = typeof shot.finalPrompt === 'string' && shot.finalPrompt.trim() !== ''
+  if (hasText(shot.shotSize) && hasText(shot.lighting) && hasText(shot.camera) && hasFinal) {
+    return shot
+  }
+  const filled: FinalPromptSource = {
+    ...shot,
+    shotSize: hasText(shot.shotSize) ? shot.shotSize : '中景',
+    lighting: hasText(shot.lighting) ? shot.lighting : '光影统一',
+    camera: hasText(shot.camera) ? shot.camera : '镜头运动克制，画面连贯',
+  }
+  return withGeneratedFinalPrompt(filled) as T
 }
 
 /**

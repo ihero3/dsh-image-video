@@ -19,10 +19,13 @@ import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
-  distributeDurationToShots, episodeDurationSec, shotsDurationSec,
+  composeFinalPrompt, distributeDurationToShots, episodeDurationSec, shotsDurationSec, withGeneratedFinalPrompt,
   MAX_SEGMENT_DURATION_SEC, MIN_SEGMENT_DURATION_SEC, SEGMENT_DURATION_PRESETS,
 } from '../../workbench/episodes.ts'
-import { splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
+import type { FinalPromptLabels } from '../../workbench/episodes.ts'
+import { planStoryboard, type StoryboardShot } from '../../workbench/storyboard.ts'
+import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
+import { MAX_SPLIT_SEGMENTS } from '../../workbench/script-split.ts'
 import type {
   EpisodeRecord, SegmentPatch, SegmentRecord, SegmentRef, ShotRecord, StoryboardRecord,
 } from '../../workbench/episodes.ts'
@@ -103,6 +106,18 @@ const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titl
   { kind: 'scene', titleKey: 'segmentRefScenes' },
   { kind: 'prop', titleKey: 'segmentRefProps' },
   { kind: 'costume', titleKey: 'segmentRefCostumes' },
+]
+
+/** LiblibTV 分镜表的五个结构化字段；卡片与表格视图共用同一组键。 */
+const SHOT_META_FIELDS: readonly {
+  readonly key: 'shotSize' | 'lighting' | 'dialogue' | 'sound' | 'camera'
+  readonly labelKey: WorkbenchLocaleKey
+}[] = [
+  { key: 'shotSize', labelKey: 'shotFieldShotSize' },
+  { key: 'lighting', labelKey: 'shotFieldLighting' },
+  { key: 'dialogue', labelKey: 'shotFieldDialogue' },
+  { key: 'sound', labelKey: 'shotFieldSound' },
+  { key: 'camera', labelKey: 'shotFieldCamera' },
 ]
 
 /**
@@ -456,6 +471,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const [scriptDraft, setScriptDraft] = useState(() => scriptSourceText(episode.script.text, episode.segments))
   const [scriptSavedText, setScriptSavedText] = useState(() => scriptSourceText(episode.script.text, episode.segments))
   const [scriptState, setScriptState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  /** 「开始分段」目标段数：空 = 自动（规则按文本结构 / 模型自定），填整数 = 本次重建的段数。 */
+  const [splitCountDraft, setSplitCountDraft] = useState('')
   const [segments, setSegments] = useState<readonly SegmentRecord[]>(episode.segments)
   const [storyboards, setStoryboards] = useState<readonly StoryboardRecord[]>(episode.storyboards)
   /**
@@ -472,6 +489,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const [generatingShotId, setGeneratingShotId] = useState<string | undefined>(undefined)
   /** 一键生成进行中的分段与媒体类型（两个按钮互斥）。 */
   const [generatingAll, setGeneratingAll] = useState<{ segmentId: string; mode: 'image' | 'video' } | undefined>(undefined)
+  /** 分镜呈现方式：默认卡片，表格是叠加视图，老 DOM 契约一个不动。 */
+  const [shotViews, setShotViews] = useState<Readonly<Record<string, 'card' | 'table'>>>({})
+  /** 后端 `storyboard/replan` 已在跑的镜头（只重写这一镜）。 */
+  const [replanningShotId, setReplanningShotId] = useState<string | undefined>(undefined)
   /** 折叠的分段 id：收起后只留标题行 + 提示词预览。 */
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set())
   /** 分集剧本默认折叠；分段为空（只有长剧本这一处编辑面）时自动展开。 */
@@ -575,7 +596,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     const switched = episodeIdRef.current !== episode.id
     episodeIdRef.current = episode.id
     pendingNewSegments.current.clear()
-    if (switched) setCollapsedIds(new Set())
+    if (switched) {
+      setCollapsedIds(new Set())
+      setSplitCountDraft('')
+    }
     setScriptOpen(episode.segments.length === 0)
     setSegments(episode.segments)
     setStoryboards(episode.storyboards)
@@ -689,6 +713,14 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       onNotice(t('scriptSplitNeedsModel'), 'error')
       return
     }
+    // 段数先校验再动旧分段：填错时不能先把已有内容清掉。
+    const rawCount = splitCountDraft.trim()
+    const requested = rawCount === '' ? undefined : Number(rawCount)
+    if (requested !== undefined
+      && (!Number.isInteger(requested) || requested < 1 || requested > MAX_SPLIT_SEGMENTS)) {
+      onNotice(t('scriptSplitCountInvalid').replace('{max}', String(MAX_SPLIT_SEGMENTS)), 'error')
+      return
+    }
     setSplitting(true)
     try {
       // 重建前先清掉旧分段（宿主级联删分镜），本地列表同步置空，避免中间态展示重复内容
@@ -699,16 +731,38 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         pendingNewSegments.current.clear()
       }
       if (!modelMode) {
-        const drafts = splitScriptIntoSegments(cleanScript)
+        const drafts = splitScriptIntoSegments(cleanScript, DEFAULT_PLAN_SHOT_SEC, requested)
         if (drafts.length === 0) {
           onNotice(t('scriptSplitNeedsScript'), 'error')
           return
         }
         for (const draft of drafts) {
-          await api.createSegment(episode.id, {
+          const created = await api.createSegment(episode.id, {
             promptText: draft.promptText,
             durationSec: draft.durationSec,
             ...inherited(),
+          })
+          // 规则模式也和宿主 episodes/split 对齐：分段顺带出分镜，六字段与最终提示词一步到位。
+          const planned = planStoryboard({ script: draft.promptText })
+          const durations = distributeDurationToShots(created.durationSec, planned.shots.length)
+          const shots: ShotRecord[] = planned.shots.map((shot, index) => withGeneratedFinalPrompt({
+            id: newWorkbenchId('shot'),
+            order: index + 1,
+            durationSec: durations[index]!,
+            imagePrompt: shot.imagePrompt,
+            videoPrompt: shot.videoPrompt,
+            refs: [],
+            ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+            ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+            ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+            ...shot.sound === undefined ? {} : { sound: shot.sound },
+            ...shot.camera === undefined ? {} : { camera: shot.camera },
+          }))
+          await api.saveStoryboard({
+            episodeId: episode.id,
+            segmentId: created.id,
+            ...inherited(),
+            shots,
           })
         }
         await onEpisodeChanged()
@@ -720,6 +774,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         provider: (textModel as { provider: string }).provider,
         model: (textModel as { model: string }).model,
         script: cleanScript,
+        ...requested === undefined ? {} : { segments: requested },
         ...inherited(),
       })
       await onEpisodeChanged()
@@ -836,6 +891,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         projectId,
         script: cleanPrompt,
         ...provider !== '' && model !== '' ? { provider, model } : {},
+        ...segment.skillId === undefined || segment.skillId === '' ? {} : { skillId: segment.skillId },
       })
       const existing = storyboards.find(storyboard => storyboard.segmentId === segment.id)
       // 精确平分：余数给靠前镜头，保证所有分镜之和 == 段时长
@@ -849,6 +905,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         ...segment.imageModel === undefined ? {} : { imageModel: segment.imageModel },
         ...segment.videoModel === undefined ? {} : { videoModel: segment.videoModel },
         refs: segment.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
+        ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+        ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+        ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+        ...shot.sound === undefined ? {} : { sound: shot.sound },
+        ...shot.camera === undefined ? {} : { camera: shot.camera },
+        ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
       }))
       const saved = await api.saveStoryboard({
         ...existing === undefined ? {} : { id: existing.id },
@@ -906,6 +968,85 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const flushStoryboard = (segmentId: string): void => {
     const current = storyboards.find(storyboard => storyboard.segmentId === segmentId)
     if (current !== undefined) void persistStoryboard(current)
+  }
+
+  /** 合成最终提示词用的字段名，跟界面语言走。 */
+  const finalPromptLabels = (): FinalPromptLabels => ({
+    shotSize: t('shotFieldShotSize'),
+    lighting: t('shotFieldLighting'),
+    dialogue: t('shotFieldDialogue'),
+    sound: t('shotFieldSound'),
+    camera: t('shotFieldCamera'),
+    imagePrompt: t('storyboardImagePromptLabel'),
+    videoPrompt: t('storyboardVideoPromptLabel'),
+  })
+
+  /** 一键合成：纯拼接、可重复执行，结果仍可继续手改。 */
+  const composeShot = (segmentId: string, shot: ShotRecord): void => {
+    const finalPrompt = composeFinalPrompt(shot, finalPromptLabels())
+    updateStoryboard(segmentId, current => ({
+      ...current,
+      shots: current.shots.map(candidate => (candidate.id === shot.id ? { ...candidate, finalPrompt } : candidate)),
+    }))
+    onNotice(t('shotComposeDone'), 'info')
+  }
+
+  /** 复制提示词：剪贴板不可用时如实报错，不静默成功。 */
+  const copyShotText = async (text: string): Promise<void> => {
+    try {
+      if (navigator.clipboard?.writeText === undefined) throw new Error('clipboard unavailable')
+      await navigator.clipboard.writeText(text)
+      onNotice(t('shotCopyDone'), 'info')
+    } catch {
+      onNotice(t('shotCopyFailed'), 'error')
+    }
+  }
+
+  /** 单镜重拆：后端已支持，只把命中的那一镜两段提示词换掉，其余镜头原样保留。 */
+  const replanShot = async (segment: SegmentRecord, shot: ShotRecord): Promise<void> => {
+    const storyboard = storyboards.find(candidate => candidate.segmentId === segment.id)
+    if (storyboard === undefined) return
+    setReplanningShotId(shot.id)
+    try {
+      const planned: StoryboardShot[] = storyboard.shots.map(candidate => ({
+        index: candidate.order,
+        shot: candidate.imagePrompt.slice(0, 120),
+        characters: [],
+        imagePrompt: candidate.imagePrompt,
+        videoPrompt: candidate.videoPrompt,
+      }))
+      const chosen = activeTextModel === undefined ? {} : { provider: activeTextModel.provider, model: activeTextModel.model }
+      const result = await api.replanStoryboard({
+        script: segment.promptText,
+        index: shot.order,
+        shots: planned,
+        ...chosen,
+        ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
+      })
+      const replacement = result.shots.find(candidate => candidate.index === shot.order)
+      if (replacement === undefined) throw new Error('replan returned no matching shot')
+      updateStoryboard(segment.id, current => ({
+        ...current,
+        shots: current.shots.map(candidate => (candidate.id === shot.id
+          ? {
+            ...candidate,
+            imagePrompt: replacement.imagePrompt,
+            videoPrompt: replacement.videoPrompt,
+            ...replacement.shotSize === undefined ? {} : { shotSize: replacement.shotSize },
+            ...replacement.lighting === undefined ? {} : { lighting: replacement.lighting },
+            ...replacement.dialogue === undefined ? {} : { dialogue: replacement.dialogue },
+            ...replacement.sound === undefined ? {} : { sound: replacement.sound },
+            ...replacement.camera === undefined ? {} : { camera: replacement.camera },
+            ...replacement.finalPrompt === undefined ? {} : { finalPrompt: replacement.finalPrompt },
+          }
+          : candidate)),
+      }))
+      onNotice(t('shotReplanDone'), 'info')
+    } catch (error) {
+      onNotice(`${t('shotReplanFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
+    } finally {
+      setReplanningShotId(undefined)
+    }
   }
 
   /** 时长夹到合法区间（分镜与段共用 1–180 秒）。 */
@@ -1316,7 +1457,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               className="iv-input"
               value={validSegmentTextModel(segment.textModel)}
               data-segment-text-model={segment.id}
-              disabled={busy || planningId === segment.id}
+              disabled={planningId === segment.id}
               title={t('scriptSplitHint')}
               onChange={event => {
                 const next = { ...segment, textModel: event.target.value === '' ? undefined : event.target.value }
@@ -1339,7 +1480,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               text={segment.promptText}
               t={t}
               label={t('segmentSkillLabel')}
-              disabled={busy}
+              disabled={planningId === segment.id}
               className="iv-input"
               selectAttrs={{ 'data-segment-skill': segment.id }}
               onTextChange={promptText => {
@@ -1390,9 +1531,183 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               : t('segmentGenerateAllVideos')}
           </button>
         </div>
+        <div className="iv-shot-view-row">
+          {(['card', 'table'] as const).map(view => (
+            <button
+              key={view}
+              type="button"
+              className={`iv-btn iv-btn--sm ${(shotViews[segment.id] ?? 'card') === view ? 'iv-btn--action--soft' : 'iv-btn--ghost'}`}
+              data-shot-view-toggle={`${view}:${segment.id}`}
+              aria-pressed={(shotViews[segment.id] ?? 'card') === view}
+              onClick={() => { setShotViews(current => ({ ...current, [segment.id]: view })) }}
+            >
+              {view === 'card' ? t('shotViewCard') : t('shotViewTable')}
+            </button>
+          ))}
+        </div>
         {storyboard === undefined
           ? <div className="iv-empty" data-segment-storyboard-empty={segment.id}>{t('segmentStoryboardNone')}</div>
-          : (
+          : (shotViews[segment.id] ?? 'card') === 'table'
+            ? (
+            <div className="iv-sb-table-wrap" data-shot-table={segment.id}>
+              <table className="iv-sb-table">
+                <thead>
+                  <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">{t('segmentDurationLabel')}</th>
+                    <th scope="col">{t('storyboardImagePromptLabel')}</th>
+                    {SHOT_META_FIELDS.map(field => <th scope="col" key={field.key}>{t(field.labelKey)}</th>)}
+                    <th scope="col">{t('shotFieldFinalPrompt')}</th>
+                    <th scope="col">{t('shotTableActions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {storyboard.shots.map((shot, index) => (
+                    <tr key={shot.id} data-shot-table-row={shot.id}>
+                      <td><span className="iv-sb-shot-index">{shot.order}</span></td>
+                      <td>
+                        <input
+                          className="iv-input iv-sb-table-num"
+                          type="number"
+                          min={MIN_SEGMENT_DURATION_SEC}
+                          max={shotDurationCap(segment.id, shot.id)}
+                          value={shot.durationSec}
+                          data-shot-table-input={`duration:${shot.id}`}
+                          onChange={event => {
+                            const capped = Math.min(shotDurationCap(segment.id, shot.id), clampDuration(Number(event.target.value)))
+                            patchShotLocal(segment.id, shot.id, { durationSec: capped })
+                          }}
+                          onBlur={() => { syncSegmentToShots(segment.id) }}
+                        />
+                      </td>
+                      <td>
+                        <textarea
+                          className="iv-input iv-sb-table-prompt"
+                          rows={2}
+                          value={shot.imagePrompt}
+                          data-shot-table-input={`imagePrompt:${shot.id}`}
+                          onChange={event => { patchShotLocal(segment.id, shot.id, { imagePrompt: event.target.value }) }}
+                          onBlur={() => { flushStoryboard(segment.id) }}
+                        />
+                      </td>
+                      {SHOT_META_FIELDS.map(field => (
+                        <td key={field.key}>
+                          <input
+                            className="iv-input"
+                            value={shot[field.key] ?? ''}
+                            data-shot-table-input={`${field.key}:${shot.id}`}
+                            onChange={event => { patchShotLocal(segment.id, shot.id, { [field.key]: event.target.value }) }}
+                            onBlur={() => { flushStoryboard(segment.id) }}
+                          />
+                        </td>
+                      ))}
+                      <td>
+                        <textarea
+                          className="iv-input iv-sb-table-prompt"
+                          rows={2}
+                          value={shot.finalPrompt ?? ''}
+                          data-shot-table-input={`finalPrompt:${shot.id}`}
+                          onChange={event => { patchShotLocal(segment.id, shot.id, { finalPrompt: event.target.value }) }}
+                          onBlur={() => { flushStoryboard(segment.id) }}
+                        />
+                      </td>
+                      <td>
+                        <div className="iv-shot-tool-row iv-shot-table-actions">
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--ghost iv-btn--sm"
+                            data-shot-table-compose={shot.id}
+                            onClick={() => { composeShot(segment.id, shot) }}
+                          >
+                            {t('shotComposePrompt')}
+                          </button>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--ghost iv-btn--sm"
+                            data-shot-table-copy={`final:${shot.id}`}
+                            onClick={() => { void copyShotText(shot.finalPrompt ?? '') }}
+                          >
+                            {t('shotCopyPrompt')}
+                          </button>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--ghost iv-btn--sm"
+                            data-shot-table-replan={shot.id}
+                            disabled={replanningShotId === shot.id || busy}
+                            onClick={() => { void replanShot(segment, shot) }}
+                          >
+                            {replanningShotId === shot.id ? t('shotReplanning') : t('shotReplan')}
+                          </button>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--icon iv-btn--sm"
+                            aria-label={t('storyboardMoveUp')}
+                            data-shot-table-up={shot.id}
+                            disabled={index === 0}
+                            onClick={() => { updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, -1) })) }}
+                          >
+                            <Icon name="chevron" size={11} className="iv-ico--up" />
+                          </button>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--icon iv-btn--sm"
+                            aria-label={t('storyboardMoveDown')}
+                            data-shot-table-down={shot.id}
+                            disabled={index === storyboard.shots.length - 1}
+                            onClick={() => { updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, 1) })) }}
+                          >
+                            <Icon name="chevron" size={11} className="iv-ico--down" />
+                          </button>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--icon iv-btn--sm"
+                            aria-label={t('storyboardRemoveShot')}
+                            data-shot-table-remove={shot.id}
+                            onClick={() => {
+                              const remaining = storyboard.shots
+                                .filter(candidate => candidate.id !== shot.id)
+                                .map((candidate, position) => ({ ...candidate, order: position + 1 }))
+                              respreadShotsAndSync(segment, remaining)
+                            }}
+                          >
+                            <Icon name="trash" size={11} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="iv-sb-actions">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-shot-table-add={segment.id}
+                  onClick={() => {
+                    respreadShotsAndSync(segment, [...storyboard.shots, {
+                      id: newWorkbenchId('shot'),
+                      order: storyboard.shots.length + 1,
+                      durationSec: MIN_SEGMENT_DURATION_SEC,
+                      imagePrompt: '',
+                      videoPrompt: '',
+                      refs: [],
+                    }])
+                  }}
+                >
+                  <Icon name="plus" size={11} />{t('storyboardAddShot')}
+                </button>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-shot-table-save={segment.id}
+                  onClick={() => { void persistStoryboard(storyboard) }}
+                >
+                  <Icon name="check" size={11} />{t('storyboardSave')}
+                </button>
+              </div>
+            </div>
+            )
+            : (
             <div className="iv-sb-list" data-segment-storyboard={segment.id}>
               {storyboard.shots.map((shot, index) => {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
@@ -1619,6 +1934,62 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           : null}
                       </div>
                     </div>
+                    {/* LiblibTV 分镜表字段单独成行：不污染 .iv-shot-prompt-main 的「提示词/模型行」交替结构 */}
+                    <div className="iv-shot-details" data-shot-details={shot.id}>
+                      <div className="iv-shot-meta-grid">
+                        {SHOT_META_FIELDS.map(field => (
+                          <label className="iv-sb-field" key={field.key}>
+                            <span className="iv-meta">{t(field.labelKey)}</span>
+                            <input
+                              className="iv-input"
+                              value={shot[field.key] ?? ''}
+                              data-shot-meta={`${field.key}:${shot.id}`}
+                              onChange={event => { patchShotLocal(segment.id, shot.id, { [field.key]: event.target.value }) }}
+                              onBlur={() => { flushStoryboard(segment.id) }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <label className="iv-sb-field">
+                        <span className="iv-meta">{t('shotFieldFinalPrompt')}</span>
+                        <textarea
+                          className="iv-input"
+                          rows={3}
+                          value={shot.finalPrompt ?? ''}
+                          data-shot-final-prompt={shot.id}
+                          onChange={event => { patchShotLocal(segment.id, shot.id, { finalPrompt: event.target.value }) }}
+                          onBlur={() => { flushStoryboard(segment.id) }}
+                          style={{ resize: 'vertical', font: 'inherit', padding: '4px 6px', borderRadius: '6px' }}
+                        />
+                      </label>
+                      <div className="iv-shot-tool-row iv-shot-prompt-tools">
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-shot-compose-prompt={shot.id}
+                          onClick={() => { composeShot(segment.id, shot) }}
+                        >
+                          <Icon name="sparkles" size={11} />{t('shotComposePrompt')}
+                        </button>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-shot-copy-prompt={`final:${shot.id}`}
+                          onClick={() => { void copyShotText(shot.finalPrompt ?? '') }}
+                        >
+                          {t('shotCopyPrompt')}
+                        </button>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-shot-replan={shot.id}
+                          disabled={replanningShotId === shot.id || busy}
+                          onClick={() => { void replanShot(segment, shot) }}
+                        >
+                          {replanningShotId === shot.id ? t('shotReplanning') : t('shotReplan')}
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 )
@@ -1722,21 +2093,23 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         <span className="iv-meta" data-episode-duration="true" data-episode-total-seconds={episodeDurationSec(segments)}>
           {t('episodeTotalDuration').replace('{n}', String(episodeDurationSec(segments)))}
         </span>
-        {/* 同步 / 导出 / 导入：从底栏搬到头部，按钮与块的样式保持原样 */}
+        {/* 同步 / 导出 / 导入：从底栏搬到头部；同步是高频动作，直接外露不藏进折叠菜单 */}
         <div className="iv-row iv-sb-head-actions" data-episode-actions="true">
-          {/* 原生 details：三个次级动作恒在 DOM（测试契约），只在需要时展开 */}
-          <details className="iv-sc-more">
-            <summary aria-label={t('episodeMore')} title={t('episodeMore')}><Icon name="sliders" size={12} /></summary>
-            <div className="iv-sc-more-body">
+          {/* 同步幂等：每次点击都用当前最新分镜覆盖同一张集级工作流，重复点不会有副作用 */}
           <button
             type="button"
             className="iv-btn iv-btn--ghost iv-btn--sm"
             data-episode-sync-workflow="true"
+            title={t('episodeSyncWorkflowHint')}
             disabled={busy || storyboards.length === 0}
             onClick={() => { setSyncConfirm(true) }}
           >
             <Icon name="flow" size={11} />{t('episodeSyncWorkflow')}
           </button>
+          {/* 原生 details：两个低频动作（导出/导入）恒在 DOM，只在需要时展开 */}
+          <details className="iv-sc-more">
+            <summary aria-label={t('episodeMore')} title={t('episodeMore')}><Icon name="sliders" size={12} /></summary>
+            <div className="iv-sc-more-body">
           <button
             type="button"
             className="iv-btn iv-btn--ghost iv-btn--sm"
@@ -1883,7 +2256,21 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             onTextChange={updateScriptDraft}
           />
         </label>
-        {/* 文本模型 / 选择分段技能 / 分段按钮同处一行，按钮贴最右 */}
+        {/* 与「剧分集分段」一致：空 = 自动，填整数 = 本次重新分段的目标段数 */}
+        <label className="iv-sb-field" title={t('scriptSegmentCountHint').replace('{max}', String(MAX_SPLIT_SEGMENTS))}>
+          <span className="iv-meta">{t('scriptSegmentCount')}</span>
+          <input
+            className="iv-input iv-sc-num"
+            data-segment-count="true"
+            type="text"
+            inputMode="numeric"
+            value={splitCountDraft}
+            placeholder={t('pipelineAuto')}
+            disabled={busy || splitting}
+            onChange={event => { setSplitCountDraft(event.target.value.replace(/[^\d]/g, '')) }}
+          />
+        </label>
+        {/* 文本模型 / 分段技能 / 段数 / 分段按钮同处一行，按钮贴最右 */}
         <span className="iv-sb-count iv-sb-selector-actions">
           <button
             type="button"

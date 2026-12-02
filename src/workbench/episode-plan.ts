@@ -13,7 +13,7 @@
  *
  * @module dsh-image-video/workbench/episode-plan
  */
-import { MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH } from './episodes.ts'
+import { MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH, withGeneratedFinalPrompt } from './episodes.ts'
 import { planStoryboard, type PlanResource } from './storyboard.ts'
 
 /** 一次生成的集数上限。 */
@@ -66,6 +66,13 @@ export interface EpisodePlanShot {
   readonly imagePrompt: string
   readonly videoPrompt: string
   readonly durationSec: number
+  /** 分镜表结构化字段：模型/规则给了才写，最终提示词交给工作流节点。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
+  readonly finalPrompt?: string
 }
 
 /** 一段草案。 */
@@ -166,9 +173,10 @@ export function buildEpisodePlanPrompt(request: EpisodePlanRequest): string {
     `要求：共 ${episodes} 集；每集 ${segments} 段；每段 ${shots} 个分镜。`,
     '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
+    '每个分镜尽量同时给出 shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空字符串，不要编造。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词"}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -193,6 +201,16 @@ function readText(value: unknown): string {
 /** 读一个对象数组；非数组按空数组处理。 */
 function readArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
+}
+
+/** 一组可选字符串字段：只收录模型真给了的，空串跳过。 */
+function readOptionalFields(record: Record<string, unknown>, keys: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const key of keys) {
+    const value = readText(record[key])
+    if (value !== '') result[key] = value
+  }
+  return result
 }
 
 /**
@@ -228,12 +246,15 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
               const imagePrompt = readText(draft.imagePrompt)
               const videoPrompt = readText(draft.videoPrompt)
               if (imagePrompt === '' && videoPrompt === '') return undefined
-              return {
+              return withGeneratedFinalPrompt({
                 shot: readText(draft.shot),
                 imagePrompt: imagePrompt === '' ? videoPrompt : imagePrompt,
                 videoPrompt: videoPrompt === '' ? imagePrompt : videoPrompt,
                 durationSec: shotSec,
-              }
+                ...readOptionalFields(draft as Record<string, unknown>, [
+                  'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt',
+                ]),
+              })
             })
             .filter((entry): entry is EpisodePlanShot => entry !== undefined)
           return {
@@ -283,9 +304,15 @@ function spread(items: readonly string[], count: number): string[][] {
  * 每段时长按缺省镜头数 × 每镜时长估算并夹取到合法区间。
  * @param script - 本集剧本文本。
  * @param shotSec - 每镜时长（秒）。
- * @returns 分段草案（至少一段；空剧本返回空数组）。
+ * @param count - 目标段数（可选）；给了就把句块均匀分到这么多段，句块不够时循环复用。
+ * @returns 分段草案（空剧本返回空数组）。
+ * @throws {Error} count 不是正整数时。
  */
-export function splitScriptIntoSegments(script: string, shotSec = DEFAULT_PLAN_SHOT_SEC): readonly {
+export function splitScriptIntoSegments(
+  script: string,
+  shotSec = DEFAULT_PLAN_SHOT_SEC,
+  count?: number,
+): readonly {
   readonly promptText: string
   readonly durationSec: number
 }[] {
@@ -294,11 +321,21 @@ export function splitScriptIntoSegments(script: string, shotSec = DEFAULT_PLAN_S
     .flatMap(block => block.split(/(?<=[。！？!?；;])\s*/u))
     .map(chunk => chunk.trim())
     .filter(chunk => chunk !== '')
+  if (blocks.length === 0) return []
+  if (count !== undefined && (!Number.isInteger(count) || count < 1)) {
+    throw new Error('段数必须是正整数')
+  }
   const sec = clampInt(shotSec, 1, 60)
-  return blocks.map(promptText => ({
-    promptText,
-    durationSec: Math.min(60, Math.max(1, Math.ceil(promptText.length / 12) * sec)),
-  }))
+  // 用户手填段数时严格按数量出段；句块不足时循环复用（与集 / 段生成的 spread 同口径），
+  // 不让「重新分 N 段」因空行多少而随缘少给。
+  const groups = count === undefined ? blocks.map(block => [block]) : spread(blocks, count)
+  return groups.map(pieces => {
+    const promptText = pieces.join('')
+    return {
+      promptText,
+      durationSec: Math.min(60, Math.max(1, Math.ceil(promptText.length / 12) * sec)),
+    }
+  })
 }
 
 /**
@@ -336,11 +373,17 @@ export function planEpisodesByRules(
       segments: segmentChunks.map((segmentSlice): EpisodePlanSegment => {
         const promptText = segmentSlice.join('。')
         const planned = planStoryboard({ script: promptText, shots, resources })
-        const plannedShots = planned.shots.map((shot): EpisodePlanShot => ({
+        const plannedShots = planned.shots.map((shot): EpisodePlanShot => withGeneratedFinalPrompt({
           shot: shot.shot,
           imagePrompt: shot.imagePrompt,
           videoPrompt: shot.videoPrompt,
           durationSec: shotSec,
+          ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+          ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+          ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+          ...shot.sound === undefined ? {} : { sound: shot.sound },
+          ...shot.camera === undefined ? {} : { camera: shot.camera },
+          ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
         }))
         return {
           promptText,

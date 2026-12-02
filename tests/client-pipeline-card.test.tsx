@@ -93,7 +93,7 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(generateEpisodes).toHaveBeenCalledWith(expect.objectContaining({
       projectId: 'prj-1', episodeId: 'ep-1', script: '雨夜街头。林夏抬头。',
       episodes: 1, segments: 3, shots: 4,
-    }))
+    }), expect.any(AbortSignal))
     await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledWith(created) })
     expect(container.querySelector('[data-pipeline-notice]')?.textContent)
       .toBe(en.pipelineGenerateDone.replace('{n}', '1'))
@@ -154,5 +154,27 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(scriptInput(container).value).toBe('第一部的剧本')
     act(() => { switchPipelineEpisode(api, 'ep-2') })
     expect(scriptInput(container).value).toBe('第二部的剧本')
+  })
+
+  it('生成中显示耗时并可取消，取消后不报错', async () => {
+    const generateEpisodes = vi.fn((_input: unknown, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')) })
+    }))
+    const api = makeApi({ generateEpisodes: generateEpisodes as never })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '一句话创意：雨夜重逢' } })
+    fireEvent.click(generateButton(container))
+
+    const cancel = await waitFor(() => {
+      const button = container.querySelector('[data-pipeline-script-cancel]') as HTMLButtonElement | null
+      if (button === null) throw new Error('cancel button not rendered')
+      return button
+    })
+    expect(container.querySelector('[data-pipeline-generate-progress]')?.getAttribute('role')).toBe('progressbar')
+    fireEvent.click(cancel)
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toBe(en.pipelineGenerateCancelled)
+    })
+    expect(container.querySelector('[data-pipeline-error]')).toBeNull()
   })
 })

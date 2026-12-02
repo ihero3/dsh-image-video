@@ -437,6 +437,64 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(view.container.textContent).toContain(en.scriptSplitDone.replace('{n}', '2'))
   })
 
+  it('rebuilds into a custom segment count in rule mode', async () => {
+    const { host, view } = await renderWorkspace({ segments: [] })
+    fireEvent.change(view.container.querySelector('[data-episode-script]') as HTMLTextAreaElement, {
+      target: { value: '第一场：雨夜街头\n\n第二场：清晨客厅\n\n第三场：天台\n\n第四场：地铁' },
+    })
+    const count = view.container.querySelector('[data-segment-count]') as HTMLInputElement
+    expect(count.placeholder).toBe(en.pipelineAuto)
+    fireEvent.change(count, { target: { value: '2' } })
+    fireEvent.click(view.container.querySelector('[data-segment-auto]') as HTMLButtonElement)
+
+    await waitFor(() => { expect(host.episodes[0]?.segments).toHaveLength(2) })
+    expect(host.episodes[0]?.segments?.map(segment => segment.promptText)).toEqual([
+      '第一场：雨夜街头第二场：清晨客厅',
+      '第三场：天台第四场：地铁',
+    ])
+    expect(view.container.textContent).toContain(en.scriptSplitDone.replace('{n}', '2'))
+    // 规则模式同样顺带出分镜，不必再点「生成分镜脚本」
+    expect(host.episodes[0]?.storyboards).toHaveLength(2)
+    expect(host.episodes[0]?.storyboards.every(board => board.shots.some(shot => shot.finalPrompt !== undefined))).toBe(true)
+  })
+
+  it('passes the custom segment count to the text model', async () => {
+    const { host, view } = await renderWorkspace({ segments: [] })
+    const modelSelect = view.container.querySelector('[data-script-text-model]') as HTMLSelectElement
+    await waitFor(() => { expect([...modelSelect.options].map(option => option.value)).toContain('fake::fake-text') })
+    fireEvent.change(view.container.querySelector('[data-episode-script]') as HTMLTextAreaElement, {
+      target: { value: '第一场：雨夜街头\n\n第二场：清晨客厅' },
+    })
+    fireEvent.change(modelSelect, { target: { value: 'fake::fake-text' } })
+    fireEvent.change(view.container.querySelector('[data-segment-count]') as HTMLInputElement, {
+      target: { value: '3' },
+    })
+    fireEvent.click(view.container.querySelector('[data-segment-auto]') as HTMLButtonElement)
+
+    await waitFor(() => { expect(host.episodes[0]?.segments).toHaveLength(3) })
+    expect(view.container.textContent).toContain(en.scriptSplitDone.replace('{n}', '3'))
+    // 集生成段顺带出分镜：不用再点「生成分镜脚本」，每镜都带最终提示词
+    expect(host.episodes[0]?.storyboards).toHaveLength(3)
+    expect(host.episodes[0]?.storyboards.every(board => board.shots.some(shot => shot.finalPrompt !== undefined))).toBe(true)
+  })
+
+  it('refuses an out-of-range count without deleting existing segments', async () => {
+    const { host, view } = await renderWorkspace()
+    fireEvent.change(view.container.querySelector('[data-episode-script]') as HTMLTextAreaElement, {
+      target: { value: '第一场：雨夜街头' },
+    })
+    fireEvent.change(view.container.querySelector('[data-segment-count]') as HTMLInputElement, {
+      target: { value: '999' },
+    })
+    fireEvent.click(view.container.querySelector('[data-segment-auto]') as HTMLButtonElement)
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.scriptSplitCountInvalid.replace('{max}', '40'))
+    })
+    expect(host.episodes[0]?.segments).toHaveLength(1)
+    expect(host.calls).not.toContain('episodes/split')
+  })
+
   it('shows all segment prompts in the large editor and syncs edits back, creating a new segment', async () => {
     const { host, view } = await renderWorkspace({
       segments: [
@@ -485,6 +543,26 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
 
     fireEvent.change(script(), { target: { value: '开场' } })
     await waitFor(() => { expect([...select().options].map(option => option.value)).toContain('skl-1') })
+  })
+
+  it('段内的分镜文本模型与技能选择器可用，技能会随分镜拆解送出', async () => {
+    const skill: SkillRecord = {
+      schemaVersion: 1, id: 'skl-seg', kind: 'director', name: '段内技能',
+      description: '', prompt: '用极简镜头语言拆解', builtin: false, enabled: true,
+      createdAt: STAMP, updatedAt: STAMP,
+    }
+    const { host, view } = await renderWorkspace({ skills: [skill] })
+    const modelSelect = view.container.querySelector('[data-segment-text-model="seg-1"]') as HTMLSelectElement
+    const skillSelect = view.container.querySelector('[data-segment-skill="seg-1"]') as HTMLSelectElement
+    expect(modelSelect.disabled).toBe(false)
+    expect(skillSelect.disabled).toBe(false)
+    expect([...modelSelect.options].some(option => option.value !== '')).toBe(true)
+    expect([...skillSelect.options].some(option => option.value === 'skl-seg')).toBe(true)
+
+    fireEvent.change(skillSelect, { target: { value: 'skl-seg' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.skillId).toBe('skl-seg') })
+    fireEvent.click(view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.storyboardPayloads[0]?.skillId).toBe('skl-seg') })
   })
 
   it('picks the image model on the segment, not at module level', async () => {
@@ -766,9 +844,10 @@ describe('本集工作区头部排版', () => {
       child.matches('[data-script-text-model="true"]') ? 'model'
         : child.querySelector('[data-script-text-model="true"]') !== null ? 'model'
           : child.querySelector('[data-script-skill="true"]') !== null ? 'skill'
-            : child.matches('.iv-sb-selector-actions') ? 'actions' : 'other'
+            : child.querySelector('[data-segment-count]') !== null ? 'count'
+              : child.matches('.iv-sb-selector-actions') ? 'actions' : 'other'
     ))
-    expect(rowOrder).toEqual(['model', 'skill', 'actions'])
+    expect(rowOrder).toEqual(['model', 'skill', 'count', 'actions'])
     expect(selectorRow.textContent).toContain(en.scriptDirectorSkill)
     expect(selectorRow.querySelector('[data-segment-auto]')).toBeTruthy()
     expect(selectorRow.querySelector('[data-segment-add]')).toBeTruthy()

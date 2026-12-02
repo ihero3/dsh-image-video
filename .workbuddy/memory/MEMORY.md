@@ -47,5 +47,6 @@
 - 键盘 Esc 分层按**焦点所在 pane**：document 捕获（`useDialogFocus` 浮层）→ window 捕获（时间轴检查器）→ window 冒泡（画布检视器 / 预览）。新增 pane 级快捷键别挂在 window 冒泡，会被前置捕获监听抢走（曾导致 Esc 用例 `window spy: 0`）。
 - 三页主按钮统一类 `.iv-btn--cta`（34px），`--sm/--lg` 只服务普通按钮层级差。改样式字符串必须 bump `WORKBENCH_STYLE_VERSION` / `MODERN_THEME_VERSION`，否则宿主热替换注入旧表。
 - **同一层级的页签必须同规格**：剧本页 `.iv-tab` 与快速创作 `.iv-quick-tabs--minor .iv-btn` 都是「分区头模式页签」，现统一 32px / `0 12px` / `--iv-fs-body`；只在圆角与底色上区分（胶囊 vs 方角）。单边改尺寸前先并排比另一个。
+- **改完 `lib/index.js` 必须重启 DSH 宿主**：Electron 进程启动时加载 RPC bundle，之后磁盘更新不会进内存；三条生成路径全在宿主，症状是"代码明明改了、界面生成结果仍是旧形状"。判断方法：在真机上真点一次生成看返回字段，不要只看磁盘产物或进程 inspector（ESM 插件不在 `Module._cache`，inspector 里 dynamic import 也不可用）。客户端 API 边界已有六字段兜底可顶住显示，但模型提示词/严格段数等新逻辑仍要重启才生效。
 - 真机验证入口：DSH 桌面端在 `dsh-app://app/`，CDP 9222 `/json/list` 拿 page 的 `webSocketDebuggerUrl`，用 `Runtime.evaluate` + `Page.captureScreenshot` 实际操作。改完 `lib/` 若卡在 `Loading plugins…`（插件 bundle 404），`touch lib/client/plugin.js` 后刷新触发宿主重扫。
 - **宿主仓库 `D:/li/deepseek-harness` 与插件仓库是两个独立 git 仓库**（300MB pack，走 GitHub HTTPS）。大仓库 push 在本机默认 `schannel` + HTTP/2 下会 `sideband packet disconnect` / `failed to receive handshake`；已设 `http.version=HTTP/1.1` + `http.postBuffer=500MB` 后稳定。仍在 SSL 握手阶段失败时，单纯重试 1–3 次就能过（网络抖动），别据此判断凭据坏了。图标改动在宿主仓库的 `apps/desktop/resources-fork/`，改完 `pnpm run render:fork-icons` 重生成，**必须重新打包/重启宿主**才生效。

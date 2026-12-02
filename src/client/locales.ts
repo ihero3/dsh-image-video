@@ -174,6 +174,9 @@ export type WorkbenchLocaleKey =
   | 'scriptSplitNeedsScript'
   | 'scriptSplitDone'
   | 'scriptSplitFailed'
+  | 'scriptSegmentCount'
+  | 'scriptSegmentCountHint'
+  | 'scriptSplitCountInvalid'
   | 'scriptModelsFailed'
   | 'loginThreeView'
   | 'moduleQuick'
@@ -368,6 +371,11 @@ export type WorkbenchLocaleKey =
   | 'canvasReplaceBody'
   | 'canvasReplaceConfirm'
   | 'canvasReplaceCancel'
+  | 'workflowImportEpisode'
+  | 'workflowImportEpisodeHint'
+  | 'workflowImportEpisodeDone'
+  | 'workflowImportEpisodeFailed'
+  | 'workflowImportReplace'
   | 'modelDefaultTag'
   | 'modelDefaultHint'
   | 'canvasStatusEmpty'
@@ -570,6 +578,7 @@ export type WorkbenchLocaleKey =
   | 'shotRefAdd'
   | 'segmentRefsLabel'
   | 'episodeSyncWorkflow'
+  | 'episodeSyncWorkflowHint'
   | 'episodeSyncWorkflowDone'
   | 'episodeSyncWorkflowFailed'
   | 'episodeExport'
@@ -853,6 +862,7 @@ export type WorkbenchLocaleKey =
   | 'pipelinePlanShots'
   | 'pipelineAuto'
   | 'pipelineAutoCountsHint'
+  | 'pipelineSummaryCount'
   | 'pipelineGenerate'
   | 'pipelineGeneratingScript'
   | 'pipelineGenerateDone'
@@ -1158,6 +1168,27 @@ export type WorkbenchLocaleKey =
   | 'demoBannerDismiss'
   | 'demoBannerRestore'
   | 'helpDemoTitle'
+  | 'pipelineGenerateElapsed'
+  | 'pipelineGenerateCancel'
+  | 'pipelineGenerateCancelled'
+  | 'shotViewCard'
+  | 'shotViewTable'
+  | 'shotFieldShotSize'
+  | 'shotFieldLighting'
+  | 'shotFieldDialogue'
+  | 'shotFieldSound'
+  | 'shotFieldCamera'
+  | 'shotFieldFinalPrompt'
+  | 'shotComposePrompt'
+  | 'shotComposeDone'
+  | 'shotCopyPrompt'
+  | 'shotCopyDone'
+  | 'shotCopyFailed'
+  | 'shotTableActions'
+  | 'shotReplan'
+  | 'shotReplanning'
+  | 'shotReplanDone'
+  | 'shotReplanFailed'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -1181,6 +1212,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanShots: 'Shots / segment',
   pipelineAuto: 'Auto',
   pipelineAutoCountsHint: 'Auto counts are estimated from script length (or recommended by the text model when selected) — still editable afterwards',
+  pipelineSummaryCount: '({value})',
   pipelineGenerate: 'Generate script',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateDone: '{n} episode(s) written into this series',
@@ -1373,6 +1405,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptSplitNeedsScript: 'Write a script before auto-splitting.',
   scriptSplitDone: 'Created {n} segments',
   scriptSplitFailed: 'Auto-split failed',
+  scriptSegmentCount: 'Segments',
+  scriptSegmentCountHint: 'Leave blank for auto; enter a number to rebuild this episode into exactly that many segments (1–{max})',
+  scriptSplitCountInvalid: 'Segment count must be a whole number from 1 to {max}',
   scriptModelsFailed: 'Could not load the text model catalog',
   loginThreeView: 'Sign in to Three Video',
   moduleQuick: 'One line, one shot',
@@ -1615,6 +1650,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasReplaceBody: 'The current graph will be replaced. You can undo with Ctrl/Cmd+Z.',
   canvasReplaceConfirm: 'Replace',
   canvasReplaceCancel: 'Cancel',
+  workflowImportEpisode: 'Import this episode',
+  workflowImportEpisodeHint: 'Map this episode\'s storyboard into a workflow (one graph per episode)',
+  workflowImportEpisodeDone: 'Imported {name}',
+  workflowImportEpisodeFailed: 'Import failed',
+  workflowImportReplace: 'Importing replaces the current graph for this episode. Continue?',
   modelDefaultTag: 'default',
   modelDefaultHint: 'Default model: ',
   canvasStatusEmpty: 'Empty canvas',
@@ -1816,6 +1856,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioLoadFailed: 'Could not load the prompt studio',
   shotRefAdd: 'Pick image / video for this shot',
   episodeSyncWorkflow: 'Sync to workflow',
+  episodeSyncWorkflowHint: 'Map the latest storyboard into this episode\'s workflow (repeat to refresh)',
   episodeSyncWorkflowDone: 'Storyboard synced to {name}',
   episodeSyncWorkflowFailed: 'Sync failed',
   episodeExport: 'Export this episode',
@@ -2334,6 +2375,27 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   demoBannerDismiss: 'Hide this hint',
   demoBannerRestore: 'Show the demo hint again',
   helpDemoTitle: 'Demo data',
+  pipelineGenerateElapsed: 'Generating · {sec}s',
+  pipelineGenerateCancel: 'Cancel',
+  pipelineGenerateCancelled: 'Generation cancelled',
+  shotViewCard: 'Cards',
+  shotViewTable: 'Table',
+  shotFieldShotSize: 'Shot size',
+  shotFieldLighting: 'Lighting',
+  shotFieldDialogue: 'Dialogue',
+  shotFieldSound: 'Sound',
+  shotFieldCamera: 'Camera',
+  shotFieldFinalPrompt: 'Final prompt',
+  shotComposePrompt: 'Compose final prompt',
+  shotComposeDone: 'Final prompt composed',
+  shotCopyPrompt: 'Copy',
+  shotCopyDone: 'Copied to clipboard',
+  shotCopyFailed: 'Clipboard unavailable',
+  shotTableActions: 'Actions',
+  shotReplan: 'Regenerate this shot',
+  shotReplanning: 'Regenerating',
+  shotReplanDone: 'Shot regenerated',
+  shotReplanFailed: 'Shot regeneration failed',
 }
 
 /** Simplified Chinese copy. */
@@ -2473,6 +2535,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanShots: '每段分镜数',
   pipelineAuto: '自动',
   pipelineAutoCountsHint: '自动：按剧本文字长度推算这三个数量（选了文本模型则由模型推荐），填好后仍可手动修改',
+  pipelineSummaryCount: '（{value}）',
   pipelineGenerate: '生成剧本',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateDone: '已写入 {n} 集，可在下面逐级增删',
@@ -2665,6 +2728,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptSplitNeedsScript: '先写一段剧本再自动拆段。',
   scriptSplitDone: '已生成 {n} 个分段',
   scriptSplitFailed: '自动拆段失败',
+  scriptSegmentCount: '分几段',
+  scriptSegmentCountHint: '留空为自动；填数字则本次重建严格按该段数拆（1–{max}）',
+  scriptSplitCountInvalid: '段数需为 1–{max} 的整数',
   scriptModelsFailed: '读取文本模型目录失败',
   loginThreeView: '登录三视',
   moduleQuick: '一句话出一镜',
@@ -2907,6 +2973,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasReplaceBody: '当前节点图会被替换。可用 Ctrl/Cmd+Z 撤销。',
   canvasReplaceConfirm: '替换',
   canvasReplaceCancel: '取消',
+  workflowImportEpisode: '导入本集工作流',
+  workflowImportEpisodeHint: '把本集分镜映射成工作流（一集一张图）',
+  workflowImportEpisodeDone: '已导入 {name}',
+  workflowImportEpisodeFailed: '导入失败',
+  workflowImportReplace: '导入会用本集分镜替换当前画布，确定继续？',
   modelDefaultTag: '默认',
   modelDefaultHint: '默认模型：',
   canvasStatusEmpty: '空画布',
@@ -3108,6 +3179,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioLoadFailed: '提取提示词读取失败',
   shotRefAdd: '为本镜选择图片 / 视频',
   episodeSyncWorkflow: '同步到工作流',
+  episodeSyncWorkflowHint: '用当前最新分镜生成/覆盖本集工作流，重复点击即刷新',
   episodeSyncWorkflowDone: '分镜已同步到 {name}',
   episodeSyncWorkflowFailed: '同步失败',
   episodeExport: '导出本集',
@@ -3509,4 +3581,25 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   demoBannerDismiss: '不再显示这条提示',
   demoBannerRestore: '重新显示演示提示',
   helpDemoTitle: '演示数据',
+  pipelineGenerateElapsed: '生成中 · {sec} 秒',
+  pipelineGenerateCancel: '取消',
+  pipelineGenerateCancelled: '已取消生成',
+  shotViewCard: '卡片',
+  shotViewTable: '表格',
+  shotFieldShotSize: '景别',
+  shotFieldLighting: '光照氛围',
+  shotFieldDialogue: '对白/旁白',
+  shotFieldSound: '音效',
+  shotFieldCamera: '运镜',
+  shotFieldFinalPrompt: '最终提示词',
+  shotComposePrompt: '合成最终提示词',
+  shotComposeDone: '最终提示词已合成',
+  shotCopyPrompt: '复制',
+  shotCopyDone: '已复制到剪贴板',
+  shotCopyFailed: '剪贴板不可用',
+  shotTableActions: '操作',
+  shotReplan: '重拆本镜',
+  shotReplanning: '重拆中',
+  shotReplanDone: '本镜已重拆',
+  shotReplanFailed: '本镜重拆失败',
 }

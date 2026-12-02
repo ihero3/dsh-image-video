@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-11-29.11'
+export const MODERN_THEME_VERSION = '2026-12-02.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -429,8 +429,8 @@ font-size:13px;line-height:1.55;
 .iv #script-step-pipeline,.iv #script-step-segments,.iv #script-step-storyboard{scroll-margin-top:8px}
 @container iv-panel (max-width:780px){.iv .iv-steps-hint{margin-left:0;flex-basis:100%;padding:3px 6px 1px}}
 @media (prefers-reduced-motion:reduce){.iv .iv-step{transition:none}}
-.iv .iv-sc-divider{display:flex;align-items:center;gap:var(--iv-sp-3);margin:var(--iv-sp-4) 0 var(--iv-sp-3);color:var(--iv-tx2);font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium)}
-.iv .iv-sc-divider::after{content:"";flex:1;height:1px;background:var(--iv-line)}
+/* 分区标题只要文字，不要横线：之前 ::after 的线在窄栏里会被挤到第二行，反而更难读。 */
+.iv .iv-sc-section-label{display:block;width:100%;margin:var(--iv-sp-4) 0 var(--iv-sp-3);color:var(--iv-tx2);font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium)}
 .iv .iv-sc-more{position:relative;display:inline-flex}
 .iv .iv-sc-more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:var(--iv-r-sm);border:1px solid var(--iv-line-2);color:var(--iv-tx2)}
 .iv .iv-sc-more>summary::-webkit-details-marker{display:none}

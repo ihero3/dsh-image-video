@@ -20,6 +20,7 @@ import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecor
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
+import { episodeWorkflowId } from '../workbench/storyboard-workflow.ts'
 import {
   activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
   timelineDurationMs, type ClipTransition, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
@@ -737,6 +738,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 工作流文档：画布维度的单一事实源（`T4-1`）。持久化随后端端点接入。
   const [workflow, setWorkflow] = useState<WorkflowRecord | undefined>(undefined)
   const [workflowState, setWorkflowState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  // 取图 effect 要在切集前读"当前图的未落库状态"，又不能把 workflow 放进依赖（会循环触发）。
+  // 用 ref 承载最新值：effect 每次跑都读到渲染时的真实快照。
+  const workflowRef = useRef(workflow)
+  workflowRef.current = workflow
+  const workflowStateRef = useRef(workflowState)
+  workflowStateRef.current = workflowState
   const [runs, setRuns] = useState<readonly WorkflowRunRecord[]>([])
   const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined)
   const [runBusy, setRunBusy] = useState(false)
@@ -747,6 +754,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [subtitleDraft, setSubtitleDraft] = useState('')
   const [subtitleBatchDraft, setSubtitleBatchDraft] = useState('')
   const [templateOpen, setTemplateOpen] = useState(false)
+  /** 一键导入本集工作流进行中（避免重复点、同步失败后能重试）。 */
+  const [workflowImportBusy, setWorkflowImportBusy] = useState(false)
   /**
    * 模板浮层：非模态抽屉，但焦点行为要和模态一致（`F17`）——打开移入、Tab 在抽屉内循环、
    * Esc 关闭、关闭后焦点还给开关按钮。以前只有 Esc/外部点击，键盘用户 Tab 进来后
@@ -984,6 +993,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 资源面板的「本集已选 / 剧集全部」由 `episodeResourceView` 切换。
   const [episodes, setEpisodes] = useState<readonly EpisodeRecord[]>([])
   const [activeEpisodeId, setActiveEpisodeId] = useWorkbenchField(api, 'activeEpisodeId')
+  // 取图 effect 要读"此刻选中的集"，但依赖里只放 activeEpisodeId 本身；ref 承载渲染快照。
+  const activeEpisodeIdRef = useRef(activeEpisodeId)
+  activeEpisodeIdRef.current = activeEpisodeId
   // 四个剧本分区共享的输入与角色卡按剧集保存/恢复（切集时先存旧的再读新的）
   useEffect(() => { switchPipelineEpisode(apiRef.current, activeEpisodeId ?? '') }, [activeEpisodeId])
   const [episodeResourceView, setEpisodeResourceView] = useState<'selected' | 'all'>('selected')
@@ -1358,29 +1370,53 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const elapsedSeconds = useElapsedSeconds(elapsedStartedAt)
 
   const activeProject = projects.find(project => project.id === activeId)
-  // 进入工作流模式（或切项目）时读回该项目的流程文档；没有就准备一份空文档
+  /**
+   * 画布一集一图（2026-12-02）：进入工作流模式 / 切项目 / 切集时，读回**当集**的流程文档。
+   *
+   * 集工作流的 id 由 `episodeWorkflowId` 固定为 `wfl-ep-<集id>`，和 `workflows/sync-episode`
+   * 写图时的 id 完全一致——所以不会拿别的集的图冒充当集，也不会因为反复同步越堆越多。
+   * 当集还没导入过时给一张空图，同样用这个固定 id：一键导入 / 手工编辑都落在同一张图上。
+   *
+   * 切集前若当前图有未落库改动（`dirty`），先 await 落库再换图。画布另有 800ms 去抖自动
+   * 保存，但切集是显式动作，等它写完才换图，绝不把用户刚拖的节点吞掉。
+   */
   useEffect(() => {
     if (mode !== 'workflow' || activeProject === undefined) return
     const project = activeProject
+    let stale = false
     void (async () => {
       try {
+        const current = workflowRef.current
+        if (current !== undefined && workflowStateRef.current === 'dirty') {
+          await apiRef.current.saveWorkflow({
+            id: current.id, projectId: current.projectId, name: current.name,
+            nodes: current.nodes, edges: current.edges,
+          })
+        }
+        if (stale) return
         const rows = await apiRef.current.listWorkflows(project.id)
-        const existing = rows[0]
+        if (stale) return
+        const episodeId = activeEpisodeIdRef.current
+        const targetId = episodeId === undefined ? undefined : episodeWorkflowId(episodeId)
+        // 没选集时回落到项目级工作流（原来的 rows[0] 行为）：未建集的项目画布照样能用。
+        // 选了集就只认该集的固定 id，绝不拿别集的图或项目级图冒充当集。
+        const existing = targetId === undefined ? rows[0] : rows.find(row => row.id === targetId)
         if (existing !== undefined) { setWorkflow(existing); setWorkflowState('saved'); return }
-        setWorkflow(current => {
-          if (current !== undefined && current.projectId === project.id) return current
+        setWorkflow(() => {
           const stamp = new Date().toISOString()
           return {
-            schemaVersion: 1, id: newWorkbenchId('wfl'), projectId: project.id,
-            name: `${project.name} 工作流`, nodes: [], edges: [], createdAt: stamp, updatedAt: stamp,
+            schemaVersion: 1, id: targetId ?? newWorkbenchId('wfl'), projectId: project.id,
+            name: targetId === undefined ? `${project.name} 工作流` : `${project.name} · 本集工作流`,
+            nodes: [], edges: [], createdAt: stamp, updatedAt: stamp,
           }
         })
         setWorkflowState('saved')
       } catch (error) {
-        setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
+        if (!stale) setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
       }
     })()
-  }, [mode, activeProject])
+    return () => { stale = true }
+  }, [mode, activeProject, activeEpisodeId])
 
   // 进入工作流模式（或切项目）读回该项目最近的运行记录
   useEffect(() => {
@@ -1540,9 +1576,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             id: pending.id, projectId: pending.projectId, name: pending.name,
             nodes: pending.nodes, edges: pending.edges,
           })
+          // 切集竞速：等待落库期间用户可能已切到别集、画布已换成那集的图。
+          // 此时旧图的自动保存结果不能再把它写回画布，也不能覆盖新图的保存态。
+          if (workflowRef.current?.id !== pending.id) return
           setWorkflow(stored)
           setWorkflowState('saved')
         } catch (error) {
+          if (workflowRef.current?.id !== pending.id) return
           setWorkflowState('failed')
           setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
         }
@@ -2520,6 +2560,37 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const addEpisodeAsset = (assetId: string): void => {
     if (activeEpisode === undefined) return
     runEpisodeAction(activeEpisode.id, () => apiRef.current.episodeAssets(activeEpisode.id, 'add', { assetId }))
+  }
+
+  /**
+   * 一键导入本集工作流（2026-12-02）：调 `workflows/sync-episode` 把分镜映射成当集图，
+   * 返回的图 id 固定为 `wfl-ep-<集id>`，正好是取图 effect 找的那张，因此导入后画布立刻
+   * 显示新图、切走再切回还是这张。整图覆盖，所以复用模板那套「替换前确认」口径；
+   * 同步失败如实报错，不假装导入成功。
+   */
+  const importEpisodeWorkflow = (): void => {
+    if (activeEpisode === undefined) return
+    const episodeId = activeEpisode.id
+    const apply = (): void => {
+      setWorkflowImportBusy(true)
+      void run(async () => {
+        try {
+          const next = await apiRef.current.syncEpisodeWorkflow(episodeId)
+          setWorkflow(next)
+          setWorkflowState('saved')
+          setNotice({ text: t('workflowImportEpisodeDone').replace('{name}', next.name), tone: 'info' })
+        } catch (error) {
+          setNotice({ text: `${t('workflowImportEpisodeFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
+        } finally {
+          setWorkflowImportBusy(false)
+        }
+      })
+    }
+    if ((workflow?.nodes.length ?? 0) > 0) {
+      setPendingTemplate({ label: t('workflowImportReplace'), run: apply })
+    } else {
+      apply()
+    }
   }
 
   const removeEpisodeResource = (resourceId: string): void => {
@@ -4488,7 +4559,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   </section>
 
                   {/* 模块2：本集工作区——选一集，编辑剧本 / 分段 / 分镜 / 生图生视频 / 工作流 */}
-                  <div className="iv-sc-divider"><span>{t('moduleEpisode')}</span></div>
+                  <div className="iv-sc-section-label" data-module-heading="episode">{t('moduleEpisode')}</div>
                   <section className="iv-module" data-module="episode">
                     <span className="iv-module-title" data-module-title="episode" hidden>{t('moduleEpisode')}</span>
                     <div className="iv-module-body" data-module-body="episode">
@@ -4619,12 +4690,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
             {mode === 'workflow' && workflow !== undefined
               ? (
-                <section className="iv-pane iv-pane--canvas" data-workbench-pane="paneCanvas" data-workbench-planned="false">
+                <section className="iv-pane iv-pane--canvas" data-workbench-pane="paneCanvas" data-workbench-planned="false" data-workflow-id={workflow.id}>
                   <PaneBoundary label={t('paneCanvas')} t={t}>
                   <div className="iv-pane-head">
                     <span className="iv-pane-tile"><Icon name="flow" size={13} /></span>
                     <h3 className="iv-pane-title">{t('paneCanvas')}</h3>
                     <div className="iv-pane-actions">
+                      <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                        aria-label={t('workflowImportEpisode')} title={t('workflowImportEpisodeHint')}
+                        data-workflow-import-episode="true"
+                        disabled={activeEpisode === undefined || workflowImportBusy}
+                        onClick={importEpisodeWorkflow}>
+                        <Icon name="flow" size={11} />{t('workflowImportEpisode')}
+                      </button>
                       <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
                         aria-label={t('templateMarket')} aria-expanded={templateOpen}
                         data-workflow-template-toggle="true"

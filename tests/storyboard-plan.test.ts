@@ -1,6 +1,9 @@
 /** Storyboard planning (A-7): deterministic, honest split of a script into shots. */
 import { describe, expect, it } from 'vitest'
 import { planStoryboard } from '../src/workbench/storyboard.ts'
+import {
+  assembleStoryboardShots, buildStoryboardStepPrompt, parseStoryboardDrafts,
+} from '../src/workbench/storyboard-plan.ts'
 
 const resources = [
   { id: 'r1', kind: 'role', name: '小雨' },
@@ -32,5 +35,40 @@ describe('planStoryboard', () => {
 
   it('rejects an empty script instead of inventing shots', () => {
     expect(() => planStoryboard({ script: '   ' })).toThrow('剧本不能为空')
+  })
+
+  it('规则拆解也给出分镜表字段与最终提示词，不编造对白/音效', () => {
+    const { shots } = planStoryboard({ script: '小雨站在雨夜街头，撑开黑伞。' })
+    const shot = shots[0]!
+    expect(shot.shotSize).toBe('中景')
+    expect(shot.lighting).toBe('光影统一')
+    expect(shot.camera).toContain('镜头运动克制')
+    expect(shot.dialogue).toBeUndefined()
+    expect(shot.sound).toBeUndefined()
+    expect(shot.finalPrompt).toContain('景别：中景')
+    expect(shot.finalPrompt).toContain('图片提示词：')
+  })
+})
+
+describe('storyboard model plan', () => {
+  it('asks for and parses the structured shot fields, then composes the final prompt', () => {
+    const prompt = buildStoryboardStepPrompt('shots', { script: '雨夜街头，小雨撑伞走来。' })
+    for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera']) {
+      expect(prompt.system).toContain(field)
+    }
+    const raw = JSON.stringify([{
+      shot: '小雨撑伞走来',
+      roles: [], props: [], scene: '',
+      action: '撑伞走来', camera: '缓慢推近',
+      shotSize: '中景', lighting: '冷蓝月光', dialogue: '', sound: '雨声',
+    }])
+    const draft = parseStoryboardDrafts(raw)[0]!
+    expect(draft.shotSize).toBe('中景')
+    expect(draft.sound).toBe('雨声')
+    const shot = assembleStoryboardShots({ roles: [], props: [], scenes: [] }, [draft])[0]!
+    expect(shot.lighting).toBe('冷蓝月光')
+    expect(shot.finalPrompt).toContain('光照氛围：冷蓝月光')
+    expect(shot.finalPrompt).toContain('运镜：缓慢推近')
+    expect(shot.finalPrompt).toContain('音效：雨声')
   })
 })

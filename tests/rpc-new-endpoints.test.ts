@@ -508,4 +508,38 @@ describe('entities/extract (B-23)', () => {
     expect(prompts[0]).toContain('只提取有台词的人物')
     expect(prompts[0]).toContain('老周在屋檐下等她')
   })
+
+  it('集生成段时顺带出分镜，并把模型给的分镜字段写进每一镜', async () => {
+    const raw = JSON.stringify([{
+      promptText: '雨夜街头，小雨撑伞走来',
+      durationSec: 10,
+      shotSize: '中景', lighting: '冷蓝月光', dialogue: '', sound: '雨声', camera: '缓慢推近',
+    }])
+    const llm = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'text-delta', index: 0, text: raw }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: raw } }
+        },
+      }),
+    }
+    const { ok, store, project } = await harness({ llm })
+    const episode = await store.createEpisode(project.id, {})
+    await store.updateEpisode(episode.id, { script: { text: '雨夜街头，小雨撑伞走来' } })
+    const result = await ok<{
+      created: Array<{ id: string; durationSec: number }>
+    }>('episodes/split', {
+      episodeId: episode.id, provider: 'deepseek', model: 'deepseek-chat',
+    })
+    expect(result.created).toHaveLength(1)
+    const saved = await store.getEpisode(episode.id)
+    expect(saved.segments).toHaveLength(1)
+    expect(saved.storyboards).toHaveLength(1)
+    const shots = saved.storyboards[0]!.shots
+    expect(shots.length).toBeGreaterThan(0)
+    expect(shots.reduce((sum, shot) => sum + shot.durationSec, 0)).toBe(result.created[0]!.durationSec)
+    expect(shots.every(shot => shot.shotSize === '中景' && shot.sound === '雨声')).toBe(true)
+    expect(shots.every(shot => shot.finalPrompt?.includes('光照氛围：冷蓝月光') === true)).toBe(true)
+  })
 })

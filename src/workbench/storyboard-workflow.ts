@@ -51,6 +51,11 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
   shots.forEach((shot, index) => {
     const imageId = `img-${shot.id}`
     const videoId = `vid-${shot.id}`
+    // 最终提示词才是送工作流节点的提示词：结构化字段、两段提示词与用户手改都在这份里。
+    // 老数据没有 finalPrompt 时回落到原来的两段提示词，不让同步失败。
+    const finalPrompt = shot.finalPrompt?.trim() === '' ? undefined : shot.finalPrompt
+    const imagePrompt = finalPrompt ?? shot.imagePrompt
+    const videoPrompt = finalPrompt ?? shot.videoPrompt
     // 按镜引用与模型写进节点参数：不改变图结构、不制造端口不匹配的连线，
     // 但也让同步过去的工作流能看到每镜用的是哪个模型和哪些素材/资源。
     const refText = shot.refs.length === 0 ? '' : JSON.stringify(shot.refs)
@@ -60,7 +65,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       position: { x: 0, y: index * 200 },
       params: {
         ...defaultParams('image-generate'),
-        prompt: shot.imagePrompt,
+        prompt: imagePrompt,
         ...shot.imageModel === undefined ? {} : { model: shot.imageModel },
         refs: refText,
       },
@@ -71,7 +76,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       position: { x: 280, y: index * 200 },
       params: {
         ...defaultParams('video-generate'),
-        prompt: shot.videoPrompt,
+        prompt: videoPrompt,
         duration: shot.durationSec,
         compare: false,
         ...shot.videoModel === undefined ? {} : { model: shot.videoModel },

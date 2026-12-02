@@ -66,6 +66,27 @@ describe('buildEpisodeWorkflow', () => {
     expect(image.params.prompt).toBe('雨夜街角')
   })
 
+  it('uses the final prompt for both workflow nodes when a shot has one', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('剧集')
+    const episode = (await store.listEpisodes(project.id))[0]!
+    const segment = await store.createSegment(episode.id, { promptText: '开场', durationSec: 10 })
+    await store.upsertStoryboard({
+      episodeId: episode.id,
+      segmentId: segment.id,
+      shots: [{
+        order: 1, durationSec: 10, imagePrompt: '画面提示词', videoPrompt: '视频提示词',
+        shotSize: '中景', lighting: '冷蓝月光',
+        finalPrompt: '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词',
+      }],
+    })
+    const graph = buildEpisodeWorkflow(await store.getEpisode(episode.id))
+    const prompts = graph.nodes.filter(node => node.kind !== 'preview').map(node => node.params.prompt)
+    expect(prompts).toHaveLength(2)
+    expect(prompts.every(prompt => prompt === '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词')).toBe(true)
+    expect(validateWorkflow(graph.nodes, graph.edges).ok).toBe(true)
+  })
+
   it('rejects the old cross-shot edge so the B1 mistake cannot come back', async () => {
     const { store } = await makeStore()
     const { episode } = await episodeWithShots(store)

@@ -22,10 +22,20 @@ export const SCRIPT_SPLIT_SYSTEM = [
   '每个分段是一个连续场景或一个完整叙事单元，能单独生成一段 5–30 秒的画面。',
   '每段要给出可直接用于生图的画面提示词：写清主体、动作、场景、光线与镜头，不要编号、不要解释。',
   '按剧情自然切分，通常 2–12 段；剧本很短时也要拆成至少 2 段。',
+  '每段尽量同时给出 shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）；没有的字段留空字符串，不要编造。',
   '只输出 JSON 数组，不要 Markdown 代码块，不要任何前后缀文字。格式：',
-  '[{"promptText":"画面提示词","durationSec":5}]',
+  '[{"promptText":"画面提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近"}]',
   'durationSec 是该段建议时长（整数秒，5–30）。',
 ].join('\n')
+
+/**
+ * 用户指定段数时的系统提示：撤掉「通常 2–12 段 / 至少 2 段」的软约束。
+ * 否则用户填 1 段或 20 段时，系统提示与用户输入互相打架，模型会自作主张改数量。
+ */
+export const SCRIPT_SPLIT_SYSTEM_EXACT = SCRIPT_SPLIT_SYSTEM.replace(
+  '按剧情自然切分，通常 2–12 段；剧本很短时也要拆成至少 2 段。',
+  '严格按用户输入中指定的段数拆，不要多也不要少；不要因为剧本短就自行合并。',
+)
 
 /** 一段拆段结果（落库前）。 */
 export interface SplitProposal {
@@ -33,21 +43,46 @@ export interface SplitProposal {
   readonly promptText: string
   /** 建议时长（秒）；模型没给时由宿主按默认值补。 */
   readonly durationSec?: number
+  /** 以下五项在分段时一并提取，供本段自动拆出的分镜继承；没有就留空。 */
+  readonly shotSize?: string
+  readonly lighting?: string
+  readonly dialogue?: string
+  readonly sound?: string
+  readonly camera?: string
 }
 
 /**
  * 构造送入模型的一条用户消息正文。
  * @param script - 剧本正文。
+ * @param count - 目标段数（可选）；给了就明确要求模型拆成这么多段。
  * @returns 带拆段要求的用户输入。
- * @throws {Error} 剧本为空或超过 {@link MAX_SPLIT_SCRIPT_CHARS} 时。
+ * @throws {Error} 剧本为空、超过 {@link MAX_SPLIT_SCRIPT_CHARS} 或段数非法时。
  */
-export function buildSplitInput(script: string): string {
+export function buildSplitInput(script: string, count?: number): string {
   const text = script.trim()
   if (text === '') throw new Error('剧本为空，无法拆段')
   if (text.length > MAX_SPLIT_SCRIPT_CHARS) {
     throw new Error(`剧本超过 ${MAX_SPLIT_SCRIPT_CHARS} 字，请先分段再拆`)
   }
-  return `请把下面这段剧本拆成分段：\n\n${text}`
+  if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > MAX_SPLIT_SEGMENTS)) {
+    throw new Error(`段数必须是 1–${MAX_SPLIT_SEGMENTS} 的整数`)
+  }
+  const requirement = count === undefined
+    ? '请把下面这段剧本拆成分段：'
+    : `请把下面这段剧本严格拆成 ${count} 个分段（不要多也不要少）：`
+  return `${requirement}\n\n${text}`
+}
+
+/** 一组可选字符串字段：只收录模型真给了的，空串跳过。 */
+function readOptionalTexts(record: Record<string, unknown>, keys: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value !== 'string') continue
+    const text = value.trim()
+    if (text !== '') result[key] = text
+  }
+  return result
 }
 
 /**
@@ -83,6 +118,7 @@ export function parseSplitProposals(raw: string): SplitProposal[] {
     proposals.push({
       promptText: promptText.trim(),
       ...durationSec === undefined ? {} : { durationSec },
+      ...readOptionalTexts(record, ['shotSize', 'lighting', 'dialogue', 'sound', 'camera']),
     })
   }
   if (proposals.length === 0) throw new Error('模型没有给出可用的分段')

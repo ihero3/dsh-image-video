@@ -384,6 +384,15 @@ describe('视觉层级契约（R7）', () => {
     expect(exportBtn.classList.contains('iv-btn--cta')).toBe(true)
   })
 
+  it('本集工作区标题只有文字，没有横线（2026-12-02）', () => {
+    // 用户反馈：线留在第二行更乱，直接去掉；标题改成普通块级文字，不参与 flex 折行。
+    const at = MODERN_THEME_STYLE.indexOf('.iv .iv-sc-section-label{')
+    expect(at).toBeGreaterThan(-1)
+    const rule = MODERN_THEME_STYLE.slice(at, MODERN_THEME_STYLE.indexOf('}', at))
+    expect(rule).toContain('display:block')
+    expect(MODERN_THEME_STYLE).not.toContain('.iv .iv-sc-divider')
+  })
+
   it('三页主按钮统一 34px；画布运行组分隔线与空态 CTA 档（2026-11-29 打磨）', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--cta{height:34px')
     expect(WORKBENCH_STYLE).toContain('.iv-wf-head-run:not(:empty){padding-left:var(--iv-sp-3);border-left:1px solid var(--iv-line-2)}')

@@ -1,0 +1,91 @@
+// @vitest-environment node
+/**
+ * 分镜结构化字段（景别 / 光照 / 对白 / 音效 / 运镜 / 最终提示词）。
+ *
+ * 钉住两条口径：老数据没有这些字段时形状不变；合成是纯字符串拼接、可重复执行。
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  composeFinalPrompt, normalizeShots, withGeneratedFinalPrompt, withShotFieldFallback,
+  type FinalPromptLabels,
+} from '../src/workbench/episodes.ts'
+
+const labels: FinalPromptLabels = {
+  shotSize: '景别', lighting: '光照氛围', dialogue: '对白/旁白', sound: '音效',
+  camera: '运镜', imagePrompt: '画面提示词', videoPrompt: '视频提示词',
+}
+
+const baseShot = {
+  id: 'shot-1', order: 1, durationSec: 5,
+  imagePrompt: '雨夜街头，主角回头', videoPrompt: '缓慢推镜',
+  refs: [],
+}
+
+describe('分镜结构化字段', () => {
+  it('老镜头没有新字段时原样保留，不塞空字符串', () => {
+    const [shot] = normalizeShots([baseShot])
+    expect(shot).toEqual(baseShot)
+  })
+
+  it('落库保留新字段并去空白', () => {
+    const [shot] = normalizeShots([{
+      ...baseShot,
+      shotSize: '  中景  ', lighting: '冷蓝月光', dialogue: '“走吧”',
+      sound: '雨声', camera: '跟拍', finalPrompt: '合成结果',
+    }])
+    expect(shot?.shotSize).toBe('中景')
+    expect(shot?.lighting).toBe('冷蓝月光')
+    expect(shot?.dialogue).toBe('“走吧”')
+    expect(shot?.sound).toBe('雨声')
+    expect(shot?.camera).toBe('跟拍')
+    expect(shot?.finalPrompt).toBe('合成结果')
+  })
+
+  it('单项超过 500 字直接拒绝，不静默截断', () => {
+    expect(() => normalizeShots([{ ...baseShot, shotSize: 'x'.repeat(501) }])).toThrow(/景别最多/)
+    expect(() => normalizeShots([{ ...baseShot, lighting: 42 }])).toThrow(/光照氛围必须是字符串/)
+  })
+
+  it('最终提示词按字段顺序拼一行一条，空字段整行略过', () => {
+    const shot = { ...baseShot, shotSize: '中景', lighting: '冷蓝月光', camera: '跟拍' }
+    const first = composeFinalPrompt(shot, labels)
+    expect(first).toBe([
+      '景别：中景',
+      '光照氛围：冷蓝月光',
+      '运镜：跟拍',
+      '画面提示词：雨夜街头，主角回头',
+      '视频提示词：缓慢推镜',
+    ].join('\n'))
+    expect(composeFinalPrompt(shot, labels)).toBe(first)
+  })
+
+  it('全空字段返回空串', () => {
+    expect(composeFinalPrompt({ ...baseShot, imagePrompt: '', videoPrompt: '' }, labels)).toBe('')
+  })
+
+  it('旧数据 finalPrompt 为 null 时不炸，照常合成', () => {
+    const shot = { ...baseShot, finalPrompt: null as unknown as string }
+    expect(withGeneratedFinalPrompt(shot).finalPrompt).toContain('图片提示词：雨夜街头，主角回头')
+  })
+
+  it('缺字段时补确定性默认值与最终提示词，已有值不覆盖', () => {
+    const filled = withShotFieldFallback(baseShot)
+    expect(filled.shotSize).toBe('中景')
+    expect(filled.lighting).toBe('光影统一')
+    expect(filled.camera).toBe('镜头运动克制，画面连贯')
+    expect(filled.dialogue).toBeUndefined()
+    expect(filled.sound).toBeUndefined()
+    expect(filled.finalPrompt).toContain('景别：中景')
+
+    const custom = withShotFieldFallback({ ...baseShot, shotSize: '特写', lighting: '暖光', camera: '拉远', finalPrompt: '手改版' })
+    expect(custom.shotSize).toBe('特写')
+    expect(custom.lighting).toBe('暖光')
+    expect(custom.camera).toBe('拉远')
+    expect(custom.finalPrompt).toBe('手改版')
+  })
+
+  it('字段齐全时不产生新对象（幂等）', () => {
+    const shot = { ...baseShot, shotSize: '中景', lighting: '光影统一', camera: '跟拍', finalPrompt: '完成' }
+    expect(withShotFieldFallback(shot)).toBe(shot)
+  })
+})

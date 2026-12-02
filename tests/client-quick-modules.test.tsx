@@ -76,6 +76,9 @@ describe('页面 · 模块化分区', () => {
     expect(episode.querySelector('[data-module-toggle]')).toBeNull()
     expect(episode.querySelector('[data-module-title="episode"]')?.textContent).toBe(en.moduleEpisode)
     expect(episode.querySelector('[data-module-title="episode"]')?.hasAttribute('hidden')).toBe(true)
+    // 可见标题只有文字，没有跟在后面的横线（2026-12-02 用户反馈）
+    expect(view.container.querySelector('[data-module-heading="episode"]')?.textContent).toBe(en.moduleEpisode)
+    expect(view.container.querySelector('.iv-sc-divider')).toBeNull()
     // 快速创作页不再承载剧本层级
     expect(view.container.querySelector('[data-quick-modules]')).toBeNull()
   })
