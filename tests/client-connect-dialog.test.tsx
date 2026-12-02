@@ -85,6 +85,17 @@ describe('connect dialog', () => {
     expect(await screen.findByText(new RegExp(authEn.hostUnavailable))).toBeTruthy()
   })
 
+  it('tells the user to fully restart DSH when the RPC channel answers 405', async () => {
+    renderDialog(apiWith({
+      authHealth: async () => {
+        throw new Error('transport failure for /image-video/auth/health: HTTP 405')
+      },
+    }))
+    await waitFor(() => {
+      expect(document.body.textContent).toContain(authEn.hostUnavailableRestart)
+    })
+  })
+
   it('offers registration and the auto-provision hint when signed out', async () => {
     renderDialog(apiWith({
       authHealth: async () => ({

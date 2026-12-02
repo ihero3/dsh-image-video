@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { WorkbenchApi } from '../src/client/api.ts'
 import { PipelineCard } from '../src/client/PipelineCard.tsx'
 import { switchPipelineEpisode } from '../src/client/workbench-store.ts'
-import { en, type WorkbenchLocaleKey } from '../src/client/locales.ts'
+import { en, zh, type WorkbenchLocaleKey } from '../src/client/locales.ts'
 
 afterEach(() => { cleanup() })
 
@@ -72,6 +72,30 @@ describe('PipelineCard · 只生成剧本', () => {
     fireEvent.change(episodes, { target: { value: '' } })
     expect(episodes.value).toBe('')
     expect(episodes.placeholder).toBe(en.pipelineAuto)
+  })
+
+  it('输入框标签改为「本集创意」，旧文案不再出现', () => {
+    const zhT = (key: WorkbenchLocaleKey): string => zh[key]
+    const { container } = render(<PipelineCard api={makeApi()} t={zhT} projectId="prj-1" />)
+    expect(container.textContent).toContain('本集创意')
+    expect(container.textContent).not.toContain('剧本 / 一句话创意')
+  })
+
+  it('生成设置摘要：自动与手填数量都带括号，自动不回显推算数字', () => {
+    const zhT = (key: WorkbenchLocaleKey): string => zh[key]
+    const { container } = render(<PipelineCard api={makeApi()} t={zhT} projectId="prj-1" />)
+    const summary = container.querySelector('[data-pipeline-settings-summary]') as HTMLElement
+    expect(summary.textContent).toContain('（自动）集 · （自动）段 · （自动）镜 · 只用规则（不调模型）')
+    expect(summary.textContent).not.toMatch(/（\d+）集/)
+
+    for (const [attr, value] of [
+      ['data-pipeline-plan-episodes', '6'],
+      ['data-pipeline-plan-segments', '7'],
+      ['data-pipeline-plan-shots', '8'],
+    ] as const) {
+      fireEvent.change(container.querySelector(`[${attr}]`) as HTMLInputElement, { target: { value } })
+    }
+    expect(summary.textContent).toContain('（6）集 · （7）段 · （8）镜 · 只用规则（不调模型）')
   })
 
   it('生成剧本按钮是独占一行的主按钮，点击后把全文交给宿主并交回集', async () => {

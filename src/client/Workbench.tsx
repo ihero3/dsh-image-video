@@ -2444,6 +2444,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }
 
+  /**
+   * 405 = 宿主没有注册 /image-video 通道。安装插件后没完全重启 DSH 是最常见原因，
+   * 直接给可操作的提示，别把 transport failure 原文甩给用户。
+   */
+  const hostErrorMessage = useCallback((error: unknown): string => {
+    const raw = error instanceof Error ? error.message : String(error)
+    return /HTTP 405/.test(raw) ? t('hostRpcNotReady') : raw
+  }, [t])
+
   /** Run one host action, surfacing failure as a notice instead of a crash. */
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true)
@@ -2451,11 +2460,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     try {
       await action()
     } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
+      setNotice({ text: hostErrorMessage(error), tone: 'error' })
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [hostErrorMessage])
 
   /**
    * 演示数据附带的 UI 草稿：剧本页四个分区与快速创作页的表单。按集隔离，用户可随时改。
@@ -2772,7 +2781,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         })
 
       } catch (error) {
-        setHealth({ status: 'failed', message: error instanceof Error ? error.message : String(error) })
+        setHealth({ status: 'failed', message: hostErrorMessage(error) })
       }
       await run(async () => {
         // 演示数据只在「宿主可用 + 一台剧集都没有 + 从未试过」时落库。
@@ -2799,7 +2808,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         await loadTasks()
       })
     })()
-  }, [fillDemoDrafts, loadOutputs, loadProjects, loadTasks, run, seedDemo, t])
+  }, [fillDemoDrafts, hostErrorMessage, loadOutputs, loadProjects, loadTasks, run, seedDemo, t])
 
   // B1 统一轮询：原「导出 2s / 运行 2.5s / 项目 5s」三个定时器收敛成**一个**定时器链
   // （有 running 任务 2s、否则 5s、±20% 抖动、`document.hidden` 停表、恢复可见立即补跳）。

@@ -103,10 +103,13 @@ export function ConnectDialog({ api, t, onClose }: ConnectDialogProps): ReactNod
       setProvider(current => current ?? next.lastProvider ?? next.providers[0]?.id)
       return next
     } catch (error) {
-      setLoadError(messageOf(error))
+      const raw = messageOf(error)
+      // 405 表示宿主没有注册 /image-video 通道：安装后未重启是最常见原因，
+      // 直接给可操作的提示，别把 transport failure 原文甩给用户。
+      setLoadError(/HTTP 405/.test(raw) ? t('hostUnavailableRestart') : raw)
       return undefined
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => { void refresh() }, [refresh])
 

@@ -1,5 +1,5 @@
 /**
- * 剧本生成卡片（2026-11-24 产品精简）：这一块**只生成剧本**——把剧本 / 一句话创意写成集。
+ * 剧本生成卡片（2026-11-24 产品精简）：这一块**只生成剧本**——把本集创意写成集。
  *
  * 分镜、画布、图片、视频、逐镜编辑等出口已从本卡片移除，它们仍在各自的工作区里，
  * 不受这里的影响。这里保留的是所有短剧功能**共享**的输入面：
@@ -214,12 +214,16 @@ export function PipelineCard(props: PipelineCardProps) {
     }
   }
 
-  /** M6：生成设置常驻展开；摘要回显当前真正生效的数量与模型，不写"自动·自动·自动"。 */
-  const draftCounts = autoCountsForScript(cleanScript)
+  /**
+   * 生成设置常驻展开；摘要里数量带括号：自动时写「（自动）」，手填时写「（6）」。
+   * 自动模式不回显推算出来的数字——那只是执行时的估算，不是用户选的档位。
+   */
+  const summaryCount = (value: number | string): string =>
+    t('pipelineSummaryCount').replace('{value}', String(value))
   const settingsSummary = [
-    `${planEpisodes === 'auto' ? draftCounts.episodes : planEpisodes}${t('planEpisodeUnit')}`,
-    `${planSegments === 'auto' ? draftCounts.segments : planSegments}${t('planSegmentUnit')}`,
-    `${planShots === 'auto' ? draftCounts.shots : planShots}${t('segmentShotUnit')}`,
+    `${summaryCount(planEpisodes === 'auto' ? t('pipelineAuto') : planEpisodes)}${t('planEpisodeUnit')}`,
+    `${summaryCount(planSegments === 'auto' ? t('pipelineAuto') : planSegments)}${t('planSegmentUnit')}`,
+    `${summaryCount(planShots === 'auto' ? t('pipelineAuto') : planShots)}${t('segmentShotUnit')}`,
     selectedModel?.model ?? t('pipelineTextModelRules'),
   ].join(' · ')
 

@@ -23,6 +23,7 @@ export type AuthLocaleKey =
   | 'close'
   | 'loadingState'
   | 'hostUnavailable'
+  | 'hostUnavailableRestart'
   | 'signedOut'
   | 'signedInLabel'
   | 'balanceLabel'
@@ -90,6 +91,7 @@ export const authZh: Record<AuthLocaleKey, string> = {
   close: '关闭',
   loadingState: '正在读取连接状态…',
   hostUnavailable: '宿主通道不可用，暂时无法读取连接状态。',
+  hostUnavailableRestart: '宿主插件尚未加载。请完全退出 DSH 后重新打开（只关窗口不够）。',
   signedOut: '未登录',
   signedInLabel: '已登录',
   balanceLabel: '余额',
@@ -158,6 +160,7 @@ export const authEn: Record<AuthLocaleKey, string> = {
   close: 'Close',
   loadingState: 'Reading connection status…',
   hostUnavailable: 'The host channel is unavailable, so the connection status cannot be read.',
+  hostUnavailableRestart: 'The host plugin has not loaded. Quit DSH completely and reopen it (closing the window is not enough).',
   signedOut: 'Not signed in',
   signedInLabel: 'Signed in',
   balanceLabel: 'Balance',

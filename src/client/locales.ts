@@ -210,6 +210,7 @@ export type WorkbenchLocaleKey =
   | 'refPreview'
   | 'busy'
   | 'failed'
+  | 'hostRpcNotReady'
   | 'noTasks'
   | 'registerAsAsset'
   | 'statusQueued'
@@ -1199,7 +1200,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   guideDescription: 'Series, media assets and generation tasks for image and video work.',
   sectionProject: 'Series',
   pipelineTitle: 'One-click film: script → shots → image → video',
-  pipelineScriptLabel: 'Script / idea',
+  pipelineScriptLabel: 'Episode idea',
   pipelineScriptPlaceholder: 'Rainy street at night — paste a full script, or just a one-line idea and let the model expand it.',
   pipelineShots: 'Shots',
   pipelineDuration: 'Seconds per shot',
@@ -1484,6 +1485,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   refPreview: 'View in preview',
   busy: 'Working…',
   failed: 'Operation failed',
+  hostRpcNotReady: 'Host plugin is not loaded. Quit DSH completely and reopen it (closing the window is not enough).',
   noTasks: 'No tasks recorded yet',
   registerAsAsset: 'Register as asset',
   statusQueued: 'Queued',
@@ -2522,7 +2524,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   guideDescription: '图片与视频创作的剧集、媒体素材与生成任务。',
   sectionProject: '剧集',
   pipelineTitle: '一键成片：剧本 → 分镜 → 生图 → 生视频',
-  pipelineScriptLabel: '剧本 / 一句话创意',
+  pipelineScriptLabel: '本集创意',
   pipelineScriptPlaceholder: '雨夜街头，林夏撑伞走来——粘贴整段剧本，或只写一句话创意，模型会补全成剧本。',
   pipelineShots: '分镜数',
   pipelineDuration: '每镜秒数',
@@ -2807,6 +2809,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   refPreview: '在预览区查看',
   busy: '处理中…',
   failed: '操作失败',
+  hostRpcNotReady: '宿主插件还没加载。请完全退出 DSH 后重新打开（只关窗口不够）。',
   noTasks: '还没有任务记录',
   registerAsAsset: '登记为素材',
   statusQueued: '排队中',
