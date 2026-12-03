@@ -120,8 +120,14 @@ describe('concurrent queue states stay consistent (R9)', () => {
     expect(registry.get(third.id)?.queuePosition).toBe(1)
     // 放行 first → third 被拉起
     gates[0]!.resolve({ outputPath: join(outputs, 'x.mp4'), bytes: 1, durationMs: 1 })
-    await new Promise(resolve => setTimeout(resolve, 100))
+    // 等 first 真正收尾并拉起 third：队列推进是异步的，固定 sleep 在机器忙时会读到旧状态。
+    // 注意排队中的任务 `status` 也是 `running`（靠 `queued` 区分），所以要等 third 排队标记消失。
+    const deadline = Date.now() + 5000
+    while ((registry.get(third.id)?.queued === true || registry.get(first.id)?.status === 'running') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
     expect(registry.get(first.id)?.status).toBe('succeeded')
     expect(registry.get(third.id)?.status).toBe('running')
+    expect(registry.get(third.id)?.queued).toBeFalsy()
   }, 30_000)
 })

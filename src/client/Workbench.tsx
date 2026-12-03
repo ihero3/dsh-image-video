@@ -1495,11 +1495,23 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           savedShotFieldsRef.current = shotFieldsSignature(existing.nodes)
           // 画布只按 record.id 重新播种，同一 id 但内容变了（切回来时刚写过盘、
           // 或别处同步过）不会重播——这里显式打一次「外部改动」标记，让画布重播。
-          setWorkflow(current => (current?.id === existing.id
-            && JSON.stringify(current.nodes) === JSON.stringify(existing.nodes)
-            && JSON.stringify(current.edges) === JSON.stringify(existing.edges)
-            ? current
-            : existing))
+          // 但**正在编辑的同一张图不能被盘上的内容盖回去**：去抖还没落库时读到的是旧值，
+          // 覆盖就等于吞掉用户刚敲的字（现场「输入一闪就没了」的另一条路径）。
+          setWorkflow(current => {
+            if (current !== undefined && current.id === existing.id) {
+              const editing = workflowStateRef.current === 'dirty' || workflowStateRef.current === 'saving'
+              const same = JSON.stringify(current.nodes) === JSON.stringify(existing.nodes)
+                && JSON.stringify(current.edges) === JSON.stringify(existing.edges)
+              // 内容一样 → 留原对象（少一次无谓渲染）；内容不同但正在编辑 → 也留原对象。
+              if (same || editing) return current
+            }
+            return existing
+          })
+          if (workflowRef.current?.id === existing.id
+            && (workflowStateRef.current === 'dirty' || workflowStateRef.current === 'saving')) {
+            // 编辑中：保存态保持不变，交给去抖落库那条线自己收尾。
+            return
+          }
           setWorkflowState('saved')
           return
         }
@@ -1518,7 +1530,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       }
     })()
     return () => { stale = true }
-  }, [mode, activeProject, activeEpisodeId])
+    // 依赖只放 `activeProject?.id`，**不能放对象本身**：`activeProject` 是从 `projects` 里
+    // `find` 出来的，而统一轮询每 5s 就 `setProjects(newList)`（宿主每次都返回新数组新对象），
+    // 对象引用一变这个 effect 就重跑 → 重读刚写的图 → 覆盖画布正在编辑的内容。
+    // 真机现场就是「输入一闪就没了、连检视器都被清空」：轮询赶在用户打字期间把图重播了一遍。
+  }, [mode, activeProject?.id, activeEpisodeId])
 
   // 进入工作流模式（或切项目）读回该项目最近的运行记录
   useEffect(() => {
@@ -1541,7 +1557,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       }
     })()
     return () => { stale = true }
-  }, [mode, activeProject, workflow?.id])
+    // 同取图 effect：只认项目 id，别认对象（轮询每 5s 换一次引用会导致无谓重拉）。
+  }, [mode, activeProject?.id, workflow?.id])
 
   // 是否有运行中的流程（供统一轮判别节奏，`B1`）
   const runningRun = runs.some(run => run.status === 'running')
@@ -1649,6 +1666,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }, [timelineDirty, timeline, mode])
 
   // 画布改动 → 去抖落库（`T4-1` 单一事实源 + 保存四态）
+  //
+  // 两条纪律（2026-12-03 现场「输入一闪就没了」之后定的）：
+  // 1. **落库结果不回灌画布**。提交的是 800ms 前的快照 `pending`，等待期间用户可能还在敲字，
+  //    此时用宿主返回的 `stored` 覆盖 `workflow` 就等于把刚敲的字换回旧值。只在「画布内容
+  //    自提交后没再变过」时才接受回流（那种情况下两者本来就等价）。
+  // 2. **保存期间的新改动不能丢**。置 `saving` 后 `workflowDirty` 变 false，effect 会被跳过，
+  //    用户这几笔改动就再没人写了。所以收尾时手动比对「当前内容是否就是刚存的那份」，
+  //    不是就把它重新标成 `dirty`，让下一轮去抖把它写进去。
   const workflowDirty = workflowState === 'dirty'
   useEffect(() => {
     if (mode !== 'workflow' || !workflowDirty || workflow === undefined) return
@@ -1673,8 +1698,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           if (shotFieldsChanged && pending.id.startsWith('wfl-ep-')) {
             void apiRef.current.syncShotFields(pending.id).catch(() => undefined)
           }
-          setWorkflow(stored)
-          setWorkflowState('saved')
+          // 见上方纪律 1：只有内容没再变过才接受宿主回流（拖动后 handle 归一化要靠它）。
+          let stillPending = false
+          setWorkflow(current => {
+            if (current === undefined || current.id !== pending.id) return current
+            const untouched = JSON.stringify(current.nodes) === JSON.stringify(pending.nodes)
+              && JSON.stringify(current.edges) === JSON.stringify(pending.edges)
+            if (untouched) return stored
+            stillPending = true
+            return current
+          })
+          // 见上方纪律 2：保存期间又改了 → 再挂一轮，别让这几笔改动悬空。
+          setWorkflowState(current => (stillPending || current === 'dirty' ? 'dirty' : 'saved'))
         } catch (error) {
           if (workflowRef.current?.id !== pending.id) return
           setWorkflowState('failed')
@@ -3094,7 +3129,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       })
     }, 900)
     return () => { clearTimeout(timer) }
-  }, [dirtyRename, activeProject, renameValue, loadProjects, run])
+    // 只认项目 id：轮询每 5s 换一次 `activeProject` 引用，认对象会让重命名去抖计时器反复重置。
+  }, [dirtyRename, activeProject?.id, renameValue, loadProjects, run])
 
   useEffect(() => {
     void (async () => {

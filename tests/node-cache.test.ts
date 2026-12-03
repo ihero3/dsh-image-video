@@ -87,8 +87,13 @@ describe('cross-run success cache (R-FLW-5)', () => {
     })
     await runner.begin(graph('会被删掉'))
     await vi.waitFor(async () => { expect(calls).toHaveLength(1) })
-    const entry = await store.lookupNodeCache(nodeCacheKey({ kind: 'video-generate', args: { prompt: '会被删掉', duration: 5, aspectRatio: '16:9', compare: false } }))
-    expect(entry).toBeDefined()
+    // 缓存条目是执行完之后才写的：`calls` 有值不等于缓存已落账，得轮询等它出现。
+    const cacheKey = nodeCacheKey({ kind: 'video-generate', args: { prompt: '会被删掉', duration: 5, aspectRatio: '16:9', compare: false } })
+    const entry = await vi.waitFor(async () => {
+      const found = await store.lookupNodeCache(cacheKey)
+      expect(found).toBeDefined()
+      return found
+    })
     await rm(entry!.outputPath, { force: true })
 
     await runner.begin(graph('会被删掉'))

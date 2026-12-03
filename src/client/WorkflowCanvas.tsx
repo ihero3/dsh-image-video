@@ -781,11 +781,12 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, ref
   const flowRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const lastPushed = useRef<string>('')
-  /** 画布播种的「这份图」标识：id 相同但内容变了也要重播（切集切回来就是这种情况）。 */
+  /**
+   * 画布播种的「这份文档」标识：只记 `record.id`。
+   * **绝不能加内容指纹**——画布每次回写都让 `record` 变新对象，按内容判换代会把
+   * 用户正在输入的内容用盘上的旧值覆盖掉（现场「输入一闪就没了」就是这么来的）。
+   */
   const seededId = useRef<string>('')
-  const seededFingerprint = useRef<string>('')
-  /** 上一次 record 变化是不是画布自己 `onChange` 推上去的（用户正在编辑，不能回灌）。 */
-  const selfPushed = useRef(false)
   const clipboard = useRef<CanvasClipboard | undefined>(undefined)
   const workflowFileRef = useRef<HTMLInputElement | null>(null)
   // B4：快照历史栈（A3 落地前撤销/重做的家）。解构出稳定身份的回调，
@@ -892,48 +893,28 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, ref
   }, [maximized])
 
   /**
-   * 文档换了一份（例如切项目 / 切集）才重新播种；同一份文档的编辑不回灌，避免打断拖拽。
+   * 文档换了一份（切项目 / 切集 / 导入新建）才重新播种；画布自己的编辑一律不回灌。
    *
-   * 「换了一份」不能只看 id：切集切回来时 id 还是 `wfl-ep-<同集id>`，但盘上的内容
-   * 可能已经被改过（切集落库、别处同步、导入）。只看 id 会让画布保留内存里的旧节点，
-   * 用户看到的就是「填好的分镜属性没了」。所以按 `id + 内容指纹` 判换代：
-   * 内容一致就当同一份（不打断拖拽），内容不同就重播。
+   * 这里**刻意只看 `record.id`**，不看内容。曾经按「id + 内容指纹」判换代，想顺手解决
+   * 「切集切回来读到被别处改过的盘」，结果是灾难：画布每次 `onChange` 回写都会让 `record`
+   * 变成新对象，指纹一变就重播，把盘上的旧内容盖回用户刚敲进去的字——现场表现就是
+   * 「输入一闪就没了」，连节点检视器都被连带清空。而「这次变化是画布自己推的」只能靠一个
+   * 会被后续无关渲染悄悄改掉的标记来猜，本来就不可靠，所以整条路撤掉。
+   *
+   * 模板市场那种「同一 id 整图替换」由下面按 `replaceRevision` 走历史提交的 effect 处理。
+   * 代价：同一集在别处被改过、切回来不会自动刷新——用户正在打字时被覆盖要严重得多。
    */
   useEffect(() => {
-    const fingerprint = `${record.id}#${record.nodes.length}/${record.edges.length}#${
-      JSON.stringify(record.nodes.map(node => [node.id, node.params]))
-    }`
-    if (seededId.current === record.id && seededFingerprint.current === fingerprint) return
-    // 这次 record 变化是画布自己回写的（用户正在编辑），不是外部换图：
-    // 记住新指纹就好，绝不拿它覆盖画布本地状态。
-    if (selfPushed.current) {
-      selfPushed.current = false
-      seededFingerprint.current = fingerprint
-      return
-    }
-    // 首次播种（还没播过任何图）必须按「换了一份」处理：清选择态、让回写 effect 跑一遍
-    // 把旧数据补全（缺 handle 的边补端口 id）。
-    const sameDoc = seededId.current === record.id && seededFingerprint.current !== ''
+    if (seededId.current === record.id) return
     seededId.current = record.id
-    seededFingerprint.current = fingerprint
     const nextNodes = toCanvasNodes(record, referenceSources)
     const nextEdges = toCanvasEdges(record)
     setNodes(nextNodes)
     setEdges(nextEdges)
-    // 同一文档但内容变了 = 外部来源的整图替换（切集回来、导入、同步）：撤销栈也整份重做，
-    // 否则撤销一步会跳进另一份内容的图里。两个分支都重做，差异只在要不要清选择态。
+    // 换了一份文档：撤销栈整份重做，否则撤销一步会跳进另一份内容的图里。
     resetHistory({ nodes: nextNodes, edges: nextEdges })
-    if (!sameDoc) {
-      setSelectedIds([])
-      setOnboardingDismissed(false)
-    } else {
-      // 同一 id 但内容换了（切回来读到新盘）：把「已推给事实源」的指纹对齐，
-      // 否则这次重播会被当成用户改动再回写一遍，覆盖掉刚落库的内容。
-      // 首次播种（!sameDoc）不对齐——那时需要回写 effect 跑一遍把旧数据补全
-      // （例如缺 handle 的边补端口 id），这是既有行为。
-      const reseeded = merge(record, nextNodes, nextEdges)
-      lastPushed.current = JSON.stringify({ nodes: reseeded.nodes, edges: reseeded.edges })
-    }
+    setSelectedIds([])
+    setOnboardingDismissed(false)
   }, [record, referenceSources, setNodes, setEdges, resetHistory])
 
   // 图变化 → 回写唯一事实源（选择不在其中）。
@@ -942,9 +923,6 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, ref
     const fingerprint = JSON.stringify({ nodes: merged.nodes, edges: merged.edges })
     if (fingerprint === lastPushed.current) return
     lastPushed.current = fingerprint
-    // 标记这次 record 变化是「画布自己推上去的」：播种 effect 看到这个标记就跳过重播，
-    // 否则用户每敲一个字都会被 record 回灌一次，输入框内容当场被抹掉。
-    selfPushed.current = true
     onChange(merged)
   }, [nodes, edges, record, onChange])
 

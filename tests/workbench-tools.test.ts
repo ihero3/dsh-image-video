@@ -60,6 +60,16 @@ async function touch(dir: string, name: string): Promise<string> {
   return path
 }
 
+/** 轮询等待条件成立：运行是异步推进的，固定 sleep 在机器忙时会误报「还在 running」。 */
+async function pollUntil<T>(probe: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 5000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await probe()
+    if (done(value) || Date.now() > deadline) return value
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
 describe('agent tool surface (T6-3)', () => {
   it('lists workflow templates without needing a project (A67)', async () => {
     const { call } = await harness()
@@ -368,8 +378,11 @@ describe('agent tool surface (T6-3)', () => {
     const started = await call('workbench_workflow', { action: 'run', projectId: project.id, workflowId })
     expect((started.value as { run: { id: string } }).run.id).toBeTruthy()
 
-    await new Promise(resolve => { setTimeout(resolve, 150) })
-    const runs = await call('workbench_workflow', { action: 'runs', projectId: project.id })
+    const runs = await pollUntil(
+      () => call('workbench_workflow', { action: 'runs', projectId: project.id }),
+      result => (result.value as { runs: Array<{ status: string }> }).runs[0]?.status !== undefined
+        && (result.value as { runs: Array<{ status: string }> }).runs[0]?.status !== 'running',
+    )
     const run = (runs.value as { runs: Array<{ status: string; nodes: Array<{ id: string; status: string; outputPath?: string }> }> }).runs[0]
     expect(run?.status).toBe('succeeded')
     expect(run?.nodes[0]).toMatchObject({ id: 'v', status: 'succeeded' })

@@ -266,8 +266,13 @@
 - [x] **W-15 视频「点哪里都能播」**：素材行（行/缩略图/文件名/播放徽标）、剧集与本集资源行、画布节点产物统一走 `openMediaPreview()`，视频音频直接进播放器；`WorkflowCanvas.onPreview` 加第三参数 `autoplay`；预览块折叠时点击自动展开；预览舞台首帧整块变 `button`；新增 `openedAssetId` 让「当前素材」与生成表单的 `selectedId` 解耦（看片不污染参考素材）｜`test:` `client-preview-media-kind`、`client-series-resources-list`、`workflow-canvas.client`｜R-FLW-2｜W-14
 - [x] **W-14 去掉节点「引用（JSON）」**：`storyboard`/`image-generate`/`video-generate` 的 `refs` 参数全部移除，分镜同步不再写 `JSON.stringify(shot.refs)`，文案键 `paramRefs` 中英两份一并删除；画布引用语义只看连线，旧图里的 `refs` 由 `normalizeGraph` 白名单自动丢弃；`ShotRecord.refs`（剧本侧数据）保留不动｜`test:` `workflow-storyboard-node`、`workbench-episode-sync-export`｜R-FLW-2｜W-13
 
+- [x] **W-16 分镜属性切集 / 切剧不丢**：画布播种从「只看 `record.id`」改为「`id` + 内容指纹（节点/边数 + 每节点 `[id, params]`）」，一集一画布 id 固定导致切回来不重播的问题解决；新增 `selfPushed` 标记区分「画布自己回写」与「外部换图」，避免用户输入被 record 回灌清空；取图 effect 只认属于本剧的集（`episode.projectId === project.id`），堵掉跨项目集 id 算出别集 `wfl-ep-*` → 新建空图 → 覆盖原图的链路；切集保存改为「图存在就写 + 失败重试一次 + 仍失败不换图」｜`test:` `client-workflow-episode-persist`（新建三例）｜R-FLW-1｜W-15
+- [x] **W-17 宿主侧用例时序抖动清零**：`workflow-storyboard-node`、`workflow-node-semantics`、`host-media-generate`、`structured-logs`、`e2e-final`、`workbench-tools` 共 7 处固定 `sleep(60~150ms)` 改轮询到「运行不再 running」；渲染队列轮询改看 `queued`（排队中 `status` 也是 `running`）｜—｜R-NFR-5｜W-16
+
+- [x] **W-18 输入一闪就没（画布回灌回路）**：播种 effect 退回只看 `record.id`——上一轮用它判「id + 内容指纹」制造了自激回灌（每次回写都生成新 `record` → 指纹变 → 重播 → 用盘上旧值覆盖 `nodes` 并 `setSelectedIds([])`，表现为输入清空 + 检视器消失）；取图 / 运行 / 重命名三个 effect 的依赖从 `activeProject` 对象收窄到 `activeProject?.id`（轮询每 5s 换引用会重跑取图）；自动保存不再无条件用宿主返回值回灌，只在画布内容自提交后未变时接受，否则重新标 dirty 补存｜`test:` `client-workflow-episode-persist`（+3 例）｜R-FLW-1｜W-16
+
 ### 16.2 本轮验证基线（2026-12-03）
 
-- 全量：**231 文件通过 | 3 跳过，1585 用例通过 | 5 跳过，0 失败**（`pnpm exec vitest run --maxWorkers=2 --retry=0`）。
-- typecheck、设计门禁、构建、体积门禁均通过；入口 29,828 B / gzip 9,886（预算 30,000 / 10,200），总产物 1,839,576 B / gzip 410,859（预算 1,854,000 / 414,000，余量约 3.1 KB）。
-- 真机建议：宿主完全退出重开后，在「同步到工作流」后的画布里点开一个分镜节点，确认卡片显示最终提示词、检视器按连的图片/视频下游激活属性；「只运行此节点」点分镜节点不应调用生图/生视频模型；素材引用节点选中后卡片应出现缩略图，换素材后卡片即时变化，选择弹层是视口级 480px 卡片网格、不被检视器裁切。
+- 全量：**232 文件通过 | 3 跳过，1591 用例通过 | 5 跳过，0 失败**（`pnpm exec vitest run --maxWorkers=2 --retry=0`）。
+- typecheck、设计门禁、构建、体积门禁均通过；入口 29,830 B / gzip 10,080（预算 30,000 / 10,200），总产物 1,842,717 B / gzip 411,883（预算 1,854,000 / 414,000）。
+- 真机建议：宿主完全退出重开后，①三类节点（分镜 / 图片生成 / 视频生成）检视器里不应再有「引用（JSON）」；②素材行任意位置点击、资源行、画布视频节点产物点开都直接进播放；③**在任一节点属性框里连续输入，字必须留住、检视器不能消失**（W-18 的核心，本轮最该点验的一条）；④填好分镜属性后切集、切剧再切回来，节点与属性都还在。

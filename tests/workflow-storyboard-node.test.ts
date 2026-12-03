@@ -136,7 +136,10 @@ describe('compose executor in a run', () => {
       schemaVersion: 1, id: flow.id, projectId: project.id, name: flow.name,
       nodes: flow.nodes, edges: flow.edges, createdAt: '', updatedAt: '',
     })
-    await new Promise(resolve => setTimeout(resolve, 120))
+    await pollUntil(
+      async () => (await workbench.listRuns(project.id))[0],
+      run => run !== undefined && run.status !== 'running',
+    )
     const run = (await workbench.listRuns(project.id))[0]
     const sb = run?.nodeRuns.find(node => node.kind === 'storyboard')
     expect(sb?.status).toBe('succeeded')

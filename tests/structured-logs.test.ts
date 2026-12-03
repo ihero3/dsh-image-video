@@ -23,6 +23,16 @@ async function store(): Promise<WorkbenchStore> {
   return new WorkbenchStore({ directory })
 }
 
+/** 轮询等待条件成立：运行是异步推进的，固定 sleep 在机器忙时会误报「一条都没记」。 */
+async function pollUntil<T>(probe: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 5000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await probe()
+    if (done(value) || Date.now() > deadline) return value
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
 describe('structured logs (T7-3)', () => {
   it('logs one generation event carrying taskId, provider, model, duration and status', async () => {
     const workbench = await store()
@@ -61,7 +71,7 @@ describe('structured logs (T7-3)', () => {
       nodes: [{ id: 'v', kind: 'video-generate', position: { x: 0, y: 0 }, params: { prompt: '齿轮' } }],
       createdAt: '', updatedAt: '',
     })
-    await new Promise(resolve => { setTimeout(resolve, 120) })
+    await pollUntil(async () => entries.length, count => count > 0)
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({
       event: 'workflow-node', runId: 'run-1', nodeId: 'v', kind: 'video-generate', status: 'succeeded', attempt: 1,
@@ -81,7 +91,9 @@ describe('structured logs (T7-3)', () => {
       createdAt: '', updatedAt: '',
     }
     const job = registry.start(timeline)
-    await new Promise(resolve => { setTimeout(resolve, 100) })
+    // 等完成事件出现：render 与 render-finished 是两次异步落账，等哪一条都可能先到，
+    // 所以等「渲染任务本身不再是 running」再断言日志条数。
+    await pollUntil(async () => registry.get(job.id)?.status, status => status !== undefined && status !== 'running')
     const started = entries.filter(entry => entry.event === 'render')
     expect(started).toHaveLength(1)
     expect(started[0]).toMatchObject({
