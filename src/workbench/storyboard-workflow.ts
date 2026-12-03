@@ -1,11 +1,14 @@
 /**
  * 分镜 → 工作流的确定性映射（集重构 M5）。
  *
- * 每条镜头对应 `image-generate → video-generate` 两个节点，**每镜独立成一支**，
- * 各自的 `video-generate` 汇聚到同一个 `preview`。
+ * 每条镜头对应一支 `storyboard → image-generate → video-generate` 链：
+ * - `storyboard` 是**一镜一节点**，承载该镜的提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数，
+ *   执行时把这些输入合成最终提示词；
+ * - `image-generate` / `video-generate` 引用分镜节点的最终提示词，各自产出首帧图与镜头视频；
+ * - 每镜独立成支，各自的 `video-generate` 汇聚到同一个 `preview`。
  *
  * 早期版本把镜头串成 `img1 → vid1 → img2 → vid2 → preview`，但 `video-generate` 的输出是
- * `media`，`image-generate` 的输入是 `text`，端口不兼容 → `validateWorkflow` 产出
+ * `media`，`image-generate` 的输入只收文本/图片，端口不兼容 → `validateWorkflow` 产出
  * `port-mismatch` → 画布运行按钮禁用（评审清单 B1）。镜头本就是"逐镜独立生成"的语义，
  * 改成并行分支既消除不匹配，也不会把上一镜的成片误当下一镜的生图提示词。
  *
@@ -16,11 +19,32 @@
  */
 
 import type { EpisodeRecord } from './episodes.ts'
+import { storyboardPromptText } from './storyboard-prompt.ts'
 import { defaultParams, WORKFLOW_SOURCE_HANDLE, WORKFLOW_TARGET_HANDLE, type WorkflowEdge, type WorkflowNode } from './workflow.ts'
 
 /** 工作流 id：一集一份，重复同步复用。 */
 export function episodeWorkflowId(episodeId: string): string {
   return `wfl-ep-${episodeId}`
+}
+
+/**
+ * 画布上分镜字段的签名：用于判断一次画布保存是否真的改过分镜属性。
+ *
+ * 只取带 `shotId` 的 storyboard/image/video 节点上的可回写字段，与位置/连线/自定义名无关——
+ * 拖节点不该触发「画布→剧本」回写。客户端与宿主不共享状态，签名用稳定顺序拼接即可。
+ */
+export function shotFieldsSignature(
+  nodes: readonly { readonly kind: string; readonly params: Readonly<Record<string, string | number | boolean>> }[],
+): string {
+  const fields = ['finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration', 'prompt', 'ratio', 'size'] as const
+  return nodes
+    .filter(node => node.kind === 'storyboard' || node.kind === 'image-generate' || node.kind === 'video-generate')
+    .map(node => {
+      const id = typeof node.params.shotId === 'string' ? node.params.shotId : ''
+      return `${id}:${fields.map(field => String(node.params[field] ?? '')).join('|')}`
+    })
+    .sort()
+    .join(';')
 }
 
 /** 同步结果：可直接交给 `store.saveWorkflow`。 */
@@ -49,6 +73,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
   }
 
   shots.forEach((shot, index) => {
+    const storyboardId = `sb-${shot.id}`
     const imageId = `img-${shot.id}`
     const videoId = `vid-${shot.id}`
     // 最终提示词才是送工作流节点的提示词：结构化字段、两段提示词与用户手改都在这份里。
@@ -56,34 +81,69 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
     const finalPrompt = shot.finalPrompt?.trim() === '' ? undefined : shot.finalPrompt
     const imagePrompt = finalPrompt ?? shot.imagePrompt
     const videoPrompt = finalPrompt ?? shot.videoPrompt
-    // 按镜引用与模型写进节点参数：不改变图结构、不制造端口不匹配的连线，
-    // 但也让同步过去的工作流能看到每镜用的是哪个模型和哪些素材/资源。
-    const refText = shot.refs.length === 0 ? '' : JSON.stringify(shot.refs)
+    // 模型写进节点参数：不改变图结构，但让同步过去的工作流能看到每镜用的是哪个模型。
+    // 按镜引用（shot.refs）不再落进节点参数——画布上的引用就是连线，
+    // 节点上的 refs JSON 既不能编辑也不参与执行，已经移除。
+    // 分镜的七项属性都落到 storyboard 节点上：提示词、比例、尺寸、秒数、
+    // 景别、光照、对白、音效、运镜；最终提示词是这些输入合出来的结果，不是另一个输入。
+    const storyboardParams = {
+      shotId: shot.id,
+      prompt: storyboardPromptText(shot.imagePrompt, shot.videoPrompt),
+      ratio: '16:9',
+      size: '',
+      duration: shot.durationSec,
+      shotSize: shot.shotSize ?? '',
+      lighting: shot.lighting ?? '',
+      dialogue: shot.dialogue ?? '',
+      sound: shot.sound ?? '',
+      camera: shot.camera ?? '',
+    }
+    // image/video 节点保留同一份字段副本：既有工作流、手工加的节点与反向回写都还认它。
+    // 执行时以上游 storyboard 合成的文本为准，这里的副本不重复送模型。
+    const shotParams = {
+      shotId: shot.id,
+      finalPrompt: finalPrompt ?? '',
+      prompt: imagePrompt,
+      shotSize: shot.shotSize ?? '',
+      lighting: shot.lighting ?? '',
+      dialogue: shot.dialogue ?? '',
+      sound: shot.sound ?? '',
+      camera: shot.camera ?? '',
+    }
+    nodes.push({
+      id: storyboardId,
+      kind: 'storyboard',
+      position: { x: 0, y: index * 220 },
+      params: { ...defaultParams('storyboard'), ...storyboardParams },
+    })
     nodes.push({
       id: imageId,
       kind: 'image-generate',
-      position: { x: 0, y: index * 200 },
+      position: { x: 260, y: index * 220 },
       params: {
         ...defaultParams('image-generate'),
-        prompt: imagePrompt,
+        ...shotParams,
         ...shot.imageModel === undefined ? {} : { model: shot.imageModel },
-        refs: refText,
       },
     })
     nodes.push({
       id: videoId,
       kind: 'video-generate',
-      position: { x: 280, y: index * 200 },
+      position: { x: 520, y: index * 220 },
       params: {
         ...defaultParams('video-generate'),
+        ...shotParams,
         prompt: videoPrompt,
         duration: shot.durationSec,
         compare: false,
         ...shot.videoModel === undefined ? {} : { model: shot.videoModel },
-        refs: refText,
       },
     })
-    // 只在镜头内部连 image → video；镜头之间不连线，避免 media → text 的端口不匹配。
+    // 分镜节点同时喂给图片与视频节点：两者都从它读最终提示词。
+    // storyboard.output='any' 与 image(input=image)/video(input=media) 都兼容；
+    // 图片节点的产物再作为视频节点的首帧，沿用既有语义。
+    link(storyboardId, imageId)
+    link(storyboardId, videoId)
     link(imageId, videoId)
     videoIds.push(videoId)
   })
@@ -93,7 +153,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
   nodes.push({
     id: previewId,
     kind: 'preview',
-    position: { x: 560, y: Math.round((shots.length - 1) * 100) },
+    position: { x: 780, y: Math.round((shots.length - 1) * 110) },
     params: defaultParams('preview'),
   })
   // media → media，端口兼容；每个镜头各自产出一路预览输入。

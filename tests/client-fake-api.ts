@@ -125,6 +125,7 @@ export function fakeApi(options: {
   const referencedAssetIds = new Set<string>(options.referencedAssetIds ?? [])
   /** `workflows/run` 收到的入参（B4 单节点运行断言用）。 */
   const runPayloads: Array<{ workflowId: string; only?: readonly string[] }> = []
+  const syncShotFieldPayloads: Array<{ workflowId: string }> = []
   /** `B-9`：`composeMedia` 收到的入参（测试断言用，含 B-3 参数化字段）。 */
   const composePayloads: Array<{ projectId: string; prompt: string; resourceIds?: readonly string[]; pose?: string; lens?: string; styleNote?: string; cropScene?: unknown }> = []
   /** `B-10`：`extractPrompt` 收到的入参（测试断言用）。 */
@@ -938,6 +939,11 @@ export function fakeApi(options: {
       workflows.push(created)
       return created
     },
+    syncShotFields: async workflowId => {
+      calls.push('workflows/sync-shot-fields')
+      syncShotFieldPayloads.push({ workflowId })
+      return syncShotFieldPayloads.length
+    },
     // `F3`：在飞生成快照（宿主注册表口径，带 startedAt）
     listRunningTasks: async () => { calls.push('tasks/running'); return [...runningGenerations] },
     runWorkflow: async (workflowId, only, exactOnly) => {
@@ -1236,7 +1242,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
@@ -1284,6 +1290,12 @@ export async function openCreateTab(view: { container: HTMLElement }, tab: 'imag
   await waitFor(() => { expect(view.container.querySelector(`[data-create-panel="${tab}"]`)).toBeTruthy() })
 }
 
+/**
+ * 在素材列表里**选中**某个素材（生成表单「用选中素材」的取值来源）。
+ * 注意与点开预览区分：点行只算"看一眼"，不会选中，必须点复选框。
+ * @param view - `render` 返回的视图。
+ * @param name - 素材文件名（`baseName`）。
+ */
 /**
  * 素材面工具栏里的刷新按钮：顶栏也有一个同名的刷新，所以按面板范围取。
  * @param container - 渲染容器（通常是 `view.container`）。

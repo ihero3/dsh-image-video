@@ -146,6 +146,49 @@ const VIDEO_RESOLUTION_OPTIONS = [
 ] as const
 
 /**
+ * 分镜结构化属性：图片/视频生成节点共用，把剧本里的一镜带到画布上。
+ *
+ * `shotId` 是「画布 → 剧本」反向回写的定位键（分镜同步时写入，用户不改）；
+ * 其余五项对应 LiblibTV 分镜表的五个字段（景别/光照/对白/音效/运镜），
+ * 连同秒数（`duration`）与最终提示词（`finalPrompt`）构成一镜的完整属性。
+ * 秒数与最终提示词已由各自的生成节点字段承载，这里不再重复。
+ *
+ * 「一镜一分镜节点」改造后，`storyboard` 节点也带同一组字段（外加提示词/比例/尺寸/引用），
+ * 并成为反向回写的首选来源；生成节点上的副本保留给手工加的旧节点与既有工作流。
+ */
+const SHOT_FIELD_PARAMS: readonly NodeParamField[] = [
+  { id: 'shotId', labelKey: 'paramShotId', type: 'text', default: '' },
+  { id: 'shotSize', labelKey: 'shotFieldShotSize', type: 'text', default: '' },
+  { id: 'lighting', labelKey: 'shotFieldLighting', type: 'text', default: '' },
+  { id: 'dialogue', labelKey: 'shotFieldDialogue', type: 'textarea', default: '' },
+  { id: 'sound', labelKey: 'shotFieldSound', type: 'text', default: '' },
+  { id: 'camera', labelKey: 'shotFieldCamera', type: 'text', default: '' },
+]
+
+/**
+ * 分镜节点（一镜一节点）的输入属性。
+ *
+ * 这是「镜头」这一层的完整语义：提示词 + 比例 + 尺寸 + 五项结构化字段 + 秒数。
+ * 最终提示词不在这里——它是这些输入经 `composeStoryboardPrompt()` 算出的**结果**，
+ * 展示在节点卡片上，并作为下游图片/视频节点的提示词引用。
+ *
+ * 曾经的 `refs`（剧本引用的 `{kind,id,order}[]` JSON）已移除：画布上的引用就是连线，
+ * 检视器「引用」区已经列出上游节点，再摆一个只读 JSON 文本框既不能改也不参与执行。
+ */
+const STORYBOARD_FIELD_PARAMS: readonly NodeParamField[] = [
+  { id: 'shotId', labelKey: 'paramShotId', type: 'text', default: '' },
+  { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '' },
+  { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '16:9', options: RATIO_OPTIONS },
+  { id: 'size', labelKey: 'paramSize', type: 'text', default: '' },
+  { id: 'duration', labelKey: 'paramDuration', type: 'number', default: 5 },
+  { id: 'shotSize', labelKey: 'shotFieldShotSize', type: 'text', default: '' },
+  { id: 'lighting', labelKey: 'shotFieldLighting', type: 'text', default: '' },
+  { id: 'dialogue', labelKey: 'shotFieldDialogue', type: 'textarea', default: '' },
+  { id: 'sound', labelKey: 'shotFieldSound', type: 'text', default: '' },
+  { id: 'camera', labelKey: 'shotFieldCamera', type: 'text', default: '' },
+]
+
+/**
  * 节点目录。顺序即画布左侧节点库的展示顺序（先能用的，后 planned）。
  *
  * `video-generate` 按 `D7` 显式承载参考视频与 `compare`（不另立 `video-edit` 节点），
@@ -161,19 +204,27 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     params: [{ id: 'text', labelKey: 'paramScript', type: 'textarea', default: '', required: true }],
   },
   {
-    kind: 'storyboard', labelKey: 'nodeStoryboard', availability: 'runnable', group: 'story', input: 'text', output: 'text',
+    // 一镜一节点：输入提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数，
+    // 执行器把它们合成最终提示词作为自身结果，下游图片/视频节点把它当提示词引用。
+    kind: 'storyboard', labelKey: 'nodeStoryboard', availability: 'runnable', group: 'story', input: 'text', output: 'any',
+    params: STORYBOARD_FIELD_PARAMS,
+  },
+  {
+    // 引用节点 = 「选中即完成」的媒体入口：选中素材/资源里的图或视频后，节点自身产出该文件，
+    // 供下游生成节点当 image/media 用。assetId 是素材库 id，执行器据此解析出真实路径。
+    kind: 'asset-reference', labelKey: 'nodeAssetReference', availability: 'runnable', group: 'story', input: 'media', output: 'asset',
     params: [
-      { id: 'shots', labelKey: 'paramShots', type: 'number', default: 4, required: true },
-      { id: 'note', labelKey: 'paramNote', type: 'text', default: '' },
+      { id: 'assetId', labelKey: 'paramAsset', type: 'text', default: '', required: true },
+      { id: 'path', labelKey: 'paramPath', type: 'text', default: '' },
     ],
   },
   {
-    kind: 'asset-reference', labelKey: 'nodeAssetReference', availability: 'runnable', group: 'story', input: 'media', output: 'asset',
-    params: [{ id: 'assetId', labelKey: 'paramAsset', type: 'text', default: '', required: true }],
-  },
-  {
-    kind: 'resource-reference', labelKey: 'nodeResourceReference', availability: 'runnable', group: 'story', input: 'any', output: 'resource',
-    params: [{ id: 'resourceId', labelKey: 'paramResource', type: 'text', default: '', required: true }],
+    // 同上，但引用资源库（角色/场景/道具等）；resourceId 解析成资源的 assetPath 供下游使用。
+    kind: 'resource-reference', labelKey: 'nodeResourceReference', availability: 'runnable', group: 'story', input: 'any', output: 'asset',
+    params: [
+      { id: 'resourceId', labelKey: 'paramResource', type: 'text', default: '', required: true },
+      { id: 'path', labelKey: 'paramPath', type: 'text', default: '' },
+    ],
   },
   {
     kind: 'motion-track', labelKey: 'nodeMotionTrack', availability: 'runnable', group: 'story', input: 'media', output: 'media',
@@ -187,24 +238,25 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     kind: 'image-generate', labelKey: 'nodeImageGenerate', availability: 'runnable', group: 'generate', input: 'image', output: 'image',
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
+      // 最终提示词才是真正送模型的分镜提示词；prompt 仅作旧数据/模板兼容。
+      { id: 'finalPrompt', labelKey: 'shotFieldFinalPrompt', type: 'textarea', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '3:4', options: RATIO_OPTIONS },
-      // 分镜同步时按镜写入的引用（{kind,id,order}[] 的 JSON）；执行侧当元数据忽略。
-      { id: 'refs', labelKey: 'paramRefs', type: 'text', default: '' },
+      ...SHOT_FIELD_PARAMS,
     ],
   },
   {
     kind: 'video-generate', labelKey: 'nodeVideoGenerate', availability: 'runnable', group: 'generate', input: 'media', output: 'media',
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
+      { id: 'finalPrompt', labelKey: 'shotFieldFinalPrompt', type: 'textarea', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '16:9', options: VIDEO_RATIO_OPTIONS },
       { id: 'duration', labelKey: 'paramDuration', type: 'number', default: 5 },
       { id: 'resolution', labelKey: 'paramResolution', type: 'select', default: '', options: VIDEO_RESOLUTION_OPTIONS },
       { id: 'referenceVideo', labelKey: 'paramReferenceVideo', type: 'text', default: '' },
       { id: 'compare', labelKey: 'paramCompare', type: 'boolean', default: false },
-      // 同 image-generate：按镜引用的 JSON 元数据，不参与图执行。
-      { id: 'refs', labelKey: 'paramRefs', type: 'text', default: '' },
+      ...SHOT_FIELD_PARAMS,
     ],
   },
   {
@@ -257,6 +309,11 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
 export const NODE_EXECUTORS = {
   'image-generate': 'image',
   'video-generate': 'video',
+  // 分镜节点不调模型：把输入属性合成最终提示词，作为自身结果供下游引用。
+  storyboard: 'compose',
+  // 引用节点不调模型：执行器把它们解析成选中文件的路径，作为自身结果供下游用。
+  'asset-reference': 'reference',
+  'resource-reference': 'reference',
 } as const
 
 /** 节点在本期有没有执行器；与 `availability` 正交，不改动 `T3-2` 的 planned 决策。 */
@@ -417,7 +474,7 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
     nodes: [
       { kind: 'creative-input', params: { brief: '一支 15 秒的咖啡广告：清晨窗边，热气升腾' } },
       { kind: 'script', params: { text: '镜头一：晨光落在杯口；镜头二：热气缓慢升腾；镜头三：字幕收尾。' } },
-      { kind: 'storyboard', params: { shots: 3, note: '每镜 5 秒，暖色调' } },
+      { kind: 'storyboard', params: { prompt: '晨光落在咖啡杯口，热气升腾', shotSize: '特写', lighting: '暖色调', duration: 5, ratio: '16:9', size: '1080P' } },
       { kind: 'image-generate', params: { prompt: '清晨窗边的咖啡杯特写，暖色调，柔和顶光，浅景深' } },
       { kind: 'video-generate', params: { prompt: '镜头缓慢推近，热气升腾，光影流动', duration: 5, compare: false } },
       { kind: 'preview', params: {} },
@@ -466,7 +523,7 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
     nodes: [
       { kind: 'creative-input', params: { brief: '30 秒产品短片：从环境空镜到产品特写' } },
       { kind: 'script', params: { text: '镜头一：环境空镜；镜头二：人物入画；镜头三：产品特写＋字幕' } },
-      { kind: 'storyboard', params: { shots: 3, note: '每镜 5 秒' } },
+      { kind: 'storyboard', params: { prompt: '产品置于木桌，侧逆光，浅景深', shotSize: '特写', duration: 5, ratio: '16:9' } },
       { kind: 'image-generate', params: { prompt: '分镜首帧：产品置于木桌，侧逆光，浅景深' } },
     ],
     edges: [[0, 1], [1, 2], [2, 3]],
@@ -476,7 +533,7 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
     id: 'production-line', labelKey: 'templateProductionLine',
     nodes: [
       { kind: 'script', params: { text: '镜头一：雨夜街头，小雨撑伞回眸；镜头二：霓虹倒影里她的侧脸；镜头三：黑伞收拢，雨停。' } },
-      { kind: 'storyboard', params: { shots: 3, note: '每镜 5 秒，冷色调霓虹' } },
+      { kind: 'storyboard', params: { prompt: '雨夜街头，小雨撑黑伞回眸，霓虹倒影', shotSize: '特写', lighting: '冷色调霓虹', camera: '推镜', duration: 5, ratio: '16:9' } },
       { kind: 'image-generate', params: { prompt: '分镜首帧：雨夜街头，小雨撑黑伞回眸，霓虹倒影，电影感' } },
       { kind: 'video-generate', params: { prompt: '镜头缓慢推近，雨丝落下，霓虹光流动', duration: 5, compare: false } },
     ],

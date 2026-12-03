@@ -207,9 +207,14 @@ describe('media/generate cancellation (A146)', () => {
       taskId = tasks.tasks.find(task => task.status === 'running')?.id
     }
     expect(taskId).toBeDefined()
-    // 取消表里能看到它
-    const running = await ok<{ running: Array<{ id: string; kind: string }> }>('tasks/running', {})
-    expect(running.running.some(row => row.id === taskId && row.kind === 'image')).toBe(true)
+    // 取消表里能看到它（列表与取消表分开登记，机器忙时会有几帧的先后差，轮询等它出现）
+    let listed = false
+    for (let attempt = 0; attempt < 40 && !listed; attempt += 1) {
+      const running = await ok<{ running: Array<{ id: string; kind: string }> }>('tasks/running', {})
+      listed = running.running.some(row => row.id === taskId && row.kind === 'image')
+      if (!listed) await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    expect(listed).toBe(true)
     // 从工作台取消
     const cancelled = await ok<{ cancelled: boolean }>('tasks/cancel', { id: taskId })
     expect(cancelled.cancelled).toBe(true)

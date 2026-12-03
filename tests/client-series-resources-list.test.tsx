@@ -115,11 +115,8 @@ describe('剧集资源列表', () => {
     const pane = view.container.querySelector('[data-workbench-pane="paneResources"]') as HTMLElement
     const preview = pane.querySelector('[data-series-preview-resource="res-video"]') as HTMLElement
     expect(preview).not.toBeNull()
+    // 点资源行即点媒体本身：mp4 直接进播放器，不再先停在首帧
     fireEvent.click(preview)
-    await waitFor(() => {
-      expect(view.container.querySelector('[data-preview-video-thumb]')).not.toBeNull()
-    })
-    fireEvent.click(view.container.querySelector('[data-preview-play]') as HTMLElement)
     await waitFor(() => {
       const video = view.container.querySelector('[data-dock-preview] video') as HTMLVideoElement
       expect(video).not.toBeNull()

@@ -38,7 +38,7 @@ export const DRAMA_SERIES_TEMPLATE: DramaTemplate = {
   nodes: [
     { kind: 'creative-input', params: { brief: '本集剧情：雨夜便利店，主角捡到一只会说话的猫，结尾留悬念' } },
     { kind: 'script', params: { text: '第 1 集：雨夜。主角推门进便利店，收银台后传来一声猫叫。' } },
-    { kind: 'storyboard', params: { shots: 4, note: '每镜 5 秒，冷色调雨夜，特写与中景交替' } },
+    { kind: 'storyboard', params: { prompt: '雨夜便利店门口，主角推门而入，暖黄店招', shotSize: '中景', lighting: '冷色调雨夜', camera: '推镜', duration: 5, ratio: '16:9' } },
     { kind: 'image-generate', params: { prompt: '角色定妆照：雨夜便利店门口，暖黄店招，湿发，半身，电影感' } },
     { kind: 'video-generate', params: { prompt: '镜头缓慢推近，雨滴滑落玻璃，角色转头看向店内', duration: 5, compare: false } },
     { kind: 'subtitle', params: { text: '第 1 集 · 雨夜的猫' } },

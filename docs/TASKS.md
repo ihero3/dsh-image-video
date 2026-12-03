@@ -247,6 +247,27 @@
 
 ### 15.5 本轮验证基线（2026-12-03 收口态）
 
-- 最新全量：**227 文件通过 | 3 跳过，1553 用例通过 | 5 跳过，0 失败**（`pnpm exec vitest run --maxWorkers=2 --retry=0`）。
-- 体积：`lib/client/plugin.js` 29,718 B / gzip 10,051（预算 30,000 / 10,200），总产物 1,802,969 B / gzip 404,817（预算 1,836,000 / 405,600）；基线 `1_530_000 / 338_000`，理由见 `scripts/bundle-budget.mjs` 与 CHANGELOG。
+- 收口当时全量：227 文件通过 | 3 跳过，1553 用例通过 | 5 跳过，0 失败；最新基线见 §16.2。
 - 未做真机复核的条目（M-4 第三次、W-1～W-5）需在宿主重启后按 CHANGELOG 的「真机建议」逐项点验；其余条目均有现场证据（见 CHANGELOG 对应轮次）。
+
+## 16. 一镜一分镜节点与引用选择器（2026-12-03）
+
+### 16.1 需求与落地
+
+- [x] **W-6 分镜节点语义重写**：`storyboard` 从「分镜数=4」规划节点改为**一镜一节点**——输入 `prompt`/`ratio`/`size`/`refs`/`shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`duration`，输出 `any`；`NODE_EXECUTORS` 加 `compose`，纯计算不调模型｜`test:` `workflow-storyboard-node`｜R-FLW-2｜W-5
+- [x] **W-7 最终提示词即节点结果**：新增 `storyboard-prompt.ts`（`composeStoryboardPrompt` / `storyboardPromptText`），卡片像图片产物一样展示合成结果，改输入实时更新；下游 `upstreamTexts()` 从分镜节点读，`buildArgs` 按行去掉同步副本的重合内容｜`test:` `workflow-storyboard-node`、`workbench-episode-sync-export`｜R-FLW-4｜W-6
+- [x] **W-8 检视器按下游激活属性**：连图片节点才显示比例/尺寸，连视频节点才额外显示秒数，面板顶部用胶囊标出激活的下游；无下游时全显｜`test:` `client-workflow-storyboard`｜R-FLW-2｜W-6
+- [x] **W-9 同步结构与字段同步**：`buildEpisodeWorkflow` 每镜 `sb → img → vid` 三节点（幂等），七字段仍留 image/video 副本供双向回写；画布改分镜输入同步副本并重算 `finalPrompt`，签名纳入分镜节点｜`test:` `workflow-storyboard-node`、`workflow-node-semantics`｜R-FLW-1｜W-7
+- [x] **W-10 引用节点缩略图补全**：卡片只认 `params.path` 导致旧数据/剧本引用写入的素材只有 id 时缩略图空白；新增 `referencePathFor()` 按 id 回查素材/资源目录，播种与运行记录 effect 共用，目录异步到达也刷新；视频引用改画首帧 + 播放徽标而非文件名条带｜`test:` `client-workflow-node-semantics`｜R-FLW-2｜W-9
+- [x] **W-11 素材选择器重做**：窄下拉改成 360px 弹层内两列网格卡片（大缩略图 + 名称 + 文件名），标题栏/关闭按钮、按名称与路径搜索、一键清空、↑↓/Enter/Esc 键位；Esc 只关浮层｜`test:` `client-workflow-node-semantics`、`client-design-system`｜R-NFR-3｜W-10
+- [x] **W-12 换素材后卡片即时刷新**：选择只改 params 不改播种，运行记录 effect 的依赖不含 params，导致缩略图停在旧文件；加入引用节点 params 指纹（`id/path/assetId/resourceId`）作重算依赖｜`test:` `client-workflow-node-semantics`｜R-FLW-2｜W-11
+- [x] **W-13 浮层脱离检视器**：`position:fixed` + 按触发按钮 rect 计算视口坐标与 480px 宽度，下方空间不足翻到上方，resize/scroll 重定位；卡片缩略图 76→92px，检视器 266→300px｜`test:` `client-workflow-node-semantics`、`client-design-system`｜R-NFR-3｜W-12
+- [x] **台账与体积**：CHANGELOG 新条目、`scripts/bundle-budget.mjs` 抬总基线到 `1_545_000 / 345_000`（无新增依赖、入口未变、增长全在懒加载 chunk）、样式版本 `2026-12-03.6`｜—｜R-NFR-5｜W-6
+- [x] **W-15 视频「点哪里都能播」**：素材行（行/缩略图/文件名/播放徽标）、剧集与本集资源行、画布节点产物统一走 `openMediaPreview()`，视频音频直接进播放器；`WorkflowCanvas.onPreview` 加第三参数 `autoplay`；预览块折叠时点击自动展开；预览舞台首帧整块变 `button`；新增 `openedAssetId` 让「当前素材」与生成表单的 `selectedId` 解耦（看片不污染参考素材）｜`test:` `client-preview-media-kind`、`client-series-resources-list`、`workflow-canvas.client`｜R-FLW-2｜W-14
+- [x] **W-14 去掉节点「引用（JSON）」**：`storyboard`/`image-generate`/`video-generate` 的 `refs` 参数全部移除，分镜同步不再写 `JSON.stringify(shot.refs)`，文案键 `paramRefs` 中英两份一并删除；画布引用语义只看连线，旧图里的 `refs` 由 `normalizeGraph` 白名单自动丢弃；`ShotRecord.refs`（剧本侧数据）保留不动｜`test:` `workflow-storyboard-node`、`workbench-episode-sync-export`｜R-FLW-2｜W-13
+
+### 16.2 本轮验证基线（2026-12-03）
+
+- 全量：**231 文件通过 | 3 跳过，1585 用例通过 | 5 跳过，0 失败**（`pnpm exec vitest run --maxWorkers=2 --retry=0`）。
+- typecheck、设计门禁、构建、体积门禁均通过；入口 29,828 B / gzip 9,886（预算 30,000 / 10,200），总产物 1,839,576 B / gzip 410,859（预算 1,854,000 / 414,000，余量约 3.1 KB）。
+- 真机建议：宿主完全退出重开后，在「同步到工作流」后的画布里点开一个分镜节点，确认卡片显示最终提示词、检视器按连的图片/视频下游激活属性；「只运行此节点」点分镜节点不应调用生图/生视频模型；素材引用节点选中后卡片应出现缩略图，换素材后卡片即时变化，选择弹层是视口级 480px 卡片网格、不被检视器裁切。

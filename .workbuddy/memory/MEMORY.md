@@ -33,6 +33,8 @@
 - **缩略图一律 `object-fit:contain`**（2026-11-29 定案）：`.iv-thumb` / `.iv-asset-thumb` / `.iv-ref-thumb` / `.iv-ref-cell .iv-ref-thumb` / `.iv-last-result-media` / `.iv-ref-picker-thumb` 全部 contain + `var(--iv-monitor)` 底色。缩略图职责是「认得出是哪一张」，cover 会把 3:4 / 9:16 产物裁成一条横带。唯一例外 `.iv-clip-thumb`（时间轴胶片条，铺满剪辑宽度）。新加缩略图别再写 cover。
 - **两套间距令牌数值不同，别混用**：`workbench-style.ts` 的 `.iv` 是 2/4/6/8/10/12；`modern-theme.ts` 在 `.iv` 上重定义成 3/6/8/10/14/18（后注入生效）。主题层的 `gap` 想保持原样就换 `--iv-sp-1`（3px），换成 `--iv-sp-2` 会翻倍。`.iva*`（登录浮层）自成作用域，用 `--iva-sp-1/2/3`。
 - **素材引用类候选要同时覆盖素材库与输出目录**：提取提示词的引用只吃文件路径，产物不必先登记；只认 `assets` 会让空库项目的按钮永远灰着。灰按钮必须带 `title` + 旁边一行指路文案。
+- **一镜一分镜节点**（2026-12-03 定案）：`storyboard` = 一个镜头，输入 prompt/ratio/size/refs/五项字段/duration，`compose` 执行器纯计算合成最终提示词；卡片实时展示（不依赖运行），下游 image/video 从 `upstreamTexts()` 读它。同步图是 `sb → img → vid → preview`（每镜 3 节点 / 4 边）。生成节点上的七字段是回写副本，改分镜输入要同步副本并重算 `finalPrompt`；下游去重要**按行**判断（`includes(整段)` 会因字段顺序漏判）。storyboard 的 `output` 是 `any`，别为 sb→video 放宽 PORT_ACCEPTS.media（会让 script 直连 video）。
+- **引用节点缩略图不能只认 `params.path`**（2026-12-03 现场坑）：旧工作流/剧本引用写入的节点常只有 assetId/resourceId，卡片会空白。统一走 `referencePathFor()`（path 优先，空则按 id 回查 referenceSources），播种与 run effect 共用；视频引用画首帧 + 播放徽标而非文件名条带。**派生自 params 的 `outputPath` 必须把 params 指纹放进 effect 依赖**，否则换素材卡片停在旧图（播种 effect 只在 `record.id` 变化时跑）。选择器浮层用 `position:fixed` + 触发按钮 rect 算视口坐标（480px 宽），别跟着 266px 检视器走被裁；Esc 在 window 捕获层拦住只关浮层。
 
 ## 用户偏好
 
@@ -50,3 +52,7 @@
 - **改完 `lib/index.js` 必须重启 DSH 宿主**：Electron 进程启动时加载 RPC bundle，之后磁盘更新不会进内存；三条生成路径全在宿主，症状是"代码明明改了、界面生成结果仍是旧形状"。判断方法：在真机上真点一次生成看返回字段，不要只看磁盘产物或进程 inspector（ESM 插件不在 `Module._cache`，inspector 里 dynamic import 也不可用）。客户端 API 边界已有六字段兜底可顶住显示，但模型提示词/严格段数等新逻辑仍要重启才生效。
 - 真机验证入口：DSH 桌面端在 `dsh-app://app/`，CDP 9222 `/json/list` 拿 page 的 `webSocketDebuggerUrl`，用 `Runtime.evaluate` + `Page.captureScreenshot` 实际操作。改完 `lib/` 若卡在 `Loading plugins…`（插件 bundle 404），`touch lib/client/plugin.js` 后刷新触发宿主重扫。
 - **宿主仓库 `D:/li/deepseek-harness` 与插件仓库是两个独立 git 仓库**（300MB pack，走 GitHub HTTPS）。大仓库 push 在本机默认 `schannel` + HTTP/2 下会 `sideband packet disconnect` / `failed to receive handshake`；已设 `http.version=HTTP/1.1` + `http.postBuffer=500MB` 后稳定。仍在 SSL 握手阶段失败时，单纯重试 1–3 次就能过（网络抖动），别据此判断凭据坏了。图标改动在宿主仓库的 `apps/desktop/resources-fork/`，改完 `pnpm run render:fork-icons` 重生成，**必须重新打包/重启宿主**才生效。
+- **节点上不再有「引用（JSON）」参数**（2026-12-03 定案）：`storyboard` / `image-generate` / `video-generate` 的 `refs` 参数已全部移除，分镜同步也不写 `JSON.stringify(shot.refs)`。画布上的引用语义**只有连线**，由检视器「引用」区列上游节点并可断链。`ShotRecord.refs` / `SegmentRecord.refs` 是剧本侧数据（导出清单、引用计数依赖），别跟着删。旧工作流里的 `refs` 由 `normalizeGraph` 按节点目录白名单自动丢弃，不需要迁移脚本。
+- **媒体预览一律「点媒体就播」**（2026-12-03 定案）：素材行（行/缩略图/文件名/播放徽标）、剧集与本集资源行、画布节点产物、快速创作结果卡全部走 `previewAsset()` → `openMediaPreview()`，视频与音频直接进带控件的播放器，图片只展示。`WorkflowCanvas.onPreview(path, kind, autoplay?)` 的第三参数只在视频时传，图片保持两参老签名（有测试按精确参数断言）。不要再区分「点行只选中、点播放键才播」。
+- **素材行点击不要抢生成表单的 `selectedId`**：`selectedAsset` 同时决定预览目标与「设为参考图/参考视频」的取值，点一下视频就把它挪走会顺手改掉生成表单。行高亮与参考按钮统一读 `currentAsset = selectedAsset ?? openedAssetId`，`openedAssetId` 只由「点开看」写入。
+- `previewAsset()` 会先把折叠的 `panePreview` 展开，再 `setTimeout(0)` 滚动——任何「点了没反应」的预览入口，先查目标块是不是折着的。

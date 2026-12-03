@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { buildEpisodeWorkflow, episodeWorkflowId } from '../src/workbench/storyboard-workflow.ts'
+import { composeStoryboardPrompt } from '../src/workbench/storyboard-prompt.ts'
 import { validateWorkflow, WORKFLOW_SOURCE_HANDLE, WORKFLOW_TARGET_HANDLE } from '../src/workbench/workflow.ts'
 import { exportEpisode, EPISODE_EXPORT_VERSION } from '../src/workbench/episode-export.ts'
 
@@ -39,23 +40,29 @@ async function episodeWithShots(store: WorkbenchStore) {
 }
 
 describe('buildEpisodeWorkflow', () => {
-  it('maps every shot to an independent image → video branch converging on preview', async () => {
+  it('maps every shot to an independent storyboard → image → video branch converging on preview', async () => {
     const { store } = await makeStore()
     const { episode } = await episodeWithShots(store)
     const graph = buildEpisodeWorkflow(episode)
 
     expect(graph.id).toBe(episodeWorkflowId(episode.id))
     expect(graph.name).toBe('第0集 分镜')
-    // 两镜：图 → 视频 ×2 + 预览
-    expect(graph.nodes).toHaveLength(5)
+    // 两镜：分镜 → 图 → 视频 ×2 + 预览
+    expect(graph.nodes).toHaveLength(7)
+    expect(graph.nodes.filter(node => node.kind === 'storyboard')).toHaveLength(2)
     expect(graph.nodes.filter(node => node.kind === 'image-generate')).toHaveLength(2)
     expect(graph.nodes.filter(node => node.kind === 'video-generate')).toHaveLength(2)
     expect(graph.nodes.at(-1)?.kind).toBe('preview')
-    // B1：每镜独立一支，两镜共 4 条边（img→vid ×2 + vid→preview ×2），
-    // 不允许出现 vid1 → img2 这种 media → text 的跨镜连线。
-    expect(graph.edges).toHaveLength(4)
+    // B1：每镜独立一支，两镜共 8 条边
+    // （sb→img ×2 + sb→vid ×2 + img→vid ×2 + vid→preview ×2），
+    // 不允许出现 vid1 → img2 这种 media → image 的跨镜连线。
+    expect(graph.edges).toHaveLength(8)
     expect(graph.edges.map(edge => [edge.source, edge.target])).toEqual([
+      [`sb-${episode.storyboards[0]!.shots[0]!.id}`, `img-${episode.storyboards[0]!.shots[0]!.id}`],
+      [`sb-${episode.storyboards[0]!.shots[0]!.id}`, `vid-${episode.storyboards[0]!.shots[0]!.id}`],
       [`img-${episode.storyboards[0]!.shots[0]!.id}`, `vid-${episode.storyboards[0]!.shots[0]!.id}`],
+      [`sb-${episode.storyboards[0]!.shots[1]!.id}`, `img-${episode.storyboards[0]!.shots[1]!.id}`],
+      [`sb-${episode.storyboards[0]!.shots[1]!.id}`, `vid-${episode.storyboards[0]!.shots[1]!.id}`],
       [`img-${episode.storyboards[0]!.shots[1]!.id}`, `vid-${episode.storyboards[0]!.shots[1]!.id}`],
       [`vid-${episode.storyboards[0]!.shots[0]!.id}`, 'prv-episode'],
       [`vid-${episode.storyboards[0]!.shots[1]!.id}`, 'prv-episode'],
@@ -81,9 +88,15 @@ describe('buildEpisodeWorkflow', () => {
       }],
     })
     const graph = buildEpisodeWorkflow(await store.getEpisode(episode.id))
-    const prompts = graph.nodes.filter(node => node.kind !== 'preview').map(node => node.params.prompt)
-    expect(prompts).toHaveLength(2)
-    expect(prompts.every(prompt => prompt === '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词')).toBe(true)
+    const finalPrompt = '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词'
+    // 分镜节点的 `prompt` 只有两段原始提示词，结构化字段在它自己的参数里——
+    // 合成后的最终提示词才与 image/video 节点上的 finalPrompt 一致。
+    const storyboard = graph.nodes.find(node => node.kind === 'storyboard')!
+    expect(storyboard.params.prompt).toBe('图片提示词：画面提示词\n视频提示词：视频提示词')
+    expect(composeStoryboardPrompt(storyboard.params)).toBe(finalPrompt)
+    const generateNodes = graph.nodes.filter(node => node.kind === 'image-generate' || node.kind === 'video-generate')
+    expect(generateNodes).toHaveLength(2)
+    expect(generateNodes.every(node => node.params.finalPrompt === finalPrompt)).toBe(true)
     expect(validateWorkflow(graph.nodes, graph.edges).ok).toBe(true)
   })
 
@@ -118,7 +131,7 @@ describe('buildEpisodeWorkflow', () => {
       const graph = buildEpisodeWorkflow(await store.getEpisode(episode.id))
       const validation = validateWorkflow(graph.nodes, graph.edges)
       expect(validation.ok, `${count} shots: ${validation.issues.map(issue => issue.message).join('; ')}`).toBe(true)
-      expect(graph.edges).toHaveLength(count * 2)
+      expect(graph.edges).toHaveLength(count * 4)
     }
   })
 
@@ -133,7 +146,7 @@ describe('buildEpisodeWorkflow', () => {
     expect(validateWorkflow(second.nodes, second.edges).ok).toBe(true)
     expect((await store.listWorkflows(episode.projectId)).filter(item => item.id === first.id)).toHaveLength(1)
 
-    // 再加一镜 → 同一个工作流文档变成 7 个节点
+    // 再加一镜 → 同一个工作流文档变成 10 个节点（3 镜 × 分镜/图/视频 + 预览）
     const storyboard = episode.storyboards[0]!
     await store.upsertStoryboard({
       id: storyboard.id,
@@ -146,7 +159,7 @@ describe('buildEpisodeWorkflow', () => {
     expect(third.nodes.filter(node => node.kind === 'video-generate')).toHaveLength(3)
   })
 
-  it('carries per-shot model and refs into the synced nodes', async () => {
+  it('carries per-shot model into the synced nodes', async () => {
     const { store } = await makeStore()
     const { episode } = await episodeWithShots(store)
     const storyboard = episode.storyboards[0]!
@@ -165,8 +178,10 @@ describe('buildEpisodeWorkflow', () => {
     const video = graph.nodes.find(node => node.kind === 'video-generate')!
     expect(image.params.model).toBe('img-model-x')
     expect(video.params.model).toBe('vid-model-y')
-    expect(JSON.parse(String(image.params.refs))).toEqual([{ kind: 'asset', id: 'ast-7', order: 1 }])
-    expect(video.params.refs).toBe(image.params.refs)
+    // 按镜引用不再写进节点参数：画布上的引用是连线，节点上不留 refs JSON
+    for (const node of graph.nodes) {
+      expect(node.params.refs).toBeUndefined()
+    }
   })
 
   it('refuses to sync an episode without shots', async () => {

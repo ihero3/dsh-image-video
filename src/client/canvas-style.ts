@@ -1,7 +1,9 @@
 /**
- * 由 `node scripts/sync-canvas-style.mjs` 生成，请勿手改。
+ * @xyflow/react 官方样式表的内嵌副本，请勿手改。
  *
- * 来源：@xyflow/react@12.12.0 的 dist/style.css（MIT）。内嵌原因见同步脚本。
+ * 来源：@xyflow/react@12.12.0 的 dist/style.css（MIT）。内嵌原因：客户端私有插件产物由
+ * `window.__ModuleLoader__` 以 JS 载入，不经过 Harness 的 CSS 打包链，没有地方挂 `.css` 依赖。
+ * 升级 React Flow 大版本时，拿新版 `dist/style.css` 原文覆盖 `CANVAS_STYLE` 即可。
  */
 
 /** 官方画布样式表（原样内嵌）。 */

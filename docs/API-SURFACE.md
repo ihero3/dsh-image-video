@@ -147,7 +147,8 @@
 | `workflows/runs` | `{projectId,workflowId?}` | `{runs}` |
 | `workflows/run-cancel` | `{runId}` | `{cancelled}` |
 | `workflows/run-retry` | `{runId}` | `{run}`（复用上次产物的成功节点） |
-| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `image-generate → video-generate`，末尾 `preview`；工作流 id 按集固定 `wfl-ep-<id>`，重复同步幂等） |
+| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `storyboard → image-generate → video-generate`，末尾 `preview`；storyboard 是一镜一节点，提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数都是输入，`compose` 执行器纯计算合成最终提示词供下游引用；image/video 保留七字段副本；工作流 id 按集固定 `wfl-ep-<id>`，重复同步幂等，`shotId` 作回写定位键） |
+| `workflows/sync-shot-fields` | `{workflowId}` | `{updated:number}` —— 画布→剧本反向同步：按节点 `shotId` 把 `finalPrompt`/景别/光照/对白/音效/运镜/秒数回写**已存在**镜头（storyboard 节点属性也参与，生成节点副本后写覆盖；不增删镜头、不改顺序；字段无变化时 0 次写盘） |
 | `pipelines/compose` | `{projectId, script, mode?, shots?, shotDurations?, duration?, imageModel?, videoModel?, ratio?, strictResources?, styleNote?, resourceIds?, provider?, model?, skillId?}` | `{pipeline: {workflowId, name, mode, shots, nodes, warnings, missingResources, matchedResources}}` —— **只编排不跑**（零花费；`P0-2`） |
 | `pipelines/run` | 同上 | `{pipeline, run}` —— 编排并立刻起跑（剧本 → 分镜 →（生图）→ 生视频） |
 | `voice/status` | `{}` | `{voice: {available, provider, reason?, voices, defaultVoice?, model?, cloneModel?, baseURL?, asyncThresholdChars?}}` —— 语音可用性：`voices` 合并「配置的预设音色 + 已复刻音色」（复刻音色 `kind:'clone'`，id 形如 `mmxvc_…`）；未配置凭证时 `available:false` + 可操作原因 |

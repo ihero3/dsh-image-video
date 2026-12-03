@@ -23,6 +23,7 @@ import { planArchive } from './archive.ts'
 import { inspectIntegrity } from './integrity.ts'
 import { duplicateTimeline, DEFAULT_FRAME_RATE, normalizeExportFormat, normalizeTimelineTracks, type TimelineRecord, type TimelineTrack } from './timeline.ts'
 import { buildEpisodeWorkflow } from './storyboard-workflow.ts'
+import { applyShotFieldPatches, collectShotFieldPatches } from './shot-fields-sync.ts'
 import { buildImportedEpisode, type EpisodeImportResult } from './episode-import.ts'
 import { describeReferences, findAssetReferences, findResourceReferences } from './references.ts'
 import {
@@ -1420,6 +1421,37 @@ export class WorkbenchStore {
     this.replaceEpisode(document, updated)
     await this.save(document)
     return storyboard
+  }
+
+  /**
+   * 画布 → 剧本的反向字段回写：按工作流节点的 `shotId` 改已存在镜头的分镜字段。
+   *
+   * 只改字段、不增删镜头、不碰分段与剧集结构；`shotId` 在剧本里找不到就跳过（画布可能被
+   * 手工改过 id，绝不因此新建镜头）。返回实际改动的镜头数，供界面提示与测试断言。
+   * @param workflowId - 已保存的工作流 id（从 store 读最新图，不信任客户端传来的图）。
+   * @returns 改动的镜头数。
+   * @throws {Error} 工作流不存在时。
+   */
+  async syncShotFieldsFromWorkflow(workflowId: string): Promise<number> {
+    const document = await this.load()
+    const workflow = document.workflows.find(candidate => candidate.id === workflowId)
+    if (workflow === undefined) throw new Error(`未知的工作流：${workflowId}`)
+    const patches = collectShotFieldPatches(workflow)
+    if (patches.size === 0) return 0
+
+    let changed = 0
+    for (const episode of document.episodes) {
+      const storyboards = applyShotFieldPatches(episode.storyboards, patches)
+      if (storyboards.every((storyboard, index) => storyboard === episode.storyboards[index])) continue
+      changed += storyboards.reduce((total, storyboard, index) => (
+        total + storyboard.shots.reduce((count, shot, shotIndex) => (
+          shot === episode.storyboards[index]?.shots[shotIndex] ? count : count + 1
+        ), 0)
+      ), 0)
+      this.replaceEpisode(document, { ...episode, storyboards, updatedAt: this.now().toISOString() })
+    }
+    if (changed > 0) await this.save(document)
+    return changed
   }
 
   /**

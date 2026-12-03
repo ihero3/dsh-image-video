@@ -322,7 +322,17 @@ export type WorkbenchLocaleKey =
   | 'canvasRefsEmpty'
   | 'canvasRefsHint'
   | 'canvasRefRemove'
+  | 'canvasPickPlaceholder'
+  | 'canvasPickSearch'
+  | 'canvasPickEmpty'
+  | 'canvasPickAssetTitle'
+  | 'canvasPickResourceTitle'
+  | 'canvasPickNone'
+  | 'canvasPickNoFile'
+  | 'canvasPickClearQuery'
+  | 'canvasPickHint'
   | 'canvasNoParams'
+  | 'canvasShotActiveFor'
   | 'canvasSelfLoop'
   | 'nodeCreativeInput'
   | 'nodeScript'
@@ -402,13 +412,15 @@ export type WorkbenchLocaleKey =
   | 'paramNote'
   | 'paramAsset'
   | 'paramResource'
+  | 'paramPath'
+  | 'paramShotId'
   | 'paramModel'
   | 'paramPrompt'
   | 'paramRatio'
+  | 'paramSize'
   | 'paramDuration'
   | 'paramResolution'
   | 'paramReferenceVideo'
-  | 'paramRefs'
   | 'paramCompare'
   | 'paramAssetName'
   | 'ratioSquare'
@@ -1646,7 +1658,17 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasRefsEmpty: 'No upstream references',
   canvasRefsHint: 'Upstream links are references; remove to disconnect.',
   canvasRefRemove: 'Remove reference',
+  canvasPickPlaceholder: 'Choose a file',
+  canvasPickSearch: 'Search name or file',
+  canvasPickEmpty: 'No match',
+  canvasPickAssetTitle: 'Choose asset',
+  canvasPickResourceTitle: 'Choose resource',
+  canvasPickNone: 'Clear selection',
+  canvasPickNoFile: 'No file linked',
+  canvasPickClearQuery: 'Clear search',
+  canvasPickHint: '↑↓ navigate · Enter select · Esc close',
   canvasNoParams: 'This node has no parameters yet',
+  canvasShotActiveFor: 'Active for downstream',
   canvasSelfLoop: 'A node cannot connect to itself',
   nodeCreativeInput: 'Creative input',
   nodeScript: 'Script',
@@ -1726,13 +1748,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramNote: 'Note',
   paramAsset: 'Asset',
   paramResource: 'Resource',
+  paramPath: 'Selected file',
+  paramShotId: 'Shot ID',
   paramModel: 'Model',
   paramPrompt: 'Prompt',
   paramRatio: 'Aspect ratio',
+  paramSize: 'Size',
   paramDuration: 'Duration (s)',
   paramResolution: 'Resolution',
   paramReferenceVideo: 'Reference video',
-  paramRefs: 'Refs (JSON)',
   paramCompare: 'Also render a comparison clip',
   paramAssetName: 'Asset name',
   ratioSquare: '1:1',
@@ -3015,7 +3039,17 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasRefsEmpty: '没有上游引用',
   canvasRefsHint: '上游连线即引用，删掉即断线',
   canvasRefRemove: '移除引用',
+  canvasPickPlaceholder: '选择文件',
+  canvasPickSearch: '搜索名称或文件',
+  canvasPickEmpty: '没有匹配项',
+  canvasPickAssetTitle: '选择素材',
+  canvasPickResourceTitle: '选择资源',
+  canvasPickNone: '清除选择',
+  canvasPickNoFile: '未关联文件',
+  canvasPickClearQuery: '清空搜索',
+  canvasPickHint: '↑↓ 选择 · Enter 确认 · Esc 关闭',
   canvasNoParams: '这个节点暂时没有参数',
+  canvasShotActiveFor: '已按下游激活',
   canvasSelfLoop: '节点不能连到自己',
   nodeCreativeInput: '创作输入',
   nodeScript: '脚本',
@@ -3095,13 +3129,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramNote: '备注',
   paramAsset: '素材',
   paramResource: '资源',
+  paramPath: '已选文件',
+  paramShotId: '镜头 ID',
   paramModel: '模型',
   paramPrompt: '提示词',
   paramRatio: '比例',
+  paramSize: '尺寸',
   paramDuration: '时长（秒）',
   paramResolution: '分辨率',
   paramReferenceVideo: '参考视频',
-  paramRefs: '引用（JSON）',
   paramCompare: '同时生成对比片',
   paramAssetName: '素材名',
   ratioSquare: '1:1',

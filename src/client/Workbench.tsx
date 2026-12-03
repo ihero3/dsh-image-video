@@ -21,7 +21,7 @@ import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { mediaKindForPreview as kindForPath } from './media-kind.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
-import { episodeWorkflowId } from '../workbench/storyboard-workflow.ts'
+import { episodeWorkflowId, shotFieldsSignature } from '../workbench/storyboard-workflow.ts'
 import {
   activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
   timelineDurationMs, type ClipTransition, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
@@ -768,6 +768,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   workflowRef.current = workflow
   const workflowStateRef = useRef(workflowState)
   workflowStateRef.current = workflowState
+  /** 上次落库时画布的分镜字段签名；自动保存时对比，只有字段真变了才回写剧本。 */
+  const savedShotFieldsRef = useRef<string>('')
   const [runs, setRuns] = useState<readonly WorkflowRunRecord[]>([])
   const [selectedRunId, setSelectedRunId] = useState<string | undefined>(undefined)
   const [runBusy, setRunBusy] = useState(false)
@@ -875,6 +877,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [renameValue, setRenameValue] = useState('')
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty' | 'failed'>('saved')
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
+  /**
+   * 「刚刚点开的媒体」：仅用于让素材行保持高亮与「设为参考视频」可用，
+   * 与生成表单的 `selectedId` 分开——看片是看片，选素材是选素材，两件事不该互相污染。
+   */
+  const [openedAssetId, setOpenedAssetId] = useState<string | undefined>(undefined)
   const [previewPath, setPreviewPath] = useWorkbenchField(api, 'previewPath')
   const [name, setName] = useState('')
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
@@ -942,7 +949,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * effect 决定播放，避免被 effect 里的复位抢先清掉（2026-12-02 mp4 反复失灵的根因之一）。
    */
   const previewAutoplayPath = useRef<string | undefined>(undefined)
-  /** 引用列表统一入口：清掉素材行选中（它会覆盖路径预览），再把目标送到右侧预览。 */
+  /**
+   * 引用列表统一入口：清掉素材行选中（它会覆盖路径预览），再把目标送到右侧预览。
+   *
+   * 预览块被折叠时先展开——否则点了缩略图/播放按钮，目标其实已经到了，
+   * 但用户看到的是收起的空壳，直觉上就是「点了没反应」。展开点在 `scrollToPane` 之前，
+   * 等 React 提交布局变化后再滚动，滚动位置才落在展开后的标题行上。
+   */
   const previewAsset = (path: string, kind: MediaKind, autoplay = false): void => {
     const normalized = kindForPath(path, kind)
     previewAutoplayPath.current = autoplay && normalized !== 'image' ? path : undefined
@@ -950,7 +963,35 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setPreviewPath({ path, kind: normalized })
     setPreviewPlaying(previewAutoplayPath.current === path)
     setPreviewExpanded(false)
-    scrollToPane('panePreview')
+    setDockFolded(current => (current.preview ? { ...current, preview: false } : current))
+    window.setTimeout(() => { scrollToPane('panePreview') }, 0)
+  }
+  /**
+   * 「点媒体 = 看它显示 / 看它播」的通用入口。
+   *
+   * 素材行、本集资源、剧集资源、画布节点都走这一个语义：点缩略图、点文件名、点播放按钮
+   * 结果完全一样——图片显示、视频和音频直接进播放。
+   *
+   * 关键点是**不在这里抢 `selectedId`**：`previewTarget` 里 `selectedAsset` 优先于
+   * `previewPath`，而 `selectedId` 同时还是「设为参考图/参考视频」这类按钮的取值来源。
+   * 点一下视频行就把 `selectedId` 挪过去，会连带改掉生成表单的参考素材——用户只是想看看片子。
+   * 因此这里只置 `previewPath`，行高亮仍由显式的选中动作负责。
+   */
+  const openMediaPreview = (path: string, kind: MediaKind): void => {
+    const normalized = kindForPath(path, kind)
+    previewAsset(path, normalized, normalized === 'video' || normalized === 'audio')
+  }
+  /**
+   * 素材行的打开语义：**点哪里都一样**，并且顺带把这条素材记为「当前素材」。
+   *
+   * 「当前素材」= 行高亮 + 「设为参考视频」这类动作的取值来源。以前点视频行只切到首帧缩略态、
+   * 点播放徽标才播；现在点行 / 点缩略图 / 点文件名 / 点播放徽标全部直接进播放。
+   * 记的是 `openedAssetId` 而不是生成表单的 `selectedId`，避免「只想看一眼片子」把
+   * 生图/生视频的参考素材悄悄换掉。
+   */
+  const openAssetPreview = (asset: AssetRecord): void => {
+    setOpenedAssetId(asset.id)
+    openMediaPreview(asset.path, asset.kind)
   }
   // 首次使用引导：只在「宿主连上了、但一对模型都没接」时自动弹；用户说过「稍后再说」就不再打扰
   const [guideOpen, setGuideOpen] = useState(false)
@@ -1008,6 +1049,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 取图 effect 要读"此刻选中的集"，但依赖里只放 activeEpisodeId 本身；ref 承载渲染快照。
   const activeEpisodeIdRef = useRef(activeEpisodeId)
   activeEpisodeIdRef.current = activeEpisodeId
+  /**
+   * 当前的集列表快照。取图 effect 要判断「这个集是不是本剧的」，
+   * 但把 `episodes` 放进依赖会让集列表每次刷新都重新取图，所以用 ref 承载快照。
+   */
+  const episodesRef = useRef(episodes)
+  episodesRef.current = episodes
   // 四个剧本分区共享的输入与角色卡按剧集保存/恢复（切集时先存旧的再读新的）
   useEffect(() => { switchPipelineEpisode(apiRef.current, activeEpisodeId ?? '') }, [activeEpisodeId])
   const [episodeResourceView, setEpisodeResourceView] = useState<'selected' | 'all'>('selected')
@@ -1399,21 +1446,64 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     void (async () => {
       try {
         const current = workflowRef.current
-        if (current !== undefined && workflowStateRef.current === 'dirty') {
-          await apiRef.current.saveWorkflow({
-            id: current.id, projectId: current.projectId, name: current.name,
-            nodes: current.nodes, edges: current.edges,
-          })
+        // 离开这张图之前必须把它的改动落库，否则切走就等于丢。
+        // 两个口径都要照顾到：状态是 dirty 的要写；即使已经 saved，也可能是
+        // 800ms 去抖窗口里刚改过又赶上状态尚未翻转——`saveWorkflow` 是幂等覆盖，
+        // 多写一次比丢一次划算，所以只要图存在就写。（空图也写：它是当集的占位，
+        // 写进去不会污染别集。）
+        if (current !== undefined) {
+          // 快照取调用瞬间的 workflRef：await 期间用户可能还在改，取旧值会丢最后一笔。
+          const snapshot = workflowRef.current
+          const save = async (): Promise<void> => {
+            if (snapshot === undefined) return
+            await apiRef.current.saveWorkflow({
+              id: snapshot.id, projectId: snapshot.projectId, name: snapshot.name,
+              nodes: snapshot.nodes, edges: snapshot.edges,
+            })
+          }
+          try {
+            await save()
+          } catch (first) {
+            // 真实宿主里保存偶发 transport 抖动：重试一次再决定要不要拦住切图
+            try {
+              await save()
+            } catch {
+              // 还是失败就**不换图**：留在当前集上，让用户看到错误并自行重试，
+              // 而不是默默把他的分镜属性换掉（这正是"切回来属性没了"的成因之一）。
+              if (stale) return
+              setNotice({ text: first instanceof Error ? first.message : String(first), tone: 'error' })
+              return
+            }
+          }
         }
         if (stale) return
         const rows = await apiRef.current.listWorkflows(project.id)
         if (stale) return
-        const episodeId = activeEpisodeIdRef.current
+        // 只认**属于本剧**的集：切项目后 `activeEpisodeId` 可能仍是上一部剧的集 id，
+        // 拿它去算 `wfl-ep-<别集的集id>` 会查不到 → 新建空图 → 下次切回原剧时
+        // 这张空图就把原集的图覆盖掉了（用户看到"分镜属性没了"的真正成因之一）。
+        const rawEpisodeId = activeEpisodeIdRef.current
+        const episodeId = rawEpisodeId !== undefined
+          && episodesRef.current.some(episode => episode.id === rawEpisodeId && episode.projectId === project.id)
+          ? rawEpisodeId
+          : undefined
         const targetId = episodeId === undefined ? undefined : episodeWorkflowId(episodeId)
         // 没选集时回落到项目级工作流（原来的 rows[0] 行为）：未建集的项目画布照样能用。
         // 选了集就只认该集的固定 id，绝不拿别集的图或项目级图冒充当集。
         const existing = targetId === undefined ? rows[0] : rows.find(row => row.id === targetId)
-        if (existing !== undefined) { setWorkflow(existing); setWorkflowState('saved'); return }
+        if (existing !== undefined) {
+          savedShotFieldsRef.current = shotFieldsSignature(existing.nodes)
+          // 画布只按 record.id 重新播种，同一 id 但内容变了（切回来时刚写过盘、
+          // 或别处同步过）不会重播——这里显式打一次「外部改动」标记，让画布重播。
+          setWorkflow(current => (current?.id === existing.id
+            && JSON.stringify(current.nodes) === JSON.stringify(existing.nodes)
+            && JSON.stringify(current.edges) === JSON.stringify(existing.edges)
+            ? current
+            : existing))
+          setWorkflowState('saved')
+          return
+        }
+        savedShotFieldsRef.current = ''
         setWorkflow(() => {
           const stamp = new Date().toISOString()
           return {
@@ -1563,6 +1653,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   useEffect(() => {
     if (mode !== 'workflow' || !workflowDirty || workflow === undefined) return
     const pending = workflow
+    // 只有分镜字段真的被改过才回写剧本；拖位置/连线不触发（双向同步的回程）。
+    const pendingSignature = shotFieldsSignature(pending.nodes)
+    const shotFieldsChanged = pendingSignature !== savedShotFieldsRef.current
     // 后台静默落库：不占全局 busy（用户还能继续拖节点），失败只反映在画布保存态上
     const timer = setTimeout(() => {
       void (async () => {
@@ -1575,6 +1668,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           // 切集竞速：等待落库期间用户可能已切到别集、画布已换成那集的图。
           // 此时旧图的自动保存结果不能再把它写回画布，也不能覆盖新图的保存态。
           if (workflowRef.current?.id !== pending.id) return
+          savedShotFieldsRef.current = pendingSignature
+          // 画布→剧本反向同步：仅在集工作流上、分镜字段变化时回写，且回写失败不影响画布保存态。
+          if (shotFieldsChanged && pending.id.startsWith('wfl-ep-')) {
+            void apiRef.current.syncShotFields(pending.id).catch(() => undefined)
+          }
           setWorkflow(stored)
           setWorkflowState('saved')
         } catch (error) {
@@ -2259,6 +2357,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   })
 
   const selectedAsset = assets.find(asset => asset.id === selectedId)
+  /**
+   * 「当前素材」= 行高亮 + 「设为参考图/参考视频」这类动作的取值来源。
+   * 取值优先级：显式勾选的 `selectedId` → 参考图第一张（首帧）→ 刚点开预览的那条。
+   *
+   * 与预览目标分开是有意的：把「点过就算」直接绑到 `selectedId` 上，
+   * 会让「只想看一眼片子」顺手改掉生成表单的参考素材。
+   * 加"参考图第一张"这一档，是因为「用选中素材」在参考图区可以直接点第一张设为首帧；
+   * 只认 `selectedId` 会让这条路走不通（参考图区没有复选框）。
+   */
+  const currentAsset = selectedAsset ??
+    (generateImages.length === 0 ? undefined : assets.find(asset => asset.path === generateImages[0])) ??
+    assets.find(asset => asset.id === openedAssetId)
   // 预览目标：已登记的素材优先，其次是"从任务行直接看产出"的临时目标
 
   // 本地产物体积：切项目/新增产物后重取（只读统计，失败静默——不影响素材列表）
@@ -3229,6 +3339,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             : (
               <select
                 className="iv-select"
+                data-project-select="true"
                 aria-label={t('sectionProject')}
                 value={activeId ?? ''}
                 onChange={event => { setActiveId(event.target.value) }}
@@ -4321,8 +4432,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             type="button"
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-last-frame-use="true"
-                            disabled={selectedAsset === undefined || selectedAsset.kind !== 'image'}
-                            onClick={() => { setGenerateLastFrame(selectedAsset?.path) }}
+                            disabled={currentAsset?.kind !== 'image'}
+                            onClick={() => { setGenerateLastFrame(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
                           </button>
@@ -4377,8 +4488,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             type="button"
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-reference-use="true"
-                            disabled={selectedAsset === undefined || selectedAsset.kind !== 'video'}
-                            onClick={() => { setGenerateRefVideo(selectedAsset?.path) }}
+                            disabled={currentAsset?.kind !== 'video'}
+                            onClick={() => { setGenerateRefVideo(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
                           </button>
@@ -4957,10 +5068,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     onChange={next => { setWorkflow(next); setWorkflowState('dirty') }}
                     t={t}
                     api={apiRef.current}
+                    referenceSources={{
+                      assets: assets.map(asset => ({ id: asset.id, name: asset.prompt?.trim() || baseName(asset.path), path: asset.path, kind: asset.kind })),
+                      resources: resources.map(resource => ({
+                        id: resource.id, name: resource.name,
+                        path: resource.assetPaths?.[0] ?? resource.assetPath, kind: resource.kind,
+                      })),
+                    }}
                     replaceRevision={templateRevision}
                     onNotice={(text, tone) => { setNotice({ text, tone }) }}
-                    // 节点产物缩略图 / 检视器「产出预览」统一送右侧预览列
-                    onPreview={previewAsset}
+                    // 节点产物缩略图 / 检视器「产出预览」统一送右侧预览列；
+                    // 视频产物带 autoplay，点开就能播，不用再点一次播放键
+                    onPreview={(path, kind, autoplay) => { previewAsset(path, kind, autoplay === true) }}
                     run={{
                       ...(runs.find(run => run.id === selectedRunId) ?? runs[0]) === undefined
                         ? {}
@@ -5947,13 +6066,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     window.setTimeout(() => { scrollToPane('paneTimeline') }, 0)
                   }}
                   exportHint={t('exportsNeedTimeline')}
-                  // 就地看片：送进右侧预览面板（已折叠就先展开），并直接开始播
-                  onPreview={(path) => {
-                    setDockFolded(current => (current.preview ? { ...current, preview: false } : current))
-                    previewAsset(path, 'video')
-                    // 预览面板在目标变化后会强制回到首帧，等这一轮副作用跑完再放开播放
-                    window.setTimeout(() => { setPreviewPlaying(true) }, 0)
-                  }}
+                  // 就地看片：送进右侧预览面板（已折叠会先展开），并直接开始播
+                  onPreview={(path) => { previewAsset(path, 'video', true) }}
                   t={(key) => t(key as WorkbenchLocaleKey)}
                 />
               </PaneBoundary>
@@ -6181,21 +6295,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 )
                 : (
                   <VirtualList className="iv-list" items={visibleAssets} renderRow={(asset, _index) => (
-                    <li key={asset.id} className="iv-row" data-active={asset.id === selectedId ? 'true' : 'false'}
+                    <li key={asset.id} className="iv-row" data-active={(asset.id === selectedId || asset.id === openedAssetId) ? 'true' : 'false'}
                       draggable
                       data-asset-draggable="true"
                       data-asset-kind={asset.kind}
                       onDragStart={event => { onAssetDragStart(event, asset) }}
                       onDragEnd={() => { draggedAssetKind.current = undefined }}
-                      onClick={() => { setPreviewPath(undefined); setSelectedId(asset.id) }}>
+                      onClick={() => { openAssetPreview(asset) }}>
                       {/* `B-7`：多选复选框（点行=选中预览，点框=加入批量集，两件事不互斥） */}
                       <label className="iv-check iv-row-check" onClick={event => { event.stopPropagation() }}>
                         <input
                           type="checkbox"
-                          checked={selectedAssetIds.includes(asset.id)}
+                          checked={selectedAssetIds.includes(asset.id) || asset.id === selectedId}
                           data-asset-select={asset.id}
                           aria-label={`${t('assetSelect')} ${baseName(asset.path)}`}
-                          onChange={() => { toggleAssetSelection(asset.id) }}
+                          onChange={() => {
+                            toggleAssetSelection(asset.id)
+                            // 单条素材的「当前素材」：勾选即选中，取消勾选即清空
+                            setSelectedId(asset.id === selectedId ? undefined : asset.id)
+                          }}
                         />
                       </label>
                       {/* 图片与视频统一用 72×48 缩略图：视频取首帧（#t=0.1 先画一帧），
@@ -6224,7 +6342,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               title={`${t('previewPlay')} · ${baseName(asset.path)}`}
                               onClick={event => {
                                 event.stopPropagation()
-                                previewAsset(asset.path, asset.kind, true)
+                                openAssetPreview(asset)
                               }}
                             >
                               <Icon name="play" size={12} />
@@ -6235,9 +6353,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       <button
                         type="button"
                         className="iv-row-btn"
-                        aria-pressed={asset.id === selectedId}
+                        aria-pressed={asset.id === selectedId || asset.id === openedAssetId}
                         aria-label={`${t('panePreview')} ${baseName(asset.path)}`}
-                        onClick={() => { setPreviewPath(undefined); setSelectedId(asset.id) }}
+                        onClick={() => { openAssetPreview(asset) }}
                       >
                         <span className="iv-ellipsis">{baseName(asset.path)}</span>
                         <span className="iv-meta">{formatBytes(asset.bytes)}</span>
@@ -6517,20 +6635,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     )
                     : (previewKind ?? 'image') === 'video' && !previewPlaying
                       ? (
-                        <div className="iv-preview-video-thumb" data-preview-video-thumb="true">
+                        // 首帧 + 大播放键整块可点：点到画面、播放键、文件名任一处都进播放。
+                        // 有些浏览器懒加载 <video> 的首帧不画，退化成缩略图底下的文件名条也能点。
+                        <button
+                          type="button"
+                          className="iv-preview-video-thumb"
+                          data-preview-video-thumb="true"
+                          aria-label={`${t('previewPlay')} · ${baseName(previewTarget.path)}`}
+                          title={`${t('previewPlay')} · ${baseName(previewTarget.path)}`}
+                          onClick={() => { setPreviewPlaying(true) }}
+                        >
                           <video src={`${previewSrc}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
-                          <button
-                            type="button"
-                            className="iv-preview-play"
-                            data-preview-play="true"
-                            aria-label={t('previewPlay')}
-                            title={t('previewPlay')}
-                            onClick={() => { setPreviewPlaying(true) }}
-                          >
+                          <span className="iv-preview-play" data-preview-play="true" aria-hidden="true">
                             <Icon name="play" size={20} />
-                          </button>
+                          </span>
                           <span className="iv-preview-video-name">{baseName(previewTarget.path)}</span>
-                        </div>
+                        </button>
                       )
                       : (previewKind ?? 'image') === 'video'
                         ? <video key={previewTarget.path} src={previewSrc} controls autoPlay playsInline preload="auto" />
@@ -6717,7 +6837,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         data-series-preview-resource={row.id}
                                         aria-label={`${t('refPreview')} · ${row.name}`}
                                         title={row.name}
-                                        onClick={() => { previewAsset(path, kind) }}
+                                        onClick={() => { openMediaPreview(path, kind) }}
                                       >
                                         {kind === 'video'
                                           ? <video className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
@@ -6730,7 +6850,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     data-series-preview-resource={row.id}
                                     disabled={path === undefined}
                                     title={row.name}
-                                    onClick={() => { if (path !== undefined) previewAsset(path, kind) }}
+                                    onClick={() => { if (path !== undefined) openMediaPreview(path, kind) }}
                                   >{row.name}</button>
                                   <span className="iv-chip">{t(kindKey(row.iconKind))}</span>
                                   <select
@@ -6828,7 +6948,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         data-episode-preview-resource={ref.resourceId}
                                         aria-label={`${t('refPreview')} · ${label}`}
                                         title={label}
-                                        onClick={() => { previewAsset(path, kind) }}
+                                        onClick={() => { openMediaPreview(path, kind) }}
                                       >
                                         {kind === 'video'
                                           ? <video className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
@@ -6841,7 +6961,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     data-episode-preview-resource={ref.resourceId}
                                     disabled={path === undefined}
                                     title={label}
-                                    onClick={() => { if (path !== undefined) previewAsset(path, kind) }}
+                                    onClick={() => { if (path !== undefined) openMediaPreview(path, kind) }}
                                   >{label}</button>
                                   <select
                                     className="iv-select"
@@ -6891,7 +7011,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         data-episode-preview-asset={ref.assetId}
                                         aria-label={`${t('refPreview')} · ${label}`}
                                         title={label}
-                                        onClick={() => { previewAsset(asset.path, asset.kind) }}
+                                        onClick={() => { openMediaPreview(asset.path, asset.kind) }}
                                       >
                                         {kindForPath(asset.path, asset.kind) === 'video'
                                           ? <video className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
@@ -6904,7 +7024,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     data-episode-preview-asset={ref.assetId}
                                     disabled={asset === undefined}
                                     title={label}
-                                    onClick={() => { if (asset !== undefined) previewAsset(asset.path, asset.kind) }}
+                                    onClick={() => { if (asset !== undefined) openMediaPreview(asset.path, asset.kind) }}
                                   >{label}</button>
                                   <select
                                     className="iv-select"

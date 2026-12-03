@@ -11,6 +11,7 @@
  */
 import { extractOutcome } from './ledger.ts'
 import { nodeCacheKey } from './node-cache.ts'
+import { composeStoryboardPrompt } from './storyboard-prompt.ts'
 import { stat } from 'node:fs/promises'
 import {
   NODE_EXECUTORS,
@@ -327,6 +328,10 @@ export class WorkflowRunner {
         error: `no executor for ${node.kind} in this version`,
       }
     }
+    // 分镜节点不调模型：把输入属性合成最终提示词，作为自身结果供下游引用。
+    if (executor === 'compose') return this.composeShot(node, startedAt)
+    // 引用节点不调模型：把选中的素材/资源解析成文件路径，作为自身结果供下游当 image/media 用。
+    if (executor === 'reference') return this.resolveReference(node, startedAt, workflow)
     const tool = executor === 'image' ? this.deps.generateImage : this.deps.generateVideo
     const maxAttempts = Math.max(1, this.deps.nodeAttempts ?? DEFAULT_NODE_ATTEMPTS)
     const args = this.buildArgs(node, workflow, done)
@@ -413,6 +418,67 @@ export class WorkflowRunner {
     }
   }
 
+  /**
+   * 分镜节点执行：把输入属性合成最终提示词（纯计算，不调模型、不烧 token）。
+   *
+   * 结果不落文件、也不塞进 `outputPath`——卡片直接用 `composeStoryboardPrompt(params)`
+   * 展示同一份文本，下游则通过 `upstreamTexts()` 读它。这样用户在画布上改一个字段，
+   * 卡片与下游看到的都是最新值，不需要先跑一遍节点。
+   */
+  private composeShot(node: WorkflowNode, startedAt: string): WorkflowRunNodeRecord {
+    const finishedAt = (this.deps.now?.() ?? new Date()).toISOString()
+    const prompt = composeStoryboardPrompt(node.params)
+    return {
+      nodeId: node.id, kind: node.kind, status: prompt === '' ? 'skipped' : 'succeeded',
+      startedAt, finishedAt, attempts: 1,
+      ...prompt === '' ? { error: 'storyboard: 还没有可合成的分镜提示词' } : {},
+    }
+  }
+
+  /**
+   * 引用节点执行：把用户选中的素材/资源解析成真实文件路径。
+   *
+   * `params.path` 由检视器在选择文件时写入并缓存（离线可跑、不依赖 store 查表）；
+   * 老数据只有 `assetId`/`resourceId` 时回落到 store 查表。两者都没有或查不到时如实失败，
+   * 绝不伪造一个空产物骗下游。
+   */
+  private async resolveReference(
+    node: WorkflowNode,
+    startedAt: string,
+    workflow: WorkflowRecord,
+  ): Promise<WorkflowRunNodeRecord> {
+    const finishedAt = (this.deps.now?.() ?? new Date()).toISOString()
+    const cached = typeof node.params.path === 'string' ? node.params.path.trim() : ''
+    let path = cached
+    if (path === '' && node.kind === 'asset-reference') {
+      const id = typeof node.params.assetId === 'string' ? node.params.assetId : ''
+      const assets = await this.deps.store.listAssets(workflow.projectId)
+      path = assets.find(asset => asset.id === id)?.path ?? ''
+    }
+    if (path === '' && node.kind === 'resource-reference') {
+      const id = typeof node.params.resourceId === 'string' ? node.params.resourceId : ''
+      const resource = await this.deps.store.findResource(id)
+      const paths = resource?.assetPaths ?? (resource?.assetPath === undefined ? [] : [resource.assetPath])
+      path = paths[0] ?? ''
+    }
+    if (path === '') {
+      // 没选中文件 = 该节点没有产出，但不应阻断整图：下游退回文生图/文生视频。
+      // 这保留了「资源引用只用于记账、不绑定文件」的既有场景。
+      return {
+        nodeId: node.id, kind: node.kind, status: 'skipped', startedAt, finishedAt, attempts: 1,
+        error: `${node.kind}: 没有解析到选中的文件，请在节点里选择素材/资源`,
+      }
+    }
+    const exists = await stat(path).then(() => true).catch(() => false)
+    if (!exists) {
+      return {
+        nodeId: node.id, kind: node.kind, status: 'skipped', startedAt, finishedAt, attempts: 1,
+        error: `${node.kind}: 选中的文件不存在（${path}）`,
+      }
+    }
+    return { nodeId: node.id, kind: node.kind, status: 'succeeded', startedAt, finishedAt, attempts: 1, outputPath: path }
+  }
+
   /** 节点参数 → 工具参数（与对话里 `generate_image` / `generate_video` 同一套语义）。 */
   private buildArgs(
     node: WorkflowNode,
@@ -420,8 +486,17 @@ export class WorkflowRunner {
     done: Map<string, WorkflowRunNodeRecord>,
   ): Record<string, unknown> {
     const upstreamText = this.upstreamTexts(node, workflow, done)
-    const own = typeof node.params.prompt === 'string' ? node.params.prompt : ''
-    const prompt = [upstreamText, own].filter(part => part !== '').join('\n')
+    // 最终提示词优先；老节点只有 prompt 时照常工作（分镜同步会把 finalPrompt 也写进 prompt）。
+    const final = typeof node.params.finalPrompt === 'string' ? node.params.finalPrompt.trim() : ''
+    const own = final !== '' ? final : (typeof node.params.prompt === 'string' ? node.params.prompt : '')
+    // 上游 storyboard 已经合成了同一镜的最终提示词：同步过来的 image/video 节点各自也带了
+    // 一份 prompt/finalPrompt 副本，逐行去掉与上游重合的部分（整段比较会因为字段顺序不同漏判），
+    // 只把用户额外补的内容留下。既不重复烧 token，也不丢手工加的提示词。
+    const hasStoryboard = this.upstreams(node, workflow).some(upstream => upstream.kind === 'storyboard')
+    const ownText = hasStoryboard
+      ? own.split('\n').filter(line => line.trim() !== '' && !upstreamText.includes(line.trim())).join('\n')
+      : own.trim()
+    const prompt = [upstreamText, ownText].filter(part => part !== '').join('\n')
     const model = typeof node.params.model === 'string' ? node.params.model : ''
 
     if (node.kind === 'image-generate') {
@@ -460,6 +535,13 @@ export class WorkflowRunner {
   ): string {
     const parts: string[] = []
     for (const upstream of this.upstreams(node, workflow)) {
+      // 一镜一分镜节点：storyboard 的最终提示词是它自身属性的合成结果，
+      // 下游图片/视频节点把它当提示词引用，而不是读自己的静态副本。
+      if (upstream.kind === 'storyboard') {
+        const composed = composeStoryboardPrompt(upstream.params)
+        if (composed !== '') parts.push(composed)
+        continue
+      }
       if (!TEXT_KINDS.has(upstream.kind)) continue
       const text = upstream.params.text ?? upstream.params.brief
       if (typeof text === 'string' && text !== '') parts.push(text)

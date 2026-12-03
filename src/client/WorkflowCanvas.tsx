@@ -15,8 +15,8 @@
  * - 端口类型在**拖线当刻**校验（`portsCompatible`），不让用户先接一条错的线再去日志里找原因。
  *
  * 样式：客户端私有插件产物由 `window.__ModuleLoader__` 以 JS 载入，不经过 Harness 的
- * CSS 打包链，所以 `@xyflow/react` 的官方样式表由 `scripts/sync-canvas-style.mjs`
- * 内嵌成字符串，在挂载时注入一次。
+ * CSS 打包链，所以 `@xyflow/react` 的官方样式表内嵌在 `canvas-style.ts` 里，
+ * 挂载时注入一次。
  */
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
@@ -33,6 +33,7 @@ import {
   type NodeGroup, type NodeParamValue, type WorkflowIssue, type WorkflowNodeKind, type WorkflowRecord,
   type WorkflowRunNodeRecord, type WorkflowRunRecord,
 } from '../workbench/workflow.ts'
+import { composeStoryboardPrompt } from '../workbench/storyboard-prompt.ts'
 import { CANVAS_STYLE, CANVAS_STYLE_ID } from './canvas-style.ts'
 import { downloadWorkflowFile, parseWorkflowFile, serializeWorkflow } from './workflow-io.ts'
 import { readWorkflowFromImage } from './image-workflow.ts'
@@ -45,6 +46,223 @@ import { Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
 import { useHistoryStack } from './use-history-stack.ts'
+
+/** 一镜的 image/video 两个节点需要保持一致的字段（含最终提示词）。 */
+const SHOT_SYNC_PARAM_KEYS = new Set([
+  'finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration',
+])
+/**
+ * 分镜节点的输入属性。改其中任一项都要让同 shotId 的 image/video 副本跟上，
+ * 并把重新合成后的 finalPrompt 写进副本——反向回写读的是生成节点上的副本。
+ */
+const SHOT_STORYBOARD_KEYS = new Set([
+  'prompt', 'ratio', 'size', 'duration', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera',
+])
+/** 检视器不外露的内部字段：回写定位键与选择器写入的路径。 */
+const INTERNAL_PARAM_KEYS = new Set(['shotId', 'path'])
+
+type RefOption = { readonly id: string; readonly name: string; readonly path?: string; readonly kind?: string }
+/** 引用节点可选的文件来源（素材库 / 资源库），由上层传入。 */
+export interface ReferenceSources {
+  readonly assets?: readonly RefOption[]
+  readonly resources?: readonly RefOption[]
+}
+
+/** 引用节点是否按其 id/path 显示自身产物缩略图。 */
+function isReferenceKind(kind: WorkflowNodeKind): boolean {
+  return kind === 'asset-reference' || kind === 'resource-reference'
+}
+
+/**
+ * 引用节点的缩略图路径。
+ *
+ * 选中文件时检视器会同时写 `assetId`/`resourceId` 与 `path`，但旧工作流、从剧本引用写入的
+ * 节点往往只有 id 没有 path——这时按 id 回查上层传入的素材/资源目录，卡片才不会空着。
+ * 路径空就是空，绝不伪造一个产物骗下游。
+ */
+function referencePathFor(
+  kind: WorkflowNodeKind,
+  params: Readonly<Record<string, NodeParamValue>>,
+  sources?: ReferenceSources,
+): string | undefined {
+  if (!isReferenceKind(kind)) return undefined
+  const direct = typeof params.path === 'string' ? params.path.trim() : ''
+  if (direct !== '') return direct
+  const idValue = params[kind === 'asset-reference' ? 'assetId' : 'resourceId']
+  const id = typeof idValue === 'string' ? idValue.trim() : ''
+  if (id === '') return undefined
+  const pool = kind === 'asset-reference' ? sources?.assets : sources?.resources
+  const found = pool?.find(option => option.id === id)
+  const path = typeof found?.path === 'string' ? found.path.trim() : ''
+  return path === '' ? undefined : path
+}
+
+/**
+ * 引用节点的文件选择器：宽幅网格卡片 + 大缩略图（自动命名的文件靠图辨认）。
+ * 选中即写 id + path；Esc 只关浮层，↑↓ 移动、Enter 确认。
+ */
+function ReferenceSelect({ kind, options, value, onPick, t }: {
+  readonly kind: 'asset' | 'resource'
+  readonly options: readonly RefOption[]
+  readonly value: string
+  readonly onPick: (id: string, path: string) => void
+  readonly t: (key: WorkbenchLocaleKey) => string
+}): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  // 浮层按视口定位，不被 266px 宽的检视器裁切；下方放不下就翻到触发按钮上方。
+  const [popStyle, setPopStyle] = useState({ left: 0, top: 0, width: 480 })
+  const placePop = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect()
+    if (rect === undefined) return
+    const width = Math.min(480, window.innerWidth - 24)
+    const height = 470
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))
+    const top = window.innerHeight - rect.bottom > height + 12
+      ? rect.bottom + 6
+      : Math.max(12, rect.top - height - 6)
+    setPopStyle({ left, top, width })
+  }, [])
+  useEffect(() => {
+    if (!open) return
+    placePop()
+    window.addEventListener('resize', placePop)
+    window.addEventListener('scroll', placePop, true)
+    return () => {
+      window.removeEventListener('resize', placePop)
+      window.removeEventListener('scroll', placePop, true)
+    }
+  }, [open, placePop])
+  const chosen = options.find(option => option.id === value)
+  const visible = options.filter(option => {
+    const needle = query.trim().toLowerCase()
+    return needle === '' || option.name.toLowerCase().includes(needle)
+      || (option.path ?? '').toLowerCase().includes(needle)
+  })
+  useEffect(() => { setCursor(0) }, [query])
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent): void => {
+      if (event.target instanceof Node && wrapRef.current?.contains(event.target)) return
+      setOpen(false)
+    }
+    // 在 window 捕获层拦住 Esc：只关这个浮层，不把整个检视器一起关掉。
+    // 子组件 effect 先于父组件注册，所以这里的 stopImmediatePropagation 跑在 useDialogFocus 之前。
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.stopImmediatePropagation()
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+  const choose = (id: string, path: string): void => {
+    onPick(id, path)
+    setOpen(false)
+  }
+  const thumb = (path: string | undefined, large = false): JSX.Element => {
+    const cls = large ? 'iv-wf-pick-thumb iv-wf-pick-thumb--lg' : 'iv-wf-pick-thumb'
+    return path === undefined
+      ? <span className={`${cls} iv-wf-pick-thumb--empty`} aria-hidden />
+      : mediaKindOf(path) === 'image'
+        ? <img className={cls} src={outputUrl(path)} alt="" loading="lazy" draggable={false} />
+        : <video className={cls} src={`${outputUrl(path)}#t=0.1`} preload="metadata" muted playsInline aria-hidden />
+  }
+  return (
+    <div className="iv-wf-pick" ref={wrapRef} data-workflow-ref-picker={kind}
+      onKeyDown={event => {
+        if (!open) return
+        if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+          event.preventDefault(); event.stopPropagation()
+          setCursor(current => Math.min(current + 1, Math.max(0, visible.length - 1)))
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+          event.preventDefault(); event.stopPropagation()
+          setCursor(current => Math.max(current - 1, 0))
+        } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          const option = visible[cursor]
+          if (option === undefined) return
+          event.preventDefault(); event.stopPropagation()
+          choose(option.id, option.path ?? '')
+        }
+      }}>
+      <button type="button" className="iv-wf-pick-trigger" ref={triggerRef}
+        data-workflow-param={kind === 'asset' ? 'assetId' : 'resourceId'}
+        aria-expanded={open} onClick={() => { setQuery(''); setOpen(on => !on) }}>
+        {thumb(chosen?.path)}
+        <span className="iv-wf-pick-labels">
+          <span className="iv-wf-pick-name iv-ellipsis">{chosen?.name || t('canvasPickPlaceholder')}</span>
+          <span className="iv-wf-pick-sub iv-ellipsis">
+            {chosen?.path === undefined ? t('canvasPickNoFile') : outputBaseName(chosen.path)}
+          </span>
+        </span>
+        <Icon name="chevron" size={11} />
+      </button>
+      {open ? (
+        <div className="iv-wf-pick-pop" data-workflow-ref-picker-pop="true" role="dialog"
+          style={{ left: popStyle.left, top: popStyle.top, width: popStyle.width }}
+          aria-label={t(kind === 'asset' ? 'canvasPickAssetTitle' : 'canvasPickResourceTitle')}>
+          <div className="iv-wf-pick-head">
+            <span className="iv-wf-pick-head-title">
+              {t(kind === 'asset' ? 'canvasPickAssetTitle' : 'canvasPickResourceTitle')} · {options.length}
+            </span>
+            <button type="button" className="iv-wf-pick-close" data-workflow-ref-picker-close="true"
+              aria-label={t('canvasCloseInspector')} title={t('canvasCloseInspector')}
+              onClick={() => setOpen(false)}><Icon name="x" size={11} /></button>
+          </div>
+          <div className="iv-wf-pick-search-wrap">
+            <Icon name="search" size={12} />
+            <input ref={searchRef} className="iv-input iv-wf-pick-search" autoFocus
+              data-workflow-ref-picker-search={kind} placeholder={t('canvasPickSearch')}
+              value={query} onChange={event => { setQuery(event.target.value) }} />
+            {query === '' ? null : (
+              <button type="button" className="iv-wf-pick-clear-query"
+                aria-label={t('canvasPickClearQuery')} title={t('canvasPickClearQuery')}
+                onClick={() => { setQuery(''); searchRef.current?.focus() }}><Icon name="x" size={10} /></button>
+            )}
+          </div>
+          <div className="iv-wf-pick-list">
+            <button type="button" className="iv-wf-pick-none" data-workflow-ref-pick=""
+              onClick={() => choose('', '')}>{t('canvasPickNone')}</button>
+            {visible.length === 0 ? (
+              <div className="iv-wf-pick-empty" data-workflow-ref-picker-empty="true">
+                <Icon name="search" size={18} />
+                <span>{t('canvasPickEmpty')}</span>
+              </div>
+            ) : (
+              <div className="iv-wf-pick-grid" role="listbox">
+                {visible.map((option, index) => (
+                  <button key={option.id} type="button"
+                    className={`iv-wf-pick-card${option.id === value ? ' is-on' : ''}${index === cursor ? ' is-cursor' : ''}`}
+                    data-workflow-ref-pick={option.id} role="option" aria-selected={option.id === value}
+                    onMouseEnter={() => setCursor(index)}
+                    onClick={() => choose(option.id, option.path ?? '')}>
+                    <span className="iv-wf-pick-card-media">
+                      {thumb(option.path, true)}
+                      {option.id === value ? <i className="iv-wf-pick-check"><Icon name="check" size={10} /></i> : null}
+                    </span>
+                    <span className="iv-wf-pick-card-name iv-ellipsis" title={option.name}>{option.name}</span>
+                    <span className="iv-wf-pick-card-meta iv-ellipsis">
+                      {option.path === undefined ? t('canvasPickNoFile') : outputBaseName(option.path)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="iv-wf-pick-foot">{t('canvasPickHint')}</div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 /**
  * `F8`：从「问题」跳到「节点」时的高亮目标。
@@ -94,13 +312,23 @@ export interface WorkflowCanvasProps {
   readonly t: (key: WorkbenchLocaleKey) => string
   /** 导入 / 导出的结果提示（上层接到全局通知条）。 */
   readonly onNotice?: (text: string, tone: 'info' | 'error') => void
-  /** 点节点上的产出缩略图：把产物送到右侧预览（与素材列表同一个落点）。 */
-  readonly onPreview?: (path: string, kind: 'image' | 'video') => void
+  /**
+   * 点节点上的产出缩略图：把产物送到右侧预览（与素材列表同一个落点）。
+   *
+   * 第三个参数是「直接播放」意图——视频节点点开就该能播，不该让用户再点一次播放键。
+   * 不传按图处理（音频与图都不涉及播放态）。
+   */
+  readonly onPreview?: (path: string, kind: 'image' | 'video', autoplay?: boolean) => void
   /**
    * 宿主 API：只用于「模型」字段的候选与默认值（`models/catalog`）。
    * 不传时该字段退回纯文本输入——画布不该因为拿不到目录就整块不可用。
    */
   readonly api?: WorkbenchApi
+  /**
+   * 引用节点可选的文件来源：素材库与资源库。不传时引用节点只保留路径输入框（离线可用）。
+   * 选中后写 `assetId`/`resourceId` 与解析出的 `path`，供执行器产出自身结果、下游当媒体用。
+   */
+  readonly referenceSources?: ReferenceSources
   /**
    * 外部整图替换信号（`F3` 模板市场）：值变化时把 `record` 的最新图**经 applyGraph 应用**，
    * 而不是重新播种——这样替换会进撤销栈，确认弹窗承诺的 Ctrl/Cmd+Z 才成立。
@@ -238,11 +466,20 @@ function useCanvasStyle(): void {
   }, [])
 }
 
-function toCanvasNodes(record: WorkflowRecord): CanvasNode[] {
-  return record.nodes.map(node => ({
-    id: node.id, type: 'workbench', position: { x: node.position.x, y: node.position.y },
-    data: { kind: node.kind, params: { ...node.params }, ...node.label === undefined ? {} : { label: node.label } },
-  }))
+function toCanvasNodes(record: WorkflowRecord, sources?: ReferenceSources): CanvasNode[] {
+  return record.nodes.map(node => {
+    // 引用节点选中文件后，卡片直接显示该文件的缩略图（复用产物缩略图渲染路径）。
+    // 只有 id 没 path 的旧数据按 id 回查目录，不让卡片空着。
+    const refPath = referencePathFor(node.kind, node.params, sources)
+    return {
+      id: node.id, type: 'workbench', position: { x: node.position.x, y: node.position.y },
+      data: {
+        kind: node.kind, params: { ...node.params },
+        ...refPath === undefined ? {} : { outputPath: refPath, outputKind: mediaKindOf(refPath) },
+        ...node.label === undefined ? {} : { label: node.label },
+      },
+    }
+  })
 }
 
 /**
@@ -310,7 +547,7 @@ function WorkflowNodeCard({
   id, data, selected, t, onPreview, onActivate,
 }: NodeProps<CanvasNode> & {
   t: (key: WorkbenchLocaleKey) => string
-  onPreview?: (path: string, kind: 'image' | 'video') => void
+  onPreview?: (path: string, kind: 'image' | 'video', autoplay?: boolean) => void
   /** `F18`：键盘 Enter/Space 激活 = 单选该节点（与点选同一路，检视器由此出现）。 */
   onActivate?: (nodeId: string) => void
 }): JSX.Element {
@@ -328,6 +565,9 @@ function WorkflowNodeCard({
     .slice(0, 2)
     .map(field => `${t(field.labelKey as WorkbenchLocaleKey)}=${String(data.params[field.id]).slice(0, 14)}`)
     .join(' · ')
+  // 一镜一分镜节点：最终提示词是节点自身的结果，像图片节点的产物一样直接展示在卡片上。
+  // 实时从输入属性合成——改一个字段立刻能看到结果，不需要先运行节点。
+  const finalPrompt = data.kind === 'storyboard' ? composeStoryboardPrompt(data.params) : ''
   const runStatus = data.runStatus
   const failed = runStatus === 'failed'
   const outputPath = data.outputPath
@@ -402,6 +642,13 @@ function WorkflowNodeCard({
         ) : null}
       </div>
       {summary === '' ? null : <div className="iv-node-body">{summary}</div>}
+      {finalPrompt === ''
+        ? null
+        : (
+          <div className="iv-node-prompt" data-workflow-node-final-prompt="true" title={finalPrompt}>
+            {finalPrompt}
+          </div>
+        )}
       {outputPath === undefined
         ? null
         : (
@@ -409,20 +656,34 @@ function WorkflowNodeCard({
             type="button"
             className="iv-node-media"
             data-workflow-node-media={outputKind ?? 'image'}
+            data-workflow-node-ref-thumb={isReferenceKind(data.kind) ? 'true' : undefined}
             title={`${t('canvasOutputPreview')} · ${outputBaseName(outputPath)}`}
             onClick={event => {
               event.stopPropagation()
-              if (outputPath !== undefined) onPreview?.(outputPath, outputKind ?? 'image')
+              if (outputPath === undefined) return
+              // 视频节点的产物点开就该能播：把播放意图一起带过去，
+              // 否则右侧预览停在首帧，用户还得再点一次播放键。
+              // 图片是常态，第三个参数省掉，回调签名与旧调用方完全一致。
+              if ((outputKind ?? 'image') === 'video') onPreview?.(outputPath, 'video', true)
+              else onPreview?.(outputPath, outputKind ?? 'image')
             }}
           >
             {outputKind === 'image'
               ? <img src={outputUrl(outputPath)} alt="" loading="lazy" draggable={false} />
-              : (
-                <>
-                  <i className="iv-node-media-play" aria-hidden="true"><Icon name="play" size={12} /></i>
-                  <span className="iv-node-media-name">{outputBaseName(outputPath)}</span>
-                </>
-              )}
+              : isReferenceKind(data.kind)
+                ? (
+                  // 引用的是视频文件：展示首帧而不是文件名条带，和图片一样能一眼认出选对没有
+                  <>
+                    <video src={`${outputUrl(outputPath)}#t=0.1`} preload="metadata" muted playsInline aria-hidden />
+                    <i className="iv-node-media-play" aria-hidden="true"><Icon name="play" size={12} /></i>
+                  </>
+                )
+                : (
+                  <>
+                    <i className="iv-node-media-play" aria-hidden="true"><Icon name="play" size={12} /></i>
+                    <span className="iv-node-media-name">{outputBaseName(outputPath)}</span>
+                  </>
+                )}
           </button>
         )}
       {failed && bubbleOpen ? (
@@ -485,8 +746,8 @@ function CanvasOnboarding({
 }
 
 /** 画布内部实现（需要 `ReactFlowProvider` 才能调用 `fitView`）。 */
-function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, replaceRevision }: WorkflowCanvasProps): JSX.Element {
-  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record))
+function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, referenceSources, replaceRevision }: WorkflowCanvasProps): JSX.Element {
+  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record, referenceSources))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toCanvasEdges(record))
   const [error, setError] = useState<string | undefined>(undefined)
   const [templateId, setTemplateId] = useState<string>(WORKFLOW_TEMPLATES[0]?.id ?? '')
@@ -520,7 +781,11 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
   const flowRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const lastPushed = useRef<string>('')
-  const seededId = useRef<string>(record.id)
+  /** 画布播种的「这份图」标识：id 相同但内容变了也要重播（切集切回来就是这种情况）。 */
+  const seededId = useRef<string>('')
+  const seededFingerprint = useRef<string>('')
+  /** 上一次 record 变化是不是画布自己 `onChange` 推上去的（用户正在编辑，不能回灌）。 */
+  const selfPushed = useRef(false)
   const clipboard = useRef<CanvasClipboard | undefined>(undefined)
   const workflowFileRef = useRef<HTMLInputElement | null>(null)
   // B4：快照历史栈（A3 落地前撤销/重做的家）。解构出稳定身份的回调，
@@ -529,7 +794,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     commit: commitHistory, undo: undoHistory, redo: redoHistory, reset: resetHistory,
     canUndo, canRedo, undoDepth, redoDepth,
   } = useHistoryStack<{ nodes: CanvasNode[]; edges: Edge[] }>({
-    nodes: toCanvasNodes(record), edges: toCanvasEdges(record),
+    nodes: toCanvasNodes(record, referenceSources), edges: toCanvasEdges(record),
   })
   // 选中的节点（B4）：点选/框选/多选都由 xyflow 的 store 裁决，
   // `onSelectionChange` 把结果同步进来——选择只在本地，不进 WorkflowRecord（R-FLW-1）
@@ -553,6 +818,33 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
       .map(edge => ({ edgeId: edge.id, source: byId.get(edge.source) }))
       .filter((entry): entry is { edgeId: string; source: CanvasNode } => entry.source !== undefined)
   }, [selectedNodes, nodes, edges])
+  /**
+   * 分镜节点的属性按它连的下游类型激活：图片节点需要比例/尺寸，视频节点还要秒数。
+   * 没连下游时全部显示——刚拖进来的分镜节点不该是一片灰，用户得先能填内容。
+   */
+  const storyboardDownstream = useMemo(() => {
+    const selected = selectedNodes[0]
+    if (selected === undefined || selected.data.kind !== 'storyboard') return undefined
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    const kinds = new Set(edges
+      .filter(edge => edge.source === selected.id)
+      .map(edge => byId.get(edge.target)?.data.kind)
+      .filter((kind): kind is WorkflowNodeKind => kind !== undefined))
+    return { image: kinds.has('image-generate'), video: kinds.has('video-generate') }
+  }, [selectedNodes, nodes, edges])
+  /** 检视器实际展示的字段（storyboard 按下游类型裁剪，其它节点照目录全显）。 */
+  const inspectorFields = useMemo(() => {
+    const first = selectedNodes[0]
+    if (first === undefined) return []
+    const fields = nodeSpec(first.data.kind).params.filter(field => !INTERNAL_PARAM_KEYS.has(field.id))
+    const active = storyboardDownstream
+    if (first.data.kind !== 'storyboard' || active === undefined) return fields
+    return fields.filter(field => {
+      if (field.id === 'ratio' || field.id === 'size') return active.image || active.video
+      if (field.id === 'duration') return active.video
+      return true
+    })
+  }, [selectedNodes, storyboardDownstream])
   /**
    * `F18`：节点卡的键盘激活（Enter/Space）。
    * 走与点选同一条路——改本地 `nodes` 的 `selected`，再由 `onSelectionChange`
@@ -599,18 +891,50 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     return () => { document.body.style.overflow = previous }
   }, [maximized])
 
-  // 文档换了一份（例如切项目）才重新播种；同一份文档的编辑不回灌，避免打断拖拽。
+  /**
+   * 文档换了一份（例如切项目 / 切集）才重新播种；同一份文档的编辑不回灌，避免打断拖拽。
+   *
+   * 「换了一份」不能只看 id：切集切回来时 id 还是 `wfl-ep-<同集id>`，但盘上的内容
+   * 可能已经被改过（切集落库、别处同步、导入）。只看 id 会让画布保留内存里的旧节点，
+   * 用户看到的就是「填好的分镜属性没了」。所以按 `id + 内容指纹` 判换代：
+   * 内容一致就当同一份（不打断拖拽），内容不同就重播。
+   */
   useEffect(() => {
-    if (seededId.current === record.id) return
+    const fingerprint = `${record.id}#${record.nodes.length}/${record.edges.length}#${
+      JSON.stringify(record.nodes.map(node => [node.id, node.params]))
+    }`
+    if (seededId.current === record.id && seededFingerprint.current === fingerprint) return
+    // 这次 record 变化是画布自己回写的（用户正在编辑），不是外部换图：
+    // 记住新指纹就好，绝不拿它覆盖画布本地状态。
+    if (selfPushed.current) {
+      selfPushed.current = false
+      seededFingerprint.current = fingerprint
+      return
+    }
+    // 首次播种（还没播过任何图）必须按「换了一份」处理：清选择态、让回写 effect 跑一遍
+    // 把旧数据补全（缺 handle 的边补端口 id）。
+    const sameDoc = seededId.current === record.id && seededFingerprint.current !== ''
     seededId.current = record.id
-    const nextNodes = toCanvasNodes(record)
+    seededFingerprint.current = fingerprint
+    const nextNodes = toCanvasNodes(record, referenceSources)
     const nextEdges = toCanvasEdges(record)
     setNodes(nextNodes)
     setEdges(nextEdges)
+    // 同一文档但内容变了 = 外部来源的整图替换（切集回来、导入、同步）：撤销栈也整份重做，
+    // 否则撤销一步会跳进另一份内容的图里。两个分支都重做，差异只在要不要清选择态。
     resetHistory({ nodes: nextNodes, edges: nextEdges })
-    setSelectedIds([])
-    setOnboardingDismissed(false)
-  }, [record, setNodes, setEdges, resetHistory])
+    if (!sameDoc) {
+      setSelectedIds([])
+      setOnboardingDismissed(false)
+    } else {
+      // 同一 id 但内容换了（切回来读到新盘）：把「已推给事实源」的指纹对齐，
+      // 否则这次重播会被当成用户改动再回写一遍，覆盖掉刚落库的内容。
+      // 首次播种（!sameDoc）不对齐——那时需要回写 effect 跑一遍把旧数据补全
+      // （例如缺 handle 的边补端口 id），这是既有行为。
+      const reseeded = merge(record, nextNodes, nextEdges)
+      lastPushed.current = JSON.stringify({ nodes: reseeded.nodes, edges: reseeded.edges })
+    }
+  }, [record, referenceSources, setNodes, setEdges, resetHistory])
 
   // 图变化 → 回写唯一事实源（选择不在其中）。
   useEffect(() => {
@@ -618,6 +942,9 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     const fingerprint = JSON.stringify({ nodes: merged.nodes, edges: merged.edges })
     if (fingerprint === lastPushed.current) return
     lastPushed.current = fingerprint
+    // 标记这次 record 变化是「画布自己推上去的」：播种 effect 看到这个标记就跳过重播，
+    // 否则用户每敲一个字都会被 record 回灌一次，输入框内容当场被抹掉。
+    selfPushed.current = true
     onChange(merged)
   }, [nodes, edges, record, onChange])
 
@@ -702,6 +1029,15 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
   const runFingerprint = (run?.latest?.nodeRuns ?? [])
     .map(entry => `${entry.nodeId}:${entry.status}:${entry.error ?? ''}:${entry.outputPath ?? ''}:${entry.cached === true ? '1' : '0'}`)
     .join('|')
+  // 素材/资源目录异步到达时也要刷新引用节点的缩略图（只有 id 没有 path 的旧数据靠它回查）。
+  const sourcesFingerprint = (referenceSources?.assets ?? []).map(option => `${option.id}:${option.path ?? ''}`).join('|')
+    + '#' + (referenceSources?.resources ?? []).map(option => `${option.id}:${option.path ?? ''}`).join('|')
+  // 用户在检视器里换素材时改的是 params（id/path），不是画布播种——必须让下面的 effect
+  // 跟着重算 outputPath，否则卡片缩略图会停在旧文件上（现场反馈"选择后节点没变化"）。
+  const refParamsFingerprint = nodes
+    .filter(node => isReferenceKind(node.data.kind))
+    .map(node => `${node.id}:${String(node.data.params.path ?? '')}:${String(node.data.params.assetId ?? '')}:${String(node.data.params.resourceId ?? '')}`)
+    .join('|')
   useEffect(() => {
     const byId = new Map((run?.latest?.nodeRuns ?? []).map(entry => [entry.nodeId, entry]))
     setNodes(current => {
@@ -710,7 +1046,11 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
         const entry = byId.get(node.id)
         const status = entry?.status
         const errorText = entry?.error
-        const outputPath = entry?.outputPath
+        // 引用节点没跑过时也要显示选中文件的缩略图（选中即完成，不等运行记录）。
+        const refFallback = entry?.outputPath === undefined
+          ? referencePathFor(node.data.kind, node.data.params, referenceSources)
+          : undefined
+        const outputPath = entry?.outputPath ?? refFallback
         const outputKind = outputPath === undefined ? undefined : mediaKindOf(outputPath)
         const cached = entry?.cached === true ? true : undefined
         if (node.data.runStatus === status && node.data.runError === errorText
@@ -724,7 +1064,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
       })
       return changed ? next : current
     })
-  }, [runFingerprint, setNodes])
+  }, [runFingerprint, sourcesFingerprint, refParamsFingerprint, setNodes])
 
   // 运行开始/失败时自动展开日志抽屉，保证错误可见；其余状态尊重用户手动折叠
   const previousRunStatus = useRef(run?.latest?.status)
@@ -764,7 +1104,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
   useEffect(() => {
     if (replaceRevision === undefined || replaceRevision === appliedReplaceRevision.current) return
     appliedReplaceRevision.current = replaceRevision
-    const nextNodes = toCanvasNodes(record)
+    const nextNodes = toCanvasNodes(record, referenceSources)
     const nextEdges = toCanvasEdges(record)
     setSelectedIds([])
     setOnboardingDismissed(false)
@@ -795,9 +1135,38 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
   }, [nodes, edges, applyGraph, viewportCenter])
 
   const updateParam = useCallback((id: string, key: string, value: NodeParamValue) => {
-    const nextNodes = nodes.map(node => (
-      node.id === id ? { ...node, data: { ...node.data, params: { ...node.data.params, [key]: value } } } : node
-    ))
+    const target = nodes.find(node => node.id === id)
+    const shotId = typeof target?.data.params.shotId === 'string' ? target.data.params.shotId.trim() : ''
+    const isStoryboard = target?.data.kind === 'storyboard'
+    // 一镜在画布上是 storyboard + image + video 三个节点，各带一份分镜字段副本。
+    // 改任一边都要同步其它副本，否则反向回写时几份副本打架（先到的非空值会盖住用户的修改）。
+    const paired = new Set<string>()
+    if (shotId !== '') {
+      if (isStoryboard) {
+        for (const node of nodes) {
+          if (node.id === id || node.data.params.shotId !== shotId) continue
+          if (node.data.kind === 'image-generate' || node.data.kind === 'video-generate') paired.add(node.id)
+        }
+      } else if (SHOT_SYNC_PARAM_KEYS.has(key) || SHOT_STORYBOARD_KEYS.has(key)) {
+        for (const node of nodes) {
+          if (node.id === id || node.data.params.shotId !== shotId) continue
+          if (node.data.kind === 'storyboard') {
+            if (SHOT_STORYBOARD_KEYS.has(key)) paired.add(node.id)
+          } else if (node.data.kind === 'image-generate' || node.data.kind === 'video-generate') {
+            paired.add(node.id)
+          }
+        }
+      }
+    }
+    const storyboardParams = isStoryboard ? { ...target?.data.params, [key]: value } : undefined
+    const composed = storyboardParams === undefined ? '' : composeStoryboardPrompt(storyboardParams)
+    const nextNodes = nodes.map(node => {
+      if (node.id !== id && !paired.has(node.id)) return node
+      const params = { ...node.data.params, [key]: value }
+      // 改分镜输入 → 生成节点副本上的最终提示词跟着重算（回写读的是副本）。
+      if (isStoryboard && composed !== '' && node.id !== id) params.finalPrompt = composed
+      return { ...node, data: { ...node.data, params } }
+    })
     // 连续打字合并成一步历史
     applyGraph({ nodes: nextNodes, edges }, `param:${id}:${key}`)
   }, [nodes, edges, applyGraph])
@@ -949,7 +1318,7 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     try {
       const parsed = parseWorkflowFile(text)
       const graph: WorkflowRecord = { ...record, nodes: [...parsed.nodes], edges: [...parsed.edges] }
-      applyGraph({ nodes: toCanvasNodes(graph), edges: toCanvasEdges(graph) }, `import:${Date.now().toString(36)}`)
+      applyGraph({ nodes: toCanvasNodes(graph, referenceSources), edges: toCanvasEdges(graph) }, `import:${Date.now().toString(36)}`)
       setSelectedIds([])
       setOnboardingDismissed(false)
       setError(undefined)
@@ -1521,7 +1890,11 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                     <button type="button" className="iv-wf-inspector-output" data-workflow-inspector-output="true"
                       onClick={() => {
                         const path = selectedNodes[0]!.data.outputPath
-                        if (path !== undefined) onPreview?.(path, selectedNodes[0]!.data.outputKind ?? 'image')
+                        const kind = selectedNodes[0]!.data.outputKind ?? 'image'
+                        if (path === undefined) return
+                        // 与节点卡片同一个口径：视频产物打开即播，图片不带第三参数
+                        if (kind === 'video') onPreview?.(path, 'video', true)
+                        else onPreview?.(path, kind)
                       }}>
                       <Icon name="eye" size={11} />{t('canvasOutputPreview')}
                     </button>
@@ -1575,12 +1948,49 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                       </ul>
                     )}
                 </div>
-                {nodeSpec(selectedNodes[0]!.data.kind).params.length === 0
+                {storyboardDownstream === undefined
+                  ? null
+                  : (
+                    <div className="iv-wf-shot-modes" data-workflow-shot-modes="true">
+                      <span className="iv-meta">{t('canvasShotActiveFor')}</span>
+                      <span className="iv-chip" data-workflow-shot-mode="image">
+                        {t('nodeImageGenerate')}{storyboardDownstream.image ? ' ✓' : ''}
+                      </span>
+                      <span className="iv-chip" data-workflow-shot-mode="video">
+                        {t('nodeVideoGenerate')}{storyboardDownstream.video ? ' ✓' : ''}
+                      </span>
+                    </div>
+                  )}
+                {inspectorFields.length === 0
                   ? <span className="iv-meta">{t('canvasNoParams')}</span>
-                  : nodeSpec(selectedNodes[0]!.data.kind).params.map(field => (
+                  : inspectorFields.map(field => (
                     <label key={field.id} className="iv-field">
                       <span>{t(field.labelKey as WorkbenchLocaleKey)}</span>
-                      {field.id === 'model' && api !== undefined
+                      {field.id === 'assetId' && referenceSources?.assets !== undefined
+                        ? (
+                          <ReferenceSelect kind="asset" options={referenceSources.assets} t={t}
+                            value={String(selectedNodes[0]!.data.params.assetId ?? '')}
+                            onPick={(id, path) => {
+                              const nodeId = selectedNodes[0]!.id
+                              const nextNodes = nodes.map(node => node.id === nodeId
+                                ? { ...node, data: { ...node.data, params: { ...node.data.params, assetId: id, path } } }
+                                : node)
+                              applyGraph({ nodes: nextNodes, edges }, `refasset:${nodeId}`)
+                            }} />
+                        )
+                        : field.id === 'resourceId' && referenceSources?.resources !== undefined
+                        ? (
+                          <ReferenceSelect kind="resource" options={referenceSources.resources} t={t}
+                            value={String(selectedNodes[0]!.data.params.resourceId ?? '')}
+                            onPick={(id, path) => {
+                              const nodeId = selectedNodes[0]!.id
+                              const nextNodes = nodes.map(node => node.id === nodeId
+                                ? { ...node, data: { ...node.data, params: { ...node.data.params, resourceId: id, path } } }
+                                : node)
+                              applyGraph({ nodes: nextNodes, edges }, `refresource:${nodeId}`)
+                            }} />
+                        )
+                        : field.id === 'model' && api !== undefined
                         ? (
                           <ModelPicker
                             api={api}

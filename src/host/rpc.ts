@@ -1523,6 +1523,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
     case 'workflows/sync-episode':
       return { workflow: await deps.store.syncEpisodeWorkflow(text(payload, 'episodeId')) }
+    // 画布 → 剧本的反向同步：按节点 shotId 回写已存在镜头的分镜字段。
+    case 'workflows/sync-shot-fields':
+      return { updated: await deps.store.syncShotFieldsFromWorkflow(text(payload, 'workflowId')) }
     case 'workflows/remove':
       return { removed: await deps.store.removeWorkflow(text(payload, 'id')) }
     // ---- 运行（阶段 4，T4-4）----------------------------------------------------

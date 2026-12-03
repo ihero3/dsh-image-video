@@ -1,3 +1,87 @@
+## 清理死脚本 + 修复「用选中素材」取值链路（2026-12-03）
+
+- **整仓体检**：typecheck 0 错；全量测试 232 文件 / 1588 用例通过；构建 4.89 MB（源映射 2.94 MB 不计入门禁），体积门禁通过。
+- **修复真实缺陷（G4 / B-3）**：视频「首帧 / 尾帧 / 参考视频」三个槽的「用选中素材」永远拿不到素材——素材行复选框只写批量选区 `selectedAssetIds`，从不写「当前素材」`selectedId`，而按钮读的是 `currentAsset`。现在勾选即选中（取消勾选即清空），并且 `currentAsset` 增加「参考图第一张」这一档，让参考图区也能直接设首帧。两条长期失败的用例随之转绿。
+- **清掉长期空转的视觉回归链路**：`capture-ui-baseline` / `diff-ui-baseline` / `check-contrast` / 三个 `*-preview` / `compact-workbench` / `verify-canvas-layout` / `verify-workbench-tab` 共 10 个脚本从未接进 `package.json`、CI 或 `gate.sh`，且 `docs/ui-baseline/` 从未采到基线图（只有一份 README）。连同 `docs/bundle-baseline-2026-11-26.md`（已被 `scripts/bundle-budget.mjs` 内历史记录取代）一并删除；`docs/R6-4-验收清单.md` 顶部补状态说明，保留重建方法。
+- **去掉飘引用**：`canvas-style.ts` / `WorkflowCanvas.tsx` 的注释里指向已删除的 `sync-canvas-style.mjs`，改为说明「为什么内嵌」与「升级时怎么替换」。
+- 测试：`tests/client-fake-api.ts` 新增 `selectAsset()` 助手（点复选框并等状态落定），两条视频用例改用它并补一条「参考图第一张设首帧」的用例。
+- 体积基线按既有口径各留约 1% 余量：入口 25,000 → 30,000（长期压在 99%，只剩 170 B 余量，任一新端点都会误报），总产物 1,545,000 → 1,548,000。
+- 验证：typecheck、全量 **232 文件通过 | 3 跳过，1588 用例通过 | 5 跳过，0 失败**；构建与体积门禁通过（总产物 1,842,717 B / gzip 411,853，预算 1,857,600 / 415,200）。
+
+## 视频「点哪里都能播」：素材行 / 资源行 / 画布节点统一播放语义（2026-12-03）
+
+- 用户反馈（截图）：素材列表里点视频，只有点缩略图上的播放键才会在右侧预览里播；点缩略图、点文件名都不播；画布节点里点视频预览也不播。要求「点任何地方都一样」。
+- **素材行**：行点击 / 缩略图 / 文件名 / 播放徽标四处统一走 `openAssetPreview()` → `openMediaPreview()`，视频与音频直接进播放器，图片只展示。`<li>` 的 onClick 由「设 selectedId 看预览」改成打开媒体本身。
+- **资源行**（剧集资源、本集已选）同样改走 `openMediaPreview()`：这些行的 mp4 以前停在首帧。
+- **画布节点**：`onPreview` 增加第三参数 `autoplay`，视频产物点开即播（节点卡片与检视器「产出预览」同口径）；图片仍按旧签名两参调用，旧调用方无需改。
+- **预览块折叠时自动展开**：`previewAsset()` 先展开 `panePreview` 再滚过去；否则目标已经到了但用户看到的是收起空壳，直觉上就是「点了没反应」。
+- **预览舞台**：首帧从「div + 内层 button」改成整块 `button`，点画面 / 播放键 / 文件名任一处都进播放，鼠标悬停也有统一反馈。
+- **「当前素材」与「生成表单已选」解耦**：新增 `openedAssetId`，行高亮与「设为参考图/参考视频」取 `currentAsset = selectedAsset ?? openedAssetId`；看片不再顺手改掉生成表单的参考素材。
+- 样式版本 `WORKBENCH_STYLE_VERSION` → `2026-12-03.7`（预览舞台整块可点 + 悬停反馈）。
+- 测试：`tests/client-preview-media-kind.test.tsx` 增 2 例（三个落点都直接播且不污染参考素材、折叠态点击先展开再播）；另有 4 处旧断言按新语义改写（素材行、资源行、画布节点不再校验 `outputKind` 缺省导致的第三参数）。
+- 验证：typecheck、设计门禁、全量 **231 文件通过 | 3 跳过，1585 用例通过 | 5 跳过，0 失败**；构建与体积门禁通过（总产物 1,839,576 B / gzip 410,859，预算 414,000）。
+
+## 去掉节点上的「引用（JSON）」参数（2026-12-03）
+
+- 用户反馈（截图）：图片生成节点检视器里有一条只读的「引用（JSON）」文本框，要求分镜节点、图片节点、视频节点上的这个字段全部去掉。
+- 三类节点的 `refs` 参数从节点目录移除（`storyboard` / `image-generate` / `video-generate`），分镜同步也不再写 `JSON.stringify(shot.refs)`；文案键 `paramRefs` 与中英两份文案同步删除。
+- 画布上的引用语义本来就是**连线**：检视器「引用」区已按入边列出上游节点并支持断链删除，再放一个既不能改也不参与执行的 JSON 文本框只是噪音。`ShotRecord.refs` / `SegmentRecord.refs` 是剧本侧数据，保留不动（导出清单、引用计数仍依赖它）。
+- 旧工作流的 `refs` 参数由 `normalizeGraph` 按目录白名单自动丢弃，不需要迁移脚本。
+- 测试：`tests/workflow-storyboard-node.test.ts` 增 1 例固定「三类节点都不再有 refs 参数」；`tests/workbench-episode-sync-export.test.ts` 的模型/引用用例改为断言 `refs` 已不落节点参数。
+- 验证：typecheck、全量 **231 文件通过 | 3 跳过，1583 用例通过 | 5 跳过，0 失败**；构建通过，总产物 1,835,840 B / gzip 409,463 B（预算 414,000 B，本次净减约 2.9 KB gzip）。
+
+## 选择器浮层脱离检视器 + 换素材后卡片即时刷新（2026-12-03）
+
+- 用户第二轮反馈（截图）：弹层被 266px 宽的检视器挤得只能看到一小部分；选了新素材后节点卡片没跟着变。两条都属实。
+- **卡片不刷新根因**：选择新素材改的是节点 `params`（assetId/path），但卡片缩略图读的 `data.outputPath` 只在播种和运行记录 effect 里算；那两个 effect 的依赖都不含 params，所以换素材后卡片停在旧文件。把引用节点的 params 指纹（`id/path/assetId/resourceId`）加入重算依赖，换素材当帧刷新。
+- **浮层脱离检视器**：弹层从 `position:absolute`（受检视器宽度与裁切限制）改为 `position:fixed`，按触发按钮 `getBoundingClientRect()` 算出视口坐标与 480px 宽度，下方空间不足就翻到按钮上方，resize/scroll 重新定位；z-index 提到 `--iv-z-tip`，不再被同层元素盖住。卡片缩略图 76→92px，列表高度略增；检视器本身 266→300px，与窄屏抽屉宽度一致。
+- 样式版本 `WORKBENCH_STYLE_VERSION` → `2026-12-03.6`。
+- 测试：`tests/client-workflow-node-semantics.test.tsx` 再补 2 例（浮层按视口给出内联坐标/宽度、换素材后卡片 src 从 old 变 new）。
+- 验证：typecheck、设计门禁、全量通过；全量 **231 文件通过 | 3 跳过，1582 用例通过 | 5 跳过，0 失败**；构建与体积门禁通过（总产物 1,836,214 B / gzip 412,399 B，预算 414,000 B）。
+
+## 素材引用节点缩略图补全 + 选择器重做（2026-12-03）
+
+- 用户反馈：选了素材后节点卡片上看不到缩略图；素材选择列表窄得看不清图，不好用。截图证实两处都属实。
+- **缩略图根因**：卡片只认节点 `params.path`，但旧工作流 / 从剧本引用写进来的素材往往只有 `assetId`（或 `resourceId`）没有 `path`，于是卡片连缩略图区都不渲染。新增 `referencePathFor()`：先读 `path`，空则按 id 回查上层传入的素材/资源目录；`toCanvasNodes` 与运行记录 effect 都走同一个解析器，素材目录异步到达时也会刷新卡片。
+- **视频也画首帧**：引用节点的视频产物不再只显示文件名条带，改成和图片一样铺首帧 `<video src="#t=0.1">` + 居中播放徽标（`data-workflow-node-ref-thumb`），悬停/点击仍送右侧预览。
+- **选择器重做**：窄列表下拉改成宽幅弹层（360px，不再被字段宽度限制）内的**两列网格卡片**——每张卡 76px 高的大缩略图 + 名称 + 文件名兜底，选中项有勾选徽标和强调边框；顶部标题栏（含数量）与关闭按钮，搜索框支持按名称**和路径**过滤并带一键清空，底部给出 ↑↓/Enter/Esc 键位提示。Esc 只关浮层不再连检视器一起关。
+- 文案三处同步加 `canvasPickAssetTitle`/`canvasPickResourceTitle`/`canvasPickNone`/`canvasPickNoFile`/`canvasPickClearQuery`/`canvasPickHint`；样式版本 `WORKBENCH_STYLE_VERSION` → `2026-12-03.5`。
+- 测试：`tests/client-workflow-node-semantics.test.tsx` 补 4 例（只有 assetId 时从目录解析缩略图、视频引用节点画首帧、卡片网格/关闭/清除、按路径搜索后 Enter 确认）。
+- 验证：typecheck、设计门禁、全量通过；全量 **231 文件通过 | 3 跳过，1580 用例通过 | 5 跳过，0 失败**；构建与体积门禁通过（总产物 1,834,773 B / gzip 411,988 B，预算 414,000 B）。
+
+## 一镜一分镜节点：属性合成最终提示词并作为下游引用（2026-12-03）
+
+- 用户要求：`storyboard` 节点不再是「分镜数=4」的规划节点，而是**一个节点 = 一个镜头**；提示词、比例、尺寸、引用、景别、光照氛围、对白/旁白、音效、运镜都是它的输入，最终提示词是这些输入合成的结果。
+- **节点目录**：`storyboard` 参数换成 `shotId`/`prompt`/`refs`/`ratio`/`size`/`duration`/五项结构化字段，输出端口由 `text` 改为 `any`（同时可接图片与视频生成节点）；`NODE_EXECUTORS` 新增 `'storyboard': 'compose'`，运行器新增不调模型的纯计算执行器，空提示词记 `skipped` 而非失败。
+- **合成与展示**：新增 `src/workbench/storyboard-prompt.ts`（`composeStoryboardPrompt` + `storyboardPromptText`），字段顺序与剧本的 `GENERATED_FINAL_PROMPT_LABELS` 对齐；节点卡片像展示图片产物一样用 `.iv-node-prompt` 直接展示合成结果，**不点运行就能看到**，改输入实时更新。
+- **下游引用**：`runner.upstreamTexts()` 认 `storyboard` 并读它的合成结果；`buildArgs` 按行去掉与上游重合的副本内容（整段比较会因字段顺序漏判），既不重复烧 token，也不丢用户额外补的提示词。`storyboard → image/video` 与 `image → video` 同时连线，图片产物继续作为视频首帧。
+- **检视器按连接的下游激活属性**：分镜节点连了 `image-generate` 才显示比例/尺寸，连了 `video-generate` 才额外显示秒数；面板顶部用图片/视频胶囊标出当前激活了哪一路。没连下游时全显，避免刚拖进来一片灰。
+- **同步结构**：`buildEpisodeWorkflow` 每镜生成 `storyboard → image → video` 三节点（幂等 id 由镜头 id 推导），七字段仍保留在 image/video 副本上供既有工作流与反向回写；画布改分镜输入时同步副本并重算 `finalPrompt`，`shotFieldsSignature` 也纳入分镜节点字段。
+- 文案三处同步加 `canvasShotActiveFor`/`paramSize`；样式版本 `WORKBENCH_STYLE_VERSION` → `2026-12-03.4`。
+- 体积：总产物 gzip 到 410,100 B，超上一条预算 2,100 B（约 0.5%）。没有新增依赖，入口 29,828 B 未变，增长全在懒加载 chunk；按既有口径把总基线抬到 `1_545_000 / 345_000`，理由写在 `scripts/bundle-budget.mjs`。
+- 测试：新增 `tests/workflow-storyboard-node.test.ts`（7 例：合成/目录/同步结构/签名/执行器与下游提示词去重）与 `tests/client-workflow-storyboard.test.tsx`（3 例：卡片展示/按下游激活/字段同步）；`tests/workbench-episode-sync-export.test.ts` 的旧节点与边数量期望按新图结构更新。
+- 验证：typecheck 通过；全量 **231 文件通过 | 3 跳过，1576 用例通过 | 5 跳过，0 失败**；构建与体积门禁通过（总产物 1,824,870 B / gzip 410,100 B，预算 414,000 B）。
+
+## 引用选择器带缩略图 + 节点卡片即时预览（2026-12-03）
+
+- 用户反馈：下拉里全是哈希文件名，选的时候根本不知道对不对。把原生 `<select>` 换成自定义下拉：触发按钮显示当前选中文件的缩略图 + 名称，展开后每项带图（图片 `<img>` / 视频首帧 `<video>`）+ 搜索框，靠图辨认自动命名的文件；Esc / 外部点击关闭。
+- 选中后**节点卡片立刻显示该文件缩略图**，不用等运行：引用节点的 `params.path` 映射进卡片 `outputPath`，复用已有的产物缩略图渲染（图片显示图，视频显示首帧播放入口 + 文件名）；运行记录有产物时以产物为准。
+- 文案三处同步加 `canvasPickPlaceholder`/`canvasPickSearch`/`canvasPickEmpty`；样式版本 `WORKBENCH_STYLE_VERSION` → `2026-12-03.3`。
+- 测试：`tests/client-workflow-node-semantics.test.tsx` 扩到 5 例（列表项缩略图 src、资源选择器搜索框、节点卡片图片/视频缩略图）。
+- 验证见本条下方最新一轮全量结果。
+
+## 引用节点选文件 + 分镜七字段 + 画布双向回写（2026-12-03）
+
+- **节点就是它自己的结果**：素材引用/资源引用节点从"只能填 id 且运行时 skipped"改成**真正可执行**——检视器里给下拉选择器（素材库/资源库，自动带出缩略图来源的路径），选中即写 `assetId`/`resourceId` + 解析出的 `path`；执行器不调模型，直接把该文件路径作为自身结果 `outputPath`，下游生成节点通过既有的 `upstreamImageOutput`/`upstreamOutput` 拿它当 `image`/媒体输入。没选到文件（或文件不存在）记 `skipped` 而非 failed——不阻断纯文生图整图，也保留"资源引用只用于记账、不绑文件"的既有场景。
+- **端口打通**：`resource-reference` 的输出由 `resource` 改成 `asset`，现在能连进 `image-generate`/`video-generate`（`asset` 本就在两者 accept 表里）；B1 护栏不变——视频产物仍接不回生图。
+- **分镜节点 = 一镜的完整属性**：`image-generate`/`video-generate` 的 `params` 新增 `finalPrompt`（送模型的最终提示词，优先于旧 `prompt`）、`shotSize`/`lighting`/`dialogue`/`sound`/`camera` 五项与定位键 `shotId`；秒数沿用 `duration`。分镜同步 `buildEpisodeWorkflow` 把七字段全写进节点，`shotId` 作回写定位键。检视器里字段可见可编辑；`shotId`/`path` 作为内部字段不外露。为避免一镜的 image/video 两份副本打架，改任一字段会**同步写到配对节点**。
+- **双向同步（画布→剧本）**：新增 RPC `workflows/sync-shot-fields`（入参 `{workflowId}`，返回改动镜头数），宿主读**已落库**的画布图，按 `shotId` 把字段回写**已存在**镜头——不增删镜头、不改顺序、不碰分段与剧集结构，字段无变化时 0 次写盘。客户端在画布自动保存成功后对比分镜字段签名（拖位置/连线不触发），只在集工作流（`wfl-ep-*`）且字段真变时回写，回写失败不影响画布保存态。
+- **文档**：`docs/API-SURFACE.md` 补 `workflows/sync-shot-fields` 契约与 `sync-episode` 的七字段/`shotId` 说明。
+- **体积**：三项功能让总产物 gzip 到 406,849 B，超上一条预算 1,249 B（约 0.3%）。没有新增依赖，入口 29,828 B 未变，增长全在懒加载 chunk；按既有口径把总基线抬到 `1_540_000 / 340_000`，理由写在 `scripts/bundle-budget.mjs`。
+- **测试**：新增 `tests/workflow-node-semantics.test.ts`（7 例：引用产出/下游传 image/无文件跳过/端口/七字段同步/精准回写/签名）与 `tests/client-workflow-node-semantics.test.tsx`（3 例：素材选择器/资源选择器+内部字段隐藏/成对同步）。
+- **代码卫生**：修掉 `package.json` 的 `test:ui:changed` 里指向已删 `client-resource-folders.test.tsx` 的死引用；移入回收站两个确认零外部调用的开发脚本（`scripts/export-strip-preview.mjs`、`scripts/release.mjs`，后者依赖的 `[Unreleased]` 锚点早已不存在）与 `outputs/dev/` 下 19 个 gitignore 调试产物。
+- 验证见本条下方最新一轮全量结果。
+
 ## 节点自定义名、引用缩略图与以图生图（2026-12-03）
 
 - **节点名可编辑**：`WorkflowNode` 加可选 `label`（最长 60 字，空串按未设置），`normalizeGraph` 白名单放行；选中节点在检视器标题位直接改（卡片、引用列表、aria-label 同步显示，留空回落节点种类名）。走 `applyGraph` 进撤销栈并写回文档，JSON 导出/导入往返保留。

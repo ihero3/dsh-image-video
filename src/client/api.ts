@@ -833,6 +833,8 @@ export interface WorkbenchApi {
   importEpisode: (input: { readonly projectId: string; readonly base64: string }) => Promise<EpisodeImportResult>
   /** 把本集分镜同步成固定的工作流文档（幂等）。 */
   syncEpisodeWorkflow: (episodeId: string) => Promise<WorkflowRecord>
+  /** 反向同步：把画布上改过的分镜字段回写剧本，返回改动镜头数。 */
+  syncShotFields: (workflowId: string) => Promise<number>
   /**
    * 在飞生成快照（`F3`）：宿主取消表里还活着的生成，带 `startedAt`。
    * 生成进度条没有百分比时，用它算"已用时"（`生成中 · 12s`）。
@@ -1231,6 +1233,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,
+    syncShotFields: async workflowId => (await call<{ updated: number }>('workflows/sync-shot-fields', { workflowId })).updated,
     listRunningTasks: async () => (await call<{ running: RunningGeneration[] }>('tasks/running')).running,
     probeFfmpeg: async path => (await call<{ ffmpeg: FfmpegProbe }>('media/ffmpeg', path === undefined ? {} : { path })).ffmpeg,
     probeAsset: async path => call<AssetProbeView>('assets/probe', { path }),
