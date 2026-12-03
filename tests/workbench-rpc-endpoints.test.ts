@@ -593,6 +593,38 @@ describe('workbench channel endpoints', () => {
     }
   })
 
+  it('workflows/run exactOnly runs exactly the named node, never its downstream', async () => {
+    const { ok } = await makeHandler()
+    const created = await ok<{ project: ProjectRecord }>('projects/create', { name: '只跑一个节点' })
+    const saved = await ok<{ workflow: { id: string } }>('workflows/save', {
+      projectId: created.project.id, name: '图片到视频',
+      nodes: [
+        { id: 'i', kind: 'image-generate', position: { x: 0, y: 0 }, params: { prompt: '猫' } },
+        { id: 'v', kind: 'video-generate', position: { x: 200, y: 0 }, params: { prompt: '动' } },
+        { id: 'p', kind: 'preview', position: { x: 400, y: 0 }, params: {} },
+      ],
+      edges: [{ source: 'i', target: 'v' }, { source: 'v', target: 'p' }],
+    })
+
+    const started = await ok<{ run: { id: string } }>(
+      'workflows/run', { workflowId: saved.workflow.id, only: ['i'], exactOnly: true },
+    )
+    await vi.waitFor(async () => {
+      const runs = await ok<{ runs: Array<{ id: string; status: string; nodeRuns: Array<{ nodeId: string; status: string; error?: string }> }> }>(
+        'workflows/runs', { projectId: created.project.id },
+      )
+      const run = runs.runs.find(item => item.id === started.run.id)
+      expect(run?.status).toBe('succeeded')
+      expect(run?.nodeRuns.find(node => node.nodeId === 'i')?.status).toBe('succeeded')
+      // 下游两个节点都是"不在本次运行"，而不是跑完再标成功
+      for (const downstream of ['v', 'p']) {
+        expect(run?.nodeRuns.find(node => node.nodeId === downstream)).toMatchObject({
+          status: 'skipped', error: 'not part of this run',
+        })
+      }
+    })
+  })
+
   it('renames projects and manages resources through the channel', async () => {
     const { ok, handler } = await makeHandler()
     const created = await ok<{ project: ProjectRecord }>('projects/create', { name: '旧名' })

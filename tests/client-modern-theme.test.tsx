@@ -172,7 +172,9 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}')
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}')
     // 双击放大态必须解除上面那套上限，否则放大后反而更小
-    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock-preview--expanded{min-height:0;max-height:none}')
+    // 选择器必须和上面 clamp() 那条同权重（.iv .iv-dock .iv-dock-preview），
+    // 否则 height 仍是 clamp 值，放大态只剩一条黑长条。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview--expanded{height:auto;min-height:0;max-height:none}')
   })
 
   it('节目监视器按容器等比缩放，不再把 16:9 素材裁成上半截（2026-11-29）', () => {

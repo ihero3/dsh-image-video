@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-02.2'
+export const MODERN_THEME_VERSION = '2026-12-02.3'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -265,7 +265,9 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}
 .iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 .iv .iv-dock .iv-dock-preview--expanded img,.iv .iv-dock .iv-dock-preview--expanded video{width:100%;height:100%;max-width:100%;max-height:100%}
-.iv .iv-dock-preview--expanded{min-height:0;max-height:none}
+/* 放大态是 position:fixed + inset 的视口浮层；上面的 clamp() 高度选择器更具体，
+   若不在这里显式 height:auto，放大后只会得到一条 180~380px 的黑长条。 */
+.iv .iv-dock .iv-dock-preview--expanded{height:auto;min-height:0;max-height:none}
 /* 视频海报框：框跟着舞台走满，视频在框内 contain；不再用 16:9 的 aspect-ratio 框住竖屏视频 */
 .iv .iv-dock .iv-preview-video-thumb{width:100%;height:100%;min-height:0;max-height:none;aspect-ratio:auto}
 .iv .iv-dock .iv-preview-video-thumb video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}

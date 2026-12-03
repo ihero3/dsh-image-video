@@ -59,6 +59,8 @@ const IssueFocusContext = createContext<string | undefined>(undefined)
 export interface CanvasNodeData extends Record<string, unknown> {
   kind: WorkflowNodeKind
   params: Record<string, NodeParamValue>
+  /** 用户自定义显示名（可选，留空回落节点种类标签）。 */
+  label?: string
   /** `T4-3` 校验把这个节点标记为有问题时置位（只影响样式）。 */
   invalid?: boolean
   /** `B4`：最近一次运行里这个节点的状态（来自运行记录，只影响样式）。 */
@@ -115,7 +117,7 @@ export interface WorkflowCanvasProps {
     readonly onStart: () => void
     readonly onCancel: () => void
     readonly onRetry: () => void
-    /** `B4`：只跑这一个节点（含下游），宿主 `workflows/run` 已支持 `only`。 */
+    /** 只跑这一个节点（**不含下游**），宿主 `workflows/run` 用 `exactOnly` 实现。 */
     readonly onRunNode?: (nodeId: string) => void
     readonly onSelectRun: (runId: string) => void
   }
@@ -239,7 +241,7 @@ function useCanvasStyle(): void {
 function toCanvasNodes(record: WorkflowRecord): CanvasNode[] {
   return record.nodes.map(node => ({
     id: node.id, type: 'workbench', position: { x: node.position.x, y: node.position.y },
-    data: { kind: node.kind, params: { ...node.params } },
+    data: { kind: node.kind, params: { ...node.params }, ...node.label === undefined ? {} : { label: node.label } },
   }))
 }
 
@@ -276,6 +278,9 @@ function merge(record: WorkflowRecord, nodes: readonly CanvasNode[], edges: read
       id: node.id, kind: node.data.kind,
       position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
       params: node.data.params,
+      ...node.data.label === undefined || node.data.label.trim() === ''
+        ? {}
+        : { label: node.data.label.trim() },
     })),
     edges: edges.map(edge => ({
       id: edge.id, source: edge.source, target: edge.target,
@@ -348,7 +353,7 @@ function WorkflowNodeCard({
         event.stopPropagation()
         onActivate?.(id)
       }}
-      aria-label={`${t(spec.labelKey as WorkbenchLocaleKey)}${runStatus === undefined ? '' : ` · ${t(nodeStatusKey(runStatus))}`}`}
+      aria-label={`${data.label?.trim() === '' || data.label === undefined ? t(spec.labelKey as WorkbenchLocaleKey) : data.label}${runStatus === undefined ? '' : ` · ${t(nodeStatusKey(runStatus))}`}`}
     >
       <Handle
         id={WORKFLOW_TARGET_HANDLE}
@@ -358,7 +363,7 @@ function WorkflowNodeCard({
       />
       <div className="iv-node-head">
         <Icon name={NODE_ICONS[data.kind]} size={13} />
-        <span className="iv-node-title">{t(spec.labelKey as WorkbenchLocaleKey)}</span>
+        <span className="iv-node-title" data-workflow-node-title="true">{data.label?.trim() === '' || data.label === undefined ? t(spec.labelKey as WorkbenchLocaleKey) : data.label}</span>
         {data.cached === true ? (
           <span className="iv-node-cached" data-workflow-node-cached="true" title={t('canvasCached')}>
             {t('canvasCached')}
@@ -535,6 +540,19 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     () => nodes.filter(node => selectedIds.includes(node.id)),
     [nodes, selectedIds],
   )
+  /**
+   * 检视器里展示的「引用」= 当前选中节点的**入边来源节点**（LiblibTV 同款口径）。
+   * 一条入边就是一条引用：删掉这条边，引用随之消失，执行时的上游文本/首帧也不再取它。
+   */
+  const incomingRefs = useMemo(() => {
+    const selected = selectedNodes[0]
+    if (selected === undefined) return []
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    return edges
+      .filter(edge => edge.target === selected.id)
+      .map(edge => ({ edgeId: edge.id, source: byId.get(edge.source) }))
+      .filter((entry): entry is { edgeId: string; source: CanvasNode } => entry.source !== undefined)
+  }, [selectedNodes, nodes, edges])
   /**
    * `F18`：节点卡的键盘激活（Enter/Space）。
    * 走与点选同一条路——改本地 `nodes` 的 `selected`，再由 `onSelectionChange`
@@ -784,6 +802,14 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     applyGraph({ nodes: nextNodes, edges }, `param:${id}:${key}`)
   }, [nodes, edges, applyGraph])
 
+  /** 自定义节点显示名；清空 = 回落种类标签。连续打字合并成一步历史。 */
+  const updateLabel = useCallback((id: string, label: string) => {
+    const nextNodes = nodes.map(node => (
+      node.id === id ? { ...node, data: { ...node.data, label } } : node
+    ))
+    applyGraph({ nodes: nextNodes, edges }, `label:${id}`)
+  }, [nodes, edges, applyGraph])
+
   const onConnect = useCallback((connection: Connection) => {
     if (connection.source === connection.target) { setError(t('canvasSelfLoop')); return }
     const source = nodes.find(node => node.id === connection.source)
@@ -865,6 +891,14 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
     const nextEdges = edges.filter(edge => !doomed.has(edge.source) && !doomed.has(edge.target))
     applyGraph({ nodes: nextNodes, edges: nextEdges }, `delete:${Date.now().toString(36)}`)
   }, [selectedIds, nodes, edges, applyGraph])
+
+  /**
+   * 移除一条引用（= 断开这条入边）。检视器里的引用列表与画布连线是同一份事实：
+   * 走 applyGraph 删边，既进撤销栈、也会回写 WorkflowRecord，不是只在面板里藏一行。
+   */
+  const removeReference = useCallback((edgeId: string) => {
+    applyGraph({ nodes, edges: edges.filter(edge => edge.id !== edgeId) }, `unref:${edgeId}`)
+  }, [nodes, edges, applyGraph])
 
   /** 复制选中的节点（含两端都在选区里的连线）到内部剪贴板。 */
   const copySelected = useCallback(() => {
@@ -1438,7 +1472,26 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                 data-workflow-inspector={selectedNodes[0]!.id} data-workflow-inspector-open="true">
                 <div className="iv-inspector-head">
                   <Icon name={NODE_ICONS[selectedNodes[0]!.data.kind]} size={13} />
-                  <span className="iv-wf-inspector-title">{t(nodeSpec(selectedNodes[0]!.data.kind).labelKey as WorkbenchLocaleKey)}</span>
+                  {selectedNodes.length === 1
+                    ? (
+                      <input
+                        className="iv-input iv-wf-inspector-title-input"
+                        data-workflow-node-label="true"
+                        aria-label={t('canvasNodeLabel')}
+                        title={t('canvasNodeLabelHint')}
+                        placeholder={t(nodeSpec(selectedNodes[0]!.data.kind).labelKey as WorkbenchLocaleKey)}
+                        maxLength={60}
+                        value={selectedNodes[0]!.data.label ?? ''}
+                        onChange={event => { updateLabel(selectedNodes[0]!.id, event.target.value) }}
+                      />
+                    )
+                    : (
+                      <span className="iv-wf-inspector-title">
+                        {selectedNodes[0]!.data.label?.trim() === '' || selectedNodes[0]!.data.label === undefined
+                          ? t(nodeSpec(selectedNodes[0]!.data.kind).labelKey as WorkbenchLocaleKey)
+                          : selectedNodes[0]!.data.label}
+                      </span>
+                    )}
                   {selectedNodes.length > 1
                     ? <span className="iv-meta">{t('canvasSelected')} · {selectedNodes.length}</span>
                     : null}
@@ -1473,6 +1526,55 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, rep
                       <Icon name="eye" size={11} />{t('canvasOutputPreview')}
                     </button>
                   )}
+                {/* 引用区：上游连进来的节点即引用，每条可删（断开连线）。与画布连线同源。 */}
+                <div className="iv-wf-refs" data-workflow-refs="true">
+                  <div className="iv-wf-refs-head">
+                    <span className="iv-wf-refs-title">
+                      {t('canvasRefsTitle')}{incomingRefs.length === 0 ? null : ` · ${incomingRefs.length}`}
+                    </span>
+                    <span className="iv-meta" title={t('canvasRefsHint')}>{t('canvasRefsHint')}</span>
+                  </div>
+                  {incomingRefs.length === 0
+                    ? <span className="iv-meta iv-wf-refs-empty" data-workflow-refs-empty="true">{t('canvasRefsEmpty')}</span>
+                    : (
+                      <ul className="iv-wf-refs-list">
+                        {incomingRefs.map(({ edgeId, source }) => {
+                          const refPath = source.data.outputPath
+                          const refKind = refPath === undefined ? undefined : mediaKindOf(refPath)
+                          const refName = source.data.label?.trim() === '' || source.data.label === undefined
+                            ? t(nodeSpec(source.data.kind).labelKey as WorkbenchLocaleKey)
+                            : source.data.label
+                          return (
+                            <li key={edgeId} className="iv-wf-refs-row" data-workflow-ref={edgeId}>
+                              {refPath === undefined || refKind === undefined
+                                ? <span className="iv-wf-refs-thumb iv-wf-refs-thumb--icon"><Icon name={NODE_ICONS[source.data.kind]} size={14} /></span>
+                                : (
+                                  <span className="iv-wf-refs-thumb" data-workflow-ref-thumb={refKind}>
+                                    {refKind === 'image'
+                                      ? <img src={outputUrl(refPath)} alt="" loading="lazy" />
+                                      : <video src={`${outputUrl(refPath)}#t=0.1`} preload="metadata" muted playsInline aria-hidden />}
+                                  </span>
+                                )}
+                              <span className="iv-wf-refs-name iv-ellipsis" title={refPath ?? refName}>
+                                {refName}
+                                {refPath === undefined ? null : ` · ${outputBaseName(refPath)}`}
+                              </span>
+                              <button
+                                type="button"
+                                className="iv-wf-refs-remove"
+                                data-workflow-ref-remove={edgeId}
+                                aria-label={t('canvasRefRemove')}
+                                title={t('canvasRefRemove')}
+                                onClick={() => { removeReference(edgeId) }}
+                              >
+                                <Icon name="x" size={11} />
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                </div>
                 {nodeSpec(selectedNodes[0]!.data.kind).params.length === 0
                   ? <span className="iv-meta">{t('canvasNoParams')}</span>
                   : nodeSpec(selectedNodes[0]!.data.kind).params.map(field => (

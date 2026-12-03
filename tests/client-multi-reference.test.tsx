@@ -225,8 +225,8 @@ describe('F2 multi-reference selector (B-1)', () => {
       createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
     } as never)
     const row = await waitFor(() => {
-      const node = view.container.querySelector('[data-resource-row="res-role"]')
-      if (node === null) throw new Error('missing resource row')
+      const node = view.container.querySelector('[data-series-resource-row="res-role"]')
+      if (node === null) throw new Error('missing series resource row')
       return node as HTMLElement
     })
 

@@ -81,9 +81,17 @@ export interface WorkflowRunnerDeps {
   readonly retryBackoffMs?: (attempt: number) => number
 }
 
-/** 起跑选项：`only` 用于"重试只重跑失败节点及其下游"。 */
+/** 起跑选项：`only` 用于"部分运行"。 */
 export interface RunOptions {
   readonly only?: readonly string[]
+  /**
+   * `only` 的选取范围：
+   * - `false`（默认）= 这些节点 + 全部下游，供「重试」用：失败节点修好后下游要跟着重算；
+   * - `true` = **恰好这些节点，不碰下游**，供画布「只跑这个节点」用。
+   *
+   * 两者必须分开：用户点「只跑这个节点」是在省模型 token，把下游一起跑掉既费钱又违背预期。
+   */
+  readonly exactOnly?: boolean
   /** 跳过成功结果缓存，强制真的重新生成（用户在界面上点"重新生成"时用）。 */
   readonly bypassCache?: boolean
 }
@@ -116,13 +124,19 @@ export function topologicalOrder(
   return order.length === nodes.length ? order : [...nodes]
 }
 
-/** 本次运行要执行哪些节点：全图，或"给定节点 + 其全部下游"（重试语义）。 */
+/**
+ * 本次运行要执行哪些节点：全图，或"给定节点（+ 可选的全部下游）"。
+ *
+ * @param exactOnly - `true` 时恰好 `only` 里的节点（「只跑这个节点」）；`false` 时带上全部下游（「重试」）。
+ */
 export function selectRunNodes(
   nodes: readonly WorkflowNode[],
   edges: readonly WorkflowEdge[],
   only?: readonly string[],
+  exactOnly = false,
 ): Set<string> {
   if (only === undefined) return new Set(nodes.map(node => node.id))
+  if (exactOnly) return new Set(only.filter(id => nodes.some(node => node.id === id)))
   const outgoing = new Map<string, string[]>()
   for (const edge of edges) {
     if (!outgoing.has(edge.source)) outgoing.set(edge.source, [])
@@ -164,14 +178,14 @@ export class WorkflowRunner {
   /**
    * 建一条运行记录并开始执行（立即返回；执行在后台推进，界面轮询记录看进度）。
    * @param workflow - 要跑的流程文档。
-   * @param options - `only` 指定本次只跑哪些节点及其下游。
+   * @param options - `only` 指定本次只跑哪些节点；`exactOnly` 决定要不要连带下游。
    * @returns 刚建立（状态 `running`，或校验不过时直接 `failed`）的运行记录。
    */
   async begin(workflow: WorkflowRecord, options: RunOptions = {}): Promise<WorkflowRunRecord> {
     const now = this.deps.now?.() ?? new Date()
     const stamp = now.toISOString()
     const runId = this.deps.newRunId?.() ?? `run-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const selected = selectRunNodes(workflow.nodes, workflow.edges, options.only)
+    const selected = selectRunNodes(workflow.nodes, workflow.edges, options.only, options.exactOnly === true)
     const validation = validateWorkflow(workflow.nodes, workflow.edges)
     const skeleton: WorkflowRunNodeRecord[] = workflow.nodes.map(node => ({
       nodeId: node.id, kind: node.kind, status: 'skipped', startedAt: stamp,
@@ -411,10 +425,14 @@ export class WorkflowRunner {
     const model = typeof node.params.model === 'string' ? node.params.model : ''
 
     if (node.kind === 'image-generate') {
+      // 以图生图：上游有成功的**图片**产物就作为 image 传给生图工具；
+      // 没有（或上游只有文本/视频）时自然退回文生图，不把视频路径塞给 image。
+      const firstFrame = this.upstreamImageOutput(node, workflow, done)
       return {
         prompt,
         size: typeof node.params.ratio === 'string' ? node.params.ratio : '3:4',
         ...model === '' ? {} : { model },
+        ...firstFrame === undefined ? {} : { image: firstFrame },
       }
     }
 
@@ -460,6 +478,21 @@ export class WorkflowRunner {
     for (const upstream of this.upstreams(node, workflow)) {
       const record = done.get(upstream.id)
       if (record?.status === 'succeeded' && record.outputPath !== undefined) found = record.outputPath
+    }
+    return found
+  }
+
+  /** 上游成功的**图片**产物路径（以图生图入口）；视频/音频产物不认。 */
+  private upstreamImageOutput(
+    node: WorkflowNode,
+    workflow: WorkflowRecord,
+    done: Map<string, WorkflowRunNodeRecord>,
+  ): string | undefined {
+    let found: string | undefined
+    for (const upstream of this.upstreams(node, workflow)) {
+      const record = done.get(upstream.id)
+      if (record?.status !== 'succeeded' || record.outputPath === undefined) continue
+      if (/\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(record.outputPath)) found = record.outputPath
     }
     return found
   }

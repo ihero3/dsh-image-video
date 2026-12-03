@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+/**
+ * 提示词库面板（2026-12-02）：技能库下方的常驻列表。
+ *
+ * 覆盖用户明确要求的六件事：内容/分类列表、搜索、分类筛选、点内容放大编辑并保存、
+ * 删除前确认、选一条「使用」送进生图框；另加一条「别处存的提示词进库后立刻多一行」。
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { fireEvent, waitFor } from '@testing-library/react'
+import { Workbench } from '../src/client/Workbench.tsx'
+import type { PromptRecord } from '../src/client/api.ts'
+import type { EpisodeRecord } from '../src/workbench/episodes.ts'
+import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+
+afterEach(cleanup)
+
+const STAMP = '2026-12-02T00:00:00.000Z'
+
+function renderLibrary(seed: readonly PromptRecord[] = []) {
+  const episode: EpisodeRecord = {
+    schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 1, title: '第1集',
+    script: { text: '', updatedAt: STAMP }, segments: [], storyboards: [],
+    resourceRefs: [], assetRefs: [], createdAt: STAMP, updatedAt: STAMP,
+  }
+  const host = fakeApi({ episodes: [episode], assets: [], prompts: [...seed] })
+  host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '提示词库', createdAt: STAMP, updatedAt: STAMP } as never)
+  const view = render(<Workbench {...clientProps({ api: host.api })} />)
+  return { host, view }
+}
+
+function rowIds(view: ReturnType<typeof renderLibrary>['view']): string[] {
+  return [...view.container.querySelectorAll('[data-prompt-library-row]')]
+    .map(row => row.getAttribute('data-prompt-library-row') ?? '')
+}
+
+describe('提示词库面板', () => {
+  it('lists content and category, then filters by search and category', async () => {
+    const { view } = renderLibrary([
+      { id: 'prm-1', name: 'Neon rain', text: 'neon rainy street', category: 'scene' },
+      { id: 'prm-2', name: 'Closeup', text: 'character close-up', category: 'character' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1', 'prm-2']) })
+    expect(view.container.querySelector('[data-prompt-library-row="prm-1"]')?.textContent).toContain('neon rainy street')
+    expect(view.container.querySelector('[data-prompt-library-category="prm-1"]')?.textContent).toBe('Scene')
+    expect(view.container.querySelector('[data-prompt-library-category="prm-2"]')?.textContent).toBe('Character')
+
+    fireEvent.change(view.container.querySelector('[data-prompt-library-search="true"]') as HTMLInputElement, {
+      target: { value: 'neon' },
+    })
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1']) })
+
+    fireEvent.change(view.container.querySelector('[data-prompt-library-search="true"]') as HTMLInputElement, {
+      target: { value: '' },
+    })
+    fireEvent.change(view.container.querySelector('[data-prompt-library-filter="true"]') as HTMLSelectElement, {
+      target: { value: 'character' },
+    })
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-2']) })
+  })
+
+  it('opens the enlarged editor from the content, edits text and category, then saves', async () => {
+    const { host, view } = renderLibrary([
+      { id: 'prm-1', name: 'Neon rain', text: 'neon rainy street', category: 'scene' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1']) })
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-edit="prm-1"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library-editor="true"]')).toBeTruthy() })
+    expect((view.container.querySelector('[data-prompt-library-draft-text="true"]') as HTMLTextAreaElement).value)
+      .toBe('neon rainy street')
+
+    fireEvent.change(view.container.querySelector('[data-prompt-library-draft-text="true"]') as HTMLTextAreaElement, {
+      target: { value: 'updated neon street' },
+    })
+    fireEvent.change(view.container.querySelector('[data-prompt-library-draft-category="true"]') as HTMLSelectElement, {
+      target: { value: 'camera' },
+    })
+    fireEvent.click(view.container.querySelector('[data-prompt-library-editor-save="true"]') as HTMLElement)
+
+    await waitFor(() => {
+      expect(host.prompts[0]).toMatchObject({ text: 'updated neon street', category: 'camera', source: 'manual' })
+    })
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library-editor="true"]')).toBeNull() })
+    expect(view.container.querySelector('[data-prompt-library-category="prm-1"]')?.textContent).toBe('Camera')
+  })
+
+  it('asks for confirmation before deleting and keeps the row when cancelled', async () => {
+    const { host, view } = renderLibrary([
+      { id: 'prm-1', name: 'Neon rain', text: 'neon rainy street', category: 'scene' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1']) })
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-delete="prm-1"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library-confirm="true"]')).toBeTruthy() })
+    expect(host.prompts).toHaveLength(1)
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-confirm-cancel="true"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library-confirm="true"]')).toBeNull() })
+    expect(rowIds(view)).toEqual(['prm-1'])
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-delete="prm-1"]') as HTMLElement)
+    fireEvent.click(await waitFor(() => {
+      const ok = view.container.querySelector('[data-prompt-library-confirm-ok="true"]') as HTMLElement
+      expect(ok).toBeTruthy()
+      return ok
+    }))
+    await waitFor(() => { expect(host.prompts).toHaveLength(0) })
+    await waitFor(() => { expect(rowIds(view)).toEqual([]) })
+  })
+
+  it('sends a chosen prompt to the generation box', async () => {
+    const { view } = renderLibrary([
+      { id: 'prm-1', name: 'Neon rain', text: 'neon rainy street', category: 'scene' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1']) })
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-apply="prm-1"]') as HTMLElement)
+    const promptBox = view.container.querySelector('[data-generate-prompt="true"]') as HTMLTextAreaElement
+    await waitFor(() => { expect(promptBox.value).toBe('neon rainy street') })
+  })
+
+  it('adds a prompt saved from another entry and allows editing its category afterwards', async () => {
+    const { host, view } = renderLibrary()
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library="true"]')).toBeTruthy() })
+
+    fireEvent.change(view.container.querySelector('[data-generate-prompt="true"]') as HTMLTextAreaElement, {
+      target: { value: 'a quiet courtyard at dawn' },
+    })
+    fireEvent.click(view.container.querySelector('[data-generate-prompt-save-library="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(host.prompts).toHaveLength(1) })
+    expect(host.prompts[0]).toMatchObject({
+      text: 'a quiet courtyard at dawn', category: 'general', source: 'manual', projectId: 'prj-1',
+    })
+    await waitFor(() => { expect(rowIds(view)).toHaveLength(1) })
+    const id = rowIds(view)[0]!
+
+    fireEvent.click(view.container.querySelector(`[data-prompt-library-edit="${id}"]`) as HTMLElement)
+    fireEvent.change(view.container.querySelector('[data-prompt-library-draft-category="true"]') as HTMLSelectElement, {
+      target: { value: 'style' },
+    })
+    fireEvent.click(view.container.querySelector('[data-prompt-library-editor-save="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(host.prompts[0]?.category).toBe('style') })
+    expect(view.container.querySelector(`[data-prompt-library-category="${id}"]`)?.textContent).toBe('Style')
+  })
+})

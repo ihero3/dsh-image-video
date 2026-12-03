@@ -65,6 +65,19 @@ describe('workflow-io', () => {
     expect(() => parseWorkflowFile(JSON.stringify(file))).toThrow('connect two nodes')
   })
 
+  it('往返保留自定义节点名（空白名回落为未设置）', () => {
+    const record: WorkflowRecord = {
+      ...sample(),
+      nodes: [
+        { ...sample().nodes[0]!, label: '开场旁白' },
+        { ...sample().nodes[1]!, label: '   ' },
+      ],
+    }
+    const parsed = parseWorkflowFile(serializeWorkflow(record))
+    expect(parsed.nodes[0]?.label).toBe('开场旁白')
+    expect(parsed.nodes[1]?.label).toBeUndefined()
+  })
+
   it('导出内容带格式标识与版本', () => {
     const file = JSON.parse(serializeWorkflow(sample())) as Record<string, unknown>
     expect(file['format']).toBe(WORKFLOW_FILE_FORMAT)

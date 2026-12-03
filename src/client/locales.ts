@@ -316,6 +316,12 @@ export type WorkbenchLocaleKey =
   | 'paneCanvas'
   | 'canvasEdgesCount'
   | 'canvasNodesCount'
+  | 'canvasNodeLabel'
+  | 'canvasNodeLabelHint'
+  | 'canvasRefsTitle'
+  | 'canvasRefsEmpty'
+  | 'canvasRefsHint'
+  | 'canvasRefRemove'
   | 'canvasNoParams'
   | 'canvasSelfLoop'
   | 'nodeCreativeInput'
@@ -443,12 +449,14 @@ export type WorkbenchLocaleKey =
   | 'episodeRemove'
   | 'episodeResourcesSelected'
   | 'episodeResourcesAll'
+  | 'episodeResourcesAllHint'
   | 'episodeRefsHint'
   | 'episodeRefsEmpty'
   | 'episodeRefsBrowse'
   | 'episodeRefMissing'
   | 'episodeRefCategory'
   | 'episodeCategoryUngrouped'
+  | 'episodeCategorySynced'
   | 'episodeAddResource'
   | 'episodeAddAsset'
   | 'episodeAssetTag'
@@ -576,6 +584,44 @@ export type WorkbenchLocaleKey =
   | 'studioUndoRemove'
   | 'studioPromptLoad'
   | 'studioPromptCount'
+  | 'studioAddLibrary'
+  | 'generatePromptAddLibrary'
+  | 'promptLibraryPaneTitle'
+  | 'promptLibraryDesc'
+  | 'promptLibrarySearch'
+  | 'promptLibraryAll'
+  | 'promptLibraryNew'
+  | 'promptLibraryRefresh'
+  | 'promptLibraryEmpty'
+  | 'promptLibraryFilteredEmpty'
+  | 'promptLibraryApply'
+  | 'promptLibraryDelete'
+  | 'promptLibraryDeleteConfirm'
+  | 'promptLibraryCancel'
+  | 'promptLibraryConfirm'
+  | 'promptLibrarySave'
+  | 'promptLibrarySaved'
+  | 'promptLibraryAdded'
+  | 'promptLibraryRemoved'
+  | 'promptLibraryLoadFailed'
+  | 'promptLibrarySaveFailed'
+  | 'promptLibraryDeleteFailed'
+  | 'promptLibraryEditorTitle'
+  | 'promptLibraryNewTitle'
+  | 'promptLibraryContentLabel'
+  | 'promptLibraryContentPlaceholder'
+  | 'promptLibraryCategoryLabel'
+  | 'promptLibraryUntitled'
+  | 'promptLibraryCount'
+  | 'promptCategoryGeneral'
+  | 'promptCategoryCharacter'
+  | 'promptCategoryScene'
+  | 'promptCategoryShot'
+  | 'promptCategoryCamera'
+  | 'promptCategoryDialogue'
+  | 'promptCategorySound'
+  | 'promptCategoryStyle'
+  | 'promptCategoryOther'
   | 'shotRefAdd'
   | 'segmentRefsLabel'
   | 'episodeSyncWorkflow'
@@ -772,7 +818,6 @@ export type WorkbenchLocaleKey =
   | 'resourceDetails'
   | 'resourceHideDetails'
   | 'resourceCreateHint'
-  | 'resourceFoldersAdvanced'
   | 'resourceFilterPlaceholder'
   // ---- B17 片段分割 ----
   | 'clipSplit'
@@ -1520,7 +1565,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resourceDetails: 'Details',
   resourceHideDetails: 'Hide details',
   resourceCreateHint: 'A name is enough to start — add the look photo later',
-  resourceFoldersAdvanced: 'Advanced: folders & redraw plan',
 
   resourceUnused: 'Not used by any artifact yet',
   statusImportedIdle: 'Imported (not running)',
@@ -1596,6 +1640,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paneCanvas: 'Workflow canvas',
   canvasEdgesCount: 'links',
   canvasNodesCount: 'nodes',
+  canvasNodeLabel: 'Node name',
+  canvasNodeLabelHint: 'Custom name; empty uses the node type',
+  canvasRefsTitle: 'References',
+  canvasRefsEmpty: 'No upstream references',
+  canvasRefsHint: 'Upstream links are references; remove to disconnect.',
+  canvasRefRemove: 'Remove reference',
   canvasNoParams: 'This node has no parameters yet',
   canvasSelfLoop: 'A node cannot connect to itself',
   nodeCreativeInput: 'Creative input',
@@ -1722,13 +1772,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeRename: 'Rename episode',
   episodeRemove: 'Delete episode',
   episodeResourcesSelected: 'This episode',
-  episodeResourcesAll: 'All series resources',
+  episodeResourcesAll: 'Series resources',
+  episodeResourcesAllHint: 'Every resource registered in this series, including ones no episode uses yet — keep them here as spares.',
   episodeRefsHint: 'References only — nothing is copied.',
   episodeRefsEmpty: 'Nothing added to this episode yet.',
   episodeRefsBrowse: 'Browse all series resources',
   episodeRefMissing: 'Missing reference',
   episodeRefCategory: 'Category',
   episodeCategoryUngrouped: 'Ungrouped',
+  episodeCategorySynced: 'Category synced across this series.',
   episodeAddResource: 'Add to episode',
   episodeAddAsset: 'Add asset to episode',
   episodeAssetTag: 'Asset',
@@ -1838,6 +1890,44 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioUndoRemove: 'Undo',
   studioPromptLoad: 'Load into draft',
   studioPromptCount: '{n} saved',
+  studioAddLibrary: 'Save to library',
+  generatePromptAddLibrary: 'Save to library',
+  promptLibraryPaneTitle: 'Prompt library',
+  promptLibraryDesc: 'Reusable prompts: search, filter, edit, delete, and send one to the generation box.',
+  promptLibrarySearch: 'Search prompts',
+  promptLibraryAll: 'All categories',
+  promptLibraryNew: 'New',
+  promptLibraryRefresh: 'Refresh',
+  promptLibraryEmpty: 'No prompts yet. Add one here or save a prompt from elsewhere.',
+  promptLibraryFilteredEmpty: 'No prompts match this filter',
+  promptLibraryApply: 'Use',
+  promptLibraryDelete: 'Delete',
+  promptLibraryDeleteConfirm: 'Delete this prompt? This cannot be undone.',
+  promptLibraryCancel: 'Cancel',
+  promptLibraryConfirm: 'Delete',
+  promptLibrarySave: 'Save',
+  promptLibrarySaved: 'Prompt saved',
+  promptLibraryAdded: 'Added to the prompt library',
+  promptLibraryRemoved: 'Prompt deleted',
+  promptLibraryLoadFailed: 'Could not load the prompt library',
+  promptLibrarySaveFailed: 'Could not save the prompt',
+  promptLibraryDeleteFailed: 'Could not delete the prompt',
+  promptLibraryEditorTitle: 'Edit prompt',
+  promptLibraryNewTitle: 'New prompt',
+  promptLibraryContentLabel: 'Content',
+  promptLibraryContentPlaceholder: 'Write the prompt here…',
+  promptLibraryCategoryLabel: 'Category',
+  promptLibraryUntitled: 'Untitled prompt',
+  promptLibraryCount: '{n} prompts',
+  promptCategoryGeneral: 'General',
+  promptCategoryCharacter: 'Character',
+  promptCategoryScene: 'Scene',
+  promptCategoryShot: 'Shot',
+  promptCategoryCamera: 'Camera',
+  promptCategoryDialogue: 'Dialogue',
+  promptCategorySound: 'Sound',
+  promptCategoryStyle: 'Style',
+  promptCategoryOther: 'Other',
   studioClearSources: 'Clear',
   studioNameLabel: 'Prompt name',
   studioNamePlaceholder: 'Prompt name shown in the episode library',
@@ -1962,7 +2052,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasImportWorkflowFailed: 'Workflow import failed',
   canvasPasteEmpty: 'Clipboard is empty — select nodes and copy first',
   canvasDeleteSelected: 'Delete selected nodes',
-  canvasRunNode: 'Run this node (with downstream)',
+  canvasRunNode: 'Run only this node (no downstream)',
   canvasSelected: 'selected',
   nodeErrorDetails: 'Error details',
   clipDuplicate: 'Duplicate clip',
@@ -2844,7 +2934,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resourceDetails: '详情',
   resourceHideDetails: '收起',
   resourceCreateHint: '只填名称就能先建起来，定妆照可以稍后补',
-  resourceFoldersAdvanced: '高级：分类与重绘计划',
 
   resourceUnused: '还没被任何产物用过',
   statusImportedIdle: '已导入（未运行）',
@@ -2920,6 +3009,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paneCanvas: '工作流画布',
   canvasEdgesCount: '条连线',
   canvasNodesCount: '个节点',
+  canvasNodeLabel: '节点名称',
+  canvasNodeLabelHint: '自定义名称（显示在节点和引用里），留空则用节点类型名',
+  canvasRefsTitle: '引用',
+  canvasRefsEmpty: '没有上游引用',
+  canvasRefsHint: '上游连线即引用，删掉即断线',
+  canvasRefRemove: '移除引用',
   canvasNoParams: '这个节点暂时没有参数',
   canvasSelfLoop: '节点不能连到自己',
   nodeCreativeInput: '创作输入',
@@ -3046,13 +3141,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeRename: '重命名集',
   episodeRemove: '删除集',
   episodeResourcesSelected: '本集已选',
-  episodeResourcesAll: '剧集全部资源',
+  episodeResourcesAll: '剧集资源',
+  episodeResourcesAllHint: '本剧所有集登记过的资源；哪怕当前没有集用到，也留在这里备用。',
   episodeRefsHint: '只存引用，不复制本体',
   episodeRefsEmpty: '本集还没有选素材或资源',
-  episodeRefsBrowse: '去剧集全部里选',
+  episodeRefsBrowse: '去剧集资源里选',
   episodeRefMissing: '引用已失效',
   episodeRefCategory: '分类',
   episodeCategoryUngrouped: '未分组',
+  episodeCategorySynced: '分类已同步到本剧和所有引用它的集。',
   episodeAddResource: '加入本集',
   episodeAddAsset: '把素材加入本集',
   episodeAssetTag: '素材',
@@ -3162,6 +3259,44 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioUndoRemove: '撤销',
   studioPromptLoad: '载入草稿',
   studioPromptCount: '共 {n} 条',
+  studioAddLibrary: '存入提示词库',
+  generatePromptAddLibrary: '存入提示词库',
+  promptLibraryPaneTitle: '提示词库',
+  promptLibraryDesc: '常用提示词集中管理：搜索、分类、改内容、删除；一键带入生图框。',
+  promptLibrarySearch: '搜索提示词',
+  promptLibraryAll: '全部分类',
+  promptLibraryNew: '新增',
+  promptLibraryRefresh: '刷新',
+  promptLibraryEmpty: '还没有提示词。点「新增」或从别处把提示词存进来。',
+  promptLibraryFilteredEmpty: '没有匹配的提示词',
+  promptLibraryApply: '使用',
+  promptLibraryDelete: '删除',
+  promptLibraryDeleteConfirm: '确定删除这条提示词吗？删除后无法恢复。',
+  promptLibraryCancel: '取消',
+  promptLibraryConfirm: '确定',
+  promptLibrarySave: '保存',
+  promptLibrarySaved: '提示词已保存',
+  promptLibraryAdded: '已加入提示词库',
+  promptLibraryRemoved: '已删除提示词',
+  promptLibraryLoadFailed: '提示词库读取失败',
+  promptLibrarySaveFailed: '提示词保存失败',
+  promptLibraryDeleteFailed: '提示词删除失败',
+  promptLibraryEditorTitle: '编辑提示词',
+  promptLibraryNewTitle: '新增提示词',
+  promptLibraryContentLabel: '内容',
+  promptLibraryContentPlaceholder: '在这里写提示词…',
+  promptLibraryCategoryLabel: '分类',
+  promptLibraryUntitled: '未命名提示词',
+  promptLibraryCount: '共 {n} 条',
+  promptCategoryGeneral: '通用',
+  promptCategoryCharacter: '角色',
+  promptCategoryScene: '场景',
+  promptCategoryShot: '分镜',
+  promptCategoryCamera: '运镜',
+  promptCategoryDialogue: '对白',
+  promptCategorySound: '音效',
+  promptCategoryStyle: '风格',
+  promptCategoryOther: '其它',
   studioClearSources: '清空',
   studioNameLabel: '提示词名称',
   studioNamePlaceholder: '显示在本集提示词库里的名称',
@@ -3286,7 +3421,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasImportWorkflowFailed: '工作流导入失败',
   canvasPasteEmpty: '剪贴板是空的——先选中节点再复制',
   canvasDeleteSelected: '删除选中节点',
-  canvasRunNode: '运行此节点（含下游）',
+  canvasRunNode: '只运行此节点（不含下游）',
   canvasSelected: '已选中',
   nodeErrorDetails: '错误详情',
   clipDuplicate: '复制片段',

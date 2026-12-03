@@ -243,6 +243,8 @@ export function fakeApi(options: {
     if (existing !== undefined) {
       const updated: PromptRecord = {
         ...existing, name: input.name, text: input.text,
+        ...input.category === undefined ? {} : { category: input.category },
+        ...input.source === undefined ? {} : { source: input.source },
         ...input.tags === undefined ? {} : { tags: input.tags },
       }
       prompts[prompts.indexOf(existing)] = updated
@@ -251,6 +253,8 @@ export function fakeApi(options: {
     promptSequence += 1
     const record: PromptRecord = {
       id: `prm-${promptSequence}`, name: input.name, text: input.text,
+      ...input.category === undefined ? {} : { category: input.category },
+      ...input.source === undefined ? {} : { source: input.source },
       ...input.tags === undefined ? {} : { tags: input.tags },
       ...input.projectId === undefined ? {} : { projectId: input.projectId },
       ...input.episodeId === undefined ? {} : { episodeId: input.episodeId },
@@ -461,6 +465,7 @@ export function fakeApi(options: {
         createdAt: '2026-10-14T02:00:00.000Z', updatedAt: '2026-10-14T02:00:00.000Z',
         scope: 'project',
         ...input.note === undefined ? {} : { note: input.note },
+        ...input.folder === undefined || input.folder === '' ? {} : { folder: input.folder },
         ...input.assetPath === undefined ? {} : { assetPath: input.assetPath },
         ...input.assetPaths === undefined || input.assetPaths.length === 0 ? {} : { assetPaths: [...input.assetPaths] },
         ...input.keyframes === undefined || input.keyframes.length === 0 ? {} : { keyframes: [...input.keyframes] },
@@ -478,6 +483,10 @@ export function fakeApi(options: {
       const mutable: Record<string, unknown> = { ...current }
       if (input.name !== undefined) mutable.name = input.name
       if (input.note !== undefined) mutable.note = input.note
+      if (input.folder !== undefined) {
+        if (input.folder === null) delete mutable.folder
+        else mutable.folder = input.folder
+      }
       if (input.assetPath !== undefined) {
         if (input.assetPath === null) delete mutable.assetPath
         else mutable.assetPath = input.assetPath
@@ -558,9 +567,10 @@ export function fakeApi(options: {
       const refs = [...episode.resourceRefs]
       if (action === 'list') return refs
       if (action === 'add' && input?.resourceId !== undefined) {
+        const found = resources.find(resource => resource.id === input.resourceId)
         refs.push({
           resourceId: String(input.resourceId),
-          category: (input.category as EpisodeRefCategory | undefined) ?? 'ungrouped',
+          category: (input.category as EpisodeRefCategory | undefined) ?? (found?.folder as EpisodeRefCategory | undefined) ?? 'ungrouped',
           order: refs.length + 1,
         })
       }
@@ -595,6 +605,14 @@ export function fakeApi(options: {
         const kept = refs.filter(ref => ref.assetId !== input?.assetId)
         episodeRecords[episodeRecords.indexOf(episode)] = { ...episode, assetRefs: kept }
         return kept
+      }
+      if (action === 'move' && input?.category !== undefined) {
+        for (let index = 0; index < refs.length; index += 1) {
+          const current = refs[index]!
+          if (current.assetId === input.assetId) {
+            refs[index] = { ...current, category: input.category as EpisodeRefCategory }
+          }
+        }
       }
       episodeRecords[episodeRecords.indexOf(episode)] = { ...episode, assetRefs: refs }
       return refs
@@ -922,9 +940,13 @@ export function fakeApi(options: {
     },
     // `F3`：在飞生成快照（宿主注册表口径，带 startedAt）
     listRunningTasks: async () => { calls.push('tasks/running'); return [...runningGenerations] },
-    runWorkflow: async (workflowId, only) => {
+    runWorkflow: async (workflowId, only, exactOnly) => {
       calls.push('workflows/run')
-      runPayloads.push({ workflowId, ...only === undefined ? {} : { only } })
+      runPayloads.push({
+        workflowId,
+        ...only === undefined ? {} : { only },
+        ...exactOnly === true ? { exactOnly: true } : {},
+      })
       runSequence += 1
       const run: WorkflowRunRecord = {
         schemaVersion: 1, id: `run-${runSequence}`, workflowId, projectId: 'prj-1', status: 'succeeded',

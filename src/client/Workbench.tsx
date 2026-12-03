@@ -16,9 +16,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the main-panel slot declarations this body registers under.
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, ResourceUsageRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
+import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
+import { mediaKindForPreview as kindForPath } from './media-kind.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
 import { episodeWorkflowId } from '../workbench/storyboard-workflow.ts'
 import {
@@ -69,7 +70,6 @@ import { AssetHealthPanel } from './panels/AssetHealthPanel.tsx'
 import { ModelCardsPanel } from './panels/ModelCardsPanel.tsx'
 import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
-import { ResourceFoldersPanel } from './panels/ResourceFoldersPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
@@ -77,6 +77,7 @@ import { ScriptExtractPanel } from './panels/ScriptExtractPanel.tsx'
 import { VoicePanel } from './panels/VoicePanel.tsx'
 import { MotionPanel } from './panels/MotionPanel.tsx'
 import { PromptStudioPanel } from './panels/PromptStudioPanel.tsx'
+import { PromptLibraryPanel } from './panels/PromptLibraryPanel.tsx'
 import { SkillLibraryPanel } from './panels/SkillLibraryPanel.tsx'
 import { ExportHistoryPanel } from './panels/ExportHistoryPanel.tsx'
 import { GuideOverlay } from './screens/GuideOverlay.tsx'
@@ -325,9 +326,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** Resource kinds in picker order. */
-const RESOURCE_KINDS: readonly ResourceKind[] = ['role', 'scene', 'prop', 'brand', 'style', 'voice', 'motion-track']
-
 /**
  * `B-6`：模板描述（客户端侧映射）。`WorkflowTemplate` 只有 `labelKey` 没有
  * `describe`（数据层归 Track A），所以"这张卡是干什么的"由界面补一份；
@@ -342,9 +340,6 @@ const TEMPLATE_HINTS: Readonly<Partial<Record<string, WorkbenchLocaleKey>>> = {
 
 /** `B-6`：「快速上手」组的模板 id（A-1 的四个 2 秒模板），其余归「完整链路」。 */
 const QUICK_TEMPLATE_IDS: readonly string[] = ['quick-image', 'quick-video', 'storyboard', 'cover']
-
-/** `B-8`：一个资源最多挂几张参考图（与 F2 生成表单同一口径，UI 护栏而非宿主限制）。 */
-const MAX_RESOURCE_REFS = 6
 
 /**
  * `B-8`：资源的参考图列表（合并新旧字段）。
@@ -425,6 +420,35 @@ function kindKey(kind: ResourceKind): WorkbenchLocaleKey {
 /** 集内引用分类的文案键：`ungrouped` 单独一条，其余复用资源分类标签。 */
 function episodeCategoryKey(category: EpisodeRefCategory): WorkbenchLocaleKey {
   return category === 'ungrouped' ? 'episodeCategoryUngrouped' : kindKey(category)
+}
+
+/**
+ * 剧集资源的分类口径（2026-12-02）：高级文件夹面板删掉后，`folder` 只承载
+ * 本集/本剧共用的那张分类下拉值。未知旧值一律按「未分组」展示，不猜语义。
+ */
+function resourceCategory(resource: ResourceRecord): EpisodeRefCategory {
+  return EPISODE_REF_CATEGORIES.find(category => category === resource.folder) ?? 'ungrouped'
+}
+
+function categoryFolder(category: EpisodeRefCategory): string | null {
+  return category === 'ungrouped' ? null : category
+}
+
+/** 素材转正为剧集资源时的默认本体类型：图片/视频当场景，音频当音色。 */
+function assetResourceKind(kind: MediaKind): ResourceKind {
+  return kind === 'audio' ? 'voice' : 'scene'
+}
+
+/** 「剧集资源」列表的一行：新数据是资源本体，老数据是仍挂在集上的素材引用。 */
+interface SeriesResourceRow {
+  readonly key: string
+  readonly id: string
+  readonly source: 'resource' | 'asset'
+  readonly name: string
+  readonly path?: string
+  readonly mediaKind: MediaKind
+  readonly iconKind: ResourceKind
+  readonly category: EpisodeRefCategory
 }
 
 /** Localized label for one task status. */
@@ -790,8 +814,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [previewMs, setPreviewMs] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const [ffmpeg, setFfmpeg] = useState<FfmpegProbe | undefined>(undefined)
-  // 资源使用记录（`R-QCK-3`）：按资源 id 归拢，供资源库显示「被哪些素材用过」
-  const [resourceUsage, setResourceUsage] = useState<readonly ResourceUsageRecord[]>([])
   // 默认值编辑草稿（`R-CFG-2`）：undefined = 不在编辑态
   const [defaultsDraft, setDefaultsDraft] = useState<Record<string, string> | undefined>(undefined)
   /**
@@ -845,27 +867,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [selectedAssetIds, setSelectedAssetIds] = useWorkbenchField(api, 'selectedAssetIds')
   // 批量删除被宿主拒（素材被引用）后，亮出"仍要删除"让用户明确承担后果
   const [bulkForceIds, setBulkForceIds] = useState<readonly string[] | undefined>(undefined)
-  // `G2` 物料库分栏：角色/场景/物品三个常驻栏 + 「其他」下拉（其余 kind）。
-  // 当前栏位即新建资源的 kind（「把选中素材归到该角色」由此来）。
-  const [resourceTab, setResourceTab] = useState<'role' | 'scene' | 'prop' | 'other'>('role')
-  const [resourceOtherKind, setResourceOtherKind] = useState<ResourceKind>('brand')
+  // 剧集资源只保留一张同款列表：搜索、分类下拉、加入本集。
   const [resourceFilter, setResourceFilter] = useState('')
-  /** 正在编辑名称/备注的资源（备注 = 外观描述，重绘计划据此出建议提示词）。 */
-  const [editingMetaId, setEditingMetaId] = useState<string | undefined>(undefined)
-  const [metaName, setMetaName] = useState('')
-  const [metaNote, setMetaNote] = useState('')
-  /** 资源列表里的"当前选中"（视觉高亮；与素材选中是两件事）。 */
-  const [selectedResourceId, setSelectedResourceId] = useWorkbenchField(api, 'selectedResourceId')
-  /** 哪一行展开了「详情」（使用记录 / 编辑 / 参考图 / 删除都收在里面，默认收起）。 */
-  const [expandedResourceId, setExpandedResourceId] = useState<string | undefined>(undefined)
-  /** 分类 + 重绘计划是高级功能：默认收起，别和新手抢注意力。 */
-  const [showFolders, setShowFolders] = useState(false)
-  const [resourceName, setResourceName] = useState('')
-  // `A153`：资源的参考图（角色定妆照 / 场景基准）
-  const [resourceAsset, setResourceAsset] = useState<string | undefined>(undefined)
-  const [resourceNote, setResourceNote] = useState('')
-  // `B-8`：正在管理参考图的资源（行内"管理参考图"打开的行内编辑器）
-  const [editingResourceId, setEditingResourceId] = useState<string | undefined>(undefined)
+  /** 其它入口存入提示词后自增，提示词库面板据此重读。 */
+  const [promptLibraryRevision, setPromptLibraryRevision] = useState(0)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty' | 'failed'>('saved')
@@ -922,8 +927,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 展示列开合（宽档两栏 / 窄档浮层，见样式表容器查询）
   const [dockOpen, setDockOpen] = useWorkbenchField(api, 'dockOpen')
   // 展示列各块的收起态：高频块（预览）默认展开，低频块（资源/导出/任务）默认收起。
-  const [dockFolded, setDockFolded] = useState<{ resources: boolean, preview: boolean, assets: boolean, skills: boolean, exports: boolean, tasks: boolean }>({
-    resources: true, preview: false, assets: false, skills: false, exports: true, tasks: true,
+  const [dockFolded, setDockFolded] = useState<{ resources: boolean, preview: boolean, assets: boolean, skills: boolean, prompts: boolean, exports: boolean, tasks: boolean }>({
+    resources: true, preview: false, assets: false, skills: false, prompts: false, exports: true, tasks: true,
   })
   const toggleDockFold = (key: keyof typeof dockFolded): void => {
     setDockFolded(current => ({ ...current, [key]: !current[key] }))
@@ -932,11 +937,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [previewExpanded, setPreviewExpanded] = useState(false)
   /** 视频先显示首帧缩略图，点播放后才挂带控制的播放器。 */
   const [previewPlaying, setPreviewPlaying] = useState(false)
+  /**
+   * 「点缩略图上的播放按钮」意图。记下目标路径，交给 `previewTarget.path` 变化的
+   * effect 决定播放，避免被 effect 里的复位抢先清掉（2026-12-02 mp4 反复失灵的根因之一）。
+   */
+  const previewAutoplayPath = useRef<string | undefined>(undefined)
   /** 引用列表统一入口：清掉素材行选中（它会覆盖路径预览），再把目标送到右侧预览。 */
-  const previewAsset = (path: string, kind: MediaKind): void => {
+  const previewAsset = (path: string, kind: MediaKind, autoplay = false): void => {
+    const normalized = kindForPath(path, kind)
+    previewAutoplayPath.current = autoplay && normalized !== 'image' ? path : undefined
     setSelectedId(undefined)
-    setPreviewPath({ path, kind })
-    setPreviewPlaying(false)
+    setPreviewPath({ path, kind: normalized })
+    setPreviewPlaying(previewAutoplayPath.current === path)
     setPreviewExpanded(false)
     scrollToPane('panePreview')
   }
@@ -1467,22 +1479,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return () => { stale = true }
   }, [mode, activeProject])
 
-  // 资源使用记录：切项目或资源增删后重读（轻量，资源库就要这份「被谁用过」）
-  useEffect(() => {
-    if (activeProject === undefined) { setResourceUsage([]); return }
-    const project = activeProject
-    let stale = false
-    void (async () => {
-      try {
-        const rows = await apiRef.current.listResourceUsage({ projectId: project.id })
-        if (!stale) setResourceUsage(rows)
-      } catch {
-        // 拿不到就只显示资源本身，不打扰用户
-      }
-    })()
-    return () => { stale = true }
-  }, [activeProject, resources.length])
-
   // 时间轴模式下探测一次 ffmpeg（导出能力的前置条件，`T5-4`）
   const recheckFfmpeg = useCallback(async (): Promise<void> => {
     try {
@@ -1840,7 +1836,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
 
   /** 素材行开始拖拽：路径 + 媒体类型放进 dataTransfer。 */
-  const onAssetDragStart = (event: ReactDragEvent, asset: AssetRecord): void => {
+  const onAssetDragStart = (event: ReactDragEvent, asset: Pick<AssetRecord, 'path' | 'kind'>): void => {
     const payload = JSON.stringify({ path: asset.path, kind: asset.kind })
     event.dataTransfer.setData(ASSET_DRAG_TYPE, payload)
     event.dataTransfer.setData('text/plain', payload)
@@ -2295,8 +2291,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const previewSrc = previewTarget === undefined
     ? undefined
     : `/outputs/${encodeURIComponent(baseName(previewTarget.path))}`
-  // 换目标就回到缩略图；放大态只服务于当前这一张，不跟着上一次的媒体类型走。
-  useEffect(() => { setPreviewPlaying(false) }, [previewTarget?.path])
+  // 所有预览入口（素材行、资源引用、任务产物、画布节点）最终都在这里归一化：
+  // 扩展名优先，记录里的 kind 只兜底。少一个入口就会让 mp4 再次掉回 <img>。
+  const previewKind: MediaKind | undefined = previewTarget === undefined
+    ? undefined
+    : kindForPath(previewTarget.path, previewTarget.kind)
+  // 结果卡同样按扩展名判断：任务账本里的 kind 也可能是错的。
+  const lastResultKind: MediaKind | undefined = lastResult === undefined
+    ? undefined
+    : kindForPath(lastResult.path, lastResult.kind)
+  // 换目标默认回到缩略图；点播放按钮进来的目标例外——直接挂播放器。
+  useEffect(() => {
+    setPreviewPlaying(previewAutoplayPath.current === previewTarget?.path)
+  }, [previewTarget?.path])
   useEffect(() => {
     if (!previewExpanded) return
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -2329,23 +2336,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return sorted
   })()
 
-  // `G2` 物料库分栏：当前栏位 kind + 名称筛选。`resources/list?kind=` 宿主是支持的，
-  // 这里一次取全量再本地过滤——切栏/改筛选零请求、零闪烁，也不会把「其他」栏的
-  // 数据反复拉进拉出。
-  const activeResourceKind: ResourceKind = resourceTab === 'other' ? resourceOtherKind : resourceTab
-  const editingMeta = editingMetaId === undefined ? undefined : resources.find(resource => resource.id === editingMetaId)
   const resourceNeedle = resourceFilter.trim()
   // 面板标题跟着**当前剧集**走：剧集叫「测试」→ 面板就叫「测试资源」（没选剧集时退回通用标题）
   const resourcePaneTitle = activeProject === undefined
     ? t('paneResources')
     : t('paneResourcesNamed').replace('{series}', activeProject.name)
-  const visibleResources = resources.filter(resource =>
-    resource.kind === activeResourceKind
-    // 匹配**名称或备注**：备注就是"外观描述"，按「短发 / 红裙」这类词找资源更顺手
-    && (resourceNeedle === ''
-      || resource.name.includes(resourceNeedle)
-      || (resource.note ?? '').includes(resourceNeedle)),
-  )
 
   // ---- 集：当前集、集内引用与增删移 ------------------------------------------
   /** 当前集；`episodes/list` 已返回完整记录，无需再拉详情。 */
@@ -2360,6 +2355,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     ref,
     asset: assets.find(asset => asset.id === ref.assetId),
   }))
+  /** 素材已在本次：老 `assetRef` 或转正后的 `resourceRef` 都算，别让用户重复点。 */
+  const isAssetInEpisode = (asset: AssetRecord): boolean =>
+    episodeAssetRows.some(row => row.ref.assetId === asset.id)
+    || resources.some(resource =>
+      resourceRefs(resource).includes(asset.path)
+      && episodeResourceRows.some(row => row.ref.resourceId === resource.id))
   /**
    * 剧本页三步进度（写剧本 → 分段 → 分镜）。
    *
@@ -2381,12 +2382,57 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const next: ScriptStepNo = !step1Done ? 1 : !hasSegments ? 2 : !hasStoryboard ? 3 : 0
     return { next, hasScript, hasSegments, hasStoryboard }
   })()
-  // 搜索框跟着当前 tab 走：本集已选只在本集已选里匹配，剧集全部仍走 visibleResources。
-  // 用单独的列表做展示过滤，原始 rows 继续给「加入本集」等判断用，避免误判成未引用。
+  // 搜索框跟着当前 tab 走：本集已选只在本集已选里匹配，剧集资源另算一张列表。
   const filteredEpisodeResourceRows = episodeResourceRows.filter(({ resource }) =>
     resourceNeedle === ''
     || resource?.name.includes(resourceNeedle) === true
     || (resource?.note ?? '').includes(resourceNeedle))
+  /**
+   * 「剧集资源」列表：本剧所有资源本体（含没有任何集引用的备用资源）。
+   * 老数据里还有只挂在集上的素材引用，按路径并进来展示；一旦用户重新加入本集，
+   * 就会转正成资源本体并从这条兼容分支消失。
+   */
+  const seriesResourceRows: readonly SeriesResourceRow[] = (() => {
+    const rows: SeriesResourceRow[] = []
+    const matches = (name: string, note?: string): boolean =>
+      resourceNeedle === '' || name.includes(resourceNeedle) || (note ?? '').includes(resourceNeedle)
+    for (const resource of resources) {
+      if (!matches(resource.name, resource.note)) continue
+      const firstPath = resourceRefs(resource)[0]
+      rows.push({
+        key: `res-${resource.id}`,
+        id: resource.id,
+        source: 'resource',
+        name: resource.name,
+        ...firstPath === undefined ? {} : { path: firstPath },
+        mediaKind: 'image',
+        iconKind: resource.kind,
+        category: resourceCategory(resource),
+      })
+    }
+    const coveredPaths = new Set<string>()
+    for (const resource of resources) for (const path of resourceRefs(resource)) coveredPaths.add(path)
+    for (const row of rows) if (row.path !== undefined) coveredPaths.add(row.path)
+    for (const episode of episodes) {
+      for (const ref of episode.assetRefs) {
+        const asset = assets.find(candidate => candidate.id === ref.assetId)
+        if (asset === undefined || coveredPaths.has(asset.path)) continue
+        if (!matches(baseName(asset.path))) continue
+        coveredPaths.add(asset.path)
+        rows.push({
+          key: `ast-${asset.id}`,
+          id: asset.id,
+          source: 'asset',
+          name: baseName(asset.path),
+          path: asset.path,
+          mediaKind: asset.kind,
+          iconKind: assetResourceKind(asset.kind),
+          category: ref.category,
+        })
+      }
+    }
+    return rows
+  })()
   const filteredEpisodeAssetRows = episodeAssetRows.filter(({ asset }) =>
     resourceNeedle === '' || baseName(asset?.path ?? '').includes(resourceNeedle))
 
@@ -2465,6 +2511,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBusy(false)
     }
   }, [hostErrorMessage])
+
+  /** 其它入口把提示词存进全局提示词库，存完让提示词库面板立刻多一行。 */
+  const addPromptToLibrary = (text: string): void => {
+    const trimmed = text.trim()
+    if (trimmed === '' || activeId === undefined) {
+      setNotice({ text: t('promptLibrarySaveFailed'), tone: 'error' })
+      return
+    }
+    void run(async () => {
+      await apiRef.current.savePrompt({
+        name: trimmed.split('\n')[0]?.trim().slice(0, 24) || t('promptLibraryUntitled'),
+        text: trimmed,
+        category: 'general',
+        projectId: activeId,
+        source: 'manual',
+      })
+      setPromptLibraryRevision(current => current + 1)
+      setNotice({ text: t('promptLibraryAdded'), tone: 'info' })
+    })
+  }
 
   /**
    * 演示数据附带的 UI 草稿：剧本页四个分区与快速创作页的表单。按集隔离，用户可随时改。
@@ -2561,14 +2627,103 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
   }
 
-  const addEpisodeResource = (resourceId: string): void => {
-    if (activeEpisode === undefined) return
-    runEpisodeAction(activeEpisode.id, () => apiRef.current.episodeResources(activeEpisode.id, 'add', { resourceId }))
+  /**
+   * 分类只有一份口径（2026-12-02）：资源本体的 `folder` 就是分类值，所有集引用
+   * （资源引用 / 老素材引用）跟着走。同一个文件路径命中的资源与引用一并同步，
+   * 所以「本集改了、本剧跟着变」和「本剧改了、所有集跟着变」是同一条路径。
+   */
+  const applyCategoryEverywhere = async (
+    category: EpisodeRefCategory,
+    source: { readonly source: 'resource' | 'asset'; readonly id: string },
+  ): Promise<void> => {
+    if (activeId === undefined) return
+    const sourcePaths = new Set<string>()
+    const resourceIds = new Set<string>()
+    if (source.source === 'resource') {
+      const resource = resources.find(candidate => candidate.id === source.id)
+      if (resource !== undefined) {
+        resourceIds.add(resource.id)
+        for (const path of resourceRefs(resource)) sourcePaths.add(path)
+      }
+    } else {
+      const asset = assets.find(candidate => candidate.id === source.id)
+      if (asset !== undefined) sourcePaths.add(asset.path)
+    }
+    for (const resource of resources) {
+      if (resourceIds.has(resource.id) || resourceRefs(resource).some(path => sourcePaths.has(path))) {
+        resourceIds.add(resource.id)
+      }
+    }
+    const allPaths = new Set(sourcePaths)
+    for (const id of resourceIds) {
+      const resource = resources.find(candidate => candidate.id === id)
+      if (resource === undefined) continue
+      for (const path of resourceRefs(resource)) allPaths.add(path)
+    }
+    for (const id of resourceIds) {
+      await apiRef.current.updateResource({ id, folder: categoryFolder(category) })
+    }
+    for (const episode of episodes) {
+      for (const ref of episode.resourceRefs) {
+        if (!resourceIds.has(ref.resourceId)) continue
+        await apiRef.current.episodeResources(episode.id, 'move', { resourceId: ref.resourceId, category })
+      }
+      for (const ref of episode.assetRefs) {
+        const asset = assets.find(candidate => candidate.id === ref.assetId)
+        const matched = (source.source === 'asset' && ref.assetId === source.id)
+          || (asset !== undefined && allPaths.has(asset.path))
+        if (!matched) continue
+        await apiRef.current.episodeAssets(episode.id, 'move', { assetId: ref.assetId, category })
+      }
+    }
+    await loadResources(activeId)
+    await loadEpisodes(activeId)
   }
 
-  const addEpisodeAsset = (assetId: string): void => {
+  const addEpisodeResource = (resourceId: string): void => {
     if (activeEpisode === undefined) return
-    runEpisodeAction(activeEpisode.id, () => apiRef.current.episodeAssets(activeEpisode.id, 'add', { assetId }))
+    const resource = resources.find(candidate => candidate.id === resourceId)
+    const category = resource === undefined ? 'ungrouped' as const : resourceCategory(resource)
+    runEpisodeAction(activeEpisode.id, () =>
+      apiRef.current.episodeResources(activeEpisode.id, 'add', { resourceId, category }))
+  }
+
+  /**
+   * 从素材加入本集：同时在本剧登记资源本体，再把本集引用改成资源引用。
+   * 只写 `assetRefs` 会让「剧集资源」里空一片，这正是用户遇到的现象。
+   */
+  const addEpisodeAsset = (assetId: string): void => {
+    const episode = activeEpisode
+    if (episode === undefined || activeId === undefined) return
+    const asset = assets.find(candidate => candidate.id === assetId)
+    if (asset === undefined) return
+    void run(async () => {
+      const existing = resources.find(candidate => resourceRefs(candidate).includes(asset.path))
+      let resolvedResourceId: string
+      let category: EpisodeRefCategory
+      if (existing === undefined) {
+        const created = await apiRef.current.createResource({
+          projectId: activeId,
+          kind: assetResourceKind(asset.kind),
+          name: baseName(asset.path),
+          assetPath: asset.path,
+        })
+        resolvedResourceId = created.id
+        category = 'ungrouped'
+      } else {
+        resolvedResourceId = existing.id
+        category = resourceCategory(existing)
+      }
+      if (!episode.resourceRefs.some(ref => ref.resourceId === resolvedResourceId)) {
+        await apiRef.current.episodeResources(episode.id, 'add', { resourceId: resolvedResourceId, category })
+      }
+      // 老数据里可能同时有素材引用，转正后删掉，避免同一文件出现两行
+      if (episode.assetRefs.some(ref => ref.assetId === assetId)) {
+        await apiRef.current.episodeAssets(episode.id, 'remove', { assetId })
+      }
+      await loadResources(activeId)
+      await refreshEpisode(episode.id)
+    })
   }
 
   /**
@@ -2612,14 +2767,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     runEpisodeAction(activeEpisode.id, () => apiRef.current.episodeAssets(activeEpisode.id, 'remove', { assetId }))
   }
 
-  /** 改变一条集内引用的分类（资源分类或素材分类）。 */
+  /** 改变一条集内引用的分类（资源分类或素材分类），同步写回本剧与所有引用它的集。 */
   const setEpisodeRefCategory = (
-    kind: 'resource' | 'asset', id: string, category: EpisodeRefCategory,
+    source: 'resource' | 'asset', id: string, category: EpisodeRefCategory,
   ): void => {
-    if (activeEpisode === undefined) return
-    runEpisodeAction(activeEpisode.id, () => (kind === 'resource'
-      ? apiRef.current.episodeResources(activeEpisode.id, 'move', { resourceId: id, category })
-      : apiRef.current.episodeAssets(activeEpisode.id, 'move', { assetId: id, category })))
+    void run(async () => {
+      await applyCategoryEverywhere(category, { source, id })
+      setNotice({ text: t('episodeCategorySynced'), tone: 'info' })
+    })
+  }
+
+  /** 在「剧集资源」列表里改分类，反向同步每一集的同款下拉。 */
+  const setSeriesResourceCategory = (
+    source: 'resource' | 'asset', id: string, category: EpisodeRefCategory,
+  ): void => {
+    void run(async () => {
+      await applyCategoryEverywhere(category, { source, id })
+      setNotice({ text: t('episodeCategorySynced'), tone: 'info' })
+    })
   }
 
   const createEpisode = (): void => {
@@ -2713,57 +2878,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setNotice({
       text: `${t('bulkReferenceDone').replace('{n}', String(accepted.length))}${accepted.length < paths.length ? ` · ${t('generateRefsFull')}` : ''}`,
       tone: 'info',
-    })
-  }
-
-  // ============ B-8 资源多参考图 ============
-  const editingResource = resources.find(resource => resource.id === editingResourceId)
-
-  /**
-   * 给资源挂一张参考图（「把选中素材归到该角色」）。
-   * `assetPaths` 是整组替换语义（宿主无 append 动作），所以先读当前值再 concat。
-   */
-  const attachRefToResource = (resourceId: string, path: string | undefined): void => {
-    if (path === undefined) return
-    const resource = resources.find(candidate => candidate.id === resourceId)
-    if (resource === undefined) return
-    const refs = resourceRefs(resource)
-    if (refs.includes(path)) {
-      setNotice({ text: t('resourceRefsDuplicate'), tone: 'error' })
-      return
-    }
-    if (refs.length >= MAX_RESOURCE_REFS) {
-      setNotice({ text: t('resourceRefsFull'), tone: 'error' })
-      return
-    }
-    void run(async () => {
-      const updated = await apiRef.current.updateResource({ id: resourceId, assetPaths: [...refs, path] })
-      // 局部替换：不整表重读，避免正在编辑的选区被冲掉
-      setResources(current => current.map(item => (item.id === resourceId ? updated : item)))
-      setNotice({ text: `${t('resourceRefsAdd')}：${baseName(path)}`, tone: 'info' })
-    })
-  }
-
-  /** 摘掉一张参考图；清空时连旧 `assetPath` 一起清（否则合并视图还会显示它）。 */
-  const removeRefFromResource = (resourceId: string, path: string): void => {
-    const resource = resources.find(candidate => candidate.id === resourceId)
-    if (resource === undefined) return
-    const next = resourceRefs(resource).filter(item => item !== path)
-    void run(async () => {
-      const updated = await apiRef.current.updateResource({
-        id: resourceId,
-        assetPaths: next.length === 0 ? null : next,
-        ...(next.length === 0 ? { assetPath: null } : {}),
-      })
-      setResources(current => current.map(item => (item.id === resourceId ? updated : item)))
-    })
-  }
-
-  /** 清空整组参考图（`assetPaths: null` + `assetPath: null`，旧单图一并清）。 */
-  const clearResourceRefs = (resourceId: string): void => {
-    void run(async () => {
-      const updated = await apiRef.current.updateResource({ id: resourceId, assetPaths: null, assetPath: null })
-      setResources(current => current.map(item => (item.id === resourceId ? updated : item)))
     })
   }
 
@@ -3892,7 +4006,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       <div className="iv-qc-field">
                         <div className="iv-qc-field-head">
                           <label className="iv-qc-field-label" htmlFor="iv-quick-prompt">{t('generatePromptLabel')}</label>
-                          <span className="iv-qc-field-hint">{t('quickGenShortcut')}</span>
+                          <div className="iv-qc-field-actions">
+                            <span className="iv-qc-field-hint">{t('quickGenShortcut')}</span>
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--ghost iv-btn--sm"
+                              data-generate-prompt-save-library="true"
+                              title={t('generatePromptAddLibrary')}
+                              disabled={generating !== undefined || generatePrompt.trim() === '' || activeId === undefined}
+                              onClick={() => { addPromptToLibrary(generatePrompt) }}
+                            >
+                              {t('generatePromptAddLibrary')}
+                            </button>
+                          </div>
                         </div>
                         <textarea
                           id="iv-quick-prompt"
@@ -3979,7 +4105,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   data-generate-ref-preview={path}
                                   title={t('generateRefsPreviewHint')}
                                   aria-label={`${t('generateRefsPreviewHint')} ${baseName(path)}`}
-                                  onClick={() => { setPreviewPath({ path, kind: 'image' }); scrollToPane('panePreview') }}
+                                  onClick={() => { previewAsset(path, 'image') }}
                                 >
                                   <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}`} alt="" />
                                 </button>
@@ -4130,7 +4256,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   className="iv-ref-open iv-chip"
                                   data-video-first-frame-preview={generateImages[0]}
                                   title={`${t('generateRefsPreviewHint')} · ${baseName(generateImages[0])}`}
-                                  onClick={() => { setPreviewPath({ path: generateImages[0] as string, kind: 'image' }); scrollToPane('panePreview') }}
+                                  onClick={() => { previewAsset(generateImages[0] as string, 'image') }}
                                 >
                                   <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(generateImages[0]))}`} alt="" />
                                   <span className="iv-ellipsis">{baseName(generateImages[0])}</span>
@@ -4177,7 +4303,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   className="iv-ref-open iv-chip"
                                   data-video-last-frame-preview={generateLastFrame}
                                   title={`${t('generateRefsPreviewHint')} · ${baseName(generateLastFrame)}`}
-                                  onClick={() => { setPreviewPath({ path: generateLastFrame, kind: 'image' }); scrollToPane('panePreview') }}
+                                  onClick={() => { previewAsset(generateLastFrame, 'image') }}
                                 >
                                   <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(generateLastFrame))}`} alt="" />
                                   <span className="iv-ellipsis">{baseName(generateLastFrame)}</span>
@@ -4233,7 +4359,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   className="iv-ref-open iv-chip"
                                   data-video-reference-preview={generateRefVideo}
                                   title={`${t('generateRefsPreviewHint')} · ${baseName(generateRefVideo)}`}
-                                  onClick={() => { setPreviewPath({ path: generateRefVideo, kind: 'video' }); scrollToPane('panePreview') }}
+                                  onClick={() => { previewAsset(generateRefVideo, 'video') }}
                                 >
                                   <video className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(generateRefVideo))}`} muted preload="metadata" />
                                   <span className="iv-ellipsis">{baseName(generateRefVideo)}</span>
@@ -4371,19 +4497,33 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         : (
                           <div className="iv-last-result" data-generate-result={lastResult.path}>
                             <span className="iv-meta iv-last-result-label">{t('generateResultTitle')}</span>
-                            {lastResult.kind === 'image'
-                              ? <img className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}`} alt="" data-generate-result-media="image" />
-                              : <video className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}`} muted controls data-generate-result-media="video" />}
+                            <button
+                              type="button"
+                              className="iv-last-result-thumb"
+                              data-generate-result-play="true"
+                              aria-label={`${t('previewPlay')} · ${baseName(lastResult.path)}`}
+                              title={`${t('previewPlay')} · ${baseName(lastResult.path)}`}
+                              onClick={() => { previewAsset(lastResult.path, lastResult.kind, true) }}
+                            >
+                              {lastResultKind === 'image'
+                                ? <img className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}`} alt="" data-generate-result-media="image" />
+                                : lastResultKind === 'video'
+                                  ? <video className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden data-generate-result-media="video" />
+                                  : <span className="iv-last-result-media iv-last-result-audio"><Icon name="music" size={20} /></span>}
+                              {lastResultKind === 'image'
+                                ? null
+                                : <span className="iv-asset-thumb-badge"><Icon name="play" size={12} /></span>}
+                            </button>
                             <div className="iv-last-result-actions">
                               <button
                                 type="button"
                                 className="iv-btn iv-btn--ghost iv-btn--sm"
                                 data-generate-result-view="true"
-                                onClick={() => { setPreviewPath({ ...lastResult }); scrollToPane('panePreview') }}
+                                onClick={() => { previewAsset(lastResult.path, lastResult.kind, true) }}
                               >
                                 {t('generateResultView')}
                               </button>
-                              {lastResult.kind !== 'image'
+                              {lastResultKind !== 'image'
                                 ? null
                                 : (
                                   <button
@@ -4455,6 +4595,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         setQuickTab('produce')
                         setCreateTab('image')
                       }}
+                      onAddToLibrary={addPromptToLibrary}
                     />
                   </div>
                   </PaneBoundary>
@@ -4868,7 +5009,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           }
                         })
                       },
-                      // B4 单节点运行：只跑选中节点及其下游（宿主 `workflows/run` 的 `only` 已认领）
+                      // 「只跑这个节点」= 恰好这一个节点，不连带下游（省模型 token）；
+                      // 「运行流程」才是整张画布。宿主 `workflows/run` 用 exactOnly 区分。
                       onRunNode: nodeId => {
                         void run(async () => {
                           setRunBusy(true)
@@ -4879,7 +5021,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             })
                             setWorkflow(stored)
                             setWorkflowState('saved')
-                            const started = await apiRef.current.runWorkflow(stored.id, [nodeId])
+                            const started = await apiRef.current.runWorkflow(stored.id, [nodeId], true)
                             setSelectedRunId(started.id)
                             setRuns(current => [started, ...current])
                           } finally {
@@ -5741,7 +5883,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}
             {showMaintenancePanes
               ? (
-              <section className="iv-pane" data-workbench-pane="paneHealth" data-dock-order="7" data-workbench-planned="false">
+              <section className="iv-pane" data-workbench-pane="paneHealth" data-dock-order="8" data-workbench-planned="false">
               <PaneBoundary label={t('paneHealth')} t={t}>
                 <div className="iv-pane-head">
                   <span className="iv-pane-tile"><Icon name="sliders" size={13} /></span>
@@ -5761,7 +5903,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <section
               className={`iv-pane iv-pane--quiet${dockFolded.exports ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="paneExports"
-              data-dock-order="5"
+              data-dock-order="6"
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('paneExports')} t={t}>
@@ -6058,10 +6200,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </label>
                       {/* 图片与视频统一用 72×48 缩略图：视频取首帧（#t=0.1 先画一帧），
                           音频没有画面，用音符底纹占位（`F12`：合成产物登记后也在这张列表里） */}
-                      <span className={`iv-asset-thumb${asset.kind === 'audio' ? ' iv-asset-thumb--audio' : ''}`}>
-                        {asset.kind === 'image'
+                      <span className={`iv-asset-thumb${kindForPath(asset.path, asset.kind) === 'audio' ? ' iv-asset-thumb--audio' : ''}`}>
+                        {kindForPath(asset.path, asset.kind) === 'image'
                           ? <img src={`/outputs/${encodeURIComponent(baseName(asset.path))}`} alt="" loading="lazy" />
-                          : asset.kind === 'video'
+                          : kindForPath(asset.path, asset.kind) === 'video'
                             ? (
                               <video
                                 src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`}
@@ -6072,8 +6214,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               />
                             )
                             : <Icon name="music" size={18} />}
-                        {asset.kind === 'video'
-                          ? <span className="iv-asset-thumb-badge"><Icon name="play" size={12} /></span>
+                        {kindForPath(asset.path, asset.kind) === 'video'
+                          ? (
+                            <button
+                              type="button"
+                              className="iv-asset-thumb-badge"
+                              data-asset-play={asset.id}
+                              aria-label={`${t('previewPlay')} · ${baseName(asset.path)}`}
+                              title={`${t('previewPlay')} · ${baseName(asset.path)}`}
+                              onClick={event => {
+                                event.stopPropagation()
+                                previewAsset(asset.path, asset.kind, true)
+                              }}
+                            >
+                              <Icon name="play" size={12} />
+                            </button>
+                          )
                           : null}
                       </span>
                       <button
@@ -6088,8 +6244,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </button>
                       <div className="iv-row-actions">
                         {/* 集：把这条全局素材加进当前集（只存引用 id） */}
-                        {activeEpisode === undefined
-                          || episodeAssetRows.some(row => row.ref.assetId === asset.id)
+                        {activeEpisode === undefined || isAssetInEpisode(asset)
                           ? null
                           : (
                             <button
@@ -6224,6 +6379,56 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               </PaneBoundary>
             </section>
 
+            {/* 提示词库：紧跟技能库；列表/搜索/分类/确认删除/放大编辑，选一条直接带入生图 */}
+            <section
+              className={`iv-pane iv-pane--quiet${dockFolded.prompts ? ' iv-pane--folded' : ''}`}
+              data-workbench-pane="panePromptLibrary"
+              data-dock-order="5"
+              data-workbench-planned="false"
+            >
+              <PaneBoundary label={t('promptLibraryPaneTitle')} t={t}>
+                <div className="iv-pane-head">
+                  <h3 className="iv-pane-title">
+                    <button
+                      type="button"
+                      className="iv-pane-toggle"
+                      data-pane-toggle="prompts"
+                      aria-expanded={!dockFolded.prompts}
+                      onClick={() => { toggleDockFold('prompts') }}
+                    >
+                      <span className="iv-pane-tile"><Icon name="script" size={13} /></span>
+                      {t('promptLibraryPaneTitle')}
+                    </button>
+                  </h3>
+                  <div className="iv-pane-actions">
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost iv-pane-fold"
+                      data-dock-fold="prompts"
+                      aria-expanded={!dockFolded.prompts}
+                      aria-label={dockFolded.prompts ? t('moduleExpand') : t('moduleCollapse')}
+                      title={dockFolded.prompts ? t('moduleExpand') : t('moduleCollapse')}
+                      onClick={() => { toggleDockFold('prompts') }}
+                    >
+                      <Icon name="chevron" size={12} />
+                    </button>
+                  </div>
+                </div>
+                <PromptLibraryPanel
+                  api={apiRef.current}
+                  t={t}
+                  projectId={activeId}
+                  revision={promptLibraryRevision}
+                  onApplyPrompt={(text) => {
+                    applyPrompt(text)
+                    setQuickTab('produce')
+                    setCreateTab('image')
+                  }}
+                  onNotice={(text, tone) => { setNotice({ text, tone }) }}
+                />
+              </PaneBoundary>
+            </section>
+
             <section
               className={`iv-pane${dockFolded.preview ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePreview"
@@ -6310,7 +6515,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <strong>{t('previewEmpty')}</strong>
                       </div>
                     )
-                    : previewTarget.kind === 'video' && !previewPlaying
+                    : (previewKind ?? 'image') === 'video' && !previewPlaying
                       ? (
                         <div className="iv-preview-video-thumb" data-preview-video-thumb="true">
                           <video src={`${previewSrc}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
@@ -6327,9 +6532,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           <span className="iv-preview-video-name">{baseName(previewTarget.path)}</span>
                         </div>
                       )
-                      : previewTarget.kind === 'video'
-                        ? <video key={previewTarget.path} src={previewSrc} controls autoPlay />
-                        : previewTarget.kind === 'audio'
+                      : (previewKind ?? 'image') === 'video'
+                        ? <video key={previewTarget.path} src={previewSrc} controls autoPlay playsInline preload="auto" />
+                        : (previewKind ?? 'image') === 'audio'
                           ? (
                             <div className="iv-preview-audio" data-preview-audio="true">
                               <span className="iv-preview-audio-tile"><Icon name="music" size={22} /></span>
@@ -6343,8 +6548,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {previewTarget === undefined
                   ? null
                   : (
-                    <div className="iv-preview-actions" data-preview-actions={previewTarget.kind}>
-                      {previewTarget.kind === 'image'
+                    <div className="iv-preview-actions" data-preview-actions={previewKind ?? 'image'}>
+                      {(previewKind ?? 'image') === 'image'
                         ? (
                           <>
                             <button
@@ -6371,7 +6576,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             </button>
                           </>
                         )
-                        : previewTarget.kind === 'video'
+                        : (previewKind ?? 'image') === 'video'
                           ? (
                             <button
                               type="button"
@@ -6465,448 +6670,111 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <>
                 {activeEpisode === undefined || episodeResourceView === 'all'
                   ? (
-                    <>
-                {/* `G2` 物料库分栏：角色/场景/物品三栏 + 「其他」下拉（其余 kind 各一栏） */}
-                <div className="iv-tabs" role="tablist" aria-label={t('resourceLibraries')}>
-                  {(['role', 'scene', 'prop'] as const).map(kind => (
-                    <button
-                      key={kind}
-                      type="button"
-                      role="tab"
-                      aria-selected={resourceTab === kind}
-                      className={`iv-tab${resourceTab === kind ? ' on' : ''}`}
-                      data-resource-tab={kind}
-                      onClick={() => { setResourceTab(kind); setResourceFilter('') }}
-                    >
-                      <Icon name={RESOURCE_ICONS[kind]} size={11} />
-                      {t(kindKey(kind))}
-                    </button>
-                  ))}
-                  <select
-                    className="iv-select iv-select--sm"
-                    aria-label={t('resourceTabOther')}
-                    data-resource-tab="other"
-                    value={resourceTab === 'other' ? resourceOtherKind : ''}
-                    onChange={event => {
-                      setResourceTab('other')
-                      setResourceOtherKind(event.target.value as ResourceKind)
-                      setResourceFilter('')
-                    }}
-                  >
-                    <option value="" disabled>{t('resourceTabOther')}</option>
-                    {RESOURCE_KINDS.filter(kind => kind !== 'role' && kind !== 'scene' && kind !== 'prop')
-                      .map(kind => <option key={kind} value={kind}>{t(kindKey(kind))}</option>)}
-                  </select>
-                </div>
-                <div className="iv-add-row">
-                  <span className="iv-meta">{t(kindKey(activeResourceKind))}</span>
-                  <input
-                    className="iv-input"
-                    style={{ flex: 1, minWidth: '78px' }}
-                    aria-label={t('resourceNamePlaceholder')}
-                    placeholder={t('resourceNamePlaceholder')}
-                    value={resourceName}
-                    onChange={event => { setResourceName(event.target.value) }}
-                  />
-                  <input
-                    className="iv-input"
-                    style={{ flex: 1, minWidth: '78px' }}
-                    aria-label={t('notePlaceholder')}
-                    placeholder={t('notePlaceholder')}
-                    value={resourceNote}
-                    onChange={event => { setResourceNote(event.target.value) }}
-                  />
-                  <button
-                    type="button"
-                    className="iv-btn iv-btn--acc iv-btn--sm"
-                    disabled={busy || activeProject === undefined || resourceName.trim() === ''}
-                    onClick={() => {
-                      void run(async () => {
-                        const project = activeProject
-                        if (project === undefined) return
-                        const note = resourceNote.trim()
-                        await apiRef.current.createResource({
-                          projectId: project.id, kind: activeResourceKind, name: resourceName.trim(),
-                          ...note === '' ? {} : { note },
-                          ...resourceAsset === undefined ? {} : { assetPath: resourceAsset },
-                        })
-                        setResourceAsset(undefined)
-                        setResourceName('')
-                        setResourceNote('')
-                        await loadResources(project.id)
-                      })
-                    }}
-                  >
-                    <Icon name="plus" />{t('addResource')}
-                  </button>
-                </div>
-                {/* 最小创建路径：只填名称就能建，定妆照后补（新手不该被"先选参考图"挡住） */}
-                <span className="iv-meta" data-resource-create-hint="true">{t('resourceCreateHint')}</span>
-                <div className="iv-add-row" style={{ marginTop: '4px' }}>
-                  <span className="iv-meta">{t('resourceReference')}：</span>
-                  {resourceAsset === undefined
-                    ? <span className="iv-meta">{t('generateReferenceNone')}</span>
-                    : (
-                      <>
-                        <span className="iv-chip" title={resourceAsset}>{baseName(resourceAsset)}</span>
-                        <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" onClick={() => setResourceAsset(undefined)}>
-                          {t('resourceClear')}
-                        </button>
-                      </>
-                    )}
-                  <button
-                    type="button"
-                    className="iv-btn iv-btn--ghost iv-btn--sm"
-                    data-resource-use-selected="true"
-                    title={selectedAsset === undefined ? t('resourceUseSelectedHint') : t('resourceUseSelected')}
-                    disabled={selectedAsset === undefined}
-                    onClick={() => setResourceAsset(selectedAsset?.path)}
-                  >
-                    {t('resourceUseSelected')}
-                  </button>
-                  {selectedAsset === undefined
-                    ? <span className="iv-meta" data-resource-use-hint="true">{t('resourceUseSelectedHint')}</span>
-                    : null}
-                </div>
-                {/* `B-8`：行内参考图编辑器（管理某个资源的多张参考图） */}
-                {editingResource === undefined
-                  ? null
-                  : (
-                    <div className="iv-refs-editor" data-resource-refs-editor={editingResource.id}>
-                      <div className="iv-add-row">
-                        <span className="iv-meta">
-                          {t('resourceRefsEditorTitle').replace('{name}', editingResource.name)}
-                        </span>
-                        <span className="iv-count">
-                          {t('resourceRefsCount').replace('{n}', String(resourceRefs(editingResource).length))}
-                        </span>
+                    <div className="iv-episode-refs" data-series-resources="true">
+                      <div className="iv-hint">
+                        <span className="iv-micro">{t('episodeResourcesAll')}</span>
+                        <span className="iv-meta">{t('episodeResourcesAllHint')}</span>
                       </div>
-                      {resourceRefs(editingResource).length === 0
-                        ? <span className="iv-meta">{t('resourceRefsNone')}</span>
+                      {seriesResourceRows.length === 0
+                        ? (
+                          <div className="iv-empty" data-series-resources-empty="true">
+                            <span className="iv-empty-tile"><Icon name="layers" size={17} /></span>
+                            <strong>{resourceNeedle === '' ? t('noResources') : t('resourceFilterEmpty')}</strong>
+                            {resourceNeedle === ''
+                              ? null
+                              : (
+                                <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                  data-resource-filter-clear="true" onClick={() => setResourceFilter('')}>
+                                  {t('resourceClear')}
+                                </button>
+                              )}
+                          </div>
+                        )
                         : (
-                          <ul className="iv-ref-list">
-                            {resourceRefs(editingResource).map((path, index) => (
-                              <li key={path} className="iv-ref-chip" data-resource-ref={path}>
-                                <span className="iv-ref-order">{index + 1}</span>
-                                <button
-                                  type="button"
-                                  className="iv-ref-thumb-btn"
-                                  data-resource-ref-preview={path}
-                                  title={t('resourceRefPreview')}
-                                  aria-label={`${t('resourceRefPreview')} ${baseName(path)}`}
-                                  onClick={() => { setPreviewPath({ path, kind: 'image' }); scrollToPane('panePreview') }}
+                          <ul className="iv-list">
+                            {seriesResourceRows.map(row => {
+                              const path = row.path
+                              const kind = path === undefined ? row.mediaKind : kindForPath(path, row.mediaKind)
+                              const inEpisode = row.source === 'resource'
+                                ? episodeResourceRows.some(episodeRow => episodeRow.ref.resourceId === row.id)
+                                : episodeAssetRows.some(episodeRow => episodeRow.ref.assetId === row.id)
+                              return (
+                                <li
+                                  key={row.key}
+                                  className="iv-row"
+                                  data-series-resource-row={row.id}
+                                  draggable={path !== undefined}
+                                  onDragStart={event => {
+                                    if (path !== undefined) onAssetDragStart(event, { path, kind })
+                                  }}
                                 >
-                                  <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}`} alt="" />
-                                </button>
-                                <span className="iv-ref-role">{index === 0 ? t('generateRefsBase') : t('generateRefsStyle')}</span>
-                                <span className="iv-ellipsis" title={path}>{baseName(path)}</span>
-                                <button
-                                  type="button"
-                                  className="iv-btn iv-btn--icon iv-btn--sm"
-                                  data-resource-ref-remove={path}
-                                  aria-label={`${t('resourceRefsRemove')} ${baseName(path)}`}
-                                  title={t('resourceRefsRemove')}
-                                  disabled={busy}
-                                  onClick={() => { removeRefFromResource(editingResource.id, path) }}
-                                >
-                                  <Icon name="x" size={11} />
-                                </button>
-                              </li>
-                            ))}
+                                  {path === undefined
+                                    ? <span className="iv-tile"><Icon name={RESOURCE_ICONS[row.iconKind]} size={13} /></span>
+                                    : (
+                                      <button
+                                        type="button"
+                                        className="iv-ref-thumb-button"
+                                        data-series-preview-resource={row.id}
+                                        aria-label={`${t('refPreview')} · ${row.name}`}
+                                        title={row.name}
+                                        onClick={() => { previewAsset(path, kind) }}
+                                      >
+                                        {kind === 'video'
+                                          ? <video className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
+                                          : <img className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}`} alt="" />}
+                                      </button>
+                                    )}
+                                  <button
+                                    type="button"
+                                    className="iv-row-main iv-ellipsis iv-ref-name"
+                                    data-series-preview-resource={row.id}
+                                    disabled={path === undefined}
+                                    title={row.name}
+                                    onClick={() => { if (path !== undefined) previewAsset(path, kind) }}
+                                  >{row.name}</button>
+                                  <span className="iv-chip">{t(kindKey(row.iconKind))}</span>
+                                  <select
+                                    className="iv-select"
+                                    aria-label={t('episodeRefCategory')}
+                                    data-series-resource-category={row.id}
+                                    value={row.category}
+                                    disabled={busy}
+                                    onChange={event => {
+                                      setSeriesResourceCategory(row.source, row.id, event.target.value as EpisodeRefCategory)
+                                    }}
+                                  >
+                                    {EPISODE_REF_CATEGORIES.map(category => (
+                                      <option key={category} value={category}>{t(episodeCategoryKey(category))}</option>
+                                    ))}
+                                  </select>
+                                  <span className="iv-row-actions">
+                                    {inEpisode || activeEpisode === undefined
+                                      ? null
+                                      : (
+                                        <button
+                                          type="button"
+                                          className="iv-btn iv-btn--icon iv-btn--ghost iv-btn--sm"
+                                          data-episode-add-resource={row.source === 'resource' ? row.id : undefined}
+                                          data-episode-add-asset={row.source === 'asset' ? row.id : undefined}
+                                          aria-label={`${t('episodeAddResource')} · ${row.name}`}
+                                          title={t('episodeAddResource')}
+                                          disabled={busy}
+                                          onClick={() => {
+                                            if (row.source === 'resource') addEpisodeResource(row.id)
+                                            else addEpisodeAsset(row.id)
+                                          }}
+                                        >
+                                          <Icon name="plus" size={11} />
+                                        </button>
+                                      )}
+                                  </span>
+                                </li>
+                              )
+                            })}
                           </ul>
                         )}
-                      <div className="iv-add-row">
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--sm"
-                          data-resource-refs-add="true"
-                          disabled={busy || selectedAsset === undefined
-                            || resourceRefs(editingResource).includes(selectedAsset.path)
-                            || resourceRefs(editingResource).length >= MAX_RESOURCE_REFS}
-                          onClick={() => { attachRefToResource(editingResource.id, selectedAsset?.path) }}
-                        >
-                          <Icon name="plus" size={11} />{t('resourceRefsAdd')}
-                        </button>
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--ghost iv-btn--sm"
-                          data-resource-refs-clear="true"
-                          disabled={busy || resourceRefs(editingResource).length === 0}
-                          onClick={() => { clearResourceRefs(editingResource.id) }}
-                        >
-                          {t('resourceRefsClear')}
-                        </button>
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--ghost iv-btn--sm"
-                          onClick={() => { setEditingResourceId(undefined) }}
-                        >
-                          {t('cancel')}
-                        </button>
-                      </div>
                     </div>
-                  )}
-                {/* 名称/备注编辑：备注 = 外观描述（重绘计划「建议补一句外观描述」就补在这里） */}
-                {editingMeta === undefined
-                  ? null
-                  : (
-                    <div className="iv-refs-editor" data-resource-meta-editor={editingMeta.id}>
-                      <span className="iv-meta">{t('resourceEdit')}：{editingMeta.name}</span>
-                      <div className="iv-add-row">
-                        <input
-                          className="iv-input"
-                          style={{ flex: 1, minWidth: '78px' }}
-                          aria-label={t('resourceNamePlaceholder')}
-                          value={metaName}
-                          onChange={event => { setMetaName(event.target.value) }}
-                        />
-                        <input
-                          className="iv-input"
-                          style={{ flex: 1, minWidth: '78px' }}
-                          aria-label={t('notePlaceholder')}
-                          placeholder={t('resourceNoteHint')}
-                          value={metaNote}
-                          onChange={event => { setMetaNote(event.target.value) }}
-                        />
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--acc iv-btn--sm"
-                          data-resource-meta-save={editingMeta.id}
-                          disabled={busy || metaName.trim() === ''}
-                          onClick={() => {
-                            void run(async () => {
-                              await apiRef.current.updateResource({
-                                id: editingMeta.id,
-                                name: metaName.trim(),
-                                note: metaNote.trim(),
-                              })
-                              setEditingMetaId(undefined)
-                              if (activeProject !== undefined) await loadResources(activeProject.id)
-                            })
-                          }}
-                        >
-                          {t('resourceEditSave')}
-                        </button>
-                        <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" onClick={() => setEditingMetaId(undefined)}>
-                          {t('cancel')}
-                        </button>
-                      </div>
-                      <span className="iv-meta">{t('resourceNoteHint')}</span>
-                    </div>
-                  )}
-                {visibleResources.length === 0
-                  ? (
-                    <div className="iv-empty" data-resource-empty={resourceNeedle === '' ? 'none' : 'filtered'}>
-                      <span className="iv-empty-tile"><Icon name="tag" size={17} /></span>
-                      <strong>{resourceNeedle === '' ? t('noResources') : t('resourceFilterEmpty')}</strong>
-                      {resourceNeedle === ''
-                        ? null
-                        : (
-                          <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
-                            data-resource-filter-clear="true" onClick={() => setResourceFilter('')}>
-                            {t('resourceClear')}
-                          </button>
-                        )}
-                    </div>
-                  )
-                  : (
-                  <VirtualList className="iv-list" items={visibleResources} renderRow={(resource, _index) => {
-                    const refs = resourceRefs(resource)
-                    return (
-                    <li key={resource.id} className="iv-row"
-                      data-active={selectedResourceId === resource.id ? 'true' : undefined}
-                      data-resource-row={resource.id}
-                      draggable={refs.length > 0}
-                      data-resource-draggable={refs.length > 0 ? 'true' : undefined}
-                      onDragStart={event => {
-                        const first = refs[0]
-                        if (first === undefined) { event.preventDefault(); return }
-                        // 资源行按"首张参考图"拖出，和素材行共用同一份载荷：
-                        // 生成页的参考图区 / 首末帧槽都能接住。
-                        const payload = JSON.stringify({ path: first, kind: 'image' })
-                        event.dataTransfer.setData(ASSET_DRAG_TYPE, payload)
-                        event.dataTransfer.setData('text/plain', payload)
-                        event.dataTransfer.effectAllowed = 'copy'
-                      }}
-                      title={t('resourceFirstRefHint')}
-                      onClick={() => {
-                        setSelectedResourceId(resource.id)
-                        const first = refs[0]
-                        if (first === undefined) return
-                        setPreviewPath({ path: first, kind: 'image' })
-                        setSelectedId(undefined)
-                      }}>
-                      {refs.length === 0
-                        ? <span className="iv-tile"><Icon name={RESOURCE_ICONS[resource.kind]} size={13} /></span>
-                        : (
-                          <span className="iv-thumb-wrap">
-                            <img
-                              className="iv-thumb"
-                              src={`/outputs/${encodeURIComponent(baseName(refs[0] as string))}`}
-                              alt=""
-                            />
-                            {/* `B-8`：多参考图角标（首图=底图，其余张数一眼可见） */}
-                            {refs.length > 1
-                              ? <span className="iv-thumb-more">+{refs.length - 1}</span>
-                              : null}
-                          </span>
-                        )}
-                      <span className="iv-row-main iv-ellipsis" title={resource.note ?? ''}>
-                        {t(kindKey(resource.kind))} · {resource.name}
-                        {resource.note === undefined ? '' : ` · ${resource.note}`}
-                        {refs.length === 0 ? null : ` · ${t('resourceRefsCount').replace('{n}', String(refs.length))}`}
-                      </span>
-                      {(() => {
-                        const used = resourceUsage.filter(entry => entry.resourceId === resource.id)
-                        const latest = used[0]
-                        return (
-                          <span className="iv-badge iv-row-detail" data-resource-usage={resource.id}
-                            hidden={expandedResourceId !== resource.id} title={latest?.assetPath ?? ''}>
-                            {used.length === 0
-                              ? t('resourceUnused')
-                              : `${t('resourceUsedBy')} ${used.length} ${t('resourceUseUnit')}${latest === undefined ? '' : ` · ${baseName(latest.assetPath)}`}`}
-                          </span>
-                        )
-                      })()}
-                      <div className="iv-row-actions">
-                        {/* 集：把这个剧集资源加进当前集（只存引用 id） */}
-                        {activeEpisode === undefined
-                          || episodeResourceRows.some(row => row.ref.resourceId === resource.id)
-                          ? null
-                          : (
-                            <button
-                              type="button"
-                              className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                              data-episode-add-resource={resource.id}
-                              aria-label={`${t('episodeAddResource')} · ${resource.name}`}
-                              title={t('episodeAddResource')}
-                              disabled={busy}
-                              onClick={event => {
-                                event.stopPropagation()
-                                addEpisodeResource(resource.id)
-                              }}
-                            >
-                              <Icon name="layers" size={12} />
-                            </button>
-                          )}
-                        {/* `B-8`：把选中素材挂到这个资源（"归到该角色"） */}
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          data-resource-attach={resource.id}
-                          aria-label={`${t('resourceAttachSelected')} · ${resource.name}`}
-                          title={t('resourceAttachSelected')}
-                          disabled={busy || selectedAsset === undefined || refs.includes(selectedAsset.path) || refs.length >= MAX_RESOURCE_REFS}
-                          onClick={event => {
-                            event.stopPropagation()
-                            attachRefToResource(resource.id, selectedAsset?.path)
-                          }}
-                        >
-                          <Icon name="plus" size={12} />
-                        </button>
-                        {/* 详情：使用记录 / 编辑 / 参考图 / 删除都收在这里，默认收起 */}
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          data-resource-expand={resource.id}
-                          aria-expanded={expandedResourceId === resource.id}
-                          aria-label={`${expandedResourceId === resource.id ? t('resourceHideDetails') : t('resourceDetails')} · ${resource.name}`}
-                          title={expandedResourceId === resource.id ? t('resourceHideDetails') : t('resourceDetails')}
-                          onClick={event => {
-                            event.stopPropagation()
-                            setExpandedResourceId(current => (current === resource.id ? undefined : resource.id))
-                          }}
-                        >
-                          <Icon name="chevron" size={12} />
-                        </button>
-                        {/* 编辑名称/备注：备注就是「外观描述」，重绘计划的建议提示词据此生成 */}
-
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          data-resource-edit={resource.id}
-                          hidden={expandedResourceId !== resource.id}
-                          aria-label={`${t('resourceEdit')} · ${resource.name}`}
-                          title={t('resourceEdit')}
-                          disabled={busy}
-                          onClick={event => {
-                            event.stopPropagation()
-                            setEditingMetaId(current => (current === resource.id ? undefined : resource.id))
-                            setMetaName(resource.name)
-                            setMetaNote(resource.note ?? '')
-                          }}
-                        >
-                          <Icon name="pencil" size={12} />
-                        </button>
-                        {/* `B-8`：管理这个资源的多张参考图 */}
-                        <button
-                          type="button"
-                          className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                          data-resource-refs-manage={resource.id}
-                          hidden={expandedResourceId !== resource.id}
-                          aria-label={`${t('resourceRefsManage')} · ${resource.name}`}
-                          title={t('resourceRefsManage')}
-                          disabled={busy}
-                          onClick={event => {
-                            event.stopPropagation()
-                            setEditingResourceId(current => (current === resource.id ? undefined : resource.id))
-                          }}
-                        >
-                          <Icon name="sliders" size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className={`iv-btn iv-btn--icon iv-btn--sm${confirming === resource.id ? ' iv-btn--danger' : ' iv-btn--ghost'}`}
-                          hidden={expandedResourceId !== resource.id}
-                          aria-label={`${confirming === resource.id ? t('confirmRemove') : t('remove')} ${resource.name}`}
-                          title={confirming === resource.id ? t('confirmRemove') : t('remove')}
-                          disabled={busy}
-                          onClick={() => {
-                            if (confirming !== resource.id) { setConfirming(resource.id); setForceTarget(undefined); return }
-                            setConfirming(undefined)
-                            const force = forceTarget === resource.id
-                            void run(async () => {
-                              try {
-                                await apiRef.current.removeResource(resource.id, force)
-                                setForceTarget(undefined)
-                                if (activeProject !== undefined) await loadResources(activeProject.id)
-                              } catch (error) {
-                                if (!force) setForceTarget(resource.id)
-                                throw error
-                              }
-                            })
-                          }}
-                        >
-                          {confirming === resource.id ? t('confirmRemove') : <Icon name="trash" />}
-                        </button>
-                        {forceTarget === resource.id
-                          ? (
-                            <button
-                              type="button"
-                              className="iv-btn iv-btn--danger iv-btn--sm"
-                              data-workbench-force-remove={resource.id}
-                              hidden={expandedResourceId !== resource.id}
-                              aria-label={`${t('forceRemove')} ${resource.name}`}
-                              disabled={busy}
-                              onClick={() => {
-                                void run(async () => {
-                                  await apiRef.current.removeResource(resource.id, true)
-                                  setForceTarget(undefined)
-                                  if (activeProject !== undefined) await loadResources(activeProject.id)
-                                })
-                              }}
-                            >
-                              {t('forceRemove')}
-                            </button>
-                          )
-                          : null}
-                      </div>
-                    </li>
                     )
-                  }} />
-                )}
-                    </>
-                  )
                   : (
                     <div className="iv-episode-refs" data-episode-refs="true">
                       <div className="iv-hint">
@@ -6936,7 +6804,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             {filteredEpisodeResourceRows.map(({ ref, resource }) => {
                               const path = resource?.assetPath ?? resource?.assetPaths?.[0]
                               const kind = path === undefined ? 'image'
-                                : assets.find(asset => asset.path === path)?.kind ?? 'image'
+                                : kindForPath(path, 'image')
                               const label = resource === undefined
                                 ? `${t('episodeRefMissing')} · ${ref.resourceId}`
                                 : resource.name
@@ -7025,7 +6893,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         title={label}
                                         onClick={() => { previewAsset(asset.path, asset.kind) }}
                                       >
-                                        {asset.kind === 'video'
+                                        {kindForPath(asset.path, asset.kind) === 'video'
                                           ? <video className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(asset.path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden />
                                           : <img className="iv-ref-picker-thumb" src={`/outputs/${encodeURIComponent(baseName(asset.path))}`} alt="" />}
                                       </button>
@@ -7071,32 +6939,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </div>
                   )}
               </>
-              {/* 分类 + 重绘计划属高级功能，且只对「剧集全部」有意义；本集已选列表保持清爽 */}
-              {activeEpisode === undefined || episodeResourceView === 'all'
-                ? (
-                  <>
-                    <button
-                      type="button"
-                      className="iv-btn iv-btn--ghost iv-btn--sm"
-                      data-resource-folders-toggle="true"
-                      aria-expanded={showFolders}
-                      onClick={() => { setShowFolders(current => !current) }}
-                    >
-                      <Icon name="chevron" size={11} />{t('resourceFoldersAdvanced')}
-                    </button>
-                    {showFolders
-                      ? <ResourceFoldersPanel api={apiRef.current} t={t} projectId={activeId} onSendToCompose={setGeneratePrompt} />
-                      : null}
-                  </>
-                )
-                : null}
               </PaneBoundary>
             </section>
 
             <section
               className={`iv-pane iv-pane--quiet${dockFolded.tasks ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="paneTasks"
-              data-dock-order="6"
+              data-dock-order="7"
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('paneTasks')} t={t}>
@@ -7148,7 +6997,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       onPreview={(path, kind) => {
                         // 一律按路径预览：该产物可能登记在**别的项目**里，
                         // 那样 assets（按当前项目过滤）里根本没有它。
-                        setPreviewPath({ path, kind })
+                        setPreviewPath({ path, kind: kindForPath(path, kind) })
                         setSelectedId(assets.find(asset => asset.path === path)?.id)
                       }}
                       onUseAsReference={(path, kind) => {
@@ -7172,7 +7021,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {/* 诊断 pane：运维用途（输出占用/渲染队列/近期错误），对创作没有价值 → 默认不展示 */}
             {showMaintenancePanes
               ? (
-              <section className="iv-pane iv-pane--quiet" data-workbench-pane="paneDiagnostics" data-dock-order="8" data-workbench-planned="false">
+              <section className="iv-pane iv-pane--quiet" data-workbench-pane="paneDiagnostics" data-dock-order="9" data-workbench-planned="false">
               <PaneBoundary label={t('paneDiagnostics')} t={t}>
               <div className="iv-pane-head">
                 <span className="iv-pane-tile"><Icon name="sliders" size={13} /></span>

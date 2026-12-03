@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-01.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-03.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -472,6 +472,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-dock > [data-dock-order="6"]{order:6}
 .iv-dock > [data-dock-order="7"]{order:7}
 .iv-dock > [data-dock-order="8"]{order:8}
+.iv-dock > [data-dock-order="9"]{order:9}
 .iv-pane{display:flex;flex-direction:column;gap:var(--iv-sp-4);min-width:0;border:1px solid var(--iv-line);
   border-radius:var(--iv-r-lg);background:var(--iv-panel);padding:var(--iv-sp-4) var(--iv-sp-5);scroll-margin:var(--iv-sp-5)}
 /* 工作流画布独占主栏剩余高度，画布本身再在其中弹性拉伸 */
@@ -535,8 +536,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-pane .iv-asset-thumb img,.iv-pane .iv-asset-thumb video{width:100%;height:100%;object-fit:contain;
   display:block;border-radius:0}
 .iv-asset-thumb-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;
-  width:22px;height:22px;padding-left:2px;border-radius:50%;color:#fff;background:color-mix(in srgb,#000 58%,transparent);
+  width:22px;height:22px;padding:2px 0 0;border:0;border-radius:50%;color:#fff;cursor:pointer;
+  background:color-mix(in srgb,#000 58%,transparent);
   box-shadow:0 0 0 1px color-mix(in srgb,#fff 72%,transparent),0 1px 4px color-mix(in srgb,#000 45%,transparent)}
+.iv-asset-thumb-badge:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 /* F12：音频素材没有画面，缩略图位改成音符底纹，列表高度与图片/视频一致 */
 .iv-pane .iv-asset-thumb--audio{display:grid;place-items:center;color:var(--iv-tx2);
   background:linear-gradient(180deg,var(--iv-panel-3),var(--iv-monitor))}
@@ -648,8 +651,15 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-last-result{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-3) var(--iv-sp-5);
   padding:var(--iv-sp-5);border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2)}
 .iv-last-result-label{font-weight:var(--iv-fw-medium)}
+/* 结果卡缩略图本身是播放入口：图片/视频首帧/音频占位都点得，点一下送进预览自动播放 */
+.iv-last-result-thumb{position:relative;display:grid;place-items:center;flex:none;padding:0;border:0;
+  background:transparent;cursor:pointer;line-height:0;border-radius:var(--iv-r-sm)}
+.iv-last-result-thumb:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 .iv-last-result-media{width:96px;height:96px;object-fit:contain;border-radius:var(--iv-r-sm);
   border:1px solid var(--iv-line);background:var(--iv-panel);flex:none}
+.iv-last-result-thumb .iv-asset-thumb-badge{width:30px;height:30px}
+.iv-last-result-thumb .iv-last-result-media{filter:brightness(.76)}
+.iv-last-result-audio{display:grid;place-items:center;color:var(--iv-tx2)}
 .iv-last-result-actions{display:flex;align-items:center;gap:var(--iv-sp-3);margin-left:auto}
 .iv-model-pick-note{display:inline-flex;align-items:center;gap:var(--iv-sp-2);color:var(--iv-tx2);
   font-size:var(--iv-fs-meta);min-width:0}
@@ -965,6 +975,26 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-meta);cursor:pointer}
 .iv-wf-inspector-output:hover{border-color:var(--iv-acc);color:var(--iv-tx);background:var(--iv-acc-soft)}
+/* 引用区：上游入边即引用，逐条可删（断开连线）；与画布连线同一事实源 */
+.iv-wf-refs,.iv-wf-refs-head,.iv-wf-refs-list{display:flex;flex-direction:column;min-width:0}
+.iv-wf-refs{gap:var(--iv-sp-2)}
+.iv-wf-refs-head,.iv-wf-refs-list{gap:var(--iv-sp-1)}
+.iv-wf-inspector-title-input{flex:1 1 auto;min-width:0;height:22px;padding:0 var(--iv-sp-2);font:inherit;
+  font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+.iv-wf-refs-thumb{display:grid;place-items:center;flex:none;width:44px;height:30px;overflow:hidden;
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-monitor)}
+.iv-wf-refs-thumb img,.iv-wf-refs-thumb video{width:100%;height:100%;object-fit:contain;display:block;border-radius:0}
+.iv-wf-refs-thumb--icon{color:var(--iv-tx3)}
+.iv-wf-refs-title{font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+.iv-wf-refs-head .iv-meta{font-size:var(--iv-fs-micro);line-height:1.4;white-space:normal}
+.iv-wf-refs-empty{padding:var(--iv-sp-2) 0}
+.iv-wf-refs-row{display:flex;align-items:center;gap:var(--iv-sp-2);min-width:0;padding:var(--iv-sp-1) var(--iv-sp-2);
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);color:var(--iv-tx2)}
+.iv-wf-refs-name{flex:1 1 auto;min-width:0;font-size:var(--iv-fs-meta)}
+.iv-wf-refs-remove{display:grid;place-items:center;flex:none;width:18px;height:18px;padding:0;border:0;
+  border-radius:var(--iv-r-xs);background:transparent;color:var(--iv-tx3);cursor:pointer}
+.iv-wf-refs-remove:hover{color:var(--iv-danger);background:var(--iv-panel-3)}
+.iv-wf-refs-remove:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
 /* 双击空白处的快速添加 */
 .iv-wf-quick{position:absolute;z-index:var(--iv-z-tip);width:216px;display:flex;flex-direction:column;gap:var(--iv-sp-2);
   padding:6px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-surface);
@@ -1133,6 +1163,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 端口按数据类型着色：拖线时一眼看出能不能接 */
 .iv-node .iv-handle{width:9px;height:9px;border:2px solid var(--iv-panel);background:var(--iv-tx3)}
 .iv-node .iv-handle--text{background:var(--iv-acc)}
+.iv-node .iv-handle--image{background:var(--iv-ok)}
 .iv-node .iv-handle--media{background:var(--iv-ok)}
 .iv-node .iv-handle--asset{background:var(--iv-warn)}
 .iv-node .iv-handle--resource{background:color-mix(in srgb,var(--iv-acc) 55%,var(--iv-warn))}
@@ -1173,6 +1204,18 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-prompt-lib{display:flex;flex-direction:column;gap:var(--iv-sp-2)}
 .iv-prompt-row{display:flex;align-items:center;gap:var(--iv-sp-3);padding:3px 0;border-top:1px solid var(--iv-line)}
 .iv-prompt-row .iv-ellipsis{flex:1;min-width:0}
+/* 提示词库：列表 + 搜索/分类 + 放大编辑窗（2026-12-02） */
+.iv-prompt-library{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-prompt-library-bar{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+.iv-prompt-library-bar .iv-input{flex:1;min-width:120px}
+.iv-prompt-library-list{gap:0}
+.iv-prompt-library-row{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;padding:3px 0;border-top:1px solid var(--iv-line)}
+.iv-prompt-library-text{flex:1;min-width:120px;text-align:left;padding:2px 0;border:0;background:none;color:var(--iv-tx);font:inherit;cursor:pointer}
+.iv-prompt-library-text:hover{color:var(--iv-acc)}
+.iv-prompt-library-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent);-webkit-app-region:no-drag}
+.iv-prompt-library-dialog{width:min(560px,100%);max-height:min(80vh,720px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:var(--iv-sp-2);border:1px solid var(--iv-line);border-radius:var(--iv-r-lg);background:var(--iv-surface);box-shadow:0 12px 30px color-mix(in srgb,var(--iv-tx) 18%,transparent);color:var(--iv-tx)}
+.iv-prompt-library-dialog--confirm{width:min(420px,100%)}
+.iv-prompt-library-dialog-actions{display:flex;justify-content:flex-end;gap:var(--iv-sp-2);flex:none}
 /* B-11 素材库体检 */
 .iv-health{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-height:0}
 .iv-health-tabs{flex:none}

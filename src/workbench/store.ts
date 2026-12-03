@@ -1690,7 +1690,8 @@ function readScriptText(value: unknown): unknown {
 }
 
 /**
- * 按资源自身的分类给出集内引用分类；`brand` 等不可入集的分类落到「未分组」。
+ * 按资源自身的分类给出集内引用分类（2026-12-02 起 `folder` 是本集/本剧共用的下拉值）。
+ * 老资源没有 `folder` 时回落 `kind`；`brand` 等不可入集的分类落到「未分组」。
  * @param document - 当前文档。
  * @param projectId - 剧集 id。
  * @param resourceId - 资源 id。
@@ -1699,7 +1700,9 @@ function readScriptText(value: unknown): unknown {
 function resolveRefCategory(document: WorkbenchDocument, projectId: string, resourceId: string): EpisodeRefCategory {
   const resource = document.resources.find(candidate => candidate.id === resourceId && candidate.projectId === projectId)
   if (resource === undefined) return DEFAULT_EPISODE_REF_CATEGORY
-  return EPISODE_REF_CATEGORIES.find(category => category === resource.kind) ?? DEFAULT_EPISODE_REF_CATEGORY
+  return EPISODE_REF_CATEGORIES.find(category => category === resource.folder)
+    ?? EPISODE_REF_CATEGORIES.find(category => category === resource.kind)
+    ?? DEFAULT_EPISODE_REF_CATEGORY
 }
 
 /**

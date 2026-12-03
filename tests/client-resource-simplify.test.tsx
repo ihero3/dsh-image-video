@@ -1,84 +1,61 @@
 // @vitest-environment jsdom
 /**
- * 资源面板「方案 B」简化（2026-11-04）：
- *
- * 用户要的是"先能看懂、再用得深"。所以：
- * - 每行默认只留 **缩略图 + 名称（含参考图张数）+ `+`挂图 + 详情**；
- *   使用记录 / 编辑 / 参考图 / 删除都收进「详情」（默认 `hidden`，不可见也不可聚焦）。
- * - 分类 + 重绘计划属高级功能，**默认不渲染**，点「高级：分类与重绘计划」才展开。
- * - 类型分栏只留 角色 / 场景 / 道具，其余进「更多类型」。
- * - 新建只要求名称，定妆照可后补（给一句提示，别让新手以为必须先选图）。
+ * 资源面板简化（2026-12-02）：高级「分类与重绘计划」、类型分栏、新建资源、
+ * 行内参考图管理全部移除。留下的只有「剧集资源 / 本集已选」两张同款列表。
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { fireEvent, waitFor } from '@testing-library/react'
+import { waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { ResourceRecord } from '../src/workbench/records.ts'
 
 afterEach(cleanup)
 
-/** 挂载并等资源行出现。 */
+const STAMP = '2026-12-02T00:00:00.000Z'
+
+/** 一部剧 + 一条带参考图的资源；没有集时默认显示剧集资源列表。 */
 async function renderResources() {
   const host = fakeApi()
   host.projects.push({
-    schemaVersion: 1, id: 'prj-1', name: '测试剧',
-    createdAt: '2026-11-04T00:00:00.000Z', updatedAt: '2026-11-04T00:00:00.000Z',
+    schemaVersion: 1, id: 'prj-1', name: '测试剧', createdAt: STAMP, updatedAt: STAMP,
   } as never)
   host.resources.push({
     schemaVersion: 1, id: 'res-1', projectId: 'prj-1', kind: 'role', name: '女主', scope: 'project',
-    createdAt: '2026-11-04T00:00:00.000Z', updatedAt: '2026-11-04T00:00:00.000Z',
-    assetPaths: ['/tmp/outputs/a.png'],
-  } as unknown as ResourceRecord)
+    createdAt: STAMP, updatedAt: STAMP, assetPaths: ['/tmp/outputs/a.png'],
+  } as ResourceRecord)
   const view = render(<Workbench {...clientProps({ api: host.api })} />)
-  await waitFor(() => { expect(view.container.querySelector('[data-resource-row="res-1"]')).toBeTruthy() })
+  await waitFor(() => {
+    expect(view.container.querySelector('[data-series-resource-row="res-1"]')).toBeTruthy()
+  })
   return { host, view }
 }
 
-describe('资源面板简化（方案 B）', () => {
-  it('keeps secondary actions hidden until 详情 is opened', async () => {
+describe('资源面板只留列表', () => {
+  it('高级开关、类型分栏、新建与参考图管理都不再出现', async () => {
     const { view } = await renderResources()
-    const hiddenOf = (selector: string): boolean =>
-      (view.container.querySelector(selector) as HTMLElement).hasAttribute('hidden')
-
-    // 默认：编辑 / 参考图 / 使用记录都不可见
-    expect(hiddenOf('[data-resource-edit="res-1"]')).toBe(true)
-    expect(hiddenOf('[data-resource-refs-manage="res-1"]')).toBe(true)
-    expect(hiddenOf('[data-resource-usage="res-1"]')).toBe(true)
-    // 「+挂图」和「详情」始终可见（主路径只需要这两个）
-    expect(hiddenOf('[data-resource-attach="res-1"]')).toBe(false)
-    expect(hiddenOf('[data-resource-expand="res-1"]')).toBe(false)
-
-    // 展开后：三样都出来，按钮 aria-expanded 跟上
-    fireEvent.click(view.container.querySelector('[data-resource-expand="res-1"]') as HTMLElement)
-    await waitFor(() => { expect(hiddenOf('[data-resource-edit="res-1"]')).toBe(false) })
-    expect(hiddenOf('[data-resource-refs-manage="res-1"]')).toBe(false)
-    expect(hiddenOf('[data-resource-usage="res-1"]')).toBe(false)
-    expect(view.container.querySelector('[data-resource-expand="res-1"]')?.getAttribute('aria-expanded')).toBe('true')
+    const pane = view.container.querySelector('[data-workbench-pane="paneResources"]') as HTMLElement
+    for (const selector of [
+      '[data-resource-folders-toggle]',
+      '[data-res-folders]',
+      '[data-resource-tab]',
+      '[data-resource-create]',
+      '[data-resource-row]',
+      '[data-resource-expand]',
+      '[data-resource-refs-manage]',
+      '[data-resource-refs-editor]',
+    ]) {
+      expect(pane.querySelector(selector)).toBeNull()
+    }
+    expect(pane.textContent).not.toContain('高级：分类与重绘计划')
   })
 
-  it('shows the reference count on the row, so the thumbnail is not the only signal', async () => {
+  it('剧集资源行仍然有缩略图和分类下拉', async () => {
     const { view } = await renderResources()
-    const row = view.container.querySelector('[data-resource-row="res-1"]') as HTMLElement
-    expect(row.textContent).toContain(en.resourceRefsCount.replace('{n}', '1'))
-  })
-
-  it('keeps folders & redraw plan behind an advanced toggle (off by default)', async () => {
-    const { view } = await renderResources()
-    const toggle = view.container.querySelector('[data-resource-folders-toggle]') as HTMLElement
-    expect(toggle).toBeTruthy()
-    expect(toggle.textContent).toContain(en.resourceFoldersAdvanced)
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    // 默认不渲染分类/重绘计划面板（新手第一眼看不到这块高级功能）
-    expect(view.container.querySelector('[data-res-folders]')).toBeNull()
-    fireEvent.click(toggle)
-    await waitFor(() => { expect(toggle.getAttribute('aria-expanded')).toBe('true') })
-    expect(view.container.querySelector('[data-res-folders]')).toBeTruthy()
-  })
-
-  it('names the extra kinds 更多类型 and tells the user a name is enough', async () => {
-    const { view } = await renderResources()
-    expect(en.resourceTabOther).toBe('More types')
-    expect(view.container.querySelector('[data-resource-create-hint]')?.textContent).toBe(en.resourceCreateHint)
+    const row = view.container.querySelector('[data-series-resource-row="res-1"]') as HTMLElement
+    expect((row.querySelector('img.iv-ref-picker-thumb') as HTMLImageElement).getAttribute('src'))
+      .toBe('/outputs/a.png')
+    const select = row.querySelector('[data-series-resource-category="res-1"]') as HTMLSelectElement
+    expect(select).toBeTruthy()
+    expect(select.value).toBe('ungrouped')
   })
 })

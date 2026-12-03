@@ -381,7 +381,11 @@ function exportHistoryFor(deps: WorkbenchRpcDeps): ExportHistory {
  * @returns shared library instance.
  */
 function promptLibraryFor(deps: WorkbenchRpcDeps): PromptLibrary {
-  return new PromptLibrary({ directory: dirname(deps.outputsDir) })
+  return new PromptLibrary({
+    directory: deps.store.directory,
+    // 老版本写在 outputs 父目录；升级后读得到、改一次就迁到 workbench 目录。
+    legacyDirectory: dirname(deps.outputsDir),
+  })
 }
 
 /** 每个 handler 实例一份技能库，避免每次端点调用都重新读索引。 */
@@ -1526,10 +1530,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const workflowId = text(payload, 'workflowId')
       const workflow = await deps.store.findWorkflow(workflowId)
       if (workflow === undefined) throw new Error(`unknown workflow: ${workflowId}`)
-      // `only` = 部分运行：只跑这些节点及其全部下游；上游/旁支不执行，
-      // 运行记录里如实标 `skipped + not part of this run`（语义由 runner 保证）。
+      // `only` = 部分运行；`exactOnly=true` 时恰好这些节点（「只跑这个节点」，不连带下游），
+      // 缺省连下游一起跑（「重试」语义）。未选中节点在记录里如实标 `skipped / not part of this run`。
       const only = optionalStringArray(payload, 'only')
-      return { run: await deps.runner.begin(workflow, only === undefined ? {} : { only }) }
+      const exactOnly = field(payload, 'exactOnly') === true
+      return { run: await deps.runner.begin(workflow, only === undefined ? {} : { only, exactOnly }) }
     }
     case 'workflows/runs':
       return {
@@ -1818,7 +1823,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (chosen !== base && !chosen.startsWith(base + sep)) {
         throw new Error(`导出目录必须在 ${base} 之下（收到 ${chosen}）：这是安全边界，避免任意路径写入。`)
       }
-      const { manifestPath, manifest } = await exportProjectPackage({ store: deps.store, projectId, targetDir: chosen })
+      const { manifestPath, manifest } = await exportProjectPackage({
+        store: deps.store, projectId, targetDir: chosen, promptLibrary: promptLibraryFor(deps),
+      })
       return { package: { manifestPath, formatVersion: manifest.formatVersion, assets: manifest.assets.length, missing: manifest.missing.length } }
     }
     // `A152`：把任意本地媒体文件批量导入 outputs 目录并登记为项目素材。
@@ -2104,6 +2111,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         store: deps.store,
         packageDir: text(payload, 'packageDir'),
         outputsDir: deps.outputsDir,
+        promptLibrary: promptLibraryFor(deps),
         ...field(payload, 'mode') === 'structure-only' ? { mode: 'structure-only' as const } : {},
       })
       return { imported: result }
@@ -2320,6 +2328,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...optionalText(payload, 'id') === undefined ? {} : { id: optionalText(payload, 'id') as string },
         name: text(payload, 'name'),
         text: text(payload, 'text'),
+        ...optionalText(payload, 'category') === undefined ? {} : { category: optionalText(payload, 'category') as string },
         ...optionalText(payload, 'source') === undefined ? {} : { source: optionalText(payload, 'source') as 'manual' | 'extract' | 'template' },
         ...projectId === undefined ? {} : { projectId },
         ...episodeId === undefined ? {} : { episodeId },

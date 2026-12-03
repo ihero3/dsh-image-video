@@ -46,6 +46,8 @@ export interface PromptStudioPanelProps {
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
   /** 把提示词带进内容生产页的输入框。 */
   readonly onApplyPrompt: (text: string) => void
+  /** 把当前草稿存进全局提示词库（其它入口也能存）。 */
+  readonly onAddToLibrary?: (text: string) => void
 }
 
 /** 文件路径 → 文件名。 */
@@ -68,7 +70,7 @@ function SourceThumb(props: { readonly kind: AssetRecord['kind'] | undefined, re
 }
 
 export function PromptStudioPanel(props: PromptStudioPanelProps) {
-  const { api, t, projectId, episode, assets, outputs, onPreviewAsset, onNotice, onApplyPrompt } = props
+  const { api, t, projectId, episode, assets, outputs, onPreviewAsset, onNotice, onApplyPrompt, onAddToLibrary } = props
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   const [models, setModels] = useState<readonly TextModelOption[]>([])
   const [modelChoice, setModelChoice] = useState('')
@@ -664,6 +666,19 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
         >
           {t('studioSaveAction')}
         </button>
+        {onAddToLibrary === undefined
+          ? null
+          : (
+            <button
+              type="button"
+              className="iv-btn iv-btn--ghost iv-btn--sm"
+              data-studio-add-library="true"
+              disabled={draftText.trim() === ''}
+              onClick={() => { onAddToLibrary(draftText.trim()) }}
+            >
+              {t('studioAddLibrary')}
+            </button>
+          )}
         <button
           type="button"
           className="iv-btn iv-btn--ghost iv-btn--sm"

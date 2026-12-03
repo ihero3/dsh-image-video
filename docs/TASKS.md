@@ -204,3 +204,49 @@
 - [x] **账本回填**：上一版 `ROADMAP` 里 10-21 的过期 ❌ 项（参数下拉 / 多参考图 / 进度 / 导出历史 / 模板 / 批量操作 / 片段手柄）真实状态写入快照第 2 节
 - [x] **版本与 tag**：`package.json` / `src/version.ts` 同步 `1.0.1`；tag `v1.0.1-workbench-79`；Harness 子模块指针同步
 - 说明：本轮不动领域层（`src/workbench/*`）、宿主 RPC、测试护栏；五道门全绿后提交
+
+## 15. 快速创作重做与各分区迭代（2026-11-12 ～ 2026-12-03，全部完成）
+
+> 10-31 收口后 owner 拍板「先重做快速创作，其余冻结维护」，实际执行中又因为用户逐轮反馈扩展到
+> 剧集重构、三 pane 重设计、提示词库与画布交互。本节的每条都已落地并有测试；验收数字按当时
+> 各轮汇报（最新基线见 §16）。详细经过见 `CHANGELOG.md` 的 1.0.2 ～ 1.0.8 与各日期条目。
+
+### 15.1 快速创作重做（R7，v1.0.2 ～ v1.0.8）
+
+- [x] **R7-1 快速创作页一屏闭环**｜插件｜生图 / 融合生图 / 生视频三页签，提示词→参数→模型→生成→结果同屏；`QUICK-CREATE-REDESIGN.md` 为规划书，代码落在 `Workbench.tsx` 的 paneCreate｜回归：`tests/client-*.test.tsx` 8 条行为契约保留｜R-QCK-*｜§14 收口
+- [x] **R7-2 生成中为 Cancel 与已耗时**：AbortSignal 一路递到宿主；服务商不给百分比就不伪造进度｜`test:` `client-episodes` 等｜R-QCK-4｜R7-1
+- [x] **R7-3 入口按钮加大 + 参数条只留「已覆盖」徽章**｜插件｜`.iv-defaults-actions .iv-btn` 28px/12px；宿主回滚 `defaultsBuiltin`，`data-default-source` 保留排障用｜`test:` `workbench.client` 重写｜R-CFG-1｜R7-1
+- [x] **R7-4 两组分区页签统一规格**：`.iv-quick-tabs--minor .iv-btn` 对齐 `.iv-tab`（32px / 0 12px / body 字），靠左起排；`client-design-system` 加同规格断言｜R-NFR-3｜R7-1
+- [x] **R7-5 浮层不吞噬点击**：凡覆盖顶栏 `.iv-top`（`-webkit-app-region:drag`）的浮层整层 `no-drag`——帮助 / 模型详情 / 预览放大 / 画布最大 / 连接弹层；CDP 测不出来，靠真机几何定位｜`test:` `client-design-system` 门禁｜R-NFR-3｜R7-1
+- [x] **R7-6 更新提示（L1）**：`update/check` RPC 查 npm latest（官方源→镜像回落，30 分钟缓存）；顶栏「新版 vN」胶囊、帮助浮层检查与去更新（经 `pluginNavigation.openBundle` 交 DSH 官方流程）｜`test:` `rpc-new-endpoints`｜R-NFR-6｜v1.0.7
+
+### 15.2 剧本 / 分镜 / 剧集（v1.0.8 + 12-02 各轮）
+
+- [x] **S-1 分镜六字段全链路**：`shotSize/lighting/dialogue/sound/camera/finalPrompt` 六字段贯通「剧生成分镜 / 集生成段 / 段生成分镜」三条路径（集生成段顺带自动出分镜），没有的留空不编造；`finalPrompt` 为工作流节点提示词的唯一优先来源｜`test:` `episode-shot-fields`、`client-shot-fields`｜R-SCR-*｜R7-1
+- [x] **S-2 旧宿主六字段兜底**：Electron 启动时加载 RPC bundle，新逻辑磁盘更新不进内存；客户端 API 边界统一补字段 + `shot-fields.ts` 避 chunk 同步 require 门禁 + 生成结果回填 `storyboards/save`｜`test:` `client-shot-fields`｜R-NFR-2｜S-1
+- [x] **S-3 分镜卡片 / 表格双视图**：表格逐格编辑与重均分时长，卡片结构化字段；「合成最终提示词」确定性拼接可重复执行、结果可手改；「重拆本镜」接 `storyboard/replan`｜`test:` `client-episodes`｜R-SCR-*｜S-1
+- [x] **S-4 一段一集一画布**：顶部集选择器同时驱动剧本页与画布；工作流 id `wfl-ep-<episodeId>`；切集前 dirty 保存 + 自动保存竞态保护；一键导入本集工作流复用 `workflows/sync-episode`，幂等覆盖不追加｜`test:` `client-workflow-per-episode`、`client-episodes`｜R-FLW-*｜S-1
+- [x] **S-5 三处交互修正**：去掉分隔线与折行；「同步到工作流」外露可重复点击不耗 token、每次用最新分镜覆盖；「开始分段」支持自定义段数（集/段/镜三处摘要按括号显示，自动模式回显「（自动）」）｜`test:` `client-episodes`、`client-script-tabs`｜R-QCK-*｜S-1
+- [x] **S-6 文案与 405 提示**：`pipelineScriptLabel` 改「本集创意」；`/image-video` 未注册导致 HTTP 405 时工作台与连接弹层改显「完全退出 DSH 重开」指引，不再甩 transport failure 原文｜`test:` `client-rpc-transport`｜R-NFR-4｜R7-1
+
+### 15.3 素材 / 资源 / 预览 / 提示词库（12-02 各轮）
+
+- [x] **M-1 剧集资源同款列表**：「剧集全部资源」→「剧集资源」，列表形态与「本集已选」一致；数据取全剧所有资源（含各集未用），搜索 + 加入本集｜`test:` `client-series-resources-list`｜R-MED-*｜S-4
+- [x] **M-2 高级资源视图删除**：`ResourceFoldersPanel.tsx` 与其测试移除；类型分栏 / 新建资源 / 行内参考图 / 使用记录 / 改名一并去掉｜`test:` 资源相关 5 份重写｜R-MED-*｜M-1
+- [x] **M-3 素材入本集同步入本剧**：按路径复用或新建 `ResourceRecord`，`resourceRefs` 与老 `assetRefs` 去重；分类改资源本体 `folder` 单一口径，本集/本剧/其它集同文件或同资源双向同步；宿主 `resolveRefCategory` folder 优先｜`test:` `client-resource-*`、`workbench-episodes`｜R-MED-*｜M-2
+- [x] **M-4 预览放大与 mp4 播放（三轮）**：放大态解除主题层 `height:clamp()` 压制；新增 `media-kind.ts` 扩展名优先归一化（记录 kind 只兜底）统一所有预览入口；结果卡与素材行播放徽标改成真按钮、点一下送进预览自动播；`previewAsset` 加 `autoplay` 与 `previewAutoplayPath` ref 避 effect 抢先复位｜`test:` `client-preview-media-kind`（5 例）、`client-modern-theme`｜R-QCK-*｜R7-1
+- [x] **M-5 提示词库**：新增独立面板（列表 / 搜索 / 分类筛选 / 编辑弹窗 / 删除确认 / 使用），快速创作与提示词页均可「存入提示词库」；`prompts/list|save|remove|check|extract` 端点带 `category`/`source`；目录统一到 `WorkbenchStore.directory` 并对旧目录只读迁移；项目包携带 `prompts[]`，不足 10 条用 `DEFAULT_PROMPTS` 补齐，导入同 id 另存不覆盖｜`test:` `client-prompt-library-panel`、`prompts-library`、`project-package`｜R-QCK-*｜R7-1
+
+### 15.4 画布节点体验（12-03 两轮）
+
+- [x] **W-1 引用展示与断链**：检视器「引用」区列出上游入边来源（图标 + 类型 + 产出名），每条可删——`applyGraph` 删边进撤销栈并写回文档；无入边显示空态｜`test:` `workflow-canvas.client`｜R-FLW-2｜S-4
+- [x] **W-2 「只跑这个节点」语义修正**：`RunOptions.exactOnly` = 恰好这些节点、不连带下游（原 `only` 是重试闭包语义），链路 client.api → RPC `workflows/run.exactOnly` → `selectRunNodes`；「运行流程」仍跑全图｜`test:` `workbench-runner`、`workbench-rpc-endpoints`｜R-FLW-4｜W-1
+- [x] **W-3 节点自定义名**：`WorkflowNode.label?`（60 字、空串回落），检视器标题位直接编辑，卡片 / 引用 / aria-label 同步，JSON 往返保留｜`test:` `workflow-canvas.client`、`workflow-io`｜R-FLW-2｜W-1
+- [x] **W-4 引用缩略图**：有 `outputPath` 的引用按扩展名显示图片 / 视频首帧缩略图（44×30、contain），无产出显示节点图标｜`test:` `workflow-canvas.client`｜R-FLW-2｜W-3
+- [x] **W-5 以图生图**：新增 `PortKind='image'`，`image-generate` 改 `image→image` 端口（收文本 / 图片 / 素材，不收视频，守住 B1 跨镜回连护栏）；执行器 `upstreamImageOutput()` 取上游图片产物作 `image` 参数｜`test:` `workflow-catalog`、`workbench-runner`、`workbench-episode-sync-export`｜R-FLW-1｜W-1
+
+### 15.5 本轮验证基线（2026-12-03 收口态）
+
+- 最新全量：**227 文件通过 | 3 跳过，1553 用例通过 | 5 跳过，0 失败**（`pnpm exec vitest run --maxWorkers=2 --retry=0`）。
+- 体积：`lib/client/plugin.js` 29,718 B / gzip 10,051（预算 30,000 / 10,200），总产物 1,802,969 B / gzip 404,817（预算 1,836,000 / 405,600）；基线 `1_530_000 / 338_000`，理由见 `scripts/bundle-budget.mjs` 与 CHANGELOG。
+- 未做真机复核的条目（M-4 第三次、W-1～W-5）需在宿主重启后按 CHANGELOG 的「真机建议」逐项点验；其余条目均有现场证据（见 CHANGELOG 对应轮次）。

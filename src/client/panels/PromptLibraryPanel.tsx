@@ -1,0 +1,361 @@
+/**
+ * 提示词库（2026-12-02）：技能库下方的常驻面板。
+ *
+ * 一条提示词只存「内容 + 分类」，列表行点内容打开放大编辑窗，删除走确认，
+ * 「使用」把提示词送进内容生产页；其它页面也能把提示词存进这里。
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Icon } from '../icons.tsx'
+import { useDialogFocus } from '../use-dialog-focus.ts'
+import type { PromptRecord, WorkbenchApi } from '../api.ts'
+import type { WorkbenchLocaleKey } from '../locales.ts'
+
+/** 分类口径与宿主 `PROMPT_CATEGORIES` 一一对应；客户端不引数据层模块，避免把 node:fs 带进 bundle。 */
+const CATEGORIES = [
+  'general', 'character', 'scene', 'shot', 'camera', 'dialogue', 'sound', 'style', 'other',
+] as const
+type Category = typeof CATEGORIES[number]
+
+const CATEGORY_KEYS: Record<Category, WorkbenchLocaleKey> = {
+  general: 'promptCategoryGeneral',
+  character: 'promptCategoryCharacter',
+  scene: 'promptCategoryScene',
+  shot: 'promptCategoryShot',
+  camera: 'promptCategoryCamera',
+  dialogue: 'promptCategoryDialogue',
+  sound: 'promptCategorySound',
+  style: 'promptCategoryStyle',
+  other: 'promptCategoryOther',
+}
+
+function categoryKey(value: string | undefined): WorkbenchLocaleKey {
+  return CATEGORIES.find(category => category === value) === undefined
+    ? 'promptCategoryOther'
+    : CATEGORY_KEYS[value as Category]
+}
+
+/** 提示词名取内容第一行，别让用户为了存一条提示词先想名字。 */
+function nameFromText(text: string, fallback: string): string {
+  return text.split('\n')[0]?.trim().slice(0, 24) || fallback
+}
+
+export interface PromptLibraryPanelProps {
+  readonly api: WorkbenchApi
+  readonly t: (key: WorkbenchLocaleKey) => string
+  readonly projectId?: string
+  /** 其它入口存入提示词后自增，面板据此刷新列表。 */
+  readonly revision?: number
+  readonly onApplyPrompt: (text: string) => void
+  readonly onNotice: (text: string, tone: 'info' | 'error') => void
+}
+
+export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
+  const { api, t, projectId, revision, onApplyPrompt, onNotice } = props
+  const [prompts, setPrompts] = useState<readonly PromptRecord[]>([])
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState<'all' | string>('all')
+  const [editing, setEditing] = useState<PromptRecord | 'new' | undefined>(undefined)
+  const [draftText, setDraftText] = useState('')
+  const [draftCategory, setDraftCategory] = useState<Category>('general')
+  const [confirming, setConfirming] = useState<PromptRecord | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const editorRef = useRef<HTMLDivElement | null>(null)
+  const confirmRef = useRef<HTMLDivElement | null>(null)
+
+  useDialogFocus(editing !== undefined, editorRef, () => { setEditing(undefined) })
+  useDialogFocus(confirming !== undefined, confirmRef, () => { setConfirming(undefined) })
+
+  const load = async (): Promise<void> => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      setPrompts(await api.listPrompts())
+    } catch (thrown) {
+      setError(`${t('promptLibraryLoadFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => { void load() }, [api, revision])
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return prompts.filter(prompt => {
+      if (category !== 'all' && (prompt.category ?? 'general') !== category) return false
+      if (needle === '') return true
+      return prompt.text.toLowerCase().includes(needle)
+        || prompt.name.toLowerCase().includes(needle)
+        || t(categoryKey(prompt.category)).toLowerCase().includes(needle)
+    })
+  }, [prompts, query, category, t])
+
+  const openEditor = (prompt: PromptRecord | 'new'): void => {
+    setDraftText(prompt === 'new' ? '' : prompt.text)
+    setDraftCategory(prompt === 'new' || prompt.category === undefined
+      ? 'general'
+      : CATEGORIES.find(candidate => candidate === prompt.category) ?? 'general')
+    setEditing(prompt)
+  }
+
+  const saveEditor = async (): Promise<void> => {
+    const text = draftText.trim()
+    if (editing === undefined || text === '') return
+    const isNew = editing === 'new'
+    setBusy(true)
+    try {
+      await api.savePrompt({
+        ...isNew ? {} : { id: editing.id },
+        name: isNew ? nameFromText(text, t('promptLibraryUntitled')) : editing.name,
+        text,
+        category: draftCategory,
+        ...projectId === undefined || projectId === '' ? {} : { projectId },
+        source: 'manual',
+      })
+      onNotice(isNew ? t('promptLibraryAdded') : t('promptLibrarySaved'), 'info')
+      setEditing(undefined)
+      await load()
+    } catch (thrown) {
+      onNotice(`${t('promptLibrarySaveFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (): Promise<void> => {
+    if (confirming === undefined) return
+    setBusy(true)
+    try {
+      await api.removePrompt(confirming.id)
+      onNotice(t('promptLibraryRemoved'), 'info')
+      setConfirming(undefined)
+      await load()
+    } catch (thrown) {
+      onNotice(`${t('promptLibraryDeleteFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="iv-prompt-library" data-prompt-library="true">
+      <span className="iv-meta">{t('promptLibraryDesc')}</span>
+
+      <div className="iv-prompt-library-bar">
+        <input
+          className="iv-input"
+          type="search"
+          aria-label={t('promptLibrarySearch')}
+          placeholder={t('promptLibrarySearch')}
+          data-prompt-library-search="true"
+          value={query}
+          onChange={event => { setQuery(event.target.value) }}
+        />
+        <select
+          className="iv-select"
+          aria-label={t('promptLibraryCategoryLabel')}
+          data-prompt-library-filter="true"
+          value={category}
+          onChange={event => { setCategory(event.target.value) }}
+        >
+          <option value="all">{t('promptLibraryAll')}</option>
+          {CATEGORIES.map(item => (
+            <option key={item} value={item}>{t(CATEGORY_KEYS[item])}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="iv-btn iv-btn--ghost iv-btn--sm"
+          data-prompt-library-new="true"
+          onClick={() => { openEditor('new') }}
+        >
+          <Icon name="plus" size={11} />{t('promptLibraryNew')}
+        </button>
+        <button
+          type="button"
+          className="iv-btn iv-btn--ghost iv-btn--sm"
+          data-prompt-library-refresh="true"
+          disabled={busy}
+          onClick={() => { void load() }}
+        >
+          {t('promptLibraryRefresh')}
+        </button>
+      </div>
+
+      <span className="iv-meta" data-prompt-library-count="true">
+        {t('promptLibraryCount').replace('{n}', String(visible.length))}
+      </span>
+      {error === undefined ? null : (
+        <div className="iv-alert" data-prompt-library-error="true" role="alert">
+          <Icon name="alert" size={12} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {visible.length === 0
+        ? (
+          <div className="iv-empty" data-prompt-library-empty="true">
+            <span className="iv-empty-tile"><Icon name="script" size={17} /></span>
+            <strong>{query.trim() === '' && category === 'all'
+              ? t('promptLibraryEmpty')
+              : t('promptLibraryFilteredEmpty')}</strong>
+          </div>
+        )
+        : (
+          <ul className="iv-list iv-prompt-library-list">
+            {visible.map(prompt => (
+              <li key={prompt.id} className="iv-prompt-library-row" data-prompt-library-row={prompt.id}>
+                <button
+                  type="button"
+                  className="iv-prompt-library-text"
+                  data-prompt-library-edit={prompt.id}
+                  title={prompt.text}
+                  aria-label={`${t('promptLibraryEditorTitle')} · ${prompt.name}`}
+                  onClick={() => { openEditor(prompt) }}
+                >
+                  <span className="iv-ellipsis">{prompt.text}</span>
+                </button>
+                <span className="iv-chip" data-prompt-library-category={prompt.id}>
+                  {t(categoryKey(prompt.category))}
+                </span>
+                <span className="iv-row-actions">
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--ghost iv-btn--sm"
+                    data-prompt-library-apply={prompt.id}
+                    onClick={() => { onApplyPrompt(prompt.text) }}
+                  >
+                    {t('promptLibraryApply')}
+                  </button>
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
+                    data-prompt-library-delete={prompt.id}
+                    aria-label={`${t('promptLibraryDelete')} · ${prompt.name}`}
+                    disabled={busy}
+                    onClick={() => { setConfirming(prompt) }}
+                  >
+                    <Icon name="trash" size={11} />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+      {editing === undefined
+        ? null
+        : (
+          <div
+            className="iv-prompt-library-mask"
+            data-prompt-library-editor-mask="true"
+            onMouseDown={event => {
+              if (event.target === event.currentTarget) setEditing(undefined)
+            }}
+          >
+            <div
+              className="iv-prompt-library-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={editing === 'new' ? t('promptLibraryNewTitle') : t('promptLibraryEditorTitle')}
+              tabIndex={-1}
+              ref={editorRef}
+              data-prompt-library-editor="true"
+            >
+              <strong>{editing === 'new' ? t('promptLibraryNewTitle') : t('promptLibraryEditorTitle')}</strong>
+              <label className="iv-qc-field-label" htmlFor="iv-prompt-library-draft">
+                {t('promptLibraryContentLabel')}
+              </label>
+              <textarea
+                id="iv-prompt-library-draft"
+                className="iv-input iv-textarea"
+                rows={8}
+                data-prompt-library-draft-text="true"
+                value={draftText}
+                placeholder={t('promptLibraryContentPlaceholder')}
+                onChange={event => { setDraftText(event.target.value) }}
+              />
+              <label className="iv-qc-field-label" htmlFor="iv-prompt-library-category">
+                {t('promptLibraryCategoryLabel')}
+              </label>
+              <select
+                id="iv-prompt-library-category"
+                className="iv-select"
+                data-prompt-library-draft-category="true"
+                value={draftCategory}
+                onChange={event => { setDraftCategory(event.target.value as Category) }}
+              >
+                {CATEGORIES.map(item => (
+                  <option key={item} value={item}>{t(CATEGORY_KEYS[item])}</option>
+                ))}
+              </select>
+              <div className="iv-prompt-library-dialog-actions">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-prompt-library-editor-cancel="true"
+                  onClick={() => { setEditing(undefined) }}
+                >
+                  {t('promptLibraryCancel')}
+                </button>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--acc iv-btn--sm"
+                  data-prompt-library-editor-save="true"
+                  disabled={busy || draftText.trim() === ''}
+                  onClick={() => { void saveEditor() }}
+                >
+                  {t('promptLibrarySave')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {confirming === undefined
+        ? null
+        : (
+          <div
+            className="iv-prompt-library-mask"
+            data-prompt-library-confirm-mask="true"
+            onMouseDown={event => {
+              if (event.target === event.currentTarget) setConfirming(undefined)
+            }}
+          >
+            <div
+              className="iv-prompt-library-dialog iv-prompt-library-dialog--confirm"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('promptLibraryDeleteConfirm')}
+              tabIndex={-1}
+              ref={confirmRef}
+              data-prompt-library-confirm="true"
+            >
+              <strong>{t('promptLibraryDeleteConfirm')}</strong>
+              <span className="iv-meta">{confirming.text}</span>
+              <div className="iv-prompt-library-dialog-actions">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-prompt-library-confirm-cancel="true"
+                  onClick={() => { setConfirming(undefined) }}
+                >
+                  {t('promptLibraryCancel')}
+                </button>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--danger iv-btn--sm"
+                  data-prompt-library-confirm-ok="true"
+                  disabled={busy}
+                  onClick={() => { void remove() }}
+                >
+                  {t('promptLibraryConfirm')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+    </div>
+  )
+}

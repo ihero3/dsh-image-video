@@ -207,20 +207,32 @@ describe('workbench project and asset flow', () => {
     expect(host.tasks[0]?.projectId).toBe(host.projects[0]?.id)
   })
 
-  it('creates a creative resource in the active project', async () => {
+  it('registers a series resource when an asset is added to the current episode', async () => {
     const host = fakeApi()
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
     await screen.findByText(en.projectNone)
     await createProject(host, '资源项目')
+    fireEvent.click(await refreshAssets(view.container))
+    await waitFor(() => { expect(host.assets).toHaveLength(2) })
 
-    fireEvent.change(await screen.findByLabelText(en.resourceNamePlaceholder), { target: { value: '女主' } })
-    fireEvent.change(screen.getByLabelText(en.notePlaceholder), { target: { value: '短发' } })
-    fireEvent.click(screen.getByRole('button', { name: en.addResource }))
+    // 高级「新建资源」入口已删除：资源从「素材加入本集」这条路径自动登记到本剧
+    fireEvent.click(view.container.querySelector('[data-episode-create="true"]') as HTMLElement)
+    const add = await waitFor(() => {
+      const node = view.container.querySelector('[data-episode-add-asset]')
+      expect(node).toBeTruthy()
+      return node as HTMLElement
+    })
+    const assetId = add.getAttribute('data-episode-add-asset')!
+    const asset = host.assets.find(candidate => candidate.id === assetId)!
+    fireEvent.click(add)
 
     await waitFor(() => { expect(host.resources).toHaveLength(1) })
-    expect(host.resources[0]).toMatchObject({ kind: 'role', name: '女主', note: '短发' })
+    expect(host.resources[0]).toMatchObject({
+      kind: asset.kind === 'audio' ? 'voice' : 'scene',
+      name: asset.path.split(/[\\/]/).pop(),
+    })
     expect(view.container.querySelector('[data-workbench-resources]')?.getAttribute('data-workbench-resources')).toBe('1')
-    expect(await screen.findByText(new RegExp(`${en.kindRole} · 女主`))).toBeTruthy()
+    expect(screen.queryByLabelText(en.resourceNamePlaceholder)).toBeNull()
   })
 
   it('renames a project through the save-state four states', async () => {
@@ -512,8 +524,8 @@ describe('workbench project and asset flow', () => {
     const panes = [...view.container.querySelectorAll('.iv-dock [data-workbench-pane]')]
     // DOM 顺序不动，视觉顺序由 data-dock-order 决定（改顺序不用搬大块 JSX）
     expect(panes.map(pane => pane.getAttribute('data-workbench-pane')))
-      .toEqual(['paneExports', 'paneAssets', 'paneSkills', 'panePreview', 'paneResources', 'paneTasks'])
-    expect(panes.map(pane => pane.getAttribute('data-dock-order'))).toEqual(['5', '3', '4', '2', '1', '6'])
+      .toEqual(['paneExports', 'paneAssets', 'paneSkills', 'panePromptLibrary', 'panePreview', 'paneResources', 'paneTasks'])
+    expect(panes.map(pane => pane.getAttribute('data-dock-order'))).toEqual(['6', '3', '4', '5', '2', '1', '7'])
     // 两个运维面板（素材库体检 / 诊断）默认不展示：对创作没有价值
     expect(view.container.querySelector('[data-workbench-pane="paneHealth"]')).toBeNull()
     expect(view.container.querySelector('[data-workbench-pane="paneDiagnostics"]')).toBeNull()

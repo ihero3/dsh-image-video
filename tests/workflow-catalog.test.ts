@@ -71,6 +71,13 @@ describe('node catalog', () => {
     expect(portsCompatible('asset-reference', 'video-generate')).toBe(true)
     // any 端口全收
     expect(portsCompatible('script', 'creative-input')).toBe(true)
+    // 以图生图：上游图片/素材能接进 image-generate
+    expect(portsCompatible('image-generate', 'image-generate')).toBe(true)
+    expect(portsCompatible('asset-reference', 'image-generate')).toBe(true)
+    // 但视频产物接不回生图（B1 跨镜回连护栏）：要的是图，不是视频帧
+    expect(portsCompatible('video-generate', 'image-generate')).toBe(false)
+    // 图片照旧能喂视频的首帧
+    expect(portsCompatible('image-generate', 'video-generate')).toBe(true)
   })
 
   it('every catalog entry declares a library group', () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { PromptLibrary } from '../src/workbench/prompts.ts'
+import { DEFAULT_PROMPTS, PROMPT_CATEGORIES, PromptLibrary } from '../src/workbench/prompts.ts'
 
 async function library() {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-prompts-'))
@@ -46,5 +46,42 @@ describe('PromptLibrary', () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-prompts-'))
     await writeFile(join(directory, 'prompts.json'), '{not json')
     expect(await new PromptLibrary({ directory }).list()).toEqual([])
+  })
+
+  it('reads prompts from the legacy outputs-parent file and migrates on the next write', async () => {
+    const legacyDir = await mkdtemp(join(tmpdir(), 'dsh-prompts-legacy-'))
+    const dataDir = await mkdtemp(join(tmpdir(), 'dsh-prompts-data-'))
+    await new PromptLibrary({ directory: legacyDir }).save({ name: '旧提示词', text: 'legacy prompt' })
+
+    const upgraded = new PromptLibrary({ directory: dataDir, legacyDirectory: legacyDir })
+    expect(await upgraded.list()).toHaveLength(1)
+    await upgraded.save({ name: '新提示词', text: 'migrated prompt' })
+
+    const fresh = new PromptLibrary({ directory: dataDir })
+    const names = (await fresh.list()).map(prompt => prompt.name)
+    expect(names).toHaveLength(2)
+    expect(names).toContain('旧提示词')
+    expect(names).toContain('新提示词')
+  })
+
+  it('persists the category and keeps old records ungrouped', async () => {
+    const lib = await library()
+    const created = await lib.save({ name: '推镜', text: '镜头缓慢向前', category: 'camera' })
+    expect(created.category).toBe('camera')
+
+    const legacy = await lib.save({ id: 'prm-legacy', name: '老提示词', text: '没有分类字段' })
+    expect(legacy.category).toBeUndefined()
+
+    const updated = await lib.save({ id: legacy.id, name: '老提示词', text: '没有分类字段', category: 'shot' })
+    expect(updated.category).toBe('shot')
+    expect((await lib.list()).find(prompt => prompt.id === created.id)?.category).toBe('camera')
+  })
+
+  it('ships ten distinct default prompts for project packages', () => {
+    expect(DEFAULT_PROMPTS).toHaveLength(10)
+    expect(new Set(DEFAULT_PROMPTS.map(prompt => prompt.id)).size).toBe(10)
+    expect(DEFAULT_PROMPTS.every(prompt => prompt.source === 'template' && prompt.text.length > 0)).toBe(true)
+    // 分类是下拉筛选的单一口径，默认提示词不能写出列表外的值
+    expect(DEFAULT_PROMPTS.every(prompt => PROMPT_CATEGORIES.includes(prompt.category as never))).toBe(true)
   })
 })

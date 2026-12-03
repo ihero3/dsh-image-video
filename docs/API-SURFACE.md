@@ -41,8 +41,8 @@
 | `exports/record` | `{projectId,timelineId}` | `{export}` | **`A-11`** 记录一次导出（初始 `queued`）|
 | `exports/update` | `{id,status?,outputPath?,bytes?,error?,elapsedSeconds?}` | `{export}` | **`A-11`** 更新导出状态/产物/失败原因 |
 | `exports/reveal` | `{id}` | `{reveal:{ok,path,reason?}}` | **`B-16`** 在文件管理器里定位并选中该条导出的产物（只允许 `outputs/` 内的文件；失败如实给原因）|
-| `prompts/list` | `{projectId?,episodeId?}` | `{prompts[]}` | **`A-5`** 提示词库（独立 `prompts.json`，不动项目 schema）；**`episodeId` 只列本集提示词**（集重构 M4）|
-| `prompts/save` | `{id?,name,text,source?,projectId?,episodeId?}` | `{prompt}` | **`A-5`** 新增/更新提示词（名称/内容不能为空）；带 `episodeId` 即落本集提示词库 |
+| `prompts/list` | `{projectId?,episodeId?}` | `{prompts[]}` | **`A-5`** 提示词库（工作台目录下的独立 `prompts.json`，不动项目 schema；老版本 outputs 父目录的 `prompts.json` 自动只读迁移）；`category` 为单值分类（缺省「通用」）；**`episodeId` 只列本集提示词**（集重构 M4）|
+| `prompts/save` | `{id?,name,text,category?,source?,projectId?,episodeId?}` | `{prompt}` | **`A-5`** 新增/更新提示词（名称/内容不能为空）；带 `episodeId` 即落本集提示词库 |
 | `prompts/remove` | `{id}` | `{removed}` | **`A-5`** 删除 |
 | `prompts/extract` | `{path,skillId?}` | `{text}` | **`A-5`** 图片→提示词；`skillId` 取逆向库技能正文作为提取指令（不传即适配器默认口径）；**宿主未注入视觉模型时如实报错**（`R-BND-4` 不伪造）|
 | `prompts/check` | `{text}` | `{report:{level:ok|warn|block,hits[],advice[]}}` | **`B-6`** 提示词风险校验 |
@@ -51,7 +51,7 @@
 | `media/compose` | `{projectId,prompt,resourceIds[],size?,model?}` | `{path,asset,referencedImages,resourceIds}` | **`A-4`** 融合生图：按创作资源收集参考图（`assetPaths` 优先，回退 `assetPath`）与描述，一次生成并登记素材；**无生成适配器时如实报错** |
 | `media/generate` | `{prompt,mediaMode?,size?,model?,image?,images?,duration?,aspectRatio?,resolution?,projectId?,wait?,continuation?,episodeId?,segmentId?,shotId?}` | `{mediaMode,path,bytes?,asset?,taskId?}` | **`A145`** 工作台内直接生成（复用对话同一对工具；给 `projectId` 时产物自动登记素材并写任务账本；**不自动重试**；**可取消**（`tasks/running` 取 id → `tasks/cancel`，取消后任务落 `cancelled`）；`wait:false` 立即返回 `{pending:true,taskId}`（**必须带 projectId**，视频这类长任务用它避免 RPC 干等）；**`continuation:true` 为显式「续写」意图（`B-4`，视频模式必须有参考视频，宿主校验，不静默降级）**；`episodeId/segmentId/shotId` 为**集归属**（就地生成时写进任务账本） |
 | `media/ffmpeg` | `{path?}` | `{ffmpeg:probe}` | 带 `path` 时严格只查该副本（诊断） |
-| `packages/export` / `import` / `export-resources` / `import-resources` | — | — | 导出**只允许写到 `packages/` 之下**（安全边界）；`A53` 起包格式 **v3**（含自定义预设，导入按名称去重），v1/v2 仍可导入 |
+| `packages/export` / `import` / `export-resources` / `import-resources` | — | — | 导出**只允许写到 `packages/` 之下**（安全边界）；`A53` 起包格式 **v3**（含自定义预设，导入按名称去重），v1/v2 仍可导入；2026-12-02 起项目包带 `prompts[]`，不足 10 条时用固定默认提示词补齐，导入后落库 |
 | `maintenance/integrity` | — | `{integrity}`（`A104` 完整性巡检：悬空素材引用/孤儿记录/悬空资源使用，只报告不修复）|
 | `maintenance/archive` | `{olderThanDays?,dryRun?}` | `{archivedTasks,archivedRuns,estimatedBytes,dryRun,olderThanDays}`（`A94` 归档已结束的旧任务/运行记录到旁路文件，默认 dryRun）|
 | `maintenance/retention` | `{maxBytes?,maxFiles?,keepNewest?,dryRun?}` | `{dryRun,deleted,plan{remove[],keptFiles,keptBytes,freedBytes,overQuota},hint}` | `A15` 输出配额清理：**默认 dryRun 只算不删**；被素材库引用的文件永不删 |
@@ -97,7 +97,7 @@
 | | | | |
 
 **当前待认领：0 条**（2026-10-26 全部认领：`media/generate` 转发 `media[]`/`realPerson`；A-4 `media/compose`（含 B-3 姿态/镜头/裁剪）；A-5 提示词库；B-18 `pipelines/*` 的 `resourceIds` + `matchedResources`）。
-已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、
+已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`workflows/run.exactOnly`（恰好这些节点、不带下游，2026-12-03）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、
 `timelines/save.exportFormat`、`maintenance/retention`、`diagnostics.outputs`、`diagnostics.renders.stats`、`workflow templates/from-template`、`timeline add-subtitles`。
  |
 
@@ -143,7 +143,7 @@
 | `workflows/list` | `{projectId}` | `{workflows}` |
 | `workflows/save` | `{projectId,id?,name,nodes,edges}` | `{workflow}` |
 | `workflows/remove` | `{workflowId}` | `{removed}` |
-| `workflows/run` | `{workflowId,only?:string[]}`（`only` 非空字符串数组；部分运行 = 这些节点 + 全部下游，未选中节点在记录里标 `skipped / not part of this run`） | `{run}` |
+| `workflows/run` | `{workflowId,only?:string[],exactOnly?:boolean}`（`only` 非空字符串数组；缺省部分运行 = 这些节点 + 全部下游（重试语义），`exactOnly:true` = **恰好这些节点、不带下游**（画布「只跑这个节点」省 token）；未选中节点在记录里标 `skipped / not part of this run`） | `{run}` |
 | `workflows/runs` | `{projectId,workflowId?}` | `{runs}` |
 | `workflows/run-cancel` | `{runId}` | `{cancelled}` |
 | `workflows/run-retry` | `{runId}` | `{run}`（复用上次产物的成功节点） |
@@ -241,7 +241,7 @@
 | --- | --- | --- |
 | `packages/export` | `{projectId,targetDir,nameSuffix?}` | `{manifestPath}`（目标必须在 `packages/` 之下） |
 | `packages/inspect` | `{packageDir,verifyFiles?}` | `{inspection}`（`A96` 只读预检：版本兼容/项目信息/缺失素材/同名冲突，不落地数据）|
-| `packages/import` | `{packageDir,nameSuffix?,structureOnly?}` | 导入结果（项目/素材/缺失清单） |
+| `packages/import` | `{packageDir,nameSuffix?,structureOnly?}` | 导入结果（项目/素材/缺失清单/提示词条数） |
 | `packages/export-resources` | `{targetDir}` | `{manifestPath}`（全量资源包） |
 | `packages/import-resources` | `{packageDir}` | 导入结果（跳过统计） |
 

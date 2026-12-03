@@ -4,6 +4,7 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PromptLibrary } from '../src/workbench/prompts.ts'
 import { afterAll, describe, expect, it } from 'vitest'
 import { PACKAGE_FORMAT_VERSION, exportProjectPackage, importProjectPackage, safeName, sha256File } from '../src/workbench/package.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
@@ -47,6 +48,8 @@ describe('project package export (T8-1)', () => {
     expect(manifest.resources).toHaveLength(1)
     expect(manifest.timelines).toHaveLength(1)
     expect(manifest.workflows).toHaveLength(1)
+    // 空库也要带 10 条默认提示词进包，导入后用户才有可直接选的内容
+    expect(manifest.prompts).toHaveLength(10)
 
     // 复制进包、校验和正确
     const copied = manifest.assets.find(entry => entry.originPath === first)
@@ -91,16 +94,24 @@ describe('project package import (T8-2)', () => {
     })
     // 账本里留一条"看起来还在跑"的任务，导入后必须变成 imported-idle
     await sourceStore.recordTask({ projectId: project.id, kind: 'video', status: 'running', model: 'minimax-h3', prompt: '齿轮', provider: 'threevideo' })
-    await exportProjectPackage({ store: sourceStore, projectId: project.id, targetDir: pack })
+    const promptLibrary = new PromptLibrary({ directory: await temp('dsh-imp-prompts-') })
+    await exportProjectPackage({ store: sourceStore, projectId: project.id, targetDir: pack, promptLibrary })
 
     const targetStore = new WorkbenchStore({ directory: await temp('dsh-imp-target-') })
     const outputs = await temp('dsh-imp-out-')
-    const result = await importProjectPackage({ store: targetStore, packageDir: pack, outputsDir: outputs })
+    const result = await importProjectPackage({
+      store: targetStore, packageDir: pack, outputsDir: outputs, promptLibrary,
+    })
 
     expect(result.projectName).toContain('（导入）')
     expect(result.assets).toBe(1)
     expect(result.missing).toEqual([])
     expect(result.tasksImported).toBe(1)
+    // 包里的 10 条默认提示词真的落库，并归到新项目下
+    expect(result.prompts).toBe(10)
+    const prompts = await promptLibrary.list({ projectId: result.projectId })
+    expect(prompts).toHaveLength(10)
+    expect(prompts.every(prompt => prompt.category !== undefined && prompt.text.length > 0)).toBe(true)
 
     // 素材落到新 outputs，时间轴里的路径被改写指向它
     const imported = await targetStore.listAssets(result.projectId)

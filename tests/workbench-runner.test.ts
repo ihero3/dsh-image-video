@@ -69,6 +69,17 @@ describe('workflow run ordering helpers', () => {
     expect([...selectRunNodes(nodes, edges, ['b'])].sort()).toEqual(['b', 'c'])
     expect(selectRunNodes(nodes, edges).size).toBe(4)
   })
+
+  it('exactOnly selects exactly the named nodes, never the downstream (single-node run saves tokens)', () => {
+    const nodes = [node('a', 'image-generate'), node('b', 'video-generate'), node('c', 'preview')]
+    const edges = [edge('a', 'b'), edge('b', 'c')]
+    expect([...selectRunNodes(nodes, edges, ['a'], true)]).toEqual(['a'])
+    expect([...selectRunNodes(nodes, edges, ['b'], true)]).toEqual(['b'])
+    // 不存在的 id 不该混进选中集（下游也不受影响）
+    expect([...selectRunNodes(nodes, edges, ['missing'], true)]).toEqual([])
+    // 默认（重试）仍然带下游
+    expect([...selectRunNodes(nodes, edges, ['a'])].sort()).toEqual(['a', 'b', 'c'])
+  })
 })
 
 describe('WorkflowRunner', () => {
@@ -214,6 +225,76 @@ describe('WorkflowRunner', () => {
     await vi.waitFor(() => { expect(latest().status).toBe('failed') })
     const nodeRuns = latest().nodeRuns
     expect(nodeRuns.find(item => item.nodeId === 'v')).toMatchObject({ status: 'failed', error: 'provider said no' })
+  })
+
+  it('feeds an upstream image into a downstream image-generate (image-to-image)', async () => {
+    const imageCalls: Array<{ args: Record<string, unknown> }> = []
+    let nth = 0
+    const sequentialImage: GenerationTool = {
+      async execute(args) {
+        imageCalls.push({ args: args as Record<string, unknown> })
+        nth += 1
+        return { localPath: `/tmp/out/step${nth}.png`, bytes: 10 }
+      },
+    }
+    const { store, latest } = fakeStore()
+    const runner = new WorkflowRunner({
+      store, newRunId: () => 'run-img2img',
+      generateImage: sequentialImage,
+      generateVideo: tool({}, []),
+    })
+    await runner.begin(workflow(
+      [node('first', 'image-generate', { prompt: '底图' }), node('second', 'image-generate', { prompt: '换衣服' })],
+      [edge('first', 'second')],
+    ))
+    await vi.waitFor(() => { expect(latest().status).toBe('succeeded') })
+    expect(imageCalls).toHaveLength(2)
+    expect(imageCalls[0]?.args.image).toBeUndefined()          // 首个是文生图
+    expect(imageCalls[1]?.args.image).toBe('/tmp/out/step1.png') // 第二个拿第一步的图
+  })
+
+  it('refuses a video upstream into image-generate at validation time (no wasted generation)', async () => {
+    const imageCalls: Array<{ args: Record<string, unknown> }> = []
+    const { store, latest } = fakeStore()
+    const runner = new WorkflowRunner({
+      store, newRunId: () => 'run-vid-upstream',
+      generateImage: tool({ localPath: '/tmp/out/shot.png', bytes: 10 }, imageCalls),
+      generateVideo: tool({ videoPath: '/tmp/out/clip.mp4', bytes: 20 }, []),
+    })
+    const run = await runner.begin(workflow(
+      [node('v', 'video-generate', { prompt: '动' }), node('i', 'image-generate', { prompt: '静' })],
+      [edge('v', 'i')],
+    ))
+    expect(run.status).toBe('failed')
+    expect(run.error).toMatch(/port-mismatch|cannot feed/)
+    // 关键：图校验在生成前就拦下，一次模型调用都不发
+    expect(imageCalls).toHaveLength(0)
+    expect(latest().status).toBe('failed')
+  })
+
+  it('exactOnly run calls exactly one generator and skips downstream with an explicit reason', async () => {
+    const imageCalls: Array<{ args: Record<string, unknown> }> = []
+    const videoCalls: Array<{ args: Record<string, unknown> }> = []
+    const { store, latest } = fakeStore()
+    const runner = new WorkflowRunner({
+      store, newRunId: () => 'run-exact',
+      generateImage: tool({ localPath: '/tmp/out/shot.png', bytes: 10 }, imageCalls),
+      generateVideo: tool({ videoPath: '/tmp/out/clip.mp4', bytes: 20 }, videoCalls),
+    })
+    await runner.begin(
+      workflow(
+        [node('i', 'image-generate', { prompt: '猫' }), node('v', 'video-generate', { prompt: '动' })],
+        [edge('i', 'v')],
+      ),
+      { only: ['i'], exactOnly: true },
+    )
+    await vi.waitFor(() => { expect(latest().status).toBe('succeeded') })
+    // 关键：只跑图片节点，视频节点一次都不许调（那就是白烧模型 token）
+    expect(imageCalls).toHaveLength(1)
+    expect(videoCalls).toHaveLength(0)
+    expect(latest().nodeRuns.find(item => item.nodeId === 'v')).toMatchObject({
+      status: 'skipped', error: 'not part of this run',
+    })
   })
 
   it('retries only the failed node and its downstream, never re-calling the succeeded upstream', async () => {

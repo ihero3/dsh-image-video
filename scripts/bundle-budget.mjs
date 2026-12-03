@@ -117,7 +117,15 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 25_000, gzip: 8_500 })
 // gzip 334_000 → 336_000）：三条生成路径的提示词/解析、工作流节点提示词切换与段内选择器
 // 修复合流后实测 1,788,409 / 399,791，刚好压在上一条预算线上（gzip 99.7%）。
 // 没有新增依赖，入口 25,799 B 未变，增长仍全在懒加载 chunk；按同一口径留一点余量。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_510_000, gzip: 336_000 })
+// 2026-12-03 节点引用展示 + 单节点执行语义抬基线（raw 1_510_000 → 1_520_000，
+// gzip 336_000 → 337_000）：检视器引用区（入边列表 + 断链按钮）与 `exactOnly` 执行分支
+// 合流后实测 1,799,205 / 404,044，对上一条预算超 847 B（约 0.2%）。没有新增依赖，
+// 入口 29,718 B 未变，增长全在懒加载 chunk；按既有口径抬基线并留约 1% 余量。
+// 2026-12-03 节点自定义名 + 引用缩略图 + 以图生图再抬一档（raw 1_520_000 → 1_530_000，
+// gzip 337_000 → 338_000）：检视器名称输入框、引用缩略图、image-generate 端口与
+// 执行器的上游图片传参合流后实测 1,802,840 / 404,808，对上一条预算超 408 B（约 0.1%）。
+// 没有新增依赖，入口未变，增长全在懒加载 chunk；按同一口径留约 1% 余量。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_530_000, gzip: 338_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

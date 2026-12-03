@@ -840,3 +840,160 @@ describe('F8 问题定位：点问题能指到节点，但高亮不进图数据'
     await waitFor(() => { expect(focus()).toBe('n1') })
   })
 })
+
+describe('检视器引用区：上游连线即引用，删掉即断链', () => {
+  function mountWithEdges() {
+    let latest: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [
+        { id: 'n1', kind: 'image-generate', position: { x: 0, y: 0 }, params: {} },
+        { id: 'n2', kind: 'script', position: { x: -220, y: 0 }, params: {} },
+        { id: 'n3', kind: 'video-generate', position: { x: 260, y: 0 }, params: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'n2', target: 'n1' },
+        { id: 'e2', source: 'n1', target: 'n3' },
+      ],
+    }
+    const view = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={t} />)
+    return { view, current: () => latest }
+  }
+
+  it('选中节点后列出它的入边来源，出边不算引用', async () => {
+    const { view } = mountWithEdges()
+    const card = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node="image-generate"]')
+      if (element === null) throw new Error('节点卡片还没渲染')
+      return element as HTMLElement
+    })
+    // 键盘激活走 activateNode，避开 d3-drag 在 jsdom 卸载后的 mousedown 回调
+    fireEvent.keyDown(card, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-inspector]')).toBeTruthy()
+    })
+    const rows = view.container.querySelectorAll('[data-workflow-ref]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.getAttribute('data-workflow-ref')).toBe('e1')
+    expect(rows[0]?.textContent).toContain(en.nodeScript)
+    // n1 → n3 是出边，不该出现在 n1 的引用里
+    expect(view.container.querySelector('[data-workflow-ref="e2"]')).toBeNull()
+  })
+
+  it('点引用上的移除按钮会断开这条连线并写回 WorkflowRecord', async () => {
+    const { view, current } = mountWithEdges()
+    const card = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node="video-generate"]')
+      if (element === null) throw new Error('节点卡片还没渲染')
+      return element as HTMLElement
+    })
+    fireEvent.keyDown(card, { key: 'Enter' })
+
+    const remove = await waitFor(() => {
+      const button = view.container.querySelector('[data-workflow-ref-remove="e2"]')
+      if (button === null) throw new Error('引用移除按钮还没渲染')
+      return button as HTMLElement
+    })
+    fireEvent.click(remove)
+
+    await waitFor(() => {
+      expect(current().edges.map(edge => edge.id)).toEqual(['e1'])
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-ref="e2"]')).toBeNull()
+    })
+    // 节点没被连带删掉，只是线断了
+    expect(current().nodes).toHaveLength(3)
+  })
+})
+
+describe('节点自定义名与引用缩略图', () => {
+  function mountGraph() {
+    let latest: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [
+        { id: 'n1', kind: 'image-generate', position: { x: 0, y: 0 }, params: {} },
+        { id: 'n2', kind: 'image-generate', position: { x: -220, y: 0 }, params: {}, label: '主角定妆' },
+        { id: 'n3', kind: 'video-generate', position: { x: 260, y: 0 }, params: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'n2', target: 'n1' },
+        { id: 'e2', source: 'n1', target: 'n3' },
+      ],
+    }
+    const view = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={t} />)
+    return { view, current: () => latest }
+  }
+
+  const selectByKind = async (view: ReturnType<typeof render>, kind: string): Promise<HTMLElement> => {
+    const card = await waitFor(() => {
+      const element = view.container.querySelector(`[data-workflow-node="${kind}"]`)
+      if (element === null) throw new Error(`节点 ${kind} 还没渲染`)
+      return element as HTMLElement
+    })
+    fireEvent.keyDown(card, { key: 'Enter' })
+    return card
+  }
+
+  it('节点名可编辑，卡片和引用列表都跟着变，并写回 WorkflowRecord', async () => {
+    const { view, current } = mountGraph()
+    // 给 n1 起名
+    await selectByKind(view, 'video-generate') // 先确保检视器挂载
+    const card = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node="image-generate"]')
+      if (element === null) throw new Error('卡片还没渲染')
+      return element as HTMLElement
+    })
+    fireEvent.keyDown(card, { key: 'Enter' })
+
+    const input = await waitFor(() => {
+      const field = view.container.querySelector('[data-workflow-node-label]')
+      if (field === null) throw new Error('名称输入框还没渲染')
+      return field as HTMLInputElement
+    })
+    fireEvent.change(input, { target: { value: '山门定妆' } })
+
+    await waitFor(() => { expect(current().nodes.find(n => n.id === 'n1')?.label).toBe('山门定妆') })
+    await waitFor(() => {
+      const titles = [...view.container.querySelectorAll('[data-workflow-node-title]')].map(el => el.textContent)
+      expect(titles).toContain('山门定妆')
+    })
+  })
+
+  it('引用项有图片产物时展示缩略图，并用自定义名', async () => {
+    const { view } = mountGraph()
+    // 给有 outputPath 的上游节点补一张图，需重新渲染带 run 记录的版本
+    cleanup()
+    let latest: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [
+        { id: 'n1', kind: 'image-generate', position: { x: 0, y: 0 }, params: {} },
+        { id: 'n2', kind: 'image-generate', position: { x: -220, y: 0 }, params: {}, label: '主角定妆' },
+      ],
+      edges: [{ id: 'e1', source: 'n2', target: 'n1' }],
+    }
+    const run = {
+      history: [], busy: false,
+      onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
+      latest: {
+        schemaVersion: 1 as const, id: 'run-1', workflowId: 'wfl-1', projectId: 'prj-1', status: 'succeeded' as const,
+        graph: { nodes: [], edges: [] },
+        nodeRuns: [{ nodeId: 'n2', kind: 'image-generate' as const, status: 'succeeded' as const,
+          startedAt: '2026-12-03T00:00:00.000Z', outputPath: '/tmp/out/hero.png' }],
+        startedAt: '2026-12-03T00:00:00.000Z', finishedAt: '2026-12-03T00:00:00.001Z',
+      },
+    }
+    const view2 = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={t} run={run} />)
+    await selectByKind(view2, 'image-generate')
+
+    const thumb = await waitFor(() => {
+      const element = view2.container.querySelector('[data-workflow-ref-thumb="image"]')
+      if (element === null) throw new Error('缩略图还没渲染')
+      return element as HTMLElement
+    })
+    expect(thumb.querySelector('img')).toBeTruthy()
+    expect(thumb.querySelector('img')?.getAttribute('src')).toContain('hero.png')
+    const row = view2.container.querySelector('[data-workflow-ref="e1"]')
+    expect(row?.textContent).toContain('主角定妆')
+  })
+})

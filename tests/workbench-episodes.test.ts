@@ -87,6 +87,17 @@ describe('workbench episodes', () => {
     expect(removed).toEqual([{ resourceId: costume.id, category: 'costume', order: 1 }])
   })
 
+  it('新引用的分类优先取资源本体的 folder（本集/本剧共用的下拉值）', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('分类')
+    const resource = await store.createResource({
+      projectId: project.id, kind: 'role', name: '定妆照', folder: 'scene',
+    })
+    const episode = (await store.listEpisodes(project.id))[0]!
+    const refs = await store.episodeResources(episode.id, 'add', { resourceId: resource.id })
+    expect(refs).toEqual([{ resourceId: resource.id, category: 'scene', order: 1 }])
+  })
+
   it('creates, reorders, updates and deletes segments with contiguous order', async () => {
     const { store } = await makeStore()
     const project = await store.createProject('分段')

@@ -113,6 +113,7 @@ describe('集选择器与集内引用', () => {
     fireEvent.change(categorySelect, { target: { value: 'scene' } })
     await waitFor(() => {
       expect(host.episodes[0]?.resourceRefs[0]?.category).toBe('scene')
+      expect(host.resources[0]?.folder).toBe('scene')
     })
 
     // 右上角搜索在本集已选里匹配

@@ -19,6 +19,7 @@ import type { WorkbenchStore } from './store.ts'
 import type { ExportPresetRecord, ResourceUsageRecord, AssetRecord, ResourceRecord, TaskRecord } from './records.ts'
 import type { TimelineRecord } from './timeline.ts'
 import type { WorkflowRecord } from './workflow.ts'
+import { DEFAULT_PROMPT_CATEGORY, DEFAULT_PROMPTS, PromptLibrary, type PromptRecord } from './prompts.ts'
 
 /** 当前包格式版本。 */
 export const PACKAGE_FORMAT_VERSION = 3
@@ -55,6 +56,8 @@ export interface ProjectPackageManifest {
   readonly resourceUsage?: readonly ResourceUsageRecord[]
   /** 用户自定义导出预设（`A53` / v3 新增）：导入时按名称去重后并入全局预设库。 */
   readonly exportPresets?: readonly ExportPresetRecord[]
+  /** 提示词库（`2026-12-02` 新增）：本项目提示词 + 全局提示词，不足 10 条用默认值补齐。 */
+  readonly prompts?: readonly PromptRecord[]
   /** 自描述摘要（`A106`）：不导入包也能看出内容；与实测扫描结果对照可发现缺件。 */
   readonly summary?: {
     readonly projectName: string
@@ -81,6 +84,24 @@ export function safeName(name: string): string {
 }
 
 /**
+ * 项目包里的提示词：本项目的 + 全局的，不足 10 条用固定默认提示词补齐。
+ * 不写回运行中的提示词库——默认值只在导出包里出现，导入后才真正落库。
+ */
+async function promptsForPackage(library: PromptLibrary, projectId: string): Promise<readonly PromptRecord[]> {
+  const all = await library.list()
+  const own = all.filter(prompt => prompt.projectId === undefined || prompt.projectId === projectId)
+  const seen = new Set(own.map(prompt => prompt.id))
+  const result = [...own]
+  for (const fallback of DEFAULT_PROMPTS) {
+    if (result.length >= 10) break
+    if (seen.has(fallback.id)) continue
+    result.push(fallback)
+    seen.add(fallback.id)
+  }
+  return result
+}
+
+/**
  * 把一个项目导出成包。
  * @param input.store - 工作台存储。
  * @param input.projectId - 要导出的项目。
@@ -94,6 +115,8 @@ export async function exportProjectPackage(input: {
   projectId: string
   targetDir: string
   now?: () => Date
+  /** 测试可注入；正常路径用 store 同目录下的 prompts.json。 */
+  promptLibrary?: PromptLibrary
 }): Promise<{ manifestPath: string; manifest: ProjectPackageManifest }> {
   const { store, projectId, targetDir } = input
   const projects = await store.listProjects()
@@ -146,6 +169,8 @@ export async function exportProjectPackage(input: {
     },
     // `A53`：自定义导出预设随包走（全局库，导入侧按名称去重合并）
     exportPresets: await store.listExportPresets(),
+    // 提示词：本项目 + 全局 + 默认补齐 10 条，导入后可直接选一条使用
+    prompts: await promptsForPackage(input.promptLibrary ?? new PromptLibrary({ directory: store.directory }), projectId),
     workflows: await store.listWorkflows(projectId),
     tasks: await store.listTasks(100, projectId),
     missing,
@@ -166,6 +191,8 @@ export interface ImportResult {
   /** 同名冲突而被跳过的资源名（`T8-3` 的三选一里默认走"跳过"）。 */
   readonly skippedResources: readonly string[]
   readonly tasksImported: number
+  /** 随包落库的提示词条数（老包没有 prompts 字段时为 0）。 */
+  readonly prompts: number
   readonly structureOnly: boolean
 }
 
@@ -197,6 +224,8 @@ export async function importProjectPackage(input: {
   outputsDir: string
   mode?: 'merge' | 'structure-only'
   nameSuffix?: string
+  /** 测试可注入；正常路径用 store 同目录下的 prompts.json。 */
+  promptLibrary?: PromptLibrary
 }): Promise<ImportResult> {
   const { store, packageDir, outputsDir } = input
   const structureOnly = input.mode === 'structure-only'
@@ -272,6 +301,28 @@ export async function importProjectPackage(input: {
     }
   }
 
+  // 提示词：同 id 已存在时另存为新条目，不覆盖用户改过的那一版
+  const promptLibrary = input.promptLibrary ?? new PromptLibrary({ directory: store.directory })
+  const knownPromptIds = new Set((await promptLibrary.list()).map(prompt => prompt.id))
+  let promptsImported = 0
+  for (const prompt of raw.prompts ?? []) {
+    try {
+      const saved = await promptLibrary.save({
+        ...knownPromptIds.has(prompt.id) ? {} : { id: prompt.id },
+        name: prompt.name,
+        text: prompt.text,
+        category: prompt.category ?? DEFAULT_PROMPT_CATEGORY,
+        ...prompt.fields === undefined ? {} : { fields: prompt.fields },
+        ...prompt.source === undefined ? {} : { source: prompt.source },
+        projectId: project.id,
+      })
+      knownPromptIds.add(saved.id)
+      promptsImported += 1
+    } catch {
+      // 单条名字/内容非法就跳过，不影响整包导入
+    }
+  }
+
   const usageEntries = (raw.resourceUsage ?? []).map(entry => ({ ...entry, projectId: project.id }))
   if (usageEntries.length > 0) await store.recordResourceUsage(usageEntries)
 
@@ -297,7 +348,7 @@ export async function importProjectPackage(input: {
   const tasksImported = await store.importTasks(project.id, raw.tasks ?? [])
   return {
     projectId: project.id, projectName: project.name, assets: assetCount,
-    missing, skippedResources, tasksImported, structureOnly,
+    missing, skippedResources, tasksImported, prompts: promptsImported, structureOnly,
   }
 }
 

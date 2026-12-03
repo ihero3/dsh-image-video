@@ -20,7 +20,11 @@
 export type NodeAvailability = 'runnable' | 'planned' | 'external'
 
 /** 端口数据种类（用于后续宿主的类型匹配校验，画布只用来判断能否连线）。 */
-export type PortKind = 'any' | 'text' | 'media' | 'resource' | 'asset'
+/**
+ * `image`：图片专用端口。生图节点产出 `image`、输入也只吃 `image`（外加文本/素材），
+ * 这样「上游视频接回生图」在拖线当刻就被拒——以图生图要的是图，不是视频帧。
+ */
+export type PortKind = 'any' | 'text' | 'image' | 'media' | 'resource' | 'asset'
 
 /**
  * 节点在「节点库」里的分组（画布侧栏的顺序与图标分区）。
@@ -73,6 +77,11 @@ export interface WorkflowNode {
   readonly kind: WorkflowNodeKind
   readonly position: { readonly x: number; readonly y: number }
   readonly params: Readonly<Record<string, NodeParamValue>>
+  /**
+   * 用户自定义的显示名（可选）。留空时用节点种类的中文/英文标签。
+   * 只影响画布卡片与检视器引用列表的展示，不改节点行为、不进提示词。
+   */
+  readonly label?: string
 }
 
 /** 画布上的一条连线。 */
@@ -174,7 +183,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     ],
   },
   {
-    kind: 'image-generate', labelKey: 'nodeImageGenerate', availability: 'runnable', group: 'generate', input: 'text', output: 'media',
+    // 图片专用端口：既接脚本/提示词文本，也接上游图片（以图生图）；视频产物接不进来。
+    kind: 'image-generate', labelKey: 'nodeImageGenerate', availability: 'runnable', group: 'generate', input: 'image', output: 'image',
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
@@ -314,7 +324,11 @@ export function normalizeGraph(
       if (typeof value === 'number' && Number.isFinite(value)) { cleanParams[field.id] = value; continue }
       throw new Error(`workflow node ${id} parameter ${field.id} has an unsupported value`)
     }
-    return { id, kind, position: { x: Math.round(x), y: Math.round(y) }, params: cleanParams }
+    // 自定义名是可选展示字段：空串按未设置处理，最长 60 字，杜绝脏类型混进图数据
+    const label = typeof node.label === 'string' && node.label.trim() !== ''
+      ? node.label.trim().slice(0, 60)
+      : undefined
+    return { id, kind, position: { x: Math.round(x), y: Math.round(y) }, params: cleanParams, ...label === undefined ? {} : { label } }
   })
 
   const cleanEdges = edges.map(raw => {
@@ -479,13 +493,15 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
 
 ]
 
-/** 端口兼容表：目标输入能接受哪些来源输出。`any` 全收；`asset` 可当 `media` 用。 */
+/** 端口兼容表：目标输入能接受哪些来源输出。`any` 全收；`asset` 可当 `media`/`image` 用。 */
 const PORT_ACCEPTS: Record<PortKind, readonly PortKind[]> = {
-  any: ['any', 'text', 'media', 'resource', 'asset'],
+  any: ['any', 'text', 'image', 'media', 'resource', 'asset'],
   text: ['any', 'text'],
-  media: ['any', 'media', 'asset'],
+  // 生图：文本 + 上游图片 + 素材引用；**不收 media**（视频产物），守住 B1 跨镜回连护栏
+  image: ['any', 'text', 'image', 'asset'],
+  media: ['any', 'image', 'media', 'asset'],
   resource: ['any', 'resource'],
-  asset: ['any', 'asset', 'media'],
+  asset: ['any', 'asset', 'image', 'media'],
 }
 
 /**

@@ -140,6 +140,9 @@ export interface PromptRecord {
   readonly id: string
   readonly name: string
   readonly text: string
+  readonly category?: string
+  /** 来源：手动添加 / 图片提取 / 项目包默认模板。 */
+  readonly source?: 'manual' | 'extract' | 'template'
   readonly tags?: readonly string[]
   /** 归属剧集 / 集；本集提示词库按 `episodeId` 过滤。 */
   readonly projectId?: string
@@ -942,6 +945,8 @@ export interface WorkbenchApi {
     readonly id?: string
     readonly name: string
     readonly text: string
+    readonly category?: string
+    readonly source?: 'manual' | 'extract' | 'template'
     readonly tags?: readonly string[]
     readonly projectId?: string
     readonly episodeId?: string
@@ -1012,8 +1017,12 @@ export interface WorkbenchApi {
   removeWorkflow: (id: string) => Promise<boolean>
   /** Merge duplicate asset records; returns how many were removed. */
   compactAssets: () => Promise<number>
-  /** Start a run of the stored workflow. `only` limits the run to those nodes and their downstream (B4 single-node run). */
-  runWorkflow: (workflowId: string, only?: readonly string[]) => Promise<WorkflowRunRecord>
+  /**
+   * Start a run of the stored workflow. `only` limits the run to those nodes.
+   * `exactOnly=true` runs exactly those nodes (「只跑这个节点」); the default also runs
+   * their downstream (the retry semantic). Without `only` the whole graph runs.
+   */
+  runWorkflow: (workflowId: string, only?: readonly string[], exactOnly?: boolean) => Promise<WorkflowRunRecord>
   /** 一键流水线：把剧本编排成工作流（只落库、不起跑）。`signal` 取消后宿主会中断模型调用。 */
   composePipeline: (input: PipelineRunInput, signal?: AbortSignal) => Promise<PipelineResult>
   /** 一键流水线：编排并立刻起跑（剧本 → 分镜 → 生图 → 生视频）。 */
@@ -1256,10 +1265,11 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     saveWorkflow: async input => (await call<{ workflow: WorkflowRecord }>('workflows/save', input)).workflow,
     removeWorkflow: async id => (await call<{ removed: boolean }>('workflows/remove', { id })).removed,
     compactAssets: async () => (await call<{ removed: number }>('maintenance/compact', {})).removed,
-    runWorkflow: async (workflowId, only) =>
+    runWorkflow: async (workflowId, only, exactOnly) =>
       (await call<{ run: WorkflowRunRecord }>('workflows/run', {
         workflowId,
         ...only === undefined ? {} : { only },
+        ...exactOnly === true ? { exactOnly: true } : {},
       })).run,
     composePipeline: (input, signal) =>
       call<{ pipeline: PipelineResult }>('pipelines/compose', input, signal).then(result => result.pipeline),
