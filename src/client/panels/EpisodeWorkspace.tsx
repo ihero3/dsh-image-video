@@ -11,6 +11,7 @@ import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { ShotRefSuggestions } from './ShotRefSuggestions.tsx'
 import { bytesToBase64 } from '../script-import-shared.ts'
 import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
@@ -1934,6 +1935,21 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           }}
                           onPreviewPath={(path, kind) => { onPreviewAsset(path, kind) }}
                           onPreview={asset => { onPreviewAsset(asset.path, asset.kind) }}
+                        />
+                        <ShotRefSuggestions
+                          text={`${shot.imagePrompt} ${shot.videoPrompt} ${shot.finalPrompt ?? ''}`}
+                          resources={resources}
+                          used={shot.refs}
+                          t={t}
+                          disabled={busy}
+                          onPick={resourceId => {
+                            updateStoryboard(segment.id, current => ({
+                              ...current,
+                              shots: current.shots.map(candidate => (candidate.id === shot.id
+                                ? { ...candidate, refs: [...candidate.refs, { kind: 'resource', id: resourceId, order: candidate.refs.length + 1 }] }
+                                : candidate)),
+                            }))
+                          }}
                         />
                         {shot.refs.length > 0
                           ? (

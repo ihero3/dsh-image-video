@@ -276,6 +276,23 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     })
   })
 
+  it('suggests a resource mentioned in the shot prompt and inserts it on click (P1-4)', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1, { imagePrompt: '雨夜街头，主角撑伞走来' })])],
+    })
+    // 替身里固定有一个叫「主角」的资源；提示词含其名称 → 出建议（只建议，不自动绑定）
+    await waitFor(() => { expect(view.container.querySelector('[data-shot-ref-suggest="true"]')).toBeTruthy() })
+    expect(host.episodes[0]?.storyboards[0]?.shots[0]?.refs).toEqual([])
+    const chip = view.container.querySelector('[data-shot-ref-suggest-id="res-1"]') as HTMLElement
+    expect(chip).toBeTruthy()
+    fireEvent.click(chip)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.refs[0]).toMatchObject({ kind: 'resource', id: 'res-1', order: 1 })
+      // 已引用后不再建议
+      expect(view.container.querySelector('[data-shot-ref-suggest="true"]')).toBeNull()
+    })
+  })
+
   it('picks an image asset for a single shot and saves it as a shot ref', async () => {
     const { host, view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],

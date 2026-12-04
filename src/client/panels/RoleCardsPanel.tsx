@@ -15,6 +15,7 @@ import type { MediaKind, ResourceRecord } from '../../workbench/records.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
+import { checkRoleConsistency } from '../../workbench/role-consistency.ts'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 
@@ -66,6 +67,26 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
 
   const patch = (id: string, change: Partial<RoleCard>): void => {
     onChange(cards.map(card => card.id === id ? { ...card, ...change } : card))
+  }
+
+  /** P1-1：改某个视图/标签字段（加法字段，旧卡没有时按空处理）。 */
+  const patchView = (card: RoleCard, field: 'front' | 'side' | 'back', value: string): void => {
+    patch(card.id, { views: { ...card.views, [field]: value } })
+  }
+  const patchTag = (card: RoleCard, field: 'outfit' | 'expression' | 'age', value: string): void => {
+    patch(card.id, { tags: { ...card.tags, [field]: value } })
+  }
+
+  /** 一致性提示文案：把 code + detail 翻成可操作的一行话。 */
+  const consistencyText = (card: RoleCard): string => {
+    const issues = checkRoleConsistency(card)
+    if (issues.length === 0) return t('roleConsistencyOk')
+    const issue = issues[0]!
+    if (issue.code === 'missing-view') {
+      const names = issue.detail.split(',').map(part => t(`roleView${part.charAt(0).toUpperCase()}${part.slice(1)}` as WorkbenchLocaleKey)).join('、')
+      return t('roleConsistencyMissingView').replace('{views}', names)
+    }
+    return t('roleConsistencyNoReference')
   }
 
   const generate = async (card: RoleCard): Promise<void> => {
@@ -137,7 +158,11 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
       } else {
         await api.updateResource({ id: known.id, assetPath: path })
       }
-      patch(card.id, { assetPath: path })
+      // P1-1：出图自动生成主参考图锚点（已有手动指定则不覆盖），三视图仍需各自采图
+      patch(card.id, {
+        assetPath: path,
+        ...card.primaryView === undefined || card.primaryView.trim() === '' ? { primaryView: path } : {},
+      })
       await onCreated()
       onNotice(t('roleCardGenerated').replace('{name}', card.name), 'info')
     } catch (cause) {
@@ -340,6 +365,50 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                             )
                             : <span className="iv-meta">{t('fusionCropHint')}</span>}
                         </div>
+                      </div>
+                      {/* P1-1 一致性资产：三视图 + 主参考图 + 标签 + 检查提示 */}
+                      <div className="iv-role-views" data-role-card-views={card.id}>
+                        <span className="iv-meta">{t('roleViewsTitle')}</span>
+                        <div className="iv-plan-row">
+                          {(['front', 'side', 'back'] as const).map(view => (
+                            <label key={view} className="iv-sb-field">
+                              <span className="iv-meta">{t(`roleView${view.charAt(0).toUpperCase()}${view.slice(1)}` as WorkbenchLocaleKey)}</span>
+                              <input
+                                className="iv-input"
+                                data-role-card-view={view}
+                                data-role-card-view-id={card.id}
+                                value={card.views?.[view] ?? ''}
+                                placeholder="/outputs/..."
+                                onChange={event => { patchView(card, view, event.target.value) }}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <label className="iv-sb-field">
+                          <span className="iv-meta">{t('rolePrimaryView')}</span>
+                          <input
+                            className="iv-input"
+                            data-role-card-primary-view={card.id}
+                            value={card.primaryView ?? ''}
+                            placeholder="/outputs/..."
+                            onChange={event => { patch(card.id, { primaryView: event.target.value }) }}
+                          />
+                        </label>
+                        <div className="iv-plan-row">
+                          {(['outfit', 'expression', 'age'] as const).map(tag => (
+                            <label key={tag} className="iv-sb-field">
+                              <span className="iv-meta">{t(`roleTag${tag.charAt(0).toUpperCase()}${tag.slice(1)}` as WorkbenchLocaleKey)}</span>
+                              <input
+                                className="iv-input"
+                                data-role-card-tag={tag}
+                                data-role-card-tag-id={card.id}
+                                value={card.tags?.[tag] ?? ''}
+                                onChange={event => { patchTag(card, tag, event.target.value) }}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <p className="iv-meta iv-role-consistency" data-role-card-consistency={card.id}>{consistencyText(card)}</p>
                       </div>
                       <div className="iv-plan-row">
                         <label className="iv-sb-field">

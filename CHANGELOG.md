@@ -1,3 +1,9 @@
+## 实施第三轮：角色一致性字段 + 资源自动关联建议（2026-12-04）
+
+- **P1-1 一致性资产（代码侧）**：`RoleCard` 加法字段 `views?{front,side,back}` / `primaryView?` / `tags?{outfit,expression,age}`，角色卡可编辑三视图与标签；生成角色图成功时自动填 `primaryView`（已有手填不覆盖）。新模块 `src/workbench/role-consistency.ts`（`checkRoleConsistency`/`roleViewCount`/`checkMultiRole`），角色卡展示缺图提示，文案如实写明「一致性仍取决于模型」。**三视图批量出图与按镜头自动注入生成请求未做**，待真机/付费授权。
+- **P1-4 AutoLink 建议（代码侧）**：新模块 `src/workbench/auto-link.ts`：名称/别名/标签匹配、单字名不误匹配、已引用去重、同名标 `ambiguous`。分镜卡新增 `ShotRefSuggestions` chip，点击才插入 `shot.refs`（只建议、不静默绑定），无参考图/同名冲突在 tooltip 标注。
+- 验证：typecheck 通过；全量 **239 文件 / 1629 通过 / 5 跳过 / 0 失败**。`check:bundle` 仍为既有 185 B 欠账，本轮未重建 `lib/`，未抬基线。
+
 ## 实施第二轮：分镜重拍 + 对话式计划卡（2026-12-04）
 
 - **P0-4 分镜级重拍（代码侧）**：`ShotRecord` 加法字段 `takes?/activeTakeId?`，`normalizeShots` 白名单校验（非空 `assetPath`、`image|video`、`taskId` 幂等键、最多 20 条）；新领域模块 `src/workbench/shot-takes.ts` 提供 `createShotTake`/`addShotTake`/`selectShotTake`/`activeShotTake`/`replaceShotTimelineAsset`，替换只改 `assetPath` 与 `inMs`，保留起点/时长/速度/转场，字幕轨不参与。异步视频成功任务由工作区轮询按 `taskId` 幂等登记 take 并按 `shotId` 回链替换片段；产物入轨写入 `clip.shotId`（任务卡已带该字段）；分镜卡新增 take 切换下拉。新增 `tests/shot-takes.test.ts`（7 例）与入轨回链用例。**画布节点/时间轴片段上的独立「重拍」按钮未做**，仍走分镜卡现有生成按钮。

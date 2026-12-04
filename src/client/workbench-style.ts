@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1387,6 +1387,12 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-shot-take{display:inline-flex;align-items:center;gap:var(--iv-sp-1);white-space:nowrap}
 .iv-shot-take .iv-input{width:76px;flex:0 0 76px;padding:2px 4px;font:inherit}
 .iv-shot-actions{flex-wrap:nowrap}
+/* P1-1/P1-4 角色一致性字段与自动关联建议：紧凑网格，不撑破角色卡 */
+.iv-role-views{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-role-views .iv-input{min-width:0;width:100%}
+.iv-role-consistency{color:var(--iv-tx2);line-height:1.4}
+.iv-ref-suggest{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-1)}
+.iv-ref-suggest .iv-chip{white-space:nowrap}
 .iv-seg-peek{font-size:var(--iv-fs-meta);color:var(--iv-tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 100%}
 .iv-dur-row{display:flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-dur-row .iv-input{width:56px;flex:0 0 56px}

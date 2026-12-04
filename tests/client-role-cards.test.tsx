@@ -188,6 +188,36 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.episodes[0]?.resourceRefs.some(ref => ref.resourceId === created.id)).toBe(true)
   })
 
+  it('三视图字段可编辑，一致性提示随缺图变化（P1-1）', async () => {
+    const { view } = await renderRoles()
+    await extractRoles(view)
+    const head = view.container.querySelector('[data-role-card] [data-role-card-head]') as HTMLElement
+    const cardId = head.getAttribute('data-role-card-head')!
+    // 新卡无三视图 → 提示缺三张；提示只做建议，不阻断生成
+    const hint = (): HTMLElement =>
+      view.container.querySelector(`[data-role-card-consistency="${cardId}"]`) as HTMLElement
+    await waitFor(() => { expect(hint()).toBeTruthy() })
+    expect(hint().textContent).toContain(en.roleViewFront)
+    expect(hint().textContent).toContain(en.roleViewSide)
+    expect(hint().textContent).toContain(en.roleViewBack)
+
+    const setView = (field: string, value: string): void => {
+      const input = view.container.querySelector(
+        `[data-role-card-views="${cardId}"] [data-role-card-view="${field}"]`,
+      ) as HTMLInputElement
+      fireEvent.change(input, { target: { value } })
+    }
+    setView('front', '/outputs/front.png')
+    setView('side', '/outputs/side.png')
+    setView('back', '/outputs/back.png')
+    await waitFor(() => { expect(hint().textContent).toContain(en.roleConsistencyNoReference) })
+    // 补主参考图后只剩「一致性仍取决于模型」的如实说明
+    fireEvent.change(view.container.querySelector(`[data-role-card-primary-view="${cardId}"]`) as HTMLInputElement, {
+      target: { value: '/outputs/front.png' },
+    })
+    await waitFor(() => { expect(hint().textContent).toBe(en.roleConsistencyOk) })
+  })
+
   it('角色卡与提取配置按剧集保存，切集后互不串台', async () => {
     const { host, view } = await renderRoles()
     await extractRoles(view)

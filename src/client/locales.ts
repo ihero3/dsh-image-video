@@ -1222,6 +1222,24 @@ export type WorkbenchLocaleKey =
   | 'roleCardPreview'
   | 'roleCardGenerated'
   | 'roleCardNeedsProject'
+  | 'roleViewsTitle'
+  | 'roleViewFront'
+  | 'roleViewSide'
+  | 'roleViewBack'
+  | 'rolePrimaryView'
+  | 'roleTagOutfit'
+  | 'roleTagExpression'
+  | 'roleTagAge'
+  | 'roleConsistencyOk'
+  | 'roleConsistencyMissingView'
+  | 'roleConsistencyNoReference'
+  | 'autoLinkSuggestions'
+  | 'autoLinkNoReference'
+  | 'autoLinkAmbiguous'
+  | 'autoLinkInsert'
+  | 'autoLinkViaName'
+  | 'autoLinkViaAlias'
+  | 'autoLinkViaFolder'
   | 'planEpisodeUnit'
   | 'planSegmentUnit'
   | 'timelineClipDeleted'
@@ -1472,6 +1490,24 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleCardPreview: 'View character image',
   roleCardGenerated: 'Character "{name}" generated and saved.',
   roleCardNeedsProject: 'Pick a series and an episode before generating a character image.',
+  roleViewsTitle: 'Consistency views (front / side / back)',
+  roleViewFront: 'Front',
+  roleViewSide: 'Side',
+  roleViewBack: 'Back',
+  rolePrimaryView: 'Primary reference',
+  roleTagOutfit: 'Outfit',
+  roleTagExpression: 'Expression',
+  roleTagAge: 'Age group',
+  roleConsistencyOk: 'References complete; consistency still depends on the model.',
+  roleConsistencyMissingView: 'Missing {views}; add these views for steadier cross-shot results.',
+  roleConsistencyNoReference: 'No primary reference; generate a character image or fill the reference path.',
+  autoLinkSuggestions: 'Suggested references',
+  autoLinkNoReference: 'No reference image',
+  autoLinkAmbiguous: 'Same name, please confirm',
+  autoLinkInsert: 'Insert reference',
+  autoLinkViaName: 'name',
+  autoLinkViaAlias: 'alias',
+  autoLinkViaFolder: 'tag',
   modulePipeline: 'Script → storyboard',
   modulePipelineDesc: 'Script → episode → segments → shots. Every level can be added to, edited or reordered below.',
   moduleEpisode: 'Episode workspace',
@@ -2876,6 +2912,24 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleCardPreview: '查看角色图',
   roleCardGenerated: '角色「{name}」已生成并入库。',
   roleCardNeedsProject: '先选择剧集与本集，再生成角色图。',
+  roleViewsTitle: '一致性视图（正面 / 侧面 / 背面）',
+  roleViewFront: '正面',
+  roleViewSide: '侧面',
+  roleViewBack: '背面',
+  rolePrimaryView: '主参考图',
+  roleTagOutfit: '服装',
+  roleTagExpression: '表情',
+  roleTagAge: '年龄段',
+  roleConsistencyOk: '参考齐备；一致性仍取决于模型本身。',
+  roleConsistencyMissingView: '缺少{views}视图，补齐后多镜更稳。',
+  roleConsistencyNoReference: '没有主参考图，先生成角色图或填参考路径。',
+  autoLinkSuggestions: '建议引用',
+  autoLinkNoReference: '无参考图',
+  autoLinkAmbiguous: '同名，请确认',
+  autoLinkInsert: '插入引用',
+  autoLinkViaName: '名称',
+  autoLinkViaAlias: '别名',
+  autoLinkViaFolder: '标签',
   modulePipeline: '剧本 → 分镜',
   modulePipelineDesc: '剧本 → 集 → 分段 → 分镜；每一级都能在下面继续增删、修改。',
   moduleEpisode: '本集工作区',

@@ -63,6 +63,20 @@ export interface RoleCard {
   readonly cropEnabled: boolean
   readonly crop?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly assetPath?: string
+  /** P1-1 三视图：正面/侧面/背面的产物路径，空 = 未采；用于多镜一致性。 */
+  readonly views?: {
+    readonly front?: string
+    readonly side?: string
+    readonly back?: string
+  }
+  /** 多镜对齐的主参考图；缺省时以 assetPath 为锚点。 */
+  readonly primaryView?: string
+  /** 一致性标签：服装/表情/年龄段，自由文本（用户看到什么就存什么）。 */
+  readonly tags?: {
+    readonly outfit?: string
+    readonly expression?: string
+    readonly age?: string
+  }
 }
 
 /**
