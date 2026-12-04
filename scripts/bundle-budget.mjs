@@ -144,7 +144,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 30_000, gzip: 10_100 })
 // 「用选中素材」永远拿不到值（G4/B-3 的两条用例因此失败）。修复后勾选即选中、
 // 取值回落参考图第一张，实测 1,848,242 / 412,775，对上一条预算超 raw 912 B（约 0.05%）。
 // 没有新增依赖，增长全在懒加载 chunk；按同一口径留约 1% 余量。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_548_000, gzip: 346_000 })
+// 2026-12-04 1.1.0 抬基线（raw 1_548_000 → 1_560_000，gzip 346_000 → 348_000）：
+// 本轮提示词库「本集 / 本剧」分层、角色卡生成角色提示词与反向取用、`prompts/generate`
+// 端点、全屏画布避让宿主窗控合流后实测 1,857,777 / 414,975，对上一条预算仅超 raw 177 B
+// （约 0.01%）。没有新增依赖，入口 29,890 B 仍在预算内，增长全在懒加载 chunk；
+// 按既有口径抬基线并留约 1% 余量（预算 1,872,000 / 417,600）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_560_000, gzip: 348_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
