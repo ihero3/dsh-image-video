@@ -1110,8 +1110,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 [data-workflow-log-toggle][aria-expanded=true]{border-color:var(--iv-acc);color:var(--iv-tx);background:var(--iv-acc-soft)}
 .iv-worklog-body{display:grid;gap:var(--iv-sp-2);padding:0 9px 8px;max-height:190px;overflow:auto;scrollbar-gutter:stable}
 .iv-worklog-body[hidden]{display:none}
-/* 全屏画布：整个工作流区抬成覆盖视口的浮层 */
-.iv-workflow--max{position:fixed;inset:0;z-index:var(--iv-z-overlay);padding:var(--iv-sp-5);
+/* 全屏画布：整个工作流区抬成覆盖视口的浮层。
+   宿主在视口最上方叠着窗口 chrome（左侧菜单、右侧最小化/最大化/关闭），
+   浮层若从 y=0 起排，工具条第一行会钻到菜单与窗控按钮下面。
+   顶部让出 36px 安全区，工具条落到窗口 chrome 之下；其余三边仍是 10px。 */
+.iv-workflow--max{position:fixed;inset:0;z-index:var(--iv-z-overlay);
+  padding:calc(36px + var(--iv-sp-5)) var(--iv-sp-5) var(--iv-sp-5);
   background:var(--iv-surface);overflow:hidden}
 .iv-workflow--max .iv-flow{min-height:0}
 .iv-workflow--max .iv-worklog-body{max-height:240px}
