@@ -1,3 +1,11 @@
+## 实施第五轮：宫格故事板预演（2026-12-04）
+
+- **P1-2 代码侧完成**：新增领域模块 `src/workbench/storyboard-grid.ts`——`buildStoryboardGrid`（3×3 默认、5×5 可选；行数取 `max(列数, ceil(镜头数/列数))`，4 镜排 9 格、空格留白；超过 `MAX_GRID_CELLS`(120) 只画前面这些并报隐藏数）、`resolveGridMedia`（当前 take 优先，其次任务账本/画布产物，空路径不算产物）、`gridSyncGuard`（每镜 3 节点 × 镜头数 > `MAX_WORKFLOW_NODES`(200) 先拒绝）、`gridReviewSummary`、`sortGridShots`。
+- **新面板 `panels/StoryboardGridPanel.tsx`** 挂到剧本页新增的「宫格预演」页签（`split / grid / extract / voice / motion`）：单格显示镜号/景别/时长 + 产物缩略图（图片 `<img>`、视频首帧 + 播放徽标，全部 `object-fit:contain` + `--iv-monitor` 底色），点缩略图走统一预览入口（视频带播放意图）；单格「重拍图片 / 重拍视频」只提交这一镜，图片同步结果登记成 take、视频进任务队列由轮询幂等登记；有 ≥2 条 take 时出现版本下拉；「通过 / 打回」按集存内存快照（`gridReviews`，不入库，切走再回来仍在）；「整表入轨」复用 P1-5 的整集入轨实现（只补缺、不重排）。
+- **顺带收口**：`Workbench` 里「改一镜并落库」抽成 `persistShotChange`，重拍登记与宫格换 take / 重生成共用同一条路（宿主 `saveStoryboard` 是整组覆盖，漏带即删镜头）；`activeEpisode` 声明上移到宫格用到它之前；测试替身 `saveStoryboard` 补收 `takes` / `activeTakeId`（此前替身静默丢弃，重拍相关行为在用例里根本看不见）。
+- **边界**：无新端点、无新持久化字段；审核态不入库（文档口径：内存快照）；格数超过 120 只渲染前 120 格并提示（宫格是二维布局，`VirtualList` 是按行虚拟化的 `<ul>`，本轮不硬套）；真机点验与付费生成未做，`lib/` 未重建。
+- 验证：typecheck 通过；定向 **17/17**（7 领域 + 5 客户端 + 5 页签）；全量 **243 文件通过 / 3 跳过，1656 通过 / 5 跳过 / 0 失败**（较上一轮 +2 文件 / +12 例）。`check:bundle` 仍为既有体积欠账（本轮未重建 `lib/`，未抬基线）。
+
 ## 实施第四轮：画布—时间轴联动（2026-12-04）
 
 - **P1-5 代码侧完成**：新增领域模块 `src/workbench/canvas-timeline.ts`：按 `shotId` 定位产出节点（视频节点优先）、从运行记录按 `startedAt` 取最新产物、整集入轨只补缺不重排已有片段、可更新片段按「轨道 id + 片段 id + shotId」三元组双匹配；更新只换 `assetPath`，时长/速度/转场/字幕不动。画布视频节点新增「送入时间轴」按钮（写入 `clip.shotId`），时间轴片段检查器新增「回开画布」按 revision 一次性定位节点，剧本页新增「整集入轨」按钮（按镜号补视频轨 + 有配音产物时铺音频轨），时间轴头部新增「可更新 n」提示条，应用后写回。新文案键中英三处同步；样式新增 `.iv-node-timeline` / `.iv-timeline-updates`，`WORKBENCH_STYLE_VERSION` → `2026-12-04.4`。

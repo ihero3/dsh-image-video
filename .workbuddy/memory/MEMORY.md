@@ -21,6 +21,9 @@
 
 ## 既定设计决策
 
+- **宫格故事板（P1-2）是二维布局，别硬套 `VirtualList`**（2026-12-04 第五轮）：`VirtualList` 按行窗口化、固定 `rowHeight` 的 `<ul>`，宫格列数变化会让行高变，套不上。当前用 `MAX_GRID_CELLS=120` 封顶 + 界面如实写「只显示前 N 格（共 M 镜）」；要过 120 镜再补行级窗口化。排版口径：行数 `max(列数, ceil(镜数/列数))`，所以 4 镜 3 列 = 3 行 9 格（空格留白）——这是文档验收点名的形状，别改成紧凑排。审核态（通过/打回）按集存 `workbench-store` 内存快照，不入库；整表入轨先过 `gridSyncGuard`（每镜 3 节点，超 `MAX_WORKFLOW_NODES` 拒绝并说明）。
+- **改一镜必须走 `persistShotChange(owner, shotId, update)`**（2026-12-04）：宿主 `saveStoryboard` 是整组覆盖，自己拼 `shots` 时漏带同组其他镜头就等于删镜头。重拍登记、宫格换 take / 重生成都共用它；`update` 返回原对象表示无需改动，不发 RPC。**测试替身 `saveStoryboard` 曾经静默丢弃 `takes`/`activeTakeId`**，导致重拍行为在用例里看不见——已按宿主白名单补收，别删那段。
+- **CSS 是模板字符串，注释里不要写反引号**（2026-12-04 踩两次）：`workbench-style.ts` 整张表在一个 `` ` `` 里，注释里出现反引号会提前闭合，报错是 `TS1005 ',' expected` 而不是 CSS 错误，很难一眼看出。样式里 `border-radius` / `z-index` 只能取令牌（`--iv-r-pill` / `--iv-z-sticky` 等），`client-design-system` 有裸值门禁。
 - **画布↔时间轴只靠 `shotId` 建桥**（2026-12-04，P1-5）：节点 `params.shotId` ↔ `clip.shotId`。整集入轨只补缺、不重排已有片段（用户改过起点/转场的必须原样保留）；片段更新按「轨道 id + 片段 id + shotId」三元组匹配，只换 `assetPath`，不动时长/速度/字幕，避免同镜头误伤。外部请求节点选中（`focusNodeRequest`）要等 `seededId.current === record.id` 才执行，否则切模式挂载时刚选中就被后面的播种 effect 清空。运行记录 `runs` 在 workflow/timeline 两个模式都要保留，离开画布模式别清空，否则时间轴看不到「可更新」提示。
 - **画布播种只认 `record.id`，绝不能按内容判换代**（2026-12-03 定案，是当天反复踩出来的）：画布每次 `onChange` 回写都会生成新 `record` 对象，按「id + 内容指纹」判换代 → 指纹变 → 重播 → 用盘上旧值覆盖 `nodes` 并 `setSelectedIds([])`。用户看到的就是「输入一闪就没了、连检视器都跟着消失」。用 `selfPushed` 之类的标记去区分「自己推的 / 外部换的」不可靠——任何一次无关渲染都会把标记消耗掉。模板市场那种「同 id 整图替换」走独立的 `replaceRevision` effect（历史提交、保住撤销栈），别让播种 effect 掺和。代价：同一集在别处改过、切回来不自动刷新，这个取舍是明确的。
 - **effect 依赖不要放从数组 `find` 出来的对象**（2026-12-03 现场坑）：`activeProject = projects.find(...)`，而统一轮询每 5s `setProjects(新数组)`，宿主每次返回新对象，引用一变 effect 就重跑（重读盘上的图、重拉运行记录）。凡是要「只在换项目时跑」的 effect，依赖写 `activeProject?.id`。

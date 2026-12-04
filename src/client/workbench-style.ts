@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.4'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.5'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1336,6 +1336,30 @@ background:var(--iv-panel-3);cursor:pointer}
 /* 分段与分镜都按「一块一行」纵向铺开，不并排挤占宽度 */
 .iv-sb-list{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-height:0}
 .iv-sb-list>.iv-sb-shot{width:100%}
+/* P1-2 宫格故事板：联络表按列数均分，格子等宽等高；缩略图 contain + 监视器底色（项目硬约定） */
+.iv-grid-wrap{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-grid-head{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+.iv-grid-head>.iv-meta{margin-left:auto}
+.iv-grid{display:grid;gap:var(--iv-sp-2);min-width:0}
+.iv-grid-cell{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0;padding:var(--iv-sp-1);
+  border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
+/* 空格留白：不画虚线框里的图标，联络表只需一眼看出「还差几镜」 */
+.iv-grid-cell--empty{background:transparent;border-style:dashed;opacity:.45;min-height:96px}
+.iv-grid-cell--approved{border-color:color-mix(in srgb,var(--iv-ok) 55%,transparent)}
+.iv-grid-cell--rejected{border-color:color-mix(in srgb,var(--iv-danger) 55%,transparent)}
+.iv-grid-thumb{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:16/9;padding:0;
+  border:0;border-radius:var(--iv-r-xs);background:var(--iv-monitor);overflow:hidden;cursor:pointer}
+.iv-grid-thumb img,.iv-grid-thumb video{width:100%;height:100%;object-fit:contain;display:block}
+.iv-grid-index{position:absolute;top:var(--iv-sp-1);left:var(--iv-sp-1);z-index:var(--iv-z-sticky);min-width:18px;padding:0 4px;
+  border-radius:var(--iv-r-pill);background:rgba(0,0,0,.62);color:#fff;font-size:var(--iv-fs-micro);line-height:16px;text-align:center}
+.iv-grid-play{position:absolute;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;
+  background:rgba(0,0,0,.55);color:#fff;pointer-events:none}
+.iv-grid-none{color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
+.iv-grid-meta{display:flex;align-items:baseline;gap:var(--iv-sp-2);min-width:0}
+.iv-grid-meta-main{font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iv-grid-actions{display:flex;align-items:center;gap:var(--iv-sp-1);flex-wrap:wrap}
+.iv-grid-actions .iv-btn[aria-pressed="true"]{background:var(--iv-acc-soft);color:var(--iv-acc);border-color:var(--iv-acc)}
+.iv-grid-take{min-width:0;flex:1 1 72px;padding:2px 4px;font-size:var(--iv-fs-micro)}
 .iv-sb-shot{display:block;padding:6px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
 .iv-sb-shot-index{display:grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium)}
 .iv-sb-shot-body{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}

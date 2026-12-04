@@ -50,6 +50,21 @@ export type WorkbenchLocaleKey =
   | 'scriptTabExtract'
   | 'scriptTabVoice'
   | 'scriptTabMotion'
+  | 'scriptTabGrid'
+  | 'gridSummary'
+  | 'gridColumnsLabel'
+  | 'gridEmpty'
+  | 'gridNoMedia'
+  | 'gridRegenerateImage'
+  | 'gridRegenerateVideo'
+  | 'gridApprove'
+  | 'gridReject'
+  | 'gridTakeLabel'
+  | 'gridSync'
+  | 'gridSyncHint'
+  | 'gridSyncTooMany'
+  | 'gridSyncNoShots'
+  | 'gridTruncated'
   | 'extractKindLabel'
   | 'extractCostumeTitle'
   | 'extractCostumeDesc'
@@ -1417,6 +1432,21 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptTabExtract: 'Assets',
   scriptTabVoice: 'Voice',
   scriptTabMotion: 'Motion',
+  scriptTabGrid: 'Contact sheet',
+  gridSummary: '{n} shots · {a} approved · {r} rejected',
+  gridColumnsLabel: 'Columns',
+  gridEmpty: 'No shots in this episode yet — split them out on the Storyboard tab first.',
+  gridNoMedia: 'Not generated',
+  gridRegenerateImage: 'New image',
+  gridRegenerateVideo: 'New video',
+  gridApprove: 'Approve',
+  gridReject: 'Reject',
+  gridTakeLabel: 'Take',
+  gridSync: 'Send sheet to timeline',
+  gridSyncHint: 'Appends missing shots to the video track in shot order; existing edits stay untouched.',
+  gridSyncTooMany: '{n} shots ≈ {nodes} canvas nodes at 3 per shot, over the {limit}-node limit. Sync segment by segment, or send individual canvas nodes to the timeline.',
+  gridSyncNoShots: 'Nothing to send — this episode has no shots.',
+  gridTruncated: 'Showing the first {shown} cells ({n} shots total).',
   extractKindLabel: 'What to extract',
   extractCostumeTitle: 'Costume extraction',
   extractCostumeDesc: 'Pull costumes and outfits out of the script; each records its style, wearer and pieces for a costume sheet.',
@@ -2870,6 +2900,21 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptTabExtract: '素材提取',
   scriptTabVoice: '音色',
   scriptTabMotion: '轨迹',
+  scriptTabGrid: '宫格预演',
+  gridSummary: '{n} 镜 · 通过 {a} · 打回 {r}',
+  gridColumnsLabel: '列数',
+  gridEmpty: '这一集还没有分镜，先在「剧本分镜」里拆出镜头。',
+  gridNoMedia: '未生成',
+  gridRegenerateImage: '重拍图片',
+  gridRegenerateVideo: '重拍视频',
+  gridApprove: '通过',
+  gridReject: '打回',
+  gridTakeLabel: '版本',
+  gridSync: '整表入轨',
+  gridSyncHint: '按镜号顺序把缺的镜头补进视频轨，已有剪辑不动。',
+  gridSyncTooMany: '共 {n} 镜，按每镜 3 节点约 {nodes} 个，超过画布上限 {limit}。请按分段分批同步，或用画布节点逐个送入时间轴。',
+  gridSyncNoShots: '没有可入轨的镜头：这一集还没有分镜。',
+  gridTruncated: '只显示前 {shown} 格（共 {n} 镜）。',
   extractKindLabel: '提取什么',
   extractCostumeTitle: '服装提取',
   extractCostumeDesc: '从当前剧本提取所有服装服饰，每条记录款式、颜色、穿着者与配件，可直接用作服装设定图输入。',

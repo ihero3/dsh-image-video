@@ -20,7 +20,7 @@ import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
 import type { OutputFile } from '../src/workbench/outputs.ts'
-import type { EpisodeRecord, EpisodeRefCategory, SegmentRecord, SegmentRef, ShotRecord, StoryboardRecord } from '../src/workbench/episodes.ts'
+import type { EpisodeRecord, EpisodeRefCategory, SegmentRecord, SegmentRef, ShotRecord, ShotTake, StoryboardRecord } from '../src/workbench/episodes.ts'
 import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/workbench/episodes.ts'
 import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
@@ -835,6 +835,25 @@ export function fakeApi(options: {
               ...typeof entry.sound === 'string' ? { sound: entry.sound } : {},
               ...typeof entry.camera === 'string' ? { camera: entry.camera } : {},
               ...typeof entry.finalPrompt === 'string' ? { finalPrompt: entry.finalPrompt } : {},
+              // `P0-4`/`P1-2`：宿主按白名单收 takes 与当前选择；替身同样要收，
+              // 否则「重拍登记 / 宫格换 take」在用例里永远看不到效果。
+              ...Array.isArray(entry.takes)
+                ? {
+                    takes: (entry.takes as ShotTake[]).flatMap((take): ShotTake[] =>
+                      typeof take !== 'object' || take === null
+                        || (take.kind !== 'image' && take.kind !== 'video')
+                        || typeof take.assetPath !== 'string' || typeof take.id !== 'string'
+                        ? []
+                        : [{
+                            id: take.id, kind: take.kind, assetPath: take.assetPath,
+                            createdAt: typeof take.createdAt === 'string' ? take.createdAt : '2026-11-09T00:00:00.000Z',
+                            ...typeof take.prompt === 'string' ? { prompt: take.prompt } : {},
+                            ...typeof take.model === 'string' ? { model: take.model } : {},
+                            ...typeof take.taskId === 'string' ? { taskId: take.taskId } : {},
+                          }]),
+                  }
+                : {},
+              ...typeof entry.activeTakeId === 'string' ? { activeTakeId: entry.activeTakeId } : {},
             }]
           })
         : []

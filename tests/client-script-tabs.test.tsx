@@ -42,17 +42,17 @@ async function pickTextModel(view: ReturnType<typeof render>): Promise<void> {
   fireEvent.change(view.container.querySelector('[data-script-text-model]') as HTMLSelectElement, { target: { value: 'fake::fake-text' } })
 }
 
-describe('剧本生成页 · 四个分区', () => {
+describe('剧本生成页 · 五个分区', () => {
   it('orders the tabs and opens on the split page', async () => {
     const { view } = await renderScript()
     const tabs = [...view.container.querySelectorAll('[data-script-tab]')]
-    expect(tabs.map(tab => tab.getAttribute('data-script-tab'))).toEqual(['split', 'extract', 'voice', 'motion'])
+    expect(tabs.map(tab => tab.getAttribute('data-script-tab'))).toEqual(['split', 'grid', 'extract', 'voice', 'motion'])
     expect(tabs.map(tab => tab.textContent)).toEqual([
-      en.scriptTabSplit, en.scriptTabExtract, en.scriptTabVoice, en.scriptTabMotion,
+      en.scriptTabSplit, en.scriptTabGrid, en.scriptTabExtract, en.scriptTabVoice, en.scriptTabMotion,
     ])
     expect(view.container.querySelector('[data-script-tab="split"]')?.getAttribute('aria-selected')).toBe('true')
     // 宽度不再由 inline flex:1 均分（均分会把「剧本分镜」压成两行），标签宽度交给内容
-    expect(tabs.map(tab => (tab as HTMLElement).style.flex)).toEqual(['', '', '', ''])
+    expect(tabs.map(tab => (tab as HTMLElement).style.flex)).toEqual(['', '', '', '', ''])
     expect(view.container.querySelector('[data-module="pipeline"]')).toBeTruthy()
     expect(view.container.querySelector('[data-script-extract]')).toBeNull()
 
@@ -66,14 +66,14 @@ describe('剧本生成页 · 四个分区', () => {
     const tab = (key: string): HTMLButtonElement =>
       view.container.querySelector(`[data-script-tab="${key}"]`) as HTMLButtonElement
     expect(tab('split').tabIndex).toBe(0)
-    expect(tab('extract').tabIndex).toBe(-1)
+    expect(tab('grid').tabIndex).toBe(-1)
     expect(tab('split').getAttribute('aria-controls')).toBe('script-panel')
     expect(view.container.querySelector('#script-panel')?.getAttribute('role')).toBe('tabpanel')
 
     fireEvent.keyDown(tab('split'), { key: 'ArrowRight' })
-    await waitFor(() => { expect(tab('extract').getAttribute('aria-selected')).toBe('true') })
-    await waitFor(() => { expect(document.activeElement).toBe(tab('extract')) })
-    fireEvent.keyDown(tab('extract'), { key: 'End' })
+    await waitFor(() => { expect(tab('grid').getAttribute('aria-selected')).toBe('true') })
+    await waitFor(() => { expect(document.activeElement).toBe(tab('grid')) })
+    fireEvent.keyDown(tab('grid'), { key: 'End' })
     await waitFor(() => { expect(tab('motion').getAttribute('aria-selected')).toBe('true') })
     fireEvent.keyDown(tab('motion'), { key: 'Home' })
     await waitFor(() => { expect(tab('split').getAttribute('aria-selected')).toBe('true') })

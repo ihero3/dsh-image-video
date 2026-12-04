@@ -47,15 +47,21 @@ import {
 import type { OutputFile } from '../workbench/outputs.ts'
 import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
 import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
-import type { EpisodeRecord, EpisodeRefCategory } from '../workbench/episodes.ts'
+import type { EpisodeRecord, EpisodeRefCategory, ShotRecord, StoryboardRecord } from '../workbench/episodes.ts'
 // `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
-import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
+import { addShotTake, createShotTake, replaceShotTimelineAsset, selectShotTake } from '../workbench/shot-takes.ts'
 // `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
 import {
   applyClipUpdates, findCanvasNodeForShot, findUpdatableClips, latestOutputsByShot,
   planEpisodeTimeline, videoPathForShot,
 } from '../workbench/canvas-timeline.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
+// `P1-2`：宫格故事板。排版/产物/上限判断在领域层，这里只负责接数据与落库。
+import {
+  gridSyncGuard, sortGridShots,
+  type GridMedia, type GridShot, type ShotReview,
+} from '../workbench/storyboard-grid.ts'
+import { StoryboardGridPanel } from './panels/StoryboardGridPanel.tsx'
 import type { ExportRecord, MediaReference, RunningGeneration, TextModelOption, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
@@ -182,16 +188,17 @@ const MODE_ICONS: Record<WorkbenchMode, IconName> = {
   quick: 'bolt', script: 'script', workflow: 'flow', timeline: 'film',
 }
 
-/** 剧本生成页的四个分区标签页（顺序即界面顺序：分镜 / 素材提取 / 音色 / 轨迹）。 */
+/** 剧本生成页的五个分区标签页（顺序即界面顺序：分镜 / 宫格 / 素材提取 / 音色 / 轨迹）。 */
 const SCRIPT_TABS: ReadonlyArray<{ readonly key: WorkbenchScriptTab, readonly label: WorkbenchLocaleKey }> = [
   { key: 'split', label: 'scriptTabSplit' },
+  { key: 'grid', label: 'scriptTabGrid' },
   { key: 'extract', label: 'scriptTabExtract' },
   { key: 'voice', label: 'scriptTabVoice' },
   { key: 'motion', label: 'scriptTabMotion' },
 ]
 /** 分区图标：复用既有图标，不引入 emoji。 */
 const SCRIPT_TAB_ICONS: Record<WorkbenchScriptTab, IconName> = {
-  split: 'storyboard', extract: 'box', voice: 'music', motion: 'motion',
+  split: 'storyboard', grid: 'layers', extract: 'box', voice: 'music', motion: 'motion',
 }
 
 /** 剧本页第几步：1 写剧本 → 2 分段 → 3 分镜；0 表示三步都已完成。 */
@@ -909,6 +916,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [forceTarget, setForceTarget] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | undefined>(undefined)
+  /** `P1-2`：宫格里正在重生成的那一格（按钮置灰，避免重复提交）。 */
+  const [gridBusyShotId, setGridBusyShotId] = useState<string | undefined>(undefined)
 
   // `A149`：快速创作里直接生成（图片同步；视频 wait:false + 轮询任务；可取消）
   const [generatePrompt, setGeneratePrompt] = useWorkbenchField(api, 'generatePrompt')
@@ -1088,8 +1097,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [storedCreateTab, setCreateTab] = useWorkbenchField(api, 'createTab')
   // 融合生图已下线：老会话里持久化的 'fusion' 统一落回生图页。
   const createTab = storedCreateTab === 'video' ? 'video' : 'image'
-  /** 剧本生成页的分区：分镜 / 素材提取 / 音色 / 轨迹（默认分镜）。 */
+  /** 剧本生成页的分区：分镜 / 宫格 / 素材提取 / 音色 / 轨迹（默认分镜）。 */
   const [scriptTab, setScriptTab] = useWorkbenchField(api, 'scriptTab')
+  /** `P1-2`：宫格列数（3×3 / 5×5），跨挂载保留。 */
+  const [gridColumns, setGridColumns] = useWorkbenchField(api, 'gridColumns')
+  /** `P1-2`：按集的「通过 / 打回」内存快照——不入库（文档口径：审核态是本次创作的草稿）。 */
+  const [gridReviews, setGridReviews] = useWorkbenchField(api, 'gridReviews')
   /** 素材提取页当前要提取的类型，切到别的 tab 再回来仍保持。 */
   const [extractCategory, setExtractCategory] = useState<'role' | 'scene' | 'costume' | 'prop'>('role')
   // 导演库里启用中的技能：分段的 Skill 选择器只列这些（技能管理页改动后一起刷新）。
@@ -1917,6 +1930,148 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
   }
 
+  /** 当前集；`episodes/list` 已返回完整记录，无需再拉详情。 */
+  const activeEpisode = episodes.find(episode => episode.id === activeEpisodeId)
+
+  /**
+   * `P1-2`：宫格用的镜头列表——当前集全部镜头，按镜号排序（同号按 id 兜底）。
+   * 依赖 `activeEpisode` 对象本身：分镜增删/改字都会换新对象，重排一次很便宜。
+   */
+  const gridShots = useMemo<GridShot[]>(() => {
+    if (activeEpisode === undefined) return []
+    return sortGridShots(activeEpisode.storyboards.flatMap(storyboard =>
+      storyboard.shots.map(shot => ({ shot, segmentId: storyboard.segmentId }))))
+  }, [activeEpisode])
+
+  /**
+   * `P1-2`：宫格的兜底产物——任务账本里每镜最新一条成功产物，画布节点产物补缺。
+   * 当前 take 由领域层优先取，这里只解决「没登记 take 但确实生成过」的格子。
+   */
+  const gridMediaByShot = useMemo<Record<string, GridMedia>>(() => {
+    const map: Record<string, GridMedia> = {}
+    const stamps: Record<string, string> = {}
+    for (const task of tasks) {
+      if (task.status !== 'succeeded' || task.shotId === undefined || task.outputPath === undefined) continue
+      if (task.kind !== 'image' && task.kind !== 'video') continue
+      const shotId = task.shotId
+      const seen = stamps[shotId]
+      if (seen !== undefined && seen >= task.updatedAt) continue
+      stamps[shotId] = task.updatedAt
+      map[shotId] = { path: task.outputPath, kind: task.kind === 'image' ? 'image' : 'video' }
+    }
+    for (const [shotId, output] of canvasOutputsByShot) {
+      if (map[shotId] === undefined) map[shotId] = { path: output.path, kind: output.kind }
+    }
+    return map
+  }, [tasks, canvasOutputsByShot])
+
+  /** 当前集的宫格审核快照（没有记录时是空对象，不给每格建 state）。 */
+  const gridReviewsForEpisode = activeEpisode === undefined
+    ? {}
+    : gridReviews[activeEpisode.id] ?? {}
+
+  /** `P1-2`：点通过 / 打回；再点一次取消（不做「只能二选一」的强制流）。 */
+  const reviewGridShot = (shotId: string, review: ShotReview | undefined): void => {
+    const episodeId = activeEpisode?.id
+    if (episodeId === undefined) return
+    setGridReviews(previous => {
+      const current = previous[episodeId] ?? {}
+      const next: Record<string, ShotReview> = { ...current }
+      if (review === undefined) delete next[shotId]
+      else next[shotId] = review
+      const all = { ...previous }
+      if (Object.keys(next).length === 0) delete all[episodeId]
+      else all[episodeId] = next
+      return all
+    })
+  }
+
+  /**
+   * `P1-2`：换 take。只改这一镜的 `activeTakeId` 并落库，其他镜与时间轴一概不动。
+   */
+  const changeGridTake = (shot: ShotRecord, takeId: string): void => {
+    void run(async () => {
+      const storyboards = await apiRef.current.listStoryboards(activeEpisode?.id ?? '')
+      const owner = storyboards.find(storyboard => storyboard.shots.some(candidate => candidate.id === shot.id))
+      if (owner === undefined) return
+      await persistShotChange(owner, shot.id, current => selectShotTake(current, takeId))
+    })
+  }
+
+  /**
+   * `P1-2`：单格重生成。
+   *
+   * 图片是同步结果，直接登记成 take（这一格立刻换图）；视频进任务队列，
+   * 由轮询按 `taskId` 幂等登记（与分镜卡同一个口径）。只提交这一镜，其他格不动。
+   */
+  const regenerateGridShot = (shot: ShotRecord, mode: 'image' | 'video'): void => {
+    const project = activeProject
+    const episode = activeEpisode
+    if (project === undefined || episode === undefined) return
+    const segmentId = gridShots.find(item => item.shot.id === shot.id)?.segmentId
+    if (segmentId === undefined) return
+    const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
+    if (prompt === '') { setNotice({ text: t('storyboardEmptyPrompt'), tone: 'error' }); return }
+    const model = mode === 'image' ? shot.imageModel : shot.videoModel
+    setGridBusyShotId(shot.id)
+    void run(async () => {
+      try {
+        const result = await apiRef.current.generateMedia({
+          mediaMode: mode,
+          prompt,
+          projectId: project.id,
+          episodeId: episode.id,
+          segmentId,
+          shotId: shot.id,
+          ...model === undefined || model.trim() === '' ? {} : { model },
+          ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
+        })
+        if (mode === 'image' && result.path !== undefined) {
+          const storyboards = await apiRef.current.listStoryboards(episode.id)
+          const owner = storyboards.find(storyboard => storyboard.shots.some(candidate => candidate.id === shot.id))
+          if (owner !== undefined) {
+            const assetPath = result.path
+            await persistShotChange(owner, shot.id, current => addShotTake(current, createShotTake({
+              kind: 'image', assetPath, createdAt: new Date().toISOString(), prompt,
+            })))
+          }
+        }
+        await loadTasks()
+        await loadOutputs()
+        setNotice({
+          text: mode === 'image'
+            ? t('shotImageDone').replace('{n}', String(shot.order))
+            : t('shotVideoQueued').replace('{n}', String(shot.order)),
+          tone: 'info',
+        })
+      } catch (error) {
+        setNotice({ text: `${t('shotGenerateFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
+      } finally {
+        setGridBusyShotId(undefined)
+      }
+    })
+  }
+
+  /**
+   * `P1-2`：整表入轨。先过节点数闸门（每镜 3 节点，超过画布上限先拒绝并说明），
+   * 放行后走与分镜页同一个整集入轨实现——只补缺、不重排已有剪辑。
+   */
+  const syncGridToTimeline = (): void => {
+    const guard = gridSyncGuard(gridShots.length)
+    if (gridShots.length === 0) { setNotice({ text: t('gridSyncNoShots'), tone: 'error' }); return }
+    if (!guard.ok) {
+      setNotice({
+        text: t('gridSyncTooMany')
+          .replace('{n}', String(guard.shots))
+          .replace('{nodes}', String(guard.nodes))
+          .replace('{limit}', String(guard.limit)),
+        tone: 'error',
+      })
+      return
+    }
+    addEpisodeShotsToTimeline()
+  }
+
   /** `P1-5`：把节点重跑后的新产物换进被点名的片段，其他剪辑参数一律不动。 */
   const applyUpdatableClips = (): void => {
     if (timeline === undefined || updatableClips.length === 0) return
@@ -2582,8 +2737,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     : t('paneResourcesNamed').replace('{series}', activeProject.name)
 
   // ---- 集：当前集、集内引用与增删移 ------------------------------------------
-  /** 当前集；`episodes/list` 已返回完整记录，无需再拉详情。 */
-  const activeEpisode = episodes.find(episode => episode.id === activeEpisodeId)
   /** 本集引用的资源；资源已从资源库删除时解析为 undefined，界面灰显。 */
   const episodeResourceRows = (activeEpisode?.resourceRefs ?? []).map(ref => ({
     ref,
@@ -2813,11 +2966,36 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }, [])
 
   /**
+   * 改一镜并落库，同时刷新本地集快照。
+   *
+   * 重拍登记（`P0-4`）与宫格换 take / 重生成（`P1-2`）走同一条路：只替换目标镜头，
+   * 同组分镜的其他镜头原样带回去——宿主 `saveStoryboard` 是整组覆盖，漏带就等于删镜头。
+   * `update` 返回原对象表示无需改动，不发 RPC。
+   */
+  async function persistShotChange(
+    owner: StoryboardRecord,
+    shotId: string,
+    update: (shot: ShotRecord) => ShotRecord,
+  ): Promise<void> {
+    const shot = owner.shots.find(candidate => candidate.id === shotId)
+    if (shot === undefined) return
+    const next = update(shot)
+    if (next === shot) return
+    await apiRef.current.saveStoryboard({
+      id: owner.id, episodeId: owner.episodeId, segmentId: owner.segmentId,
+      ...owner.skillId === undefined ? {} : { skillId: owner.skillId },
+      shots: owner.shots.map(candidate => (candidate.id === shotId ? next : candidate)),
+    })
+    const updated = await apiRef.current.getEpisode(owner.episodeId)
+    setEpisodes(current => current.map(episode => (episode.id === updated.id ? updated : episode)))
+  }
+
+  const seenShotTakesRef = useRef<Set<string>>(new Set())
+  /**
    * `P0-4`：异步视频成功后，把带 `shotId` 的任务登记为该镜的新 take，并按 shotId 回链
    * 替换时间轴片段。幂等两层：taskId 派生的 take id（领域层去重）+ 本地 seen 集合（少发 RPC）。
    * 失败只留到下一轮重试，不弹错打断创作；配音（audio）不占画面轨，跳过。
    */
-  const seenShotTakesRef = useRef<Set<string>>(new Set())
   const syncShotTakes = useCallback(async (resolved: readonly TaskRecord[]): Promise<void> => {
     for (const task of resolved) {
       if (task.status !== 'succeeded' || task.kind === 'audio'
@@ -2827,21 +3005,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       try {
         const storyboards = await apiRef.current.listStoryboards(task.episodeId)
         const owner = storyboards.find(storyboard => storyboard.shots.some(shot => shot.id === task.shotId))
-        const shot = owner?.shots.find(candidate => candidate.id === task.shotId)
-        if (owner !== undefined && shot !== undefined) {
-          const nextShot = addShotTake(shot, createShotTake({
-            kind: task.kind, assetPath: task.outputPath, createdAt: task.updatedAt,
+        // 闭包里拿不到上面那轮 `kind !== 'audio'` 的收窄，先落成字面量类型
+        const kind: 'image' | 'video' = task.kind === 'image' ? 'image' : 'video'
+        const outputPath = task.outputPath
+        if (owner !== undefined) {
+          await persistShotChange(owner, task.shotId, shot => addShotTake(shot, createShotTake({
+            kind, assetPath: outputPath, createdAt: task.updatedAt,
             prompt: task.prompt, model: task.model, taskId: task.id,
-          }))
-          if (nextShot !== shot) {
-            await apiRef.current.saveStoryboard({
-              id: owner.id, episodeId: owner.episodeId, segmentId: owner.segmentId,
-              ...owner.skillId === undefined ? {} : { skillId: owner.skillId },
-              shots: owner.shots.map(candidate => candidate.id === shot.id ? nextShot : candidate),
-            })
-            const updated = await apiRef.current.getEpisode(task.episodeId)
-            setEpisodes(current => current.map(episode => (episode.id === updated.id ? updated : episode)))
-          }
+          })))
         }
         const current = timelineRef.current
         if (current !== undefined) {
@@ -5109,7 +5280,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             onNotice={(text, tone) => { setNotice({ text, tone }) }}
                           />
                         )
-                        : (
+                        : scriptTab === 'grid'
+                          ? (
+                            <StoryboardGridPanel
+                              t={t}
+                              shots={gridShots}
+                              mediaByShot={gridMediaByShot}
+                              columns={gridColumns}
+                              onColumns={setGridColumns}
+                              reviews={gridReviewsForEpisode}
+                              onReview={reviewGridShot}
+                              onPreview={previewAsset}
+                              onRegenerate={regenerateGridShot}
+                              onTake={changeGridTake}
+                              onSyncTimeline={syncGridToTimeline}
+                              busyShotId={gridBusyShotId}
+                              busy={busy}
+                            />
+                          )
+                          : (
                           <MotionPanel
                             api={apiRef.current}
                             t={t}
