@@ -72,6 +72,19 @@ describe('B-12 task card', () => {
     expect(track?.clips.map(clip => clip.assetPath)).toEqual(['/tmp/outputs/tsk-1.mp4'])
   })
 
+  it('P0-4：带 shotId 的产物入轨时写入回链，供单镜重拍定位替换', async () => {
+    const { host, view } = renderTasks([task('tsk-shot', {
+      episodeId: 'ep-1', segmentId: 'seg-1', shotId: 'shot-3',
+    })])
+    await cardOf(view, 'tsk-shot')
+
+    fireEvent.click(screen.getByRole('button', { name: en.addToTimeline }))
+
+    await waitFor(() => { expect(host.timelines).toHaveLength(1) })
+    const clip = host.timelines[0]?.tracks.find(item => item.kind === 'video')?.clips[0]
+    expect(clip?.shotId).toBe('shot-3')
+  })
+
   it('加入时间轴时回填产物真实时长，而不是写死 3s（2026-11-29）', async () => {
     const { host, view } = renderTasks([task('tsk-dur')], () => ({ durationMs: 10_000 }))
     await cardOf(view, 'tsk-dur')

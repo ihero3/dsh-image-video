@@ -20,6 +20,7 @@ import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
 import { switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
 import { SharedScriptInput } from './panels/SharedScriptInput.tsx'
+import { PipelinePlanPanel } from './panels/PipelinePlanPanel.tsx'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from './skill-tokens.tsx'
 import type { WorkbenchLocaleKey } from './locales.ts'
 
@@ -345,6 +346,16 @@ export function PipelineCard(props: PipelineCardProps) {
         </div>
         {error === undefined ? null : <p className="iv-err" data-pipeline-error="true">{error}</p>}
         {notice === undefined ? null : <p className="iv-meta" data-pipeline-notice="true">{notice}</p>}
+        <PipelinePlanPanel
+          api={api}
+          t={t}
+          projectId={projectId}
+          script={cleanScript}
+          onNotice={(text, tone) => {
+            if (tone === 'error') setError(text)
+            else setNotice(text)
+          }}
+        />
       </div>
     </div>
   )

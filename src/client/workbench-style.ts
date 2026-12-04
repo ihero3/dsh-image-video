@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-03.7'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1383,6 +1383,9 @@ background:var(--iv-panel-3);cursor:pointer}
 /* 镜头标题：秒数标签放到输入框后面，省掉一整行；操作簇贴引用按钮上方 */
 .iv-shot-duration{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-shot-duration .iv-input{width:64px;flex:0 0 64px}
+/* P0-4 take 选择：和无 take 的镜头保持同一标题行高度 */
+.iv-shot-take{display:inline-flex;align-items:center;gap:var(--iv-sp-1);white-space:nowrap}
+.iv-shot-take .iv-input{width:76px;flex:0 0 76px;padding:2px 4px;font:inherit}
 .iv-shot-actions{flex-wrap:nowrap}
 .iv-seg-peek{font-size:var(--iv-fs-meta);color:var(--iv-tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 100%}
 .iv-dur-row{display:flex;align-items:center;gap:var(--iv-sp-2)}
@@ -1446,6 +1449,15 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-plan-row{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap;align-items:flex-end}
 .iv-plan-field{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0;font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-plan-field .iv-input{width:88px}
+/* P0-2 对话式计划卡：默认折叠，不抢「生成剧本」的主按钮层级 */
+.iv-plan-details{border-top:1px solid var(--iv-line);margin-top:var(--iv-sp-3);padding-top:var(--iv-sp-3)}
+.iv-plan-summary{cursor:pointer;color:var(--iv-tx2);font-size:var(--iv-fs-meta);padding:var(--iv-sp-1) 0}
+.iv-plan-summary:hover{color:var(--iv-tx)}
+.iv-plan-notes,.iv-plan-result,.iv-plan-runs{display:flex;flex-direction:column;gap:var(--iv-sp-1);margin-top:var(--iv-sp-3)}
+.iv-plan-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--iv-sp-2);margin-top:var(--iv-sp-3)}
+.iv-plan-fields .iv-plan-field .iv-input{width:100%}
+.iv-plan-result{padding:var(--iv-sp-3);border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-plan-runs .iv-meta{display:flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-ico--up{transform:rotate(-90deg)}
 .iv-ico--down{transform:rotate(90deg)}
 /* B-16 导出历史面板 */

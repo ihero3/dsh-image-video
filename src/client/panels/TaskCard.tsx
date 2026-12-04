@@ -23,8 +23,8 @@ export interface TaskCardProps {
   readonly onPreview: (path: string, kind: MediaKind) => void
   /** 把产物路径塞回快速生成的参考图选择器。 */
   readonly onUseAsReference: (path: string, kind: MediaKind) => void
-  /** 追加到当前项目时间轴；无项目/时间轴不可用时为 `undefined`。 */
-  readonly onAddToTimeline: ((path: string) => void) | undefined
+  /** 追加到当前项目时间轴；第二参数是 `P0-4` 的分镜回链 id（任务账本已带）。 */
+  readonly onAddToTimeline: ((path: string, shotId?: string) => void) | undefined
   readonly onTasksChanged: () => Promise<void>
   readonly onAssetsChanged: () => Promise<void>
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
@@ -176,7 +176,7 @@ export function TaskCard(props: TaskCardProps) {
             className="iv-btn iv-btn--sm"
             title={onAddToTimeline === undefined ? t('noTimelinesHint') : t('addToTimelineHint')}
             disabled={!canOperate || onAddToTimeline === undefined}
-            onClick={() => { if (path !== undefined) onAddToTimeline?.(path) }}
+            onClick={() => { if (path !== undefined) onAddToTimeline?.(path, task.shotId) }}
           >
             <Icon name="film" size={11} />{t('addToTimeline')}
           </button>

@@ -674,6 +674,7 @@ export type WorkbenchLocaleKey =
   | 'storyboardSave'
   | 'shotName'
   | 'shotGenerateImage'
+  | 'shotTakeLabel'
   | 'shotGenerateVideo'
   | 'shotGenerating'
   | 'shotImageDone'
@@ -931,6 +932,25 @@ export type WorkbenchLocaleKey =
   | 'pipelineShotsCount'
   | 'pipelineWarnings'
   | 'pipelineNeedsProject'
+  | 'pipelinePlanOpen'
+  | 'pipelinePlanHint'
+  | 'pipelinePlanRequest'
+  | 'pipelinePlanRequestPlaceholder'
+  | 'pipelinePlanCompose'
+  | 'pipelinePlanComposing'
+  | 'pipelinePlanRecognized'
+  | 'pipelinePlanMode'
+  | 'pipelinePlanRatio'
+  | 'pipelinePlanShotsCount'
+  | 'pipelinePlanDuration'
+  | 'pipelinePlanBudget'
+  | 'pipelinePlanWarnings'
+  | 'pipelinePlanConfirm'
+  | 'pipelinePlanRunning'
+  | 'pipelinePlanDone'
+  | 'pipelinePlanRuns'
+  | 'pipelinePlanRetry'
+  | 'pipelinePlanNoScript'
   | 'pipelineMissingTitle'
   | 'pipelineMissingHint'
   | 'pipelineMissingNone'
@@ -1281,6 +1301,25 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineShotsCount: 'shots',
   pipelineWarnings: 'Note',
   pipelineNeedsProject: 'Create or pick a series first',
+  pipelinePlanOpen: 'One-line film plan',
+  pipelinePlanHint: 'Describe what you want. Planning costs nothing; generation starts only after you confirm.',
+  pipelinePlanRequest: 'Your request',
+  pipelinePlanRequestPlaceholder: 'e.g. turn this script into a 30-second vertical film',
+  pipelinePlanCompose: 'Build plan (no charge)',
+  pipelinePlanComposing: 'Planning…',
+  pipelinePlanRecognized: 'Understood',
+  pipelinePlanMode: 'Mode',
+  pipelinePlanRatio: 'Ratio',
+  pipelinePlanShotsCount: 'Shots',
+  pipelinePlanDuration: 'Sec / shot',
+  pipelinePlanBudget: 'Estimated calls: {n} total ({i} images, {v} videos)',
+  pipelinePlanWarnings: 'Notes',
+  pipelinePlanConfirm: 'Confirm & run',
+  pipelinePlanRunning: 'Running…',
+  pipelinePlanDone: 'Started. Check the run list below.',
+  pipelinePlanRuns: 'Runs',
+  pipelinePlanRetry: 'Retry failed',
+  pipelinePlanNoScript: 'Write a script first',
   pipelineMissingTitle: 'Missing materials',
   pipelineMissingHint: 'Names the script mentions but the resource library does not have yet. Strict mode refuses to run; register one and matching re-runs automatically.',
   pipelineMissingNone: 'No missing materials detected',
@@ -2013,6 +2052,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardSave: 'Save storyboard',
   shotName: 'Shot {n}',
   shotGenerateImage: 'Generate image',
+  shotTakeLabel: 'Take',
   shotGenerateVideo: 'Generate video',
   shotGenerating: 'Generating…',
   shotImageDone: 'Shot {n} image generated.',
@@ -2665,6 +2705,25 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineShotsCount: '个分镜',
   pipelineWarnings: '提醒',
   pipelineNeedsProject: '先创建或选择一个剧集',
+  pipelinePlanOpen: '一句话成片计划',
+  pipelinePlanHint: '用一句话描述需求。生成计划不花钱，确认后才开始调用生成。',
+  pipelinePlanRequest: '你的要求',
+  pipelinePlanRequestPlaceholder: '例如：把这段剧本做成 30 秒竖屏成片',
+  pipelinePlanCompose: '生成计划（不花钱）',
+  pipelinePlanComposing: '编排中…',
+  pipelinePlanRecognized: '识别到',
+  pipelinePlanMode: '模式',
+  pipelinePlanRatio: '比例',
+  pipelinePlanShotsCount: '镜数',
+  pipelinePlanDuration: '每镜秒数',
+  pipelinePlanBudget: '预计调用 {n} 次（生图 {i} / 生视频 {v}）',
+  pipelinePlanWarnings: '提醒',
+  pipelinePlanConfirm: '确认并执行',
+  pipelinePlanRunning: '执行中…',
+  pipelinePlanDone: '已开始执行，可在下方运行记录看进度',
+  pipelinePlanRuns: '运行记录',
+  pipelinePlanRetry: '重试失败节点',
+  pipelinePlanNoScript: '请先写剧本',
   pipelineMissingTitle: '物料缺失',
   pipelineMissingHint: '剧本提到、剧集资源里还没有的角色/场景/物品：照常能生成，但这些物料没有参考图，一致性不保证；登记后会自动重新匹配。',
   pipelineMissingNone: '未检测到缺失物料',
@@ -3397,6 +3456,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardSave: '保存分镜',
   shotName: '镜头 {n}',
   shotGenerateImage: '生成图片',
+  shotTakeLabel: '版本',
   shotGenerateVideo: '生成视频',
   shotGenerating: '生成中…',
   shotImageDone: '镜头 {n} 图片已生成。',

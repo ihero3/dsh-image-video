@@ -48,6 +48,8 @@ import type { OutputFile } from '../workbench/outputs.ts'
 import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
 import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
 import type { EpisodeRecord, EpisodeRefCategory } from '../workbench/episodes.ts'
+// `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
+import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
 import type { ExportRecord, MediaReference, RunningGeneration, TextModelOption, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
@@ -775,6 +777,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [runBusy, setRunBusy] = useState(false)
   // 时间轴（阶段 5）：三轨 + clip，改动去抖落库
   const [timeline, setTimeline] = useState<TimelineRecord | undefined>(undefined)
+  // 轮询回调（loadTasks）在 timeline state 之后定义，但要读当前时间轴；用 ref 固定，不进依赖。
+  const timelineRef = useRef(timeline)
+  timelineRef.current = timeline
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
   const [clipAssetPath, setClipAssetPath] = useState('')
   const [subtitleDraft, setSubtitleDraft] = useState('')
@@ -1812,8 +1817,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 快速生成模式下时间轴没有载入（`timeline === undefined`），所以先读回该项目已有文档，
    * 没有就新建一份，追加后立即落库 —— 不依赖时间轴模式的去抖保存。
    * @param path - 产物在 outputs 里的路径。
+   * @param shotId - `P0-4` 回链：来自分镜/任务时写入片段，重拍后按它定位替换。
    */
-  const appendToTimeline = (path: string): void => {
+  const appendToTimeline = (path: string, shotId?: string): void => {
     const project = activeProject
     if (project === undefined) return
     void run(async () => {
@@ -1829,6 +1835,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       const clip: TimelineClip = {
         id: nextClipId(), startMs: end,
         durationMs: await probeClipDurationMs(apiRef.current, path), assetPath: path,
+        ...shotId === undefined || shotId === '' ? {} : { shotId },
       }
       const tracks = videoTrack === undefined
         ? [...doc.tracks, { id: 'track-video', kind: 'video' as const, clips: [clip] }]
@@ -2718,10 +2725,62 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setOutputs(await apiRef.current.listOutputs())
   }, [])
 
+  /**
+   * `P0-4`：异步视频成功后，把带 `shotId` 的任务登记为该镜的新 take，并按 shotId 回链
+   * 替换时间轴片段。幂等两层：taskId 派生的 take id（领域层去重）+ 本地 seen 集合（少发 RPC）。
+   * 失败只留到下一轮重试，不弹错打断创作；配音（audio）不占画面轨，跳过。
+   */
+  const seenShotTakesRef = useRef<Set<string>>(new Set())
+  const syncShotTakes = useCallback(async (resolved: readonly TaskRecord[]): Promise<void> => {
+    for (const task of resolved) {
+      if (task.status !== 'succeeded' || task.kind === 'audio'
+        || task.shotId === undefined || task.shotId === ''
+        || task.outputPath === undefined || task.episodeId === undefined
+        || seenShotTakesRef.current.has(task.id)) continue
+      try {
+        const storyboards = await apiRef.current.listStoryboards(task.episodeId)
+        const owner = storyboards.find(storyboard => storyboard.shots.some(shot => shot.id === task.shotId))
+        const shot = owner?.shots.find(candidate => candidate.id === task.shotId)
+        if (owner !== undefined && shot !== undefined) {
+          const nextShot = addShotTake(shot, createShotTake({
+            kind: task.kind, assetPath: task.outputPath, createdAt: task.updatedAt,
+            prompt: task.prompt, model: task.model, taskId: task.id,
+          }))
+          if (nextShot !== shot) {
+            await apiRef.current.saveStoryboard({
+              id: owner.id, episodeId: owner.episodeId, segmentId: owner.segmentId,
+              ...owner.skillId === undefined ? {} : { skillId: owner.skillId },
+              shots: owner.shots.map(candidate => candidate.id === shot.id ? nextShot : candidate),
+            })
+            const updated = await apiRef.current.getEpisode(task.episodeId)
+            setEpisodes(current => current.map(episode => (episode.id === updated.id ? updated : episode)))
+          }
+        }
+        const current = timelineRef.current
+        if (current !== undefined) {
+          const tracks = replaceShotTimelineAsset(current.tracks, task.shotId, task.outputPath)
+          if (tracks !== current.tracks) {
+            const stored = await apiRef.current.saveTimeline({
+              id: current.id, projectId: current.projectId, name: current.name, tracks,
+              frameRate: current.frameRate, burnSubtitles: current.burnSubtitles,
+              exportFormat: current.exportFormat, normalizeLoudness: current.normalizeLoudness,
+            })
+            setTimeline(stored)
+            setTimelineState('saved')
+          }
+        }
+        seenShotTakesRef.current.add(task.id)
+      } catch {
+        // 宿主暂时不可用时等下一跳；不写 seen，下一轮继续尝试
+      }
+    }
+  }, [])
+
   const loadTasks = useCallback(async () => {
     const resolved = await apiRef.current.listTasks()
     setTasks(resolved)
-  }, [])
+    void syncShotTakes(resolved)
+  }, [syncShotTakes])
 
   const loadResources = useCallback(async (projectId: string) => {
     setResources(await apiRef.current.listResources(projectId))

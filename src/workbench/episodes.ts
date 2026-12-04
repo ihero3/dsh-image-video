@@ -77,6 +77,26 @@ export interface SegmentRef {
   readonly order: number
 }
 
+/**
+ * 一次分镜重拍留下的产物（`P0-4`）。
+ *
+ * `taskId` 同时是幂等键：异步视频在轮询里可能多次被看到成功，登记 take 时按它去重，
+ * 不会每 2 秒往镜头里塞一条。
+ */
+export interface ShotTake {
+  readonly id: string
+  readonly kind: 'image' | 'video'
+  /** 宿主 outputs 里的文件路径（与时间轴 `clip.assetPath` 同口径）。 */
+  readonly assetPath: string
+  readonly createdAt: string
+  readonly prompt?: string
+  readonly model?: string
+  readonly taskId?: string
+}
+
+/** 一个镜头最多保留多少个 take；超出后丢最旧的，避免剧本无限膨胀。 */
+export const MAX_SHOT_TAKES = 20
+
 /** 一个分镜镜头。 */
 export interface ShotRecord {
   readonly id: string
@@ -95,6 +115,10 @@ export interface ShotRecord {
   readonly camera?: string
   /** 合成后的最终提示词：由结构化字段 + 两段提示词拼出，可手工再改。 */
   readonly finalPrompt?: string
+  /** 重拍产物（旧镜头没有，按「无」处理）；最新一条在末尾。 */
+  readonly takes?: readonly ShotTake[]
+  /** 当前选用的 take id；指向不存在的 take 时按最新一条处理。 */
+  readonly activeTakeId?: string
 }
 
 /** 一个分段对应的一组分镜。 */
@@ -368,6 +392,38 @@ export function normalizeSegmentRefs(value: unknown): SegmentRef[] {
  * @returns 规范化后的镜头。
  * @throws {Error} 结构不合法时。
  */
+/**
+ * 校验一个镜头的 take 列表（`P0-4`）。
+ *
+ * 严格但加法：老镜头没有 `takes` 就返回空数组；格式错了直接拒绝，不静默丢字段——
+ * 重拍记录一旦被悄悄丢掉，用户会看到「明明生成过却不能切回旧 take」。
+ */
+function normalizeShotTakes(value: unknown): ShotTake[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('镜头 takes 必须是数组')
+  if (value.length > MAX_SHOT_TAKES) throw new Error(`镜头 takes 最多 ${MAX_SHOT_TAKES} 条`)
+  return value.map((raw, index) => {
+    if (typeof raw !== 'object' || raw === null) throw new Error(`takes[${index}] 必须是对象`)
+    const entry = raw as Record<string, unknown>
+    const id = typeof entry.id === 'string' && entry.id.trim() !== '' ? entry.id.trim() : newWorkbenchId('take')
+    const assetPath = typeof entry.assetPath === 'string' ? entry.assetPath.trim() : ''
+    if (assetPath === '') throw new Error(`takes[${index}].assetPath 不能为空`)
+    if (entry.kind !== 'image' && entry.kind !== 'video') throw new Error(`takes[${index}].kind 必须是 image 或 video`)
+    const createdAt = typeof entry.createdAt === 'string' && entry.createdAt.trim() !== ''
+      ? entry.createdAt.trim()
+      : new Date().toISOString()
+    const prompt = normalizeOptionalId(entry.prompt, `takes[${index}].prompt`)
+    const model = normalizeOptionalId(entry.model, `takes[${index}].model`)
+    const taskId = normalizeOptionalId(entry.taskId, `takes[${index}].taskId`)
+    return {
+      id, kind: entry.kind, assetPath, createdAt,
+      ...prompt === undefined ? {} : { prompt },
+      ...model === undefined ? {} : { model },
+      ...taskId === undefined ? {} : { taskId },
+    }
+  })
+}
+
 export function normalizeShots(value: unknown): ShotRecord[] {
   if (!Array.isArray(value)) throw new Error('shots 必须是数组')
   const shots = value.map((raw, index) => {
@@ -385,6 +441,8 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const sound = normalizeShotMeta(entry.sound, '音效')
     const camera = normalizeShotMeta(entry.camera, '运镜')
     const finalPrompt = normalizePromptText(entry.finalPrompt)
+    const takes = normalizeShotTakes(entry.takes)
+    const activeTakeId = normalizeOptionalId(entry.activeTakeId, '当前 take')
     return {
       id,
       order,
@@ -400,6 +458,9 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...sound === '' ? {} : { sound },
       ...camera === '' ? {} : { camera },
       ...finalPrompt === '' ? {} : { finalPrompt },
+      ...takes.length === 0 ? {} : { takes },
+      // 指向不存在的 take 时宁可当「无选择」（界面走最新一条），不把脏 id 落库
+      ...activeTakeId === undefined || !takes.some(take => take.id === activeTakeId) ? {} : { activeTakeId },
     }
   })
   return shots

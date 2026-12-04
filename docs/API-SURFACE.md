@@ -97,7 +97,7 @@
 | | | | |
 
 **当前待认领：0 条**（2026-10-26 全部认领：`media/generate` 转发 `media[]`/`realPerson`；A-4 `media/compose`（含 B-3 姿态/镜头/裁剪）；A-5 提示词库；B-18 `pipelines/*` 的 `resourceIds` + `matchedResources`）。
-已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`workflows/run.exactOnly`（恰好这些节点、不带下游，2026-12-03）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、`clip.shotId?`（2026-12-04，分镜回链加法字段；空串/非字符串拒收，旧片段不补默认值）、`voice-synthesize` 节点（2026-12-04，`planned` → `runnable`；复用 `generate_speech`，产物登记 audio 资产；宿主缺语音工具时节点如实失败）、
+已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`workflows/run.exactOnly`（恰好这些节点、不带下游，2026-12-03）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、`clip.shotId?`（2026-12-04，分镜回链加法字段；空串/非字符串拒收，旧片段不补默认值）、`shot.takes?/activeTakeId?`（2026-12-04，分镜重拍产物；`id`/非空 `assetPath`/`kind` 必填，`taskId` 作幂等键，最多 20 条；指向不存在 take 的 `activeTakeId` 静默丢弃）、`voice-synthesize` 节点（2026-12-04，`planned` → `runnable`；复用 `generate_speech`，产物登记 audio 资产；宿主缺语音工具时节点如实失败）、
 `timelines/save.exportFormat`、`maintenance/retention`、`diagnostics.outputs`、`diagnostics.renders.stats`、`workflow templates/from-template`、`timeline add-subtitles`。
  |
 

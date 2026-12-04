@@ -23,6 +23,7 @@ import {
   MAX_SEGMENT_DURATION_SEC, MIN_SEGMENT_DURATION_SEC, SEGMENT_DURATION_PRESETS,
 } from '../../workbench/episodes.ts'
 import type { FinalPromptLabels } from '../../workbench/episodes.ts'
+import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { planStoryboard, type StoryboardShot } from '../../workbench/storyboard.ts'
 import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
 import { MAX_SPLIT_SEGMENTS } from '../../workbench/script-split.ts'
@@ -1722,6 +1723,32 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                   >
                     <span className="iv-sb-shot-index">{shot.order}</span>
                     <span className="iv-micro">{t('shotName').replace('{n}', String(shot.order))}</span>
+                    {/* `P0-4`：重拍产物可切回；没有 take 的老镜头不显示这一格 */}
+                    {shot.takes === undefined || shot.takes.length === 0 ? null : (
+                      <label className="iv-shot-take" data-shot-takes={shot.id}>
+                        <span className="iv-meta">{t('shotTakeLabel')}</span>
+                        <select
+                          className="iv-input"
+                          data-shot-take-select={shot.id}
+                          value={activeShotTake(shot)?.id ?? ''}
+                          onClick={event => { event.stopPropagation() }}
+                          onChange={event => {
+                            event.stopPropagation()
+                            const chosen = event.target.value
+                            updateStoryboard(segment.id, current => ({
+                              ...current,
+                              shots: current.shots.map(candidate => (candidate.id === shot.id
+                                ? selectShotTake(candidate, chosen)
+                                : candidate)),
+                            }))
+                          }}
+                        >
+                          {shot.takes.map((item, takeIndex) => (
+                            <option key={item.id} value={item.id}>{takeIndex + 1} · {item.kind}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     <span className="iv-shot-duration">
                       <input
                         className="iv-input"
