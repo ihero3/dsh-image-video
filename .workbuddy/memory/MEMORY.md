@@ -5,6 +5,7 @@
 - `pnpm run typecheck`（两份 tsconfig）
 - 定向 vitest → 全量 `pnpm exec vitest run --maxWorkers=2 --retry=0`
 - 必要时 `pnpm exec tsdown` 打包
+- **`check:bundle` 量的是磁盘上 `lib/` 的产物**（`lib/` 在 `.gitignore`）。不先 `pnpm exec tsdown` 就直接跑门禁，数字永远是上一次构建的——2026-12-04 之前连续几轮都以为「只超 185 B 属既有欠账」，其实真实值已超 33 KB（P0-1~P1-2 六轮全没进账）。**改完界面/渲染代码要 `tsdown && check:bundle` 一起跑**。
 - 汇报如实给数字（含 skipped）；失败先说失败，别宣称完成
 
 ## 代码约定

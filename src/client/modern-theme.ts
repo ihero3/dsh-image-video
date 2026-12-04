@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-02.3'
+export const MODERN_THEME_VERSION = '2026-12-04.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -349,6 +349,26 @@ font-size:13px;line-height:1.55;
 .iv .iv-clip-ins-field--tight .iv-input{width:64px}
 .iv .iv-clip-ins-field .iv-color{width:44px;height:26px;padding:1px 2px}
 .iv .iv-clip-ins-empty{margin:0;padding:var(--iv-sp-3);border:1px dashed var(--iv-line-2);border-radius:var(--iv-r)}
+
+/* 片段表现力（P1-3）：关键帧表格 / 调色预设 / 字幕预设 / 音频波形 */
+.iv .iv-kf{flex:1 1 100%;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv .iv-kf-head{display:flex;align-items:center;gap:var(--iv-sp-2)}
+.iv .iv-kf-title{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
+.iv .iv-kf-empty{margin:0}
+.iv .iv-kf-rows{display:flex;flex-direction:column;gap:2px;overflow-x:auto}
+.iv .iv-kf-row{display:flex;align-items:center;gap:var(--iv-sp-1);min-width:0}
+.iv .iv-kf-row>span{flex:1 1 0;min-width:0;font-size:var(--iv-fs-micro);color:var(--iv-tx3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iv .iv-kf-row .iv-input{flex:1 1 0;min-width:0;width:100%;height:24px;padding:0 4px;font-size:var(--iv-fs-micro)}
+.iv .iv-kf-row .iv-btn{flex:none;width:24px;height:24px;padding:0;justify-content:center}
+.iv .iv-kf-row--head .iv-btn{visibility:hidden}
+.iv .iv-kf-hint{margin:0}
+.iv .iv-preset-row{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
+.iv .iv-clip-ins-field-label{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
+.iv .iv-inline-check{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
+/* 波形压在片段下半部：文件名那一行保持干净，字不被波形顶花 */
+.iv .iv-clip-wave{position:absolute;left:8px;right:20px;bottom:1px;width:calc(100% - 28px);height:46%;
+  pointer-events:none;color:var(--iv-tx3);opacity:.85}
 
 /* === 时间轴精剪 === */
 /* 根为弹性列，监视器是唯一可伸缩项：「监视器 + 轨道同屏」由布局保证，不靠 magic number */

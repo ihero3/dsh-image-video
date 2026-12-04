@@ -84,6 +84,9 @@ import { ModelCardsPanel } from './panels/ModelCardsPanel.tsx'
 import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
+import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
+import { fitKeyframesToClip } from '../workbench/clip-effects.ts'
+import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
 import { ScriptExtractPanel } from './panels/ScriptExtractPanel.tsx'
@@ -1809,11 +1812,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setTimelineState('dirty')
   }
 
-  /** 时间轴通用改法：换掉某个片段（`B14` clip 控件共用）。 */
+  /**
+   * 时间轴通用改法：换掉某个片段（`B14` clip 控件共用）。
+   *
+   * 统一在这里把关键帧收进新时长（`P1-3`）：改时长/改变速都会让片段内坐标变短，
+   * 而宿主校验对越界关键帧是「直接拒」——不在这里收，用户拖一下右手柄就会存不进去。
+   */
   const patchClip = (trackId: string, clipId: string, update: (clip: TimelineClip) => TimelineClip): void => {
     patchTrack(trackId, track => ({
       ...track,
-      clips: track.clips.map(clip => (clip.id === clipId ? update(clip) : clip)),
+      clips: track.clips.map(clip => {
+        if (clip.id !== clipId) return clip
+        const next = update(clip)
+        if (next.keyframes === undefined || next.keyframes.length === 0) return next
+        return { ...next, keyframes: fitKeyframesToClip(next.keyframes, effectiveDurationMs(next)) }
+      }),
     }))
   }
 
@@ -5847,10 +5860,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         </div>
                                         {track.kind === 'subtitle'
                                           ? null
-                                          /* 图片片段给缩略底；视频/音频需要抽帧或解码，本批不做 */
+                                          /* 图片片段给缩略底；音频片段给波形（P1-3），视频仍只显示文件名 */
                                           : clip.assetPath !== undefined && /\.(png|jpe?g|webp|gif)$/i.test(clip.assetPath)
                                             ? <span className="iv-clip-thumb-wrap"><img className="iv-clip-thumb" alt="" src={`/outputs/${encodeURIComponent(baseName(clip.assetPath))}`} /></span>
-                                            : null}
+                                            : track.kind === 'audio' && clip.assetPath !== undefined
+                                              ? <ClipWaveform assetPath={clip.assetPath} inMs={clip.inMs} durationMs={clip.durationMs} />
+                                              : null}
                                         <button type="button" className="iv-clip-split"
                                           data-timeline-clip-split={clip.id}
                                           aria-label={`${t('clipSplit')} ${clip.id}`}
@@ -6155,6 +6170,44 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   : null}
                                   </div>
                                 </details>
+                                {/* P1-3：片段属性关键帧与调色。与画布的「运动关键帧」不同，这里动的是片段本身 */}
+                                <details className="iv-disclosure iv-clip-ins-more" data-timeline-insp-effects="true">
+                                  <summary className="iv-disclosure-head">
+                                    <Icon name="sliders" size={11} />{t('kfTitle')}
+                                    <Icon name="chevron" size={10} className="iv-caret" />
+                                  </summary>
+                                  <div className="iv-disclosure-body iv-clip-ins-grid">
+                                    <ClipKeyframesEditor
+                                      kind={inspTrack.kind}
+                                      durationMs={effectiveDurationMs(inspClip)}
+                                      playheadMs={playheadMs - inspClip.startMs}
+                                      keyframes={inspClip.keyframes}
+                                      t={t}
+                                      onChange={next => {
+                                        claim()
+                                        patchClip(inspTrack.id, inspClip.id, item => ({
+                                          ...item,
+                                          ...next.length === 0 ? { keyframes: undefined } : { keyframes: next },
+                                        }))
+                                      }}
+                                    />
+                                    {inspTrack.kind === 'video'
+                                      ? (
+                                        <ClipColorEditor
+                                          color={inspClip.color}
+                                          t={t}
+                                          onChange={next => {
+                                            claim()
+                                            patchClip(inspTrack.id, inspClip.id, item => ({
+                                              ...item,
+                                              ...next === undefined ? { color: undefined } : { color: next },
+                                            }))
+                                          }}
+                                        />
+                                      )
+                                      : null}
+                                  </div>
+                                </details>
                               </>
                             )}
                           {inspTrack.kind === 'subtitle'
@@ -6208,6 +6261,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     <option value="bottom">bottom</option>
                                   </select>
                                 </label>
+                                <SubtitleStylePresets
+                                  style={inspClip.style}
+                                  t={t}
+                                  onChange={next => {
+                                    claim()
+                                    patchClip(inspTrack.id, inspClip.id, item => ({ ...item, style: next }))
+                                  }}
+                                />
                                 </div>
                               </details>
                             )

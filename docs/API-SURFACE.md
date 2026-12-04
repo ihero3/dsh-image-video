@@ -69,6 +69,12 @@
 | 渲染排队 | `timelines/renders` 任务多出**加法字段** `queued?`/`queuePosition?`（`status` 仍是 running，不破坏编译）；`timelines/render-cancel` 可取消排队项 | ✅ A4 |
 
 > 时间轴片段支持 `speed`(0.25–4) / `fade`(0–2000ms) / `crop{x,y,width,height}` / `transition`(`fade|wipeleft|circleopen`) + `transitionDurationMs`(0–2000，缺省 400)（`A13`/`A13b`，可选字段，不改变 schemaVersion）。
+> **表现力加法字段（`P1-3`，2026-12-04，可选、不改变 schemaVersion）**：
+> - 视频/音频片段 `keyframes?: ClipKeyframe[]`（**≤24 条**，`atMs` 升序、同一时间点不许重复、落在 0–有效时长内；每帧至少要有一个属性；`opacity` 0–1 / `scale` 1–3（只放大不缩小）/ `x`·`y` ±50（百分比）/ `volume` 0–2。**稀疏**：同一帧只写设了的属性，各属性独立成曲线；只有一帧 = 该属性全程常量）。越界/重复/超出数量一律**拒收**，不做静默截断。
+> - 视频片段 `color?: ClipColorGrade{preset?: warm|cool|mono|vivid|film|none, brightness −1–1, contrast 0–2, saturation 0–3, hue −180–180}`；恒等值（亮度 0 / 对比 1 / 饱和 1 / 色相 0）不落库，全为缺省时该字段整体不写。
+> - 字幕片段 `style` 增补 `outlineWidth`(0–20) / `outlineColor`(`#rrggbb`) / `backgroundColor`(`#rrggbb`) / `backgroundOpacity`(0–1) / `boxPadding`(0–40)：`outlineColor` 只在同一样式里有 `outlineWidth` 时才保留（否则无效果、直接丢弃，不报错）；`backgroundColor` 存在时缺省的 `backgroundOpacity`/`boxPadding` 分别补 0.6 / 8，保证「设了底色就有可见色块」。
+>
+> 导出映射：关键帧 → ffmpeg 表达式（缩放/位移走按帧 `scale`+`pad`+`crop`，不透明度走 `blend` 与纯黑混合，音量走 `volume=…:eval=frame`）；调色 → `colorbalance`/`eq`/`curves`/`hue` 组合；字幕 → drawtext 的 `borderw`/`bordercolor`/`box`/`boxcolor@alpha`/`boxborderw`。**无关键帧/无调色的片段滤镜链与旧版逐字节一致**。
 >
 > 数据文件带 `schemaVersion`（当前 **4**）：读入时按迁移链自动升级，**只升不降**（更高版本会拒绝打开并提示升级插件），迁移前自动备份 `workbench.json.pre-migrate-v<N>`。
 
@@ -98,7 +104,7 @@
 | | | | |
 
 **当前待认领：0 条**（2026-10-26 全部认领：`media/generate` 转发 `media[]`/`realPerson`；A-4 `media/compose`（含 B-3 姿态/镜头/裁剪）；A-5 提示词库；B-18 `pipelines/*` 的 `resourceIds` + `matchedResources`）。
-已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`workflows/run.exactOnly`（恰好这些节点、不带下游，2026-12-03）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、`clip.shotId?`（2026-12-04，分镜回链加法字段；空串/非字符串拒收，旧片段不补默认值）、`shot.takes?/activeTakeId?`（2026-12-04，分镜重拍产物；`id`/非空 `assetPath`/`kind` 必填，`taskId` 作幂等键，最多 20 条；指向不存在 take 的 `activeTakeId` 静默丢弃）、`voice-synthesize` 节点（2026-12-04，`planned` → `runnable`；复用 `generate_speech`，产物登记 audio 资产；宿主缺语音工具时节点如实失败）、
+已就绪、无需申请的新契约（直接接）：`workflows/run.only`（部分运行，2026-11-27）、`workflows/run.exactOnly`（恰好这些节点、不带下游，2026-12-03）、`track.fadeMs`、`timeline.normalizeLoudness`、`clip.speed/fade/crop/transition/transitionDurationMs`、`clip.keyframes?/color?`（2026-12-04，`P1-3` 表现力）、`subtitle.style.outlineWidth/outlineColor/backgroundColor/backgroundOpacity/boxPadding`（2026-12-04）、`clip.shotId?`（2026-12-04，分镜回链加法字段；空串/非字符串拒收，旧片段不补默认值）、`shot.takes?/activeTakeId?`（2026-12-04，分镜重拍产物；`id`/非空 `assetPath`/`kind` 必填，`taskId` 作幂等键，最多 20 条；指向不存在 take 的 `activeTakeId` 静默丢弃）、`voice-synthesize` 节点（2026-12-04，`planned` → `runnable`；复用 `generate_speech`，产物登记 audio 资产；宿主缺语音工具时节点如实失败）、
 `timelines/save.exportFormat`、`maintenance/retention`、`diagnostics.outputs`、`diagnostics.renders.stats`、`workflow templates/from-template`、`timeline add-subtitles`。
  |
 

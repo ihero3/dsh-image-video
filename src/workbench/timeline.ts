@@ -5,6 +5,9 @@
  * 文档里**不允许内联字节**（base64/data URL 一律拒），这样时间轴记录可 diff、可携带、
  * 也能直接进阶段 8 的项目包。
  */
+import {
+  normalizeColorGrade, normalizeKeyframes, type ClipColorGrade, type ClipKeyframe,
+} from './clip-effects.ts'
 
 /** 轨道种类。 */
 export type TrackKind = 'video' | 'audio' | 'subtitle'
@@ -14,6 +17,16 @@ export interface SubtitleStyle {
   readonly fontSize?: number
   readonly color?: string
   readonly position?: 'top' | 'middle' | 'bottom'
+  /** 描边宽度（像素，0–20；`P1-3`）。导出用 drawtext 的 `borderw`。 */
+  readonly outlineWidth?: number
+  /** 描边颜色（`#rrggbb`；只在有描边宽度时生效）。 */
+  readonly outlineColor?: string
+  /** 底色（`#rrggbb`；配合 `backgroundOpacity` 做色块字幕）。 */
+  readonly backgroundColor?: string
+  /** 底色不透明度（0–1，缺省 0.6）。 */
+  readonly backgroundOpacity?: number
+  /** 色块内边距（像素，0–40，缺省 8）。 */
+  readonly boxPadding?: number
 }
 
 /** 画面裁剪（像素，相对源；宽高必须是偶数且 ≥2）。 */
@@ -85,6 +98,16 @@ export interface TimelineClip {
   readonly transition?: ClipTransition
   /** 转场时长（毫秒，0–2000；缺省 400）。 */
   readonly transitionDurationMs?: number
+  /**
+   * 片段属性关键帧（`P1-3`）：不透明度 / 缩放 / 位移 / 音量，时间是**相对片段起点**的毫秒。
+   * 与画布的「运动轨迹关键帧」不是一回事——那套动元素，这套动片段本身。
+   * 导出落到 ffmpeg 的 `scale`/`crop`/`blend`/`volume` 表达式（见 `workbench/clip-effects.ts`）。
+   */
+  readonly keyframes?: readonly ClipKeyframe[]
+  /**
+   * 调色（`P1-3`）：预设 look + 手动亮度/对比/饱和/色相。全部缺省时字段不写，旧时间轴字节不变。
+   */
+  readonly color?: ClipColorGrade
   readonly style?: SubtitleStyle
 }
 
@@ -330,6 +353,11 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         shotId = clip.shotId.trim()
       }
 
+      // 表现力（P1-3）：关键帧按**折算后**时长校验（时间轴上的坐标），调色缺省不写字段。
+      const slotMs = Math.max(1, Math.round(durationMs / (speed ?? 1)))
+      const keyframes = normalizeKeyframes(clip.keyframes, id, slotMs)
+      const color = normalizeColorGrade(clip.color, id)
+
       const extras = {
         ...shotId === undefined ? {} : { shotId },
         ...transition === undefined ? {} : { transition },
@@ -337,6 +365,8 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         ...speed === undefined ? {} : { speed },
         ...fade === undefined ? {} : { fade },
         ...crop === undefined ? {} : { crop },
+        ...keyframes.length === 0 ? {} : { keyframes },
+        ...color === undefined ? {} : { color },
       }
 
       if (kind === 'subtitle') {
@@ -417,6 +447,9 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
 
 /** 字幕样式允许的取值范围（越界即拒绝，避免风格面板把畸值写进文档）。 */
 export const SUBTITLE_FONT_SIZE_RANGE = { min: 8, max: 200 } as const
+/** 字幕描边/色块内边距范围（`P1-3`）。 */
+export const SUBTITLE_OUTLINE_RANGE = { min: 0, max: 20 } as const
+export const SUBTITLE_BOX_PADDING_RANGE = { min: 0, max: 40 } as const
 const SUBTITLE_POSITIONS: readonly NonNullable<SubtitleStyle['position']>[] = ['top', 'middle', 'bottom']
 
 /**
@@ -430,7 +463,16 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
   if (raw === undefined || raw === null) return {}
   if (typeof raw !== 'object') throw new Error(`subtitle clip ${clipId} style must be an object`)
   const style = raw as Record<string, unknown>
-  const normalized: { fontSize?: number; color?: string; position?: SubtitleStyle['position'] } = {}
+  const normalized: {
+    fontSize?: number
+    color?: string
+    position?: SubtitleStyle['position']
+    outlineWidth?: number
+    outlineColor?: string
+    backgroundColor?: string
+    backgroundOpacity?: number
+    boxPadding?: number
+  } = {}
   if (style.fontSize !== undefined) {
     if (typeof style.fontSize !== 'number' || !Number.isFinite(style.fontSize)) {
       throw new Error(`subtitle clip ${clipId} fontSize must be a number`)
@@ -451,6 +493,49 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
       throw new Error(`subtitle clip ${clipId} position must be one of top/middle/bottom`)
     }
     normalized.position = style.position as SubtitleStyle['position']
+  }
+  // 描边 / 底色（P1-3）：只做「宽度 + 颜色」与「底色 + 不透明度 + 内边距」两组，
+  // 宽度给 0 视同不描边（不写字段），避免出现「有颜色没宽度」的半残样式。
+  if (style.outlineWidth !== undefined) {
+    if (typeof style.outlineWidth !== 'number' || !Number.isFinite(style.outlineWidth)) {
+      throw new Error(`subtitle clip ${clipId} outlineWidth must be a number`)
+    }
+    if (style.outlineWidth < SUBTITLE_OUTLINE_RANGE.min || style.outlineWidth > SUBTITLE_OUTLINE_RANGE.max) {
+      throw new Error(`subtitle clip ${clipId} outlineWidth must be between ${SUBTITLE_OUTLINE_RANGE.min} and ${SUBTITLE_OUTLINE_RANGE.max}`)
+    }
+    const width = Math.round(style.outlineWidth)
+    if (width > 0) normalized.outlineWidth = width
+  }
+  if (style.outlineColor !== undefined) {
+    if (typeof style.outlineColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(style.outlineColor)) {
+      throw new Error(`subtitle clip ${clipId} outlineColor must be a #rrggbb value`)
+    }
+    if (normalized.outlineWidth !== undefined) normalized.outlineColor = style.outlineColor
+  }
+  if (style.backgroundOpacity !== undefined) {
+    if (typeof style.backgroundOpacity !== 'number' || !Number.isFinite(style.backgroundOpacity)
+      || style.backgroundOpacity < 0 || style.backgroundOpacity > 1) {
+      throw new Error(`subtitle clip ${clipId} backgroundOpacity must be between 0 and 1`)
+    }
+    normalized.backgroundOpacity = Math.round(style.backgroundOpacity * 100) / 100
+  }
+  if (style.boxPadding !== undefined) {
+    if (typeof style.boxPadding !== 'number' || !Number.isFinite(style.boxPadding)) {
+      throw new Error(`subtitle clip ${clipId} boxPadding must be a number`)
+    }
+    if (style.boxPadding < SUBTITLE_BOX_PADDING_RANGE.min || style.boxPadding > SUBTITLE_BOX_PADDING_RANGE.max) {
+      throw new Error(`subtitle clip ${clipId} boxPadding must be between ${SUBTITLE_BOX_PADDING_RANGE.min} and ${SUBTITLE_BOX_PADDING_RANGE.max}`)
+    }
+    normalized.boxPadding = Math.round(style.boxPadding)
+  }
+  if (style.backgroundColor !== undefined) {
+    if (typeof style.backgroundColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(style.backgroundColor)) {
+      throw new Error(`subtitle clip ${clipId} backgroundColor must be a #rrggbb value`)
+    }
+    normalized.backgroundColor = style.backgroundColor
+    // 有底色才补缺省内边距/不透明度，保证「设了底色就有可见色块」
+    normalized.backgroundOpacity = normalized.backgroundOpacity ?? 0.6
+    normalized.boxPadding = normalized.boxPadding ?? 8
   }
   return normalized
 }

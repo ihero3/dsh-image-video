@@ -809,6 +809,36 @@ export type WorkbenchLocaleKey =
   | 'clipCropW'
   | 'clipCropH'
   | 'clipCropRemove'
+  | 'kfTitle'
+  | 'kfAdd'
+  | 'kfAddHint'
+  | 'kfEmpty'
+  | 'kfTime'
+  | 'kfScale'
+  | 'kfOpacity'
+  | 'kfOffsetX'
+  | 'kfOffsetY'
+  | 'kfVolume'
+  | 'kfHint'
+  | 'colorPreset'
+  | 'colorPreset_none'
+  | 'colorPreset_warm'
+  | 'colorPreset_cool'
+  | 'colorPreset_mono'
+  | 'colorPreset_vivid'
+  | 'colorPreset_film'
+  | 'colorBrightness'
+  | 'colorContrast'
+  | 'colorSaturation'
+  | 'colorHue'
+  | 'subtitlePreset'
+  | 'subtitlePreset_plain'
+  | 'subtitlePreset_outline'
+  | 'subtitlePreset_box'
+  | 'subtitleOutline'
+  | 'subtitleOutlineColor'
+  | 'subtitleBackground'
+  | 'subtitleBackgroundOpacity'
   | 'trackFade'
   | 'normalizeLoudness'
   | 'transitionFade'
@@ -2321,6 +2351,36 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   clipCropW: 'Crop width',
   clipCropH: 'Crop height',
   clipCropRemove: 'Remove crop',
+  kfTitle: 'Keyframes',
+  kfAdd: 'Add keyframe',
+  kfAddHint: 'Adds a keyframe at the playhead',
+  kfEmpty: 'No keyframes yet: add one at the playhead, then a second one to animate.',
+  kfTime: 'Time (ms)',
+  kfScale: 'Zoom',
+  kfOpacity: 'Opacity',
+  kfOffsetX: 'Pan X (%)',
+  kfOffsetY: 'Pan Y (%)',
+  kfVolume: 'Volume',
+  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Exported as ffmpeg expressions.',
+  colorPreset: 'Look',
+  colorPreset_none: 'None',
+  colorPreset_warm: 'Warm',
+  colorPreset_cool: 'Cool',
+  colorPreset_mono: 'Mono',
+  colorPreset_vivid: 'Vivid',
+  colorPreset_film: 'Film',
+  colorBrightness: 'Brightness',
+  colorContrast: 'Contrast',
+  colorSaturation: 'Saturation',
+  colorHue: 'Hue',
+  subtitlePreset: 'Preset',
+  subtitlePreset_plain: 'Plain',
+  subtitlePreset_outline: 'Outline',
+  subtitlePreset_box: 'Box',
+  subtitleOutline: 'Outline (px)',
+  subtitleOutlineColor: 'Outline color',
+  subtitleBackground: 'Background',
+  subtitleBackgroundOpacity: 'Background opacity',
   trackFade: 'Fade',
   normalizeLoudness: 'Normalize loudness',
   transitionFade: 'Fade',
@@ -3815,6 +3875,36 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   clipCropW: '裁剪宽',
   clipCropH: '裁剪高',
   clipCropRemove: '移除裁剪',
+  kfTitle: '关键帧',
+  kfAdd: '加一帧',
+  kfAddHint: '在播放头位置加一帧',
+  kfEmpty: '还没有关键帧：在播放头加一帧，再加第二帧就会动起来。',
+  kfTime: '时间(ms)',
+  kfScale: '缩放',
+  kfOpacity: '不透明度',
+  kfOffsetX: '横移(%)',
+  kfOffsetY: '纵移(%)',
+  kfVolume: '音量',
+  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。导出为 ffmpeg 表达式。',
+  colorPreset: '调色',
+  colorPreset_none: '不调色',
+  colorPreset_warm: '暖调',
+  colorPreset_cool: '冷调',
+  colorPreset_mono: '黑白',
+  colorPreset_vivid: '浓郁',
+  colorPreset_film: '胶片',
+  colorBrightness: '亮度',
+  colorContrast: '对比度',
+  colorSaturation: '饱和度',
+  colorHue: '色相',
+  subtitlePreset: '样式预设',
+  subtitlePreset_plain: '纯白',
+  subtitlePreset_outline: '描边',
+  subtitlePreset_box: '底色块',
+  subtitleOutline: '描边(px)',
+  subtitleOutlineColor: '描边颜色',
+  subtitleBackground: '底色',
+  subtitleBackgroundOpacity: '底色不透明度',
   trackFade: '淡入淡出',
   normalizeLoudness: '响度归一化',
   transitionFade: '淡入',

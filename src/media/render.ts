@@ -16,6 +16,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { FFMPEG_PATH_ENV, probeFfmpeg, type FfmpegProbe } from './ffmpeg.ts'
 import { safeOutputFileName } from '../media-route.ts'
 import { estimateMaxCharsForWidth, wrapSubtitleLines } from '../workbench/subtitles.ts'
+import {
+  colorGradeFilters, hasTransform, keyframeExpression, maxTransformScale,
+  type ClipColorGrade, type ClipKeyframe,
+} from '../workbench/clip-effects.ts'
 import type { TimelineRecord, TimelineTrack } from '../workbench/timeline.ts'
 import {
   DEFAULT_EXPORT_FORMAT, MAX_TRACK_VOLUME, effectiveDurationMs, normalizeExportFormat, timelineDurationMs,
@@ -54,6 +58,10 @@ export type VideoSegment =
       /** 与上一个片段的转场（`A13b`）：类型 + 生效时长（毫秒）。 */
       readonly transition?: string
       readonly transitionMs?: number
+      /** 片段属性关键帧（`P1-3`）：变换/不透明度，时间是相对片段起点。 */
+      readonly keyframes?: readonly ClipKeyframe[]
+      /** 调色（`P1-3`）。 */
+      readonly color?: ClipColorGrade
     }
   | { readonly kind: 'filler'; readonly durationMs: number }
 
@@ -158,6 +166,8 @@ export function planVideoSegments(snapshot: TimelineSnapshot): VideoSegment[] {
       ...clip.fade === undefined ? {} : { fade: clip.fade },
       ...clip.crop === undefined ? {} : { crop: clip.crop },
       ...clip.transition === undefined ? {} : { transition: clip.transition, transitionMs: transitionDurationMs(clip) },
+      ...clip.keyframes === undefined || clip.keyframes.length === 0 ? {} : { keyframes: clip.keyframes },
+      ...clip.color === undefined ? {} : { color: clip.color },
     })
     // 时间轴占位按**变速折算后**的时长算（与 timelineDurationMs 保持一致）
     cursor = clip.startMs + effectiveDurationMs(clip)
@@ -170,6 +180,55 @@ export function planVideoSegments(snapshot: TimelineSnapshot): VideoSegment[] {
 /** 转义 drawtext 的文本与字体路径。 */
 function escapeDrawtext(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:').replace(/%/g, '\\%')
+}
+
+/** `#rrggbb` → ffmpeg 颜色（可带 alpha：`0x000000@0.6`）。 */
+function ffColor(hex: string, alpha?: number): string {
+  const base = `0x${hex.replace('#', '')}`
+  return alpha === undefined ? base : `${base}@${Math.max(0, Math.min(1, alpha)).toFixed(2)}`
+}
+
+/** 尺寸偶数化（滤镜要求偶数宽高，奇数会让 yuv420p 编码报错）。 */
+function evenSize(value: number): number {
+  return Math.max(2, Math.round(value / 2) * 2)
+}
+
+/**
+ * 变换关键帧 → 缩放/平移滤镜串（`P1-3`）。
+ *
+ * 思路：尺寸变化交给 `scale`（`eval=frame` 按帧改），位置变化交给 `crop`
+ * （`x`/`y` 表达式按帧改，输出尺寸固定）。中间画布按最大倍数预留，来回平移才不会露黑边。
+ *
+ * 平移量按**当前缩放带来的实际余量**归一化（余量 = `width*(zoom-1)`），不是按画布百分比：
+ * 按画布百分比的话，片段最后几帧才放大到 2 倍时，前面 zoom=1 的帧也会被推进中间画布的黑底里，
+ * 用户看到的是「画面滑出去、边上黑一块」。归一化后 zoom=1 时余量为 0、pan 自动不生效，
+ * zoom 顶到最大值时 pan=±50 刚好贴边，全程不会露出画布黑底。
+ * @param keyframes - 关键帧。
+ * @param width - 导出宽。
+ * @param height - 导出高。
+ * @returns 滤镜串（不含首尾逗号）。
+ */
+export function transformGeometry(
+  keyframes: readonly ClipKeyframe[] | undefined,
+  width: number,
+  height: number,
+): string {
+  const zoom = keyframeExpression(keyframes, 'scale') ?? '1'
+  const panX = keyframeExpression(keyframes, 'x') ?? '0'
+  const panY = keyframeExpression(keyframes, 'y') ?? '0'
+  const factor = maxTransformScale(keyframes)
+  const stageWidth = evenSize(width * factor)
+  const stageHeight = evenSize(height * factor)
+  // 余量 = 当前画面比取景框多出来的宽度；pan 取 ±50 时刚好走满这条余量
+  const marginX = `${width}*((${zoom})-1)/2`
+  const marginY = `${height}*((${zoom})-1)/2`
+  const cropX = `max(0,min(iw-${width},(iw-${width})/2+(${panX})/50*(${marginX})))`
+  const cropY = `max(0,min(ih-${height},(ih-${height})/2+(${panY})/50*(${marginY})))`
+  return [
+    `scale=w='trunc(${width}*(${zoom})/2)*2':h='trunc(${height}*(${zoom})/2)*2':force_original_aspect_ratio=decrease:eval=frame`,
+    `pad=${stageWidth}:${stageHeight}:(ow-iw)/2:(oh-ih)/2`,
+    `crop=${width}:${height}:'${cropX}':'${cropY}'`,
+  ].join(',')
 }
 
 /** 字幕烧录用的字体（macOS 常见中文字体，找不到就退回 ffmpeg 内置）。 */
@@ -248,13 +307,15 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
    */
   const padMs = (index: number): number => overlaps[index + 1] ?? 0
   segments.forEach((segment, index) => {
-    // 每个片段：裁剪 → 变速(setpts) → 淡入淡出 → 帧率 → 缩放补边（`A13`）
+    // 每个片段：裁剪 → 调色（`P1-3`）→ 变速(setpts) → 淡入淡出 → 帧率 → 缩放补边（`A13`）
     // → 末帧补尾 + 截到段长（`A13b`/2026-11-29：素材比片段短时定格补齐，不再产出短成片）
     const pre: string[] = []
     if (segment.kind === 'clip') {
       if (segment.crop !== undefined) {
         pre.push(`crop=${segment.crop.width}:${segment.crop.height}:${segment.crop.x}:${segment.crop.y}`)
       }
+      // 调色放在缩放之前：按源分辨率算，比放大到画布后再算便宜
+      pre.push(...colorGradeFilters(segment.color))
       if (segment.speed !== undefined && segment.speed !== 1) {
         pre.push(`setpts=${(1 / segment.speed).toFixed(4)}*PTS`)
       }
@@ -276,10 +337,27 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     const hold = segment.kind === 'clip'
       ? `,tpad=stop_mode=clone:stop_duration=${slot},trim=duration=${slot}`
       : ''
+    // 变换关键帧（`P1-3`）：先放大到「最大倍数 × 画布」的中间画布，再用固定画布尺寸的
+    // `crop` 做数字变焦 + 平移。这么绕是因为 `scale` 能按帧改尺寸、`crop` 能按帧改位置，
+    // 但两者的输出尺寸必须固定——所以尺寸变化交给 scale，位置变化交给 crop。
+    const keyframes = segment.kind === 'clip' ? segment.keyframes : undefined
+    const geometry = segment.kind === 'clip' && hasTransform(keyframes)
+      ? transformGeometry(keyframes, width, height)
+      : `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`
+    // 不透明度关键帧：把这一帧与纯黑按 alpha 混合（`blend` 的时间变量是**大写 `T`**）。
+    // 放在 `tpad/trim` 之后，时间基与最终段长一致，曲线末尾不会被尾巴改写。
+    // 没有不透明度关键帧时保持老链路（输出标签不变），旧工程导出结果零改动。
+    const opacity = segment.kind === 'clip' ? keyframeExpression(keyframes, 'opacity', 'T') : undefined
+    const contentLabel = opacity === undefined ? `v${index}` : `v${index}i`
     chains.push(
-      `[${index}:v]${prefix}scale=${width}:${height}:force_original_aspect_ratio=decrease,`
-      + `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p${hold}[v${index}]`,
+      `[${index}:v]${prefix}${geometry},setsar=1,fps=${fps},format=yuv420p${hold}[${contentLabel}]`,
     )
+    if (opacity !== undefined) {
+      chains.push(
+        `color=c=black:s=${width}x${height}:r=${fps}:d=${slot},format=yuv420p[bg${index}]`,
+        `[v${index}i][bg${index}]blend=all_expr='A*(${opacity})+B*(1-(${opacity}))'[v${index}]`,
+      )
+    }
     labels.push(`[v${index}]`)
   })
   /** 视频拼接（`A13b`）：段间有转场时改用 `xfade` 链，没有转场时沿用 `concat`（零回归）。 */
@@ -325,12 +403,22 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
         ? 'h*0.08'
         : clip.style?.position === 'middle' ? '(h-text_h)/2' : 'h*0.85'
       const fontPart = options.fontFile === undefined ? '' : `fontfile='${escapeDrawtext(options.fontFile)}':`
+      // 描边 / 底色（`P1-3`）：描边只在宽度 > 0 时输出；底色缺省 60% 不透明 + 8px 内边距
+      const outlineWidth = clip.style?.outlineWidth ?? 0
+      const border = outlineWidth > 0
+        ? `:borderw=${outlineWidth}:bordercolor=${ffColor(clip.style?.outlineColor ?? '#000000')}`
+        : ''
+      const box = clip.style?.backgroundColor === undefined
+        ? ''
+        : `:box=1:boxcolor=${ffColor(clip.style.backgroundColor, clip.style.backgroundOpacity ?? 0.6)}`
+          + `:boxborderw=${clip.style.boxPadding ?? 8}`
       // 多行排版（`A25`）：按画面宽度折行；`\n` 用占位符穿过转义，最后还原成 drawtext 的换行
       const maxChars = estimateMaxCharsForWidth(width, fontSize)
       const wrapped = wrapSubtitleLines(clip.text ?? '', maxChars).replace(/\n/g, '\u0001')
       const escaped = escapeDrawtext(wrapped).split('\u0001').join('\\n')
       drawFilters.push(
-        `drawtext=${fontPart}text='${escaped}':fontsize=${fontSize}:fontcolor=${color}:line_spacing=${Math.round(fontSize * 0.28)}:`
+        `drawtext=${fontPart}text='${escaped}':fontsize=${fontSize}:fontcolor=${color}${border}${box}:`
+        + `line_spacing=${Math.round(fontSize * 0.28)}:`
         + `x=(w-text_w)/2:y=${y}:enable='between(t,${(clip.startMs / 1000).toFixed(3)},${((clip.startMs + clip.durationMs) / 1000).toFixed(3)})'`,
       )
     }
@@ -349,8 +437,16 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     track.segments.forEach((segment, segmentIndex) => {
       const label = `a${trackIndex}_${segmentIndex}`
       const tempo = segment.kind === 'clip' ? atempoChain(segment.speed) : ''
+      // 音量关键帧（`P1-3`）：必须在 aresample 之后按时间轴时间（`t`）取曲线；
+      // 曲线之后仍乘轨道音量，两者语义独立（片段自动化 × 轨推子）。
+      const automation = segment.kind === 'clip'
+        ? keyframeExpression(segment.keyframes, 'volume')
+        : undefined
+      const volumeAutomation = automation === undefined
+        ? ''
+        : `volume=volume='${automation}':eval=frame,`
       chains.push(
-        `[${audioInput}:a]${tempo}aresample=48000,aformat=channel_layouts=stereo,volume=${track.volume.toFixed(2)}[${label}]`,
+        `[${audioInput}:a]${tempo}aresample=48000,aformat=channel_layouts=stereo,${volumeAutomation}volume=${track.volume.toFixed(2)}[${label}]`,
       )
       labels.push(`[${label}]`)
       audioInput += 1
@@ -459,6 +555,8 @@ export type VideolessSegment =
       readonly durationMs: number
       /** 变速倍数；占位长度 = durationMs / speed，与画面同口径。 */
       readonly speed?: number
+      /** 音量关键帧（`P1-3`；只有 `volume` 属性会被用到）。 */
+      readonly keyframes?: readonly ClipKeyframe[]
     }
   | { readonly kind: 'filler'; readonly durationMs: number }
 
@@ -503,6 +601,7 @@ export function planAudioTracks(snapshot: TimelineSnapshot): PlannedAudioTrack[]
       segments.push({
         kind: 'clip', clipId: clip.id, assetPath, inMs: clip.inMs ?? 0, durationMs: clip.durationMs,
         ...clip.speed === undefined ? {} : { speed: clip.speed },
+        ...clip.keyframes === undefined || clip.keyframes.length === 0 ? {} : { keyframes: clip.keyframes },
       })
       // 与画面同口径：占位长度按变速折算；画面用 effectiveDurationMs，这里音轨不能再用原值，
       // 否则 amix=duration=longest 会把成片拉长到原时长，导出校验报「时长相差超过 1 帧」。

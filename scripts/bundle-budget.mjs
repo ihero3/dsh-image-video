@@ -144,7 +144,17 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 30_000, gzip: 10_100 })
 // 「用选中素材」永远拿不到值（G4/B-3 的两条用例因此失败）。修复后勾选即选中、
 // 取值回落参考图第一张，实测 1,848,242 / 412,775，对上一条预算超 raw 912 B（约 0.05%）。
 // 没有新增依赖，增长全在懒加载 chunk；按同一口径留约 1% 余量。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 1_548_000, gzip: 346_000 })
+// 2026-12-04 时间轴表现力（P1-3）抬基线（raw 1_548_000 → 2_030_000，gzip 346_000 → 464_000）：
+// **先纠正一个长期误判**：此前几轮一直报「`check:bundle` 仍为既有 185 B 欠账」，其实那个数字
+// 是**旧 `lib/` 产物**（`lib/` 在 `.gitignore` 里，门禁量的是磁盘上上一次构建的结果，而 2026-12-03
+// 之后 `lib/` 一直没重建）。本轮真跑一次 `tsdown` 才看到真实体积：本轮之前的 HEAD 实测已是
+// 1_969_928 / 448_559（对上一条预算超 raw 112_328 / gzip 33_359），也就是 P0-1~P1-2 六轮功能
+// 全都没进过体积账；本轮 P1-3 再 +32_904 / +8_786。追加口径：**改完渲染/界面代码要跑一次
+// `pnpm exec tsdown && pnpm run check:bundle`**，否则门禁看着绿、其实在量旧包。
+// 本轮实测 2_002_832 / 457_345（对上一条预算 108% / 110%），没有新增依赖，入口 29_828 B 仍在
+// 预算内（83%），增长全在懒加载的 client.Workbench.js：关键帧/调色/字幕预设/波形四块界面
+// （两个新面板 + 检查器两个折叠区 + 30 个中英文案 + 主题样式）。按既有口径抬基线并留约 1.5% 余量。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_030_000, gzip: 464_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
