@@ -6572,6 +6572,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   api={apiRef.current}
                   t={t}
                   projectId={activeId}
+                  episodeId={activeEpisodeId}
                   revision={promptLibraryRevision}
                   onApplyPrompt={(text) => {
                     applyPrompt(text)

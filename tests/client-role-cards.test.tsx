@@ -188,6 +188,50 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.episodes[0]?.resourceRefs.some(ref => ref.resourceId === created.id)).toBe(true)
   })
 
+  it('候选可直接加入本集提示词库（不再只有「加入资源库」一条路）', async () => {
+    const { host, view } = await renderRoles()
+    await extractRoles(view)
+    // 提取结果里「老周」已在资源库，但仍应给「加入本集提示词库」
+    expect(view.container.querySelector('[data-extract-add-prompt="老周"]')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-extract-add-prompt="林夏"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.prompts.some(row => row.name === '林夏' && row.episodeId === 'ep-1')).toBe(true) })
+    const saved = host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')!
+    expect(saved.projectId).toBe('prj-1')
+    expect(saved.category).toBe('character')
+    // 存提示词不该顺手建资源
+    expect(host.resources.some(item => item.name === '林夏')).toBe(false)
+  })
+
+  it('生成角色提示词：自动回填并存入本集提示词库，改过的提示词可手动再存', async () => {
+    const { host, view } = await renderRoles()
+    await extractRoles(view)
+    const cardId = view.container.querySelector('[data-role-card-head]')!.getAttribute('data-role-card-head')!
+    // 角色提取模型已选：生成提示词按钮可用
+    await waitFor(() => { expect((view.container.querySelector(`[data-role-card-write-prompt="${cardId}"]`) as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector(`[data-role-card-write-prompt="${cardId}"]`) as HTMLButtonElement)
+
+    await waitFor(() => { expect(host.promptGenerateInputs.length).toBe(1) })
+    expect(host.promptGenerateInputs[0]).toMatchObject({ subject: '林夏', kind: 'role', provider: 'fake', model: 'fake-text' })
+    expect(host.promptGenerateInputs[0]?.note).toBe('role 说明')
+
+    // 提示词回填到卡上，并自动进了本集提示词库
+    await waitFor(() => {
+      expect((view.container.querySelector(`[data-role-card-prompt="${cardId}"]`) as HTMLTextAreaElement).value)
+        .toContain('林夏')
+    })
+    await waitFor(() => { expect(host.prompts.some(row => row.name === '林夏' && row.episodeId === 'ep-1')).toBe(true) })
+
+    // 改过提示词后手动存：同名同集只更新那一行，不堆副本
+    fireEvent.change(view.container.querySelector(`[data-role-card-prompt="${cardId}"]`) as HTMLTextAreaElement, {
+      target: { value: '林夏：红雨衣、撑伞，冷色路灯' },
+    })
+    fireEvent.click(view.container.querySelector(`[data-role-card-prompt-library="${cardId}"]`) as HTMLButtonElement)
+    await waitFor(() => {
+      expect(host.prompts.filter(row => row.name === '林夏' && row.episodeId === 'ep-1')).toHaveLength(1)
+    })
+    expect(host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')?.text).toBe('林夏：红雨衣、撑伞，冷色路灯')
+  })
+
   it('角色卡与提取配置按剧集保存，切集后互不串台', async () => {
     const { host, view } = await renderRoles()
     await extractRoles(view)

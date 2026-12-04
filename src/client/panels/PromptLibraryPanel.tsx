@@ -3,6 +3,10 @@
  *
  * 一条提示词只存「内容 + 分类」，列表行点内容打开放大编辑窗，删除走确认，
  * 「使用」把提示词送进内容生产页；其它页面也能把提示词存进这里。
+ *
+ * 2026-12-04 起多一层**归属范围**：本集提示词（带 `episodeId`）与整剧提示词分开看，
+ * 新建时可以直接指定「存进本集」——此前从别处存进来的一律只带 `projectId`，
+ * 用户在本集里根本找不到自己刚存的提示词。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
@@ -43,20 +47,28 @@ export interface PromptLibraryPanelProps {
   readonly api: WorkbenchApi
   readonly t: (key: WorkbenchLocaleKey) => string
   readonly projectId?: string
+  /** 当前集：范围筛选的「本集提示词」与新建时的归属。 */
+  readonly episodeId?: string
   /** 其它入口存入提示词后自增，面板据此刷新列表。 */
   readonly revision?: number
   readonly onApplyPrompt: (text: string) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
 }
 
+/** 范围：全部 / 本集 / 本剧未归集。 */
+type PromptScope = 'all' | 'episode' | 'project'
+
 export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
-  const { api, t, projectId, revision, onApplyPrompt, onNotice } = props
+  const { api, t, projectId, episodeId, revision, onApplyPrompt, onNotice } = props
   const [prompts, setPrompts] = useState<readonly PromptRecord[]>([])
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<'all' | string>('all')
+  const [scope, setScope] = useState<PromptScope>('all')
   const [editing, setEditing] = useState<PromptRecord | 'new' | undefined>(undefined)
   const [draftText, setDraftText] = useState('')
   const [draftCategory, setDraftCategory] = useState<Category>('general')
+  /** 新建时是否存进本集：默认跟随当前范围，用户能改。 */
+  const [draftEpisode, setDraftEpisode] = useState(false)
   const [confirming, setConfirming] = useState<PromptRecord | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -80,22 +92,29 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
 
   useEffect(() => { void load() }, [api, revision])
 
+  const hasEpisode = episodeId !== undefined && episodeId !== ''
+  const episodeCount = prompts.filter(prompt => hasEpisode && prompt.episodeId === episodeId).length
+
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return prompts.filter(prompt => {
+      if (scope === 'episode' && (!hasEpisode || prompt.episodeId !== episodeId)) return false
+      if (scope === 'project' && prompt.episodeId !== undefined && prompt.episodeId !== '') return false
       if (category !== 'all' && (prompt.category ?? 'general') !== category) return false
       if (needle === '') return true
       return prompt.text.toLowerCase().includes(needle)
         || prompt.name.toLowerCase().includes(needle)
         || t(categoryKey(prompt.category)).toLowerCase().includes(needle)
     })
-  }, [prompts, query, category, t])
+  }, [prompts, query, category, scope, episodeId, hasEpisode, t])
 
   const openEditor = (prompt: PromptRecord | 'new'): void => {
     setDraftText(prompt === 'new' ? '' : prompt.text)
     setDraftCategory(prompt === 'new' || prompt.category === undefined
       ? 'general'
       : CATEGORIES.find(candidate => candidate === prompt.category) ?? 'general')
+    // 新建时默认跟随当前范围：在「本集提示词」下点新建，多半就是想存进本集
+    setDraftEpisode(prompt === 'new' ? scope === 'episode' && hasEpisode : prompt.episodeId !== undefined && prompt.episodeId !== '')
     setEditing(prompt)
   }
 
@@ -103,6 +122,11 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
     const text = draftText.trim()
     if (editing === undefined || text === '') return
     const isNew = editing === 'new'
+    // 存进本集但没有当前集：如实拦住，别把「本集提示词」悄悄存成整剧提示词
+    if (draftEpisode && !hasEpisode) {
+      onNotice(t('promptLibraryEpisodeNeedsOne'), 'error')
+      return
+    }
     setBusy(true)
     try {
       await api.savePrompt({
@@ -111,9 +135,12 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
         text,
         category: draftCategory,
         ...projectId === undefined || projectId === '' ? {} : { projectId },
+        ...draftEpisode && hasEpisode ? { episodeId } : {},
         source: 'manual',
       })
-      onNotice(isNew ? t('promptLibraryAdded') : t('promptLibrarySaved'), 'info')
+      onNotice(isNew
+        ? draftEpisode ? t('promptLibraryEpisodeSaved').replace('{name}', nameFromText(text, t('promptLibraryUntitled'))) : t('promptLibraryAdded')
+        : t('promptLibrarySaved'), 'info')
       setEditing(undefined)
       await load()
     } catch (thrown) {
@@ -141,6 +168,25 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
   return (
     <div className="iv-prompt-library" data-prompt-library="true">
       <span className="iv-meta">{t('promptLibraryDesc')}</span>
+
+      {/* 范围切换：本集提示词是独立的视图，不是分类——同一套提示词按归属分层看 */}
+      <div className="iv-plan-row iv-prompt-library-scope" role="group" aria-label={t('promptLibraryScopeLabel')} data-prompt-library-scope-picker="true">
+        {(['all', 'episode', 'project'] as const).map(item => (
+          <button
+            type="button"
+            key={item}
+            className={`iv-btn iv-btn--sm${scope === item ? ' iv-btn--acc' : ''}`}
+            data-prompt-library-scope={item}
+            aria-pressed={scope === item}
+            disabled={item === 'episode' && !hasEpisode}
+            title={item === 'episode' && !hasEpisode ? t('promptLibraryEpisodeNeedsOne') : undefined}
+            onClick={() => { setScope(item) }}
+          >
+            {t(item === 'all' ? 'promptLibraryScopeAll' : item === 'episode' ? 'promptLibraryScopeEpisode' : 'promptLibraryScopeProject')}
+            {item === 'episode' && hasEpisode ? `（${episodeCount}）` : ''}
+          </button>
+        ))}
+      </div>
 
       <div className="iv-prompt-library-bar">
         <input
@@ -219,6 +265,9 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
                 <span className="iv-chip" data-prompt-library-category={prompt.id}>
                   {t(categoryKey(prompt.category))}
                 </span>
+                {prompt.episodeId === undefined || prompt.episodeId === ''
+                  ? null
+                  : <span className="iv-chip" data-prompt-library-episode={prompt.id}>{t('promptLibraryScopeEpisode')}</span>}
                 <span className="iv-row-actions">
                   <button
                     type="button"
@@ -290,6 +339,16 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
                   <option key={item} value={item}>{t(CATEGORY_KEYS[item])}</option>
                 ))}
               </select>
+              <label className="iv-check" data-prompt-library-draft-episode-label="true">
+                <input
+                  type="checkbox"
+                  data-prompt-library-draft-episode="true"
+                  checked={draftEpisode}
+                  disabled={!hasEpisode}
+                  onChange={event => { setDraftEpisode(event.target.checked) }}
+                />
+                <span>{hasEpisode ? t('promptLibraryScopeEpisode') : t('promptLibraryEpisodeNeedsOne')}</span>
+              </label>
               <div className="iv-prompt-library-dialog-actions">
                 <button
                   type="button"

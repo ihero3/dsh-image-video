@@ -844,6 +844,74 @@ async function extractEntities(
   return { items: parseExtractItems(raw) }
 }
 
+/** 提示词生成的输出上限：一段定妆描述远低于该预算。 */
+const PROMPT_WRITE_MAX_TOKENS = 1024
+
+/** 提示词生成的系统口径：只写可直接出图的中文提示词，不解释、不列清单。 */
+const PROMPT_WRITE_SYSTEM = [
+  '你是影视定妆与美术提示词助手。',
+  '根据用户给出的主体名称与线索，写一段可直接用于生图模型的中文提示词。',
+  '按「外观特征 → 服装与配件 → 气质与姿态 → 光线与画面风格」的顺序写成一段，不要 Markdown、不要列表、不要解释。',
+  '剧本给了线索就以线索为准，不要编造与线索冲突的内容；线索不足时可合理补全常见细节。',
+].join('\n')
+
+/**
+ * 生成一段可出图的提示词（角色定妆 / 场景 / 道具通用）。
+ *
+ * 与 `entities/extract` 的分工：提取是「剧本 → 候选列表」，这里只处理**单个主体**，
+ * 输出一段纯文本。落库（本集提示词库 / 角色卡默认值）由界面决定，宿主不写盘。
+ * @param deps - RPC 依赖（含文本模型服务）。
+ * @param payload - 载荷：subject / kind / note / instructions / skillId / provider / model。
+ * @param signal - 取消信号，透传给模型调用。
+ * @returns 生成好的提示词文本。
+ * @throws {Error} 主体为空、没有可用文本模型、模型没有返回内容时。
+ */
+async function generatePromptText(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{ text: string }> {
+  const subject = optionalText(payload, 'subject')?.trim() ?? ''
+  if (subject === '') throw new Error('先给一个主体名称（角色 / 场景 / 道具），再生成提示词')
+  const choice = optionalModelChoice(payload)
+  const llm = deps.llm
+  if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再生成提示词')
+  // 技能不可用时不阻断：生成提示词是纯文本任务，按内置口径也能出结果
+  const skill = await resolveSkillPrompt(deps, payload)
+  const kind = optionalText(payload, 'kind')?.trim() ?? ''
+  const note = optionalText(payload, 'note')?.trim() ?? ''
+  const instructions = optionalText(payload, 'instructions')?.trim() ?? ''
+  const brief = [
+    `主体：${subject}`,
+    kind === '' ? '' : `类型：${kind}`,
+    note === '' ? '' : `剧本线索：${note}`,
+    instructions === '' ? '' : `额外要求：${instructions}`,
+    skill.prompt ?? '',
+  ].filter(part => part.trim() !== '').join('\n')
+  const prepared = await llm.prepareCall(
+    { provider: choice.provider, model: choice.model, maxTokens: PROMPT_WRITE_MAX_TOKENS },
+    signal,
+  )
+  const options: GenerateOptions = {
+    ...prepared.config,
+    messages: [createUserMessage({
+      content: [{ type: 'text', text: brief }],
+      source: { kind: 'user' },
+    })],
+    system: PROMPT_WRITE_SYSTEM,
+    ...signal === undefined ? {} : { signal },
+  }
+  const assembler = new BlockAssembler()
+  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+  const text = assembler.blocks()
+    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('')
+    .trim()
+  if (text === '') throw new Error('模型没有返回提示词结果')
+  return { text }
+}
+
 /**
  * 读请求里可选的文本模型选择（`B-20`）。
  * provider 与 model 必须成对出现：只给一半当作"不启用模型拆解"，不猜默认值。
@@ -2343,6 +2411,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // `A-5`：图片 / 视频 → 提示词提取。没有模型时如实报错（`R-BND-4` 不伪造结果）。
     case 'prompts/extract':
       return await extractPromptByPath(deps, payload, signal)
+    // `A-5` 补充：给单个主体写一段可出图的提示词（角色卡「生成角色提示词」用）。
+    case 'prompts/generate':
+      return await generatePromptText(deps, payload, signal)
     case 'media/ffmpeg': {
       // 允许带一个 path 做"检查指定副本"的诊断（UI 的重新检查按钮用默认路径）
       const candidate = optionalText(payload, 'path')

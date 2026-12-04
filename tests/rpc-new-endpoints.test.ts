@@ -509,6 +509,47 @@ describe('entities/extract (B-23)', () => {
     expect(prompts[0]).toContain('老周在屋檐下等她')
   })
 
+  it('prompts/generate 给单个主体写提示词，缺主体或缺模型都如实拒绝', async () => {
+    const { handler } = await harness()
+    const noSubject = await handler('prompts/generate', {
+      provider: 'deepseek', model: 'deepseek-chat',
+    }, new AbortController().signal, {} as never)
+    expect(noSubject.ok).toBe(false)
+    if (!noSubject.ok) expect(noSubject.error.message).toContain('主体名称')
+
+    const noModel = await handler('prompts/generate', { subject: '林夏' }, new AbortController().signal, {} as never)
+    expect(noModel.ok).toBe(false)
+    if (!noModel.ok) expect(noModel.error.message).toContain('请选择文本模型')
+
+    const written: string[] = []
+    const llm = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* (options: { messages: Array<{ content: Array<{ text?: string }> }> }) {
+          written.push(options.messages[0]?.content[0]?.text ?? '')
+          const text = '林夏：二十岁，短发，红色雨衣，冷色路灯下的电影感近景'
+          yield { type: 'text-delta', index: 0, text }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+        },
+      }),
+    }
+    const ready = await harness({ llm })
+    const result = await ready.ok<{ text: string }>('prompts/generate', {
+      subject: '林夏',
+      kind: 'role',
+      note: '二十岁，红伞',
+      instructions: '偏电影感',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+    })
+    expect(result.text).toContain('林夏')
+    // 主体、剧本线索与额外要求都进了提示词；宿主不自己落库
+    expect(written[0]).toContain('林夏')
+    expect(written[0]).toContain('二十岁，红伞')
+    expect(written[0]).toContain('偏电影感')
+    expect((await ready.ok<{ prompts: unknown[] }>('prompts/list')).prompts).toHaveLength(0)
+  })
+
   it('集生成段时顺带出分镜，并把模型给的分镜字段写进每一镜', async () => {
     const raw = JSON.stringify([{
       promptText: '雨夜街头，小雨撑伞走来',
