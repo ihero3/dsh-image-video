@@ -29,6 +29,8 @@ const TEXT_KINDS = new Set(['creative-input', 'script', 'subtitle'])
 export const DEFAULT_NODE_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'image-generate': 180_000,
   'video-generate': 900_000,
+  // 语音工具自带 600s 超时（长文本走异步），节点护栏同口径放宽一点。
+  'voice-synthesize': 660_000,
 }
 /** 其它种类的兜底超时。 */
 export const FALLBACK_NODE_TIMEOUT_MS = 120_000
@@ -62,6 +64,11 @@ export interface WorkflowRunnerDeps {
   readonly store: WorkbenchStore
   readonly generateImage: GenerationTool
   readonly generateVideo: GenerationTool
+  /**
+   * 语音节点用的 generate_speech 工具（P0-3）。可选：老宿主没装配时节点如实失败，
+   * 不伪造成功；装配后与对话里的语音工具共用同一落盘/账本/取消语义。
+   */
+  readonly generateSpeech?: GenerationTool
   /** 运行 id 生成（测试注入）。 */
   readonly newRunId?: () => string
   /** 时钟（测试注入）。 */
@@ -262,7 +269,10 @@ export class WorkflowRunner {
       // 那条 RPC，那边的自动登记管不到这里。不登记的话素材库 / 时间轴 / 按素材预览都查不到它。
       // `attachAsset` 按 (project, path) 幂等，重跑与命中缓存重复登记都不会产生第二条。
       if (record.status === 'succeeded' && record.outputPath !== undefined) {
-        const assetKind = record.kind === 'video-generate' ? 'video' : record.kind === 'image-generate' ? 'image' : undefined
+        const assetKind = record.kind === 'video-generate' ? 'video'
+          : record.kind === 'image-generate' ? 'image'
+          : record.kind === 'voice-synthesize' ? 'audio'
+          : undefined
         if (assetKind !== undefined && typeof this.deps.store.attachAsset === 'function') {
           try {
             await this.deps.store.attachAsset({ projectId: workflow.projectId, path: record.outputPath, kind: assetKind })
@@ -332,7 +342,17 @@ export class WorkflowRunner {
     if (executor === 'compose') return this.composeShot(node, startedAt)
     // 引用节点不调模型：把选中的素材/资源解析成文件路径，作为自身结果供下游当 image/media 用。
     if (executor === 'reference') return this.resolveReference(node, startedAt, workflow)
-    const tool = executor === 'image' ? this.deps.generateImage : this.deps.generateVideo
+    const tool = executor === 'image' ? this.deps.generateImage
+      : executor === 'speech' ? this.deps.generateSpeech
+      : this.deps.generateVideo
+    if (tool === undefined) {
+      // 宿主没装配语音工具时不能静默跳过：给用户可操作原因（升级宿主 / 检查语音服务）。
+      return {
+        nodeId: node.id, kind: node.kind, status: 'failed', startedAt,
+        finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: 1,
+        error: `generate_speech is unavailable in this host：升级到带语音能力的宿主版本后再运行该节点`,
+      }
+    }
     const maxAttempts = Math.max(1, this.deps.nodeAttempts ?? DEFAULT_NODE_ATTEMPTS)
     const args = this.buildArgs(node, workflow, done)
 
@@ -508,6 +528,22 @@ export class WorkflowRunner {
         size: typeof node.params.ratio === 'string' ? node.params.ratio : '3:4',
         ...model === '' ? {} : { model },
         ...firstFrame === undefined ? {} : { image: firstFrame },
+      }
+    }
+
+    if (node.kind === 'voice-synthesize') {
+      // 台词优先取本节点 text；上游剧本节点有文本时并进来（与生成节点的提示词口径一致）。
+      // 空文本交给语音工具自己拒（它有明确错误），这里不擅自塞占位文本。
+      const ownText = typeof node.params.text === 'string' ? node.params.text.trim() : ''
+      const voice = typeof node.params.voice === 'string' ? node.params.voice.trim() : ''
+      const instruction = typeof node.params.instruction === 'string' ? node.params.instruction.trim() : ''
+      const speed = typeof node.params.speed === 'number' && Number.isFinite(node.params.speed) ? node.params.speed : undefined
+      return {
+        text: [upstreamText, ownText].filter(part => part !== '').join('\n'),
+        ...voice === '' ? {} : { voice },
+        ...model === '' ? {} : { model },
+        ...instruction === '' ? {} : { instruction },
+        ...speed === undefined ? {} : { speed },
       }
     }
 

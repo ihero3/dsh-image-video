@@ -263,10 +263,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
   // 图运行器要复用**同一对**生成工具（参数语义、账本、取消都一致）。
   // generate_image 只在 attachments 注入回调里注册，顺序不定，所以这里放槽位、
   // 用惰性代理调用；服务缺失时给出诚实错误，而不是伪造成功。
-  const generationTools: { image?: GenerationTool; video?: GenerationTool } = {}
+  const generationTools: { image?: GenerationTool; video?: GenerationTool; speech?: GenerationTool } = {}
   // 提示词提取的可选服务：由各自的 ctx.inject 填槽，未装配时端点如实报错
   const extractServices: { attachments?: AttachmentStore; llm?: LlmRuntime } = {}
-  const proxyTool = (slot: 'image' | 'video'): GenerationTool => ({
+  const proxyTool = (slot: 'image' | 'video' | 'speech'): GenerationTool => ({
     async execute(args, exec) {
       const tool = generationTools[slot]
       if (tool === undefined) throw new Error(`generate_${slot} is unavailable in this host`)
@@ -315,8 +315,11 @@ export function apply(ctx: Context, rawConfig: Config): void {
   // 语音工具：generate_speech（TTS）/ clone_voice（语音克隆）。
   // 与工作台「合成试听」共用同一个 ttsService，参数语义、落盘目录与错误口径完全一致。
   const speechDeps = { tts: ttsService, settings: config.tts, outputsDir, timeoutMs: 600_000 }
-  ctx.tools.register(createGenerateSpeechTool(speechDeps))
+  const speechTool = createGenerateSpeechTool(speechDeps)
+  ctx.tools.register(speechTool)
   ctx.tools.register(createCloneVoiceTool(speechDeps))
+  // P0-3：画布 voice-synthesize 节点复用同一个语音工具（参数/落盘/错误口径与对话一致）。
+  generationTools.speech = speechTool as unknown as GenerationTool
 
   // outputs 媒体路由：webServer 服务可用时把 outputs/ 目录以只读方式暴露给
   // 渲染进程（/outputs/<文件名>），桌面客户端 toolview 据此内嵌加载生成的
@@ -415,6 +418,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
       store: workbenchStore,
       generateImage: proxyTool('image'),
       generateVideo: proxyTool('video'),
+      generateSpeech: proxyTool('speech'),
       log: logEntry,
       onError: message => { ctx.logger?.warn?.(`image-video workbench: ${message}`) },
     })

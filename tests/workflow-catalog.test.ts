@@ -2,7 +2,8 @@
  * 节点目录（`T4-2` + `R-FLW-2`）。
  *
  * 目录是画布与宿主共用的静态事实：V1 十个节点 + `subtitle`/`render` 本方案实现，
- * `lip-sync`/`face-swap`/`voice-synthesize` 必须是 `planned`（可见、不可运行、带原因）。
+ * `voice-synthesize` 已落地（P0-3，复用 generate_speech），`lip-sync`/`face-swap`
+ * 仍须是 `planned`（可见、不可运行、带原因）。
  * 模型名等部署值不得出现在这里（`T2-11`）。
  */
 import { describe, expect, it } from 'vitest'
@@ -19,11 +20,15 @@ const V1: WorkflowNodeKind[] = [
 
 describe('node catalog', () => {
   it('keeps the R-FLW-2 split', () => {
-    expect(catalogSummary()).toEqual({ runnable: 12, planned: 3 })
+    expect(catalogSummary()).toEqual({ runnable: 13, planned: 2 })
     for (const kind of V1) expect(isRunnable(kind)).toBe(true)
     expect(isRunnable('subtitle')).toBe(true)
     expect(isRunnable('render')).toBe(true)
-    for (const kind of ['lip-sync', 'face-swap', 'voice-synthesize'] as const) {
+    // P0-3：语音节点已可执行，参数里带台词/音色/语气/语速（复用语音工具）。
+    expect(isRunnable('voice-synthesize')).toBe(true)
+    const ids = nodeSpec('voice-synthesize').params.map(field => field.id)
+    expect(ids).toEqual(['text', 'voice', 'model', 'instruction', 'speed'])
+    for (const kind of ['lip-sync', 'face-swap'] as const) {
       expect(isRunnable(kind)).toBe(false)
       expect(nodeSpec(kind).reasonKey).toBeTruthy()
     }

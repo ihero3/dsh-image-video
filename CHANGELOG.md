@@ -8,6 +8,15 @@
 - 澄清 P0-2 账本/续跑：**不新增端点**，复用现有 `tasks/list`/`tasks/running`、`workflows/runs`（按 `pipeline.workflowId` 过滤）、`workflows/run-retry`（只重跑失败节点）与 `workflows/run.only|exactOnly`；竞品分析第九节已同步改判，避免重复立项与端点撞名。
 - 同步更新 `docs/API-SURFACE.md`（就绪契约清单）、`docs/竞品差距分析-剪映与LibTV-2026-12-04.md`（6.3 / 8.2 / 9.2 / 9.4）。
 
+## 实施第一轮：voice-synthesize 节点 + 输出路径加固（2026-12-04）
+
+- **P0-3 节点落地**：`voice-synthesize` 从 `planned` 改为 `runnable`（目录 13 runnable / 2 planned），参数 `text`/`voice`/`model`/`instruction`/`speed`（文案中英三处同步）；`WorkflowRunner` 新增可选 `generateSpeech` 执行器，复用对话里的 `generate_speech` 工具（同一落盘/账本/取消语义），产物登记为 `audio` 资产。宿主没装配语音工具时**如实失败**并给可操作原因，不静默跳过。新增 `tests/voice-synthesize-node.test.ts`（4 例），`tests/workflow-catalog.test.ts` / `tests/planned-capability.test.ts` 同步改判。
+- **边界口径**：节点一次合成一段文本；「按分镜逐行合成 + 失败逐行标注 + 一键入轨」仍由已有 `voice/plan` + 时间轴配音卡承接，不在这一个节点里伪造多音轨。
+- **P0-1 代码侧复核**：N15（异步图片 404 → 同步降级 + notes）与 N16（视频候选按模型家族回退 + notes）在代码与用例里均已交付，ROADMAP 原表过期已改判；**不重复立项**。真机/付费验收（3 家 provider、TTS 网关、N17 点验）仍需 owner 授权，不宣称完成。
+- **接口加固（9.3）**：`RenderService.render({fileName})` 改用 `safeOutputFileName` 白名单，非法名在 ffmpeg 探测前就抛 `MEDIA_OUTPUT_INVALID`；新增 `tests/render-output-path.test.ts`（反向证明 probe 调用数为 0）。
+- 顺手修 `timeline.ts` 转场注释（旧文写「总时长扣重叠」，与 11-29 定案相反）。
+- 验证：typecheck 通过；定向 54/54；全量 **234 文件 / 1600 通过 / 5 跳过 / 0 失败**。`pnpm run check:bundle` 仍超 185 B（415385 > 415200），本轮未重建 `lib/`，属既有欠账，未抬基线。
+
 ## 修复「输入后一闪就没了、检视器跟着消失」（2026-12-03）
 
 - 用户第二次反馈（截图）：在分镜 / 图片 / 视频节点的属性框里输入，字会一闪就消失，连检视器本体都跟着没了，等于白输。

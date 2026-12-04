@@ -9,7 +9,8 @@
  * 链路（全部是**可运行**节点，不掺 planned 以免"看起来能跑"）：
  *   本集剧情 → 剧本 → 分镜 → 定妆/首镜图 → 镜头视频 → 字幕 → 合成
  *   ＋ 一条独立的「角色基准」引用节点（选一个角色资源，供分镜/生成时比对）
- * 配音节点目前是 planned（`voice-synthesize`），等它实现后按同样方式接进来。
+ * 配音节点（`voice-synthesize`）已于 P0-3 落地为可运行节点；本模板暂不插入它，
+ * 避免改变既有模板的镜头数与执行成本，需要配音时单独加节点或用时间轴配音卡。
  */
 import type { WorkflowNodeKind, WorkflowRecord } from './workflow.ts'
 

@@ -5,9 +5,10 @@
  * 不承担执行、参数校验、调度与持久化——那些在宿主侧（`T4-3`/`T4-4`/`T4-6`）。
  * 这里只放"节点长什么样"的静态事实，让两个半边对同一套目录有单一事实源。
  *
- * 节点集按 `R-FLW-2`：V1 十个节点 + `subtitle`/`render` 本方案实现，
- * `lip-sync`/`face-swap`/`voice-synthesize` 标记为 `planned`（列表里可见、不可运行，
- * 并给出原因），对应阶段 3 的"预留能力边界"要求。
+ * 节点集按 `R-FLW-2`：V1 十个节点 + `subtitle`/`render` 本方案实现；
+ * `voice-synthesize` 已落地（复用 `generate_speech` 工具，`P0-3`），
+ * `lip-sync`/`face-swap` 仍标记 `planned`（列表里可见、不可运行，并给出原因），
+ * 对应阶段 3 的"预留能力边界"要求。
  */
 
 /**
@@ -284,8 +285,17 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     input: 'media', output: 'media', params: [],
   },
   {
-    kind: 'voice-synthesize', labelKey: 'nodeVoiceSynthesize', availability: 'planned', group: 'planned', reasonKey: 'plannedVoice',
-    input: 'text', output: 'media', params: [],
+    // P0-3：台词 → 语音工具 → 音频产物。复用对话里的 generate_speech（同一落盘/账本/取消语义），
+    // 逐行失败标注由 voice/plan 的时间轴配音流承接；节点本身一次合成一段文本，不伪造多音轨。
+    kind: 'voice-synthesize', labelKey: 'nodeVoiceSynthesize', availability: 'runnable', group: 'generate',
+    input: 'text', output: 'media',
+    params: [
+      { id: 'text', labelKey: 'paramScript', type: 'textarea', default: '', required: true },
+      { id: 'voice', labelKey: 'paramVoice', type: 'text', default: '' },
+      { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
+      { id: 'instruction', labelKey: 'paramSpeechInstruction', type: 'text', default: '' },
+      { id: 'speed', labelKey: 'paramSpeechSpeed', type: 'number', default: 1 },
+    ],
   },
   {
     kind: 'external', labelKey: 'nodeExternal', availability: 'external', group: 'planned', reasonKey: 'externalNotRunnable',
@@ -309,6 +319,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
 export const NODE_EXECUTORS = {
   'image-generate': 'image',
   'video-generate': 'video',
+  // P0-3：台词 → 语音工具 → 音频文件；与生图/生视频共用 runner 的超时/重试/账本语义。
+  'voice-synthesize': 'speech',
   // 分镜节点不调模型：把输入属性合成最终提示词，作为自身结果供下游引用。
   storyboard: 'compose',
   // 引用节点不调模型：执行器把它们解析成选中文件的路径，作为自身结果供下游用。

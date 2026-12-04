@@ -78,8 +78,9 @@ export interface TimelineClip {
   readonly crop?: ClipCrop
   /**
    * 与**上一个片段**之间的转场（`A13b`）。用 ffmpeg `xfade` 实现：两段在成片里重叠
-   * `transitionDurationMs`，因此时间轴总时长要把重叠扣掉（见 {@link timelineDurationMs}）。
-   * 与空白（填充黑场）相邻时转场不生效。
+   * `transitionDurationMs`，但**时间轴总时长不扣重叠**（2026-11-29 定案，见
+   * {@link timelineDurationMs}）——A 段用 `tpad` 多给一截尾巴与 B 开头混叠，画布/预览/
+   * 字幕/音轨都不必跟着漂移。与空白（填充黑场）相邻时转场不生效。
    */
   readonly transition?: ClipTransition
   /** 转场时长（毫秒，0–2000；缺省 400）。 */

@@ -415,6 +415,9 @@ export type WorkbenchLocaleKey =
   | 'paramPath'
   | 'paramShotId'
   | 'paramModel'
+  | 'paramVoice'
+  | 'paramSpeechInstruction'
+  | 'paramSpeechSpeed'
   | 'paramPrompt'
   | 'paramRatio'
   | 'paramSize'
@@ -1751,6 +1754,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramPath: 'Selected file',
   paramShotId: 'Shot ID',
   paramModel: 'Model',
+  paramVoice: 'Voice',
+  paramSpeechInstruction: 'Tone instruction',
+  paramSpeechSpeed: 'Speech rate',
   paramPrompt: 'Prompt',
   paramRatio: 'Aspect ratio',
   paramSize: 'Size',
@@ -3132,6 +3138,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramPath: '已选文件',
   paramShotId: '镜头 ID',
   paramModel: '模型',
+  paramVoice: '音色',
+  paramSpeechInstruction: '语气指令',
+  paramSpeechSpeed: '语速',
   paramPrompt: '提示词',
   paramRatio: '比例',
   paramSize: '尺寸',

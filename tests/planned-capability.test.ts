@@ -44,7 +44,8 @@ function countingTool(calls: string[]): GenerationTool {
 
 describe('planned capabilities cannot pretend to succeed (T3-3)', () => {
   it('flags every planned kind in validation', () => {
-    for (const kind of ['lip-sync', 'face-swap', 'voice-synthesize'] as const) {
+    // P0-3 起 voice-synthesize 已可运行（走 generate_speech），只剩两项 planned。
+    for (const kind of ['lip-sync', 'face-swap'] as const) {
       const result = validateWorkflow([node('p', kind)], [])
       expect(result.ok).toBe(false)
       expect(result.issues.map(issue => issue.code)).toContain('not-runnable')

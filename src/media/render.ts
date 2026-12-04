@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { FFMPEG_PATH_ENV, probeFfmpeg, type FfmpegProbe } from './ffmpeg.ts'
+import { safeOutputFileName } from '../media-route.ts'
 import { estimateMaxCharsForWidth, wrapSubtitleLines } from '../workbench/subtitles.ts'
 import type { TimelineRecord, TimelineTrack } from '../workbench/timeline.ts'
 import {
@@ -626,6 +627,16 @@ export class RenderService {
     /** 随片字幕格式（`A130`；默认 srt）。 */
     subtitleFormat?: 'srt' | 'vtt'
   } = {}): Promise<RenderResult> {
+    // 先校验文件名再做任何重活：写侧与读侧（media-route）对称防护。公共 API 一旦被
+    // RPC 透传，未校验的 fileName 就是路径穿越；非法值直接拒，不探测 ffmpeg、不建目录。
+    const stamp = this.deps.now?.() ?? new Date()
+    const requestedName = options.fileName ?? `${stamp.getTime()}-${Math.random().toString(36).slice(2, 8)}.mp4`
+    const fileName = safeOutputFileName(requestedName, this.outputsDir)
+    if (fileName === undefined) {
+      throw new RenderError('MEDIA_OUTPUT_INVALID', `非法的输出文件名：${requestedName}（只允许 outputs 内的文件名，不含路径分隔符）`)
+    }
+    const outputPath = join(this.outputsDir, fileName)
+
     const snapshot = freezeTimeline(timeline)
     const probe = await (this.deps.probe ?? (() => probeFfmpeg()))()
     if (!probe.available) {
@@ -652,9 +663,6 @@ export class RenderService {
       throw new RenderError('MEDIA_ASSET_MISSING', `素材不存在：${gone.entry.assetPath}（片段 ${gone.entry.clipId}）。重新登记素材或换一个片段。`)
     }
 
-    const stamp = this.deps.now?.() ?? new Date()
-    const fileName = options.fileName ?? `${stamp.getTime()}-${Math.random().toString(36).slice(2, 8)}.mp4`
-    const outputPath = join(this.outputsDir, fileName)
     await mkdir(dirname(outputPath), { recursive: true })
     const fontFile = snapshot.burnSubtitles && (snapshot.tracks.find(track => track.kind === 'subtitle')?.clips.length ?? 0) > 0
       ? await firstExisting([...(process.env.DSH_SUBTITLE_FONT === undefined ? [] : [process.env.DSH_SUBTITLE_FONT]), ...SUBTITLE_FONT_CANDIDATES])

@@ -63,14 +63,15 @@ describe('workflow canvas', () => {
     const items = view.container.querySelectorAll('[data-workflow-palette-item]')
     expect(items).toHaveLength(15)
 
+    // P0-3：voice-synthesize 已落地为 runnable，planned 从 3 降到 2。
     const planned = view.container.querySelectorAll('[data-workflow-availability="planned"]')
-    expect(planned).toHaveLength(3)
+    expect(planned).toHaveLength(2)
     for (const item of planned) {
       // `T3-2`：planned 可以放进图并保存，所以按钮**不是**禁用；原因靠 title/文案交代
       expect((item as HTMLButtonElement).disabled).toBe(false)
       expect(item.getAttribute('title')).toBeTruthy()
     }
-    expect(view.container.querySelectorAll('[data-workflow-availability="runnable"]')).toHaveLength(12)
+    expect(view.container.querySelectorAll('[data-workflow-availability="runnable"]')).toHaveLength(13)
   })
 
   it('B5：后期与交付组标「规划中」，四个无执行器节点在节点库里带提示', () => {
@@ -85,8 +86,8 @@ describe('workflow canvas', () => {
       expect(item.querySelector('[data-workflow-no-executor-tag]')?.textContent).toContain(en.canvasNoExecutorTag)
       expect((item as HTMLButtonElement).disabled).toBe(false)
     }
-    // T3-2 不受影响：planned 仍是 3 个、仍可放置，且不带「不执行」标记
-    expect(view.container.querySelectorAll('[data-workflow-palette-item][data-workflow-availability="planned"]')).toHaveLength(3)
+    // T3-2 不受影响：planned 仍有 2 个（voice-synthesize 已落地）、仍可放置，且不带「不执行」标记
+    expect(view.container.querySelectorAll('[data-workflow-palette-item][data-workflow-availability="planned"]')).toHaveLength(2)
     expect(view.container.querySelectorAll('[data-workflow-palette-item][data-workflow-no-executor="true"][data-workflow-availability="planned"]')).toHaveLength(0)
   })
 
