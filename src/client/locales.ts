@@ -1019,6 +1019,32 @@ export type WorkbenchLocaleKey =
   | 'voiceSynthesized'
   | 'voiceSynthesizePartial'
   | 'voiceDurationHint'
+  | 'dubLinesTitle'
+  | 'dubLinesHint'
+  | 'dubLinesEmpty'
+  | 'dubSilentShots'
+  | 'dubLineNoDialogue'
+  | 'dubSpeakerVoice'
+  | 'dubLinePending'
+  | 'dubLineRunning'
+  | 'dubLineDone'
+  | 'dubLineFailed'
+  | 'dubLineRetry'
+  | 'dubLineWarningLong'
+  | 'dubLineWarningShort'
+  | 'dubAllSource'
+  | 'dubAllRunning'
+  | 'dubAllDone'
+  | 'dubFailedCount'
+  | 'dubRetryFailed'
+  | 'dubToTimeline'
+  | 'dubToTimelineDone'
+  | 'dubToTimelineSkipped'
+  | 'dubOverflow'
+  | 'dubNeedsTimeline'
+  | 'dubNeedsShots'
+  | 'dubPartialFailed'
+  | 'dubAutoplayHint'
   | 'voiceCloneTag'
   | 'voiceCloneTitle'
   | 'voiceCloneSampleLabel'
@@ -1406,6 +1432,32 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceSynthesized: 'Speech saved',
   voiceSynthesizePartial: 'Synthesized {done}/{total} lines',
   voiceDurationHint: 'Duration',
+  dubLinesTitle: 'Line-by-line dub',
+  dubLinesHint: 'One line per shot. Each line synthesizes on its own — a failed line is marked in place and does not stop the rest.',
+  dubLinesEmpty: 'No shot has dialogue yet: fill “Dialogue” on the storyboard, then come back.',
+  dubSilentShots: 'No dialogue (skipped): {n} shot(s)',
+  dubLineNoDialogue: 'No dialogue',
+  dubSpeakerVoice: 'Voice for {name}',
+  dubLinePending: 'Ready',
+  dubLineRunning: 'Synthesizing…',
+  dubLineDone: 'Done',
+  dubLineFailed: 'Failed',
+  dubLineRetry: 'Retry',
+  dubLineWarningLong: 'Estimated longer than the shot: the dub will run past this shot',
+  dubLineWarningShort: 'Estimated much shorter than the shot: there will be silence',
+  dubAllSource: 'Synthesize all',
+  dubAllRunning: 'Synthesizing {done}/{total}…',
+  dubAllDone: 'Synthesized {done}/{total}',
+  dubFailedCount: '{n} line(s) failed — click Retry on the line to try again',
+  dubRetryFailed: 'Retry failed lines',
+  dubToTimeline: 'Send dub to audio track',
+  dubToTimelineDone: 'Added {n} audio clip(s) to the audio track',
+  dubToTimelineSkipped: '{n} clip(s) already on the track were skipped',
+  dubOverflow: 'Audio runs {s}s past the last picture: the tail will be black in the final cut',
+  dubNeedsTimeline: 'Create the timeline first (the dub goes onto its audio track)',
+  dubNeedsShots: 'No shots in this episode yet',
+  dubPartialFailed: 'Synthesized {done}/{total} lines; the rest failed. Finished lines are kept.',
+  dubAutoplayHint: 'Click a finished line to play it',
   voiceCloneTag: 'cloned',
   voiceCloneTitle: 'Clone a voice',
   voiceCloneSampleLabel: 'Sample audio',
@@ -2874,6 +2926,32 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceSynthesized: '配音已生成',
   voiceSynthesizePartial: '已合成 {done}/{total} 句',
   voiceDurationHint: '时长',
+  dubLinesTitle: '逐行配音',
+  dubLinesHint: '一个镜头一句台词。每句单独合成——某句失败只在这一行标注，不影响其他句。',
+  dubLinesEmpty: '还没有镜头台词：先在分镜里填「对白/旁白」，再回到这里。',
+  dubSilentShots: '无台词（已跳过）：{n} 镜',
+  dubLineNoDialogue: '无台词',
+  dubSpeakerVoice: '{name} 的音色',
+  dubLinePending: '待合成',
+  dubLineRunning: '合成中…',
+  dubLineDone: '已合成',
+  dubLineFailed: '失败',
+  dubLineRetry: '重试',
+  dubLineWarningLong: '估算比镜头长：这句会念到画面之外',
+  dubLineWarningShort: '估算比镜头短很多：这一段会留白',
+  dubAllSource: '全部合成',
+  dubAllRunning: '合成中 {done}/{total}…',
+  dubAllDone: '已合成 {done}/{total}',
+  dubFailedCount: '{n} 句失败——在那一行点「重试」即可重来',
+  dubRetryFailed: '重试失败句',
+  dubToTimeline: '配音送入音频轨',
+  dubToTimelineDone: '已向音频轨加入 {n} 段配音',
+  dubToTimelineSkipped: '音频轨上已有的 {n} 段已跳过',
+  dubOverflow: '配音比画面末尾长 {s}s：成片尾部会是黑场',
+  dubNeedsTimeline: '先建时间轴（配音要铺到它的音频轨上）',
+  dubNeedsShots: '这一集还没有镜头',
+  dubPartialFailed: '已合成 {done}/{total} 句，其余失败；已完成的句子保留。',
+  dubAutoplayHint: '点一句已合成的台词即可试听',
   voiceCloneTag: '复刻',
   voiceCloneTitle: '复刻音色',
   voiceCloneSampleLabel: '样本音频',

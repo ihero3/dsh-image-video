@@ -1,3 +1,11 @@
+## 实施第六轮：逐行配音 UI 串联（2026-12-04）
+
+- **P0-3 UI 段完成**：新增领域模块 `src/workbench/dub-lines.ts`（`planDubLines` / `splitDialogue`）——把一集分镜的 `dialogue` 拆成**一个镜头一行**，剥掉包裹引号与「林夏：」这类**显式**说话人前缀（拆不出就不给 `speaker`，绝不把台词首词当人名），按净字数估算时长，与镜头时长偏差超 ±25% 给 `long`/`short` 提醒；无台词镜头进 `silentShots` 单独列出，不占行。零网络、零花费。
+- **新领域模块 `src/workbench/audio-track.ts`**（`planDubAudioTrack` / `videoStartsByShot` / `overdubOverflowMs`）：成功行按 `shotId` 铺音频轨。有画面片段→起点对齐画面、时长裁到镜头内；无画面片段→**延后到对齐行排完之后接音频轨末尾**（voice-over 语义；不塞进画面之间空档，否则把台词甩到成片外的黑场尾，音画彻底脱节）；同 `shotId` 已有片段一律跳过，重复点入轨不堆副本；空路径/非正时长不铺；越界毫秒如实提示，不自动裁。
+- **`VoiceCard` 改为逐行串联**：每行独立合成状态（待合成/合成中/已合成/失败 + 就地「重试」），某句失败只标该行不影响其他句；「全部合成」按行推进并显示 `done/total`；「重跑全部」对已成功行不再请求（不重复扣费）；说话人匹配到音色卡时用卡上的音色/语速/音调/情感，匹配不到退回全局音色；已完成行点一下即试听；「配音送入音频轨」一次 `timelines/save` 落库，计数由域层给（落库方不重算，避免混合场景把 skipped 报成 0）。没有分镜台词时保留 `voice/plan` 字幕轨兜底提示。
+- **边界**：无新端点、无新持久化字段（复用现有 `voice/synthesize` 与 `timelines/save`）；`voice-synthesize` 画布节点仍是一次一段文本，「逐行 → 一键入轨」走的是配音卡这条路径，两者没有做成同一个按钮。真机 TTS 与付费合成验收未做，`lib/` 未重建。
+- 验证：typecheck 通过；定向 **79/79**（13 领域 + 7 客户端 + 44 设计系统 + 音轨/时间轴回归）；全量 **244 文件通过 / 3 跳过，1672 通过 / 5 跳过 / 0 失败**（较上一轮 +1 文件 / +16 例）。`check:bundle` 仍为既有体积欠账（本轮未重建 `lib/`，未抬基线）。
+
 ## 实施第五轮：宫格故事板预演（2026-12-04）
 
 - **P1-2 代码侧完成**：新增领域模块 `src/workbench/storyboard-grid.ts`——`buildStoryboardGrid`（3×3 默认、5×5 可选；行数取 `max(列数, ceil(镜头数/列数))`，4 镜排 9 格、空格留白；超过 `MAX_GRID_CELLS`(120) 只画前面这些并报隐藏数）、`resolveGridMedia`（当前 take 优先，其次任务账本/画布产物，空路径不算产物）、`gridSyncGuard`（每镜 3 节点 × 镜头数 > `MAX_WORKFLOW_NODES`(200) 先拒绝）、`gridReviewSummary`、`sortGridShots`。

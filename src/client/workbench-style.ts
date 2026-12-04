@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.5'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.7'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1360,6 +1360,34 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-grid-actions{display:flex;align-items:center;gap:var(--iv-sp-1);flex-wrap:wrap}
 .iv-grid-actions .iv-btn[aria-pressed="true"]{background:var(--iv-acc-soft);color:var(--iv-acc);border-color:var(--iv-acc)}
 .iv-grid-take{min-width:0;flex:1 1 72px;padding:2px 4px;font-size:var(--iv-fs-micro)}
+/* P0-3 逐行配音：一行一格，状态靠左侧色条 + chip 双重表达（不只靠颜色，色弱也能分辨） */
+.iv-dub-body{display:grid;gap:var(--iv-sp-3)}
+.iv-dub-toolbar{display:flex;align-items:flex-end;gap:var(--iv-sp-3);flex-wrap:wrap}
+.iv-dub-global-voice{flex:0 1 180px}
+.iv-dub-lines{display:grid;gap:var(--iv-sp-2);margin:0;padding:0;list-style:none}
+.iv-dub-line{display:grid;gap:var(--iv-sp-1);padding:var(--iv-sp-2) var(--iv-sp-3);
+  border:1px solid var(--iv-line);border-left:3px solid var(--iv-line);
+  border-radius:var(--iv-r);background:var(--iv-panel)}
+.iv-dub-line--pending{border-left-color:var(--iv-tx3)}
+.iv-dub-line--running{border-left-color:var(--iv-acc)}
+.iv-dub-line--done{border-left-color:var(--iv-ok)}
+.iv-dub-line--failed{border-left-color:var(--iv-danger)}
+.iv-dub-line-head{display:flex;align-items:baseline;gap:var(--iv-sp-2);min-width:0}
+.iv-dub-index{display:grid;place-items:center;min-width:20px;height:20px;border-radius:var(--iv-r-pill);
+  background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-micro);flex:0 0 auto}
+.iv-dub-text{flex:1 1 auto;min-width:0;font-size:var(--iv-fs-body);overflow-wrap:anywhere}
+.iv-dub-chip{flex:0 0 auto}
+.iv-dub-chip--done{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 45%,transparent)}
+.iv-dub-chip--failed{color:var(--iv-danger);border-color:color-mix(in srgb,var(--iv-danger) 45%,transparent)}
+.iv-dub-line-meta{display:flex;align-items:baseline;gap:var(--iv-sp-3);flex-wrap:wrap}
+.iv-dub-warn{color:var(--iv-warn)}
+.iv-dub-line-error{display:flex;align-items:flex-start;gap:var(--iv-sp-2);flex-wrap:wrap;
+  padding:var(--iv-sp-2);border-radius:var(--iv-r-xs);background:var(--iv-danger-soft);
+  color:var(--iv-danger);font-size:var(--iv-fs-micro)}
+.iv-dub-line-error span{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.iv-dub-line-audio{display:grid;gap:var(--iv-sp-1)}
+.iv-dub-line-audio audio{width:100%}
+.iv-dub-actions{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
 .iv-sb-shot{display:block;padding:6px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
 .iv-sb-shot-index{display:grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium)}
 .iv-sb-shot-body{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}

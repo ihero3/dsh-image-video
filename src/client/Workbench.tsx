@@ -1103,6 +1103,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [gridColumns, setGridColumns] = useWorkbenchField(api, 'gridColumns')
   /** `P1-2`：按集的「通过 / 打回」内存快照——不入库（文档口径：审核态是本次创作的草稿）。 */
   const [gridReviews, setGridReviews] = useWorkbenchField(api, 'gridReviews')
+  /** `P0-3`：音色卡（逐行配音按说话人名匹配音色），与「音色」分区同一份状态。 */
+  const [voiceCards] = useWorkbenchField(api, 'voiceCards')
   /** 素材提取页当前要提取的类型，切到别的 tab 再回来仍保持。 */
   const [extractCategory, setExtractCategory] = useState<'role' | 'scene' | 'costume' | 'prop'>('role')
   // 导演库里启用中的技能：分段的 Skill 选择器只列这些（技能管理页改动后一起刷新）。
@@ -2087,6 +2089,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setClipUpdatesOpen(false)
       setNotice({ text: t('timelineClipUpdatesDone').replace('{n}', String(updatableClips.length)), tone: 'info' })
     })
+  }
+
+  /**
+   * `P0-3`：逐行配音入轨——配音卡算好轨道后交回这里落库。
+   * 只写一次 `timelines/save`，失败如实抛出（配音卡会就地显示原因）。
+   * 计数由域层 `planDubAudioTrack` 给（它才知道哪些因重复而跳过），这里不重算。
+   */
+  const saveDubTracks = async (
+    tracks: TimelineRecord['tracks'],
+    counts: { readonly added: number, readonly skipped: number },
+  ): Promise<{ added: number; skipped: number } | undefined> => {
+    if (timeline === undefined) return undefined
+    const stored = await apiRef.current.saveTimeline({
+      id: timeline.id, projectId: timeline.projectId, name: timeline.name, tracks,
+      frameRate: timeline.frameRate, burnSubtitles: timeline.burnSubtitles,
+      exportFormat: timeline.exportFormat, normalizeLoudness: timeline.normalizeLoudness,
+    })
+    setTimeline(stored)
+    setTimelineState('saved')
+    return { added: counts.added, skipped: counts.skipped }
   }
 
   /**
@@ -6374,7 +6396,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       <span className="iv-tl-aux-role">{t('segPreviewRole')}</span>
                       <TimelineSegmentPreview timeline={timeline} t={(key) => t(key as WorkbenchLocaleKey)}
                         programPlaying={playing} onPlayChange={setSegPlaying} />
-                      <VoiceCard api={apiRef.current} t={t} timelineId={timeline?.id}
+                      <VoiceCard api={apiRef.current} t={t}
+                        shots={activeEpisode === undefined ? [] : activeEpisode.storyboards.flatMap(storyboard => [...storyboard.shots])}
+                        voiceCards={voiceCards}
+                        timeline={timeline}
+                        onTimelineTracks={saveDubTracks}
+                        timelineId={timeline?.id}
                         onNotice={(text, tone) => { setNotice({ text, tone }) }} />
                       <RatioSlicesPanel api={apiRef.current} t={t} timelineId={timeline?.id} projectId={activeId} />
                     </div>
