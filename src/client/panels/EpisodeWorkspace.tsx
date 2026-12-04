@@ -71,6 +71,11 @@ export interface EpisodeWorkspaceProps {
   readonly onEpisodeImported?: (episode: EpisodeRecord) => Promise<void> | void
   /** 生成了新素材 / 新任务后刷新素材库与任务列表。 */
   readonly onMediaGenerated: () => Promise<void>
+  /**
+   * `P1-5`：整集入轨。父级负责把当前集的镜头产物铺到时间轴；
+   * 这里只提供入口，镜头是否已有产物由父级如实提示。
+   */
+  readonly onAddEpisodeToTimeline?: () => void
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
   readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
@@ -461,7 +466,7 @@ function RefPicker(props: RefPickerProps) {
 }
 
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
-  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onSkillChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onPreviewAsset, onNotice } = props
+  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onSkillChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onAddEpisodeToTimeline, onPreviewAsset, onNotice } = props
 
   // 目录由宿主过滤成纯文本模型；旧持久化值不在目录里时一律按「默认规则」处理
   const activeTextModelKey = textModels.some(model => `${model.provider}::${model.id}` === textModelKey) ? textModelKey : 'rules'
@@ -2148,6 +2153,17 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             onClick={() => { setSyncConfirm(true) }}
           >
             <Icon name="flow" size={11} />{t('episodeSyncWorkflow')}
+          </button>
+          {/* `P1-5`：整集入轨与同步工作流并列；同一入口重复点击只补缺，不覆盖已有剪辑 */}
+          <button
+            type="button"
+            className="iv-btn iv-btn--ghost iv-btn--sm"
+            data-episode-add-to-timeline="true"
+            title={t('episodeAddToTimelineHint')}
+            disabled={busy || onAddEpisodeToTimeline === undefined || !storyboards.some(item => item.shots.length > 0)}
+            onClick={() => { onAddEpisodeToTimeline?.() }}
+          >
+            <Icon name="film" size={11} />{t('episodeAddToTimeline')}
           </button>
           {/* 原生 details：两个低频动作（导出/导入）恒在 DOM，只在需要时展开 */}
           <details className="iv-sc-more">

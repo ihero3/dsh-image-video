@@ -12,7 +12,7 @@
  * colours resolve through the Harness design tokens with currentColor-mix
  * fallbacks (`R-NFR-3`); no deployment fact is baked into the bundle.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type CSSProperties } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the main-panel slot declarations this body registers under.
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
@@ -50,6 +50,11 @@ import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
 import type { EpisodeRecord, EpisodeRefCategory } from '../workbench/episodes.ts'
 // `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
 import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
+// `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
+import {
+  applyClipUpdates, findCanvasNodeForShot, findUpdatableClips, latestOutputsByShot,
+  planEpisodeTimeline, videoPathForShot,
+} from '../workbench/canvas-timeline.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
 import type { ExportRecord, MediaReference, RunningGeneration, TextModelOption, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
@@ -781,6 +786,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const timelineRef = useRef(timeline)
   timelineRef.current = timeline
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  /** `P1-5`：画布节点最新产物按 shotId 归拢；只有成功运行里的视频/图片节点算数。 */
+  const canvasOutputsByShot = useMemo(
+    () => latestOutputsByShot(workflow?.nodes ?? [], runs),
+    [workflow?.nodes, runs],
+  )
+  /** 节点重跑后「片段还指着旧文件」的那几条；只提示，不自动改用户的剪辑。 */
+  const updatableClips = useMemo(
+    () => timeline === undefined ? [] : findUpdatableClips(timeline.tracks, canvasOutputsByShot),
+    [timeline, canvasOutputsByShot],
+  )
   const [clipAssetPath, setClipAssetPath] = useState('')
   const [subtitleDraft, setSubtitleDraft] = useState('')
   const [subtitleBatchDraft, setSubtitleBatchDraft] = useState('')
@@ -1541,9 +1556,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     // 真机现场就是「输入一闪就没了、连检视器都被清空」：轮询赶在用户打字期间把图重播了一遍。
   }, [mode, activeProject?.id, activeEpisodeId])
 
-  // 进入工作流模式（或切项目）读回该项目最近的运行记录
+  // 进入画布 / 时间轴模式（或切项目）读回该项目最近的运行记录。
+  // `P1-5`：时间轴也要用 run 产物判断「片段可更新」，所以离开画布模式不再清空 runs；
+  // 只在没有可读项目/工作流、或切到剧本/快速创作时才收起，避免打开时间轴就丢掉提示。
   useEffect(() => {
-    if (mode !== 'workflow' || activeProject === undefined || workflow === undefined) {
+    if (mode !== 'workflow' && mode !== 'timeline') return
+    if (activeProject === undefined || workflow === undefined) {
       setRuns([])
       setSelectedRunId(undefined)
       return
@@ -1852,6 +1870,71 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
 
   /**
+   * `P1-5`：整集入轨。按分镜顺序补齐视频轨（有配音产物时同时铺音频轨），
+   * 已有片段的起点/时长/转场一概不动；重复点击只会补进后来才有产物的镜头。
+   */
+  const addEpisodeShotsToTimeline = (): void => {
+    const project = activeProject
+    if (project === undefined || activeEpisode === undefined) return
+    void run(async () => {
+      const shots = activeEpisode.storyboards.flatMap(storyboard => [...storyboard.shots])
+        .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
+      if (shots.length === 0) { setNotice({ text: t('storyboardNeedsShotsForPipeline'), tone: 'error' }); return }
+      const videoByShot: Record<string, { path: string; durationMs?: number } | undefined> = {}
+      const audioByShot: Record<string, { path: string; durationMs?: number } | undefined> = {}
+      await Promise.all(shots.map(async shot => {
+        const video = videoPathForShot(shot, canvasOutputsByShot)
+        if (video !== undefined) videoByShot[shot.id] = { path: video, durationMs: await probeClipDurationMs(apiRef.current, video) }
+        const voice = tasks.find(task => task.shotId === shot.id && task.kind === 'audio' && task.outputPath !== undefined)
+        if (voice?.outputPath !== undefined) {
+          audioByShot[shot.id] = { path: voice.outputPath, durationMs: await probeClipDurationMs(apiRef.current, voice.outputPath) }
+        }
+      }))
+      let doc = timeline !== undefined && timeline.projectId === project.id ? timeline : undefined
+      if (doc === undefined) {
+        const rows = await apiRef.current.listTimelines(project.id)
+        doc = rows[0] ?? emptyTimeline(project)
+      }
+      const plan = planEpisodeTimeline({ shots, tracks: doc.tracks, videoByShot, audioByShot })
+      if (plan.addedVideo === 0 && plan.addedAudio === 0) {
+        setNotice({ text: t('addToTimelineDone'), tone: 'info' })
+        return
+      }
+      const stored = await apiRef.current.saveTimeline({
+        id: doc.id, projectId: doc.projectId, name: doc.name, tracks: plan.tracks,
+        frameRate: doc.frameRate, burnSubtitles: doc.burnSubtitles,
+        exportFormat: doc.exportFormat, normalizeLoudness: doc.normalizeLoudness,
+      })
+      setTimeline(stored)
+      setTimelineState('saved')
+      setNotice({
+        text: t('episodeAddTimelineDone')
+          .replace('{n}', String(plan.addedVideo))
+          .replace('{a}', String(plan.addedAudio))
+          .replace('{m}', String(plan.missing.length)),
+        tone: 'info',
+      })
+    })
+  }
+
+  /** `P1-5`：把节点重跑后的新产物换进被点名的片段，其他剪辑参数一律不动。 */
+  const applyUpdatableClips = (): void => {
+    if (timeline === undefined || updatableClips.length === 0) return
+    void run(async () => {
+      const stored = await apiRef.current.saveTimeline({
+        id: timeline.id, projectId: timeline.projectId, name: timeline.name,
+        tracks: applyClipUpdates(timeline.tracks, updatableClips),
+        frameRate: timeline.frameRate, burnSubtitles: timeline.burnSubtitles,
+        exportFormat: timeline.exportFormat, normalizeLoudness: timeline.normalizeLoudness,
+      })
+      setTimeline(stored)
+      setTimelineState('saved')
+      setClipUpdatesOpen(false)
+      setNotice({ text: t('timelineClipUpdatesDone').replace('{n}', String(updatableClips.length)), tone: 'info' })
+    })
+  }
+
+  /**
    * 批量字幕（`B15`）：一段台词按句切分、按字数分配时间，一键铺到字幕轨末尾。
    * 复用域层 `planSubtitleClips`（与 Agent 的 `timeline add-subtitles` 同一套规则）。
    */
@@ -1921,6 +2004,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dropTrackId, setDropTrackId] = useState<string | undefined>(undefined)
   /** 选中的片段（键盘 Delete 与复制按钮用；UI 瞬时状态，不入库）。 */
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>(undefined)
+  /** `P1-5`：时间轴片段「回开画布」的定位请求（revision 自增触发一次）。 */
+  const [focusNodeRequest, setFocusNodeRequest] = useState<{ readonly nodeId: string; readonly revision: number } | undefined>(undefined)
+  /** `P1-5`：节点重跑后的「可更新」提示条是否展开。 */
+  const [clipUpdatesOpen, setClipUpdatesOpen] = useState(false)
   /** 单条删除后给一次撤销入口（确认/撤销表：单条删除不弹模态）。 */
   const [clipUndo, setClipUndo] = useState<{ trackId: string; clip: TimelineClip; index: number } | undefined>(undefined)
   /**
@@ -4966,6 +5053,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               setAssets(await apiRef.current.listAssets())
                               await loadTasks()
                             }}
+                            onAddEpisodeToTimeline={addEpisodeShotsToTimeline}
                             onPreviewAsset={previewAsset}
                             onNotice={(text, tone) => { setNotice({ text, tone }) }}
                           />
@@ -5175,6 +5263,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     // 节点产物缩略图 / 检视器「产出预览」统一送右侧预览列；
                     // 视频产物带 autoplay，点开就能播，不用再点一次播放键
                     onPreview={(path, kind, autoplay) => { previewAsset(path, kind, autoplay === true) }}
+                    // `P1-5`：节点产物一键入轨；节点没有 shotId 时仍可入轨（只是没有回链）
+                    onAddToTimeline={(path, shotId) => { appendToTimeline(path, shotId) }}
+                    focusNodeRequest={focusNodeRequest}
                     run={{
                       ...(runs.find(run => run.id === selectedRunId) ?? runs[0]) === undefined
                         ? {}
@@ -5262,6 +5353,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       {t('timelineTotal')} {Math.round(timelineDurationMs(timeline.tracks) / 1000)}s
                     </span>
                     <div className="iv-pane-actions">
+                      {/* `P1-5`：节点重跑后只提示，不擅自替用户改剪辑 */}
+                      {updatableClips.length === 0 ? null : (
+                        <button type="button" className="iv-chip iv-chip--warn"
+                          data-timeline-updatable-count={String(updatableClips.length)}
+                          title={t('timelineClipUpdates')}
+                          onClick={() => { setClipUpdatesOpen(open => !open) }}>
+                          <Icon name="refresh" size={11} />
+                          {t('timelineClipUpdates').replace('{n}', String(updatableClips.length))}
+                        </button>
+                      )}
                       {/* ffmpeg 降为一枚色点：正常只显示点，异常才把完整路径 / 修复指引摊开 */}
                       <details className="iv-tl-ffmpeg" data-timeline-ffmpeg={ffmpeg === undefined ? 'unknown' : ffmpeg.available ? 'ok' : ffmpeg.code ?? 'unavailable'}>
                         <summary className={`iv-chip${ffmpeg !== undefined && ffmpeg.available ? ' iv-chip--ok' : ffmpeg === undefined ? '' : ' iv-chip--err'}`}>
@@ -5287,6 +5388,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </span>
                     </div>
                   </div>
+
+                  {/* `P1-5`：可更新片段收在提示条里；应用后只换产物路径，时长/字幕/转场不动 */}
+                  {!clipUpdatesOpen || updatableClips.length === 0 ? null : (
+                    <div className="iv-row iv-timeline-updates" data-timeline-updates="true">
+                      <span className="iv-meta">{t('timelineClipUpdates').replace('{n}', String(updatableClips.length))}</span>
+                      <button type="button" className="iv-btn iv-btn--sm" data-timeline-updates-apply="true"
+                        onClick={applyUpdatableClips}>
+                        <Icon name="refresh" size={11} />{t('timelineClipUpdatesApply')}
+                      </button>
+                      <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                        data-timeline-updates-close="true" onClick={() => { setClipUpdatesOpen(false) }}>
+                        {t('cancel')}
+                      </button>
+                    </div>
+                  )}
 
                   {/* 节目监视器（恒深，媒体惯例） */}
                   <div className="iv-monitor" data-timeline-preview="true" data-timeline-active-clip={activeVideo?.id ?? ''}
@@ -5602,6 +5718,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       && playheadMs < inspClip.startMs + effectiveDurationMs(inspClip)
                     /* 首次改参数即把该片段写入选中态：避免「改了参数但不知道改的是哪一段」 */
                     const claim = (): void => { if (isInspectorFallback) setSelectedClipId(inspClip.id) }
+                    // `P1-5`：只认 shotId 映射；找不到产出节点就把按钮灰掉并说明原因
+                    const canvasNode = inspClip.shotId === undefined || inspClip.shotId === ''
+                      ? undefined
+                      : findCanvasNodeForShot(workflow?.nodes ?? [], inspClip.shotId)
                     return (
                       <div className={`iv-clip-ins${isInspectorFallback ? ' iv-clip-ins--fallback' : ''}`}
                         tabIndex={-1}
@@ -5614,6 +5734,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           </span>
                           {isInspectorFallback ? <span className="iv-clip-ins-hint">{t('clipInspectorFallback')}</span> : null}
                           <div className="iv-clip-ins-actions">
+                            <button type="button" className="iv-btn iv-btn--sm"
+                              data-timeline-insp-open-canvas={inspClip.id}
+                              aria-label={`${t('timelineOpenCanvas')} ${inspClip.id}`}
+                              title={canvasNode === undefined ? t('timelineOpenCanvasMissing') : t('timelineOpenCanvasHint')}
+                              disabled={canvasNode === undefined}
+                              onClick={() => {
+                                if (canvasNode === undefined) return
+                                claim()
+                                setMode('workflow')
+                                setFocusNodeRequest(current => ({ nodeId: canvasNode.id, revision: (current?.revision ?? 0) + 1 }))
+                                // 画布要等模式切换后才挂载；延后一帧再滚，避免滚到还没渲染的节点
+                                window.setTimeout(() => { scrollToPane('paneCanvas') }, 0)
+                              }}
+                            >
+                              <Icon name="flow" size={11} />
+                            </button>
                             <button type="button" className="iv-btn iv-btn--sm" data-timeline-insp-split={inspClip.id}
                               aria-label={`${t('clipSplit')} ${inspClip.id}`}
                               title={inspSplitInside ? t('clipSplit') : t('clipSplitOutsideHint')}

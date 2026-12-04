@@ -320,6 +320,16 @@ export interface WorkflowCanvasProps {
    */
   readonly onPreview?: (path: string, kind: 'image' | 'video', autoplay?: boolean) => void
   /**
+   * `P1-5`：视频节点的产物一键追加到当前项目时间轴。
+   * 只有产物存在且是视频时节点卡才露出按钮；入轨的 shotId 回链仍走任务账本那条口径。
+   */
+  readonly onAddToTimeline?: (path: string, shotId?: string) => void
+  /**
+   * `P1-5`：时间轴片段「回开画布」的定位请求。按 `revision` 变化触发一次，
+   * 节点还没播种好时会等下一轮渲染再试，不靠 setTimeout 赌时序。
+   */
+  readonly focusNodeRequest?: { readonly nodeId: string; readonly revision: number }
+  /**
    * 宿主 API：只用于「模型」字段的候选与默认值（`models/catalog`）。
    * 不传时该字段退回纯文本输入——画布不该因为拿不到目录就整块不可用。
    */
@@ -544,10 +554,12 @@ function nextNodeId(kind: WorkflowNodeKind): string {
  * 不被 `merge` 持久化——运行记录是宿主侧的事实，卡片只是它的镜子。
  */
 function WorkflowNodeCard({
-  id, data, selected, t, onPreview, onActivate,
+  id, data, selected, t, onPreview, onActivate, onAddToTimeline,
 }: NodeProps<CanvasNode> & {
   t: (key: WorkbenchLocaleKey) => string
   onPreview?: (path: string, kind: 'image' | 'video', autoplay?: boolean) => void
+  /** `P1-5`：把视频产物追加到时间轴；不传时节点卡不显示这个按钮。 */
+  onAddToTimeline?: (path: string, shotId?: string) => void
   /** `F18`：键盘 Enter/Space 激活 = 单选该节点（与点选同一路，检视器由此出现）。 */
   onActivate?: (nodeId: string) => void
 }): JSX.Element {
@@ -686,6 +698,21 @@ function WorkflowNodeCard({
                 )}
           </button>
         )}
+      {outputPath !== undefined && outputKind === 'video' && onAddToTimeline !== undefined ? (
+        <button
+          type="button"
+          className="iv-node-timeline"
+          data-workflow-node-add-timeline={id}
+          title={t('canvasAddToTimelineHint')}
+          onClick={event => {
+            event.stopPropagation()
+            const shotId = typeof data.params.shotId === 'string' ? data.params.shotId.trim() : ''
+            onAddToTimeline(outputPath, shotId === '' ? undefined : shotId)
+          }}
+        >
+          <Icon name="film" size={10} />{t('canvasAddToTimeline')}
+        </button>
+      ) : null}
       {failed && bubbleOpen ? (
         <div className="iv-node-bubble" data-workflow-node-error-bubble="true" role="status">
           {data.runError ?? t('statusFailed')}
@@ -746,7 +773,10 @@ function CanvasOnboarding({
 }
 
 /** 画布内部实现（需要 `ReactFlowProvider` 才能调用 `fitView`）。 */
-function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, referenceSources, replaceRevision }: WorkflowCanvasProps): JSX.Element {
+function CanvasSurface({
+  record, onChange, t, run, onNotice, onPreview, onAddToTimeline, focusNodeRequest,
+  api, referenceSources, replaceRevision,
+}: WorkflowCanvasProps): JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record, referenceSources))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toCanvasEdges(record))
   const [error, setError] = useState<string | undefined>(undefined)
@@ -856,6 +886,25 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, ref
     setNodes(current => current.map(node => ({ ...node, selected: node.id === nodeId })))
     setEdges(current => current.map(edge => (edge.selected === true ? { ...edge, selected: false } : edge)))
   }, [setNodes, setEdges])
+
+  /**
+   * `P1-5`：「回开画布」只认 revision 的变化，一次请求只定位一次。
+   * 时间轴切到画布时 CanvasSurface 是刚挂载的，节点可能还没播种；找不到目标就不记账，
+   * 下一轮 nodes 到位再试。记账后即使缩放/拖拽引起重渲染也不会把用户新选的节点抢回去。
+   */
+  const focusedRevision = useRef(0)
+  useEffect(() => {
+    const request = focusNodeRequest
+    if (request === undefined || request.revision <= focusedRevision.current) return
+    // 播种 effect 在后面，会整份替换 nodes 并清空选中；等它跑完再定位，
+    // 否则刚选中的节点会被同一帧的播种覆盖（切模式回开画布时必现）。
+    if (seededId.current !== record.id) return
+    const target = nodes.find(node => node.id === request.nodeId)
+    if (target === undefined) return
+    focusedRevision.current = request.revision
+    activateNode(request.nodeId)
+    void setCenter(target.position.x + 90, target.position.y + 30, { zoom: Math.max(zoom, 0.8), duration: 200 })
+  }, [focusNodeRequest, nodes, activateNode, setCenter, zoom, record.id])
   /** 关抽屉 = 清空选中（与点画布空白同语义），焦点管理由此统一入口驱动。 */
   const closeInspector = useCallback(() => {
     setNodes(current => current.map(node => (node.selected === true ? { ...node, selected: false } : node)))
@@ -1055,9 +1104,9 @@ function CanvasSurface({ record, onChange, t, run, onNotice, onPreview, api, ref
 
   const nodeTypes = useMemo(() => ({
     workbench: (nodeProps: NodeProps<CanvasNode>) => (
-      <WorkflowNodeCard {...nodeProps} t={t} onPreview={onPreview} onActivate={activateNode} />
+      <WorkflowNodeCard {...nodeProps} t={t} onPreview={onPreview} onActivate={activateNode} onAddToTimeline={onAddToTimeline} />
     ),
-  }), [t, onPreview, activateNode])
+  }), [t, onPreview, activateNode, onAddToTimeline])
 
   /**
    * 应用一张新图：改本地状态 + 推历史 + 回写事实源（回写由上面的 effect 完成）。

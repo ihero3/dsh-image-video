@@ -402,6 +402,17 @@ export type WorkbenchLocaleKey =
   | 'canvasLibraryToggle'
   | 'canvasDragHint'
   | 'canvasOutputPreview'
+  | 'canvasAddToTimeline'
+  | 'canvasAddToTimelineHint'
+  | 'timelineOpenCanvas'
+  | 'timelineOpenCanvasHint'
+  | 'timelineOpenCanvasMissing'
+  | 'episodeAddToTimeline'
+  | 'episodeAddToTimelineHint'
+  | 'episodeAddTimelineDone'
+  | 'timelineClipUpdates'
+  | 'timelineClipUpdatesApply'
+  | 'timelineClipUpdatesDone'
   | 'canvasCloseInspector'
   | 'canvasReplaceTemplate'
   | 'canvasReplaceImport'
@@ -1830,6 +1841,17 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasLibraryToggle: 'Collapse or expand the node library',
   canvasDragHint: 'Drag onto the canvas to place it where you drop it',
   canvasOutputPreview: 'Output preview',
+  canvasAddToTimeline: 'Add to timeline',
+  canvasAddToTimelineHint: 'Append this video output to the project timeline',
+  timelineOpenCanvas: 'Open in canvas',
+  timelineOpenCanvasHint: 'Jump to the node that produced this clip',
+  timelineOpenCanvasMissing: 'Producing node not found on the canvas',
+  episodeAddToTimeline: 'Add episode to timeline',
+  episodeAddToTimelineHint: 'Append missing shots in order; existing clips stay untouched',
+  episodeAddTimelineDone: 'Added {n} clips ({a} audio); {m} shots need media',
+  timelineClipUpdates: '{n} clips can be updated',
+  timelineClipUpdatesApply: 'Update these clips',
+  timelineClipUpdatesDone: 'Updated {n} clips',
   canvasCloseInspector: 'Close parameters',
   canvasReplaceTemplate: 'Replace the canvas with this template?',
   canvasReplaceImport: 'Replace the canvas with the imported workflow?',
@@ -3272,6 +3294,17 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasLibraryToggle: '收起 / 展开节点库',
   canvasDragHint: '拖到画布上，松手即落在落点',
   canvasOutputPreview: '产出预览',
+  canvasAddToTimeline: '送入时间轴',
+  canvasAddToTimelineHint: '把这段视频产物追加到当前项目时间轴末尾',
+  timelineOpenCanvas: '回开画布',
+  timelineOpenCanvasHint: '跳到产出这段片段的画布节点',
+  timelineOpenCanvasMissing: '画布上找不到产出节点',
+  episodeAddToTimeline: '整集入轨',
+  episodeAddToTimelineHint: '按镜号补齐缺失片段，已有剪辑不动',
+  episodeAddTimelineDone: '已入轨 {n} 段（音频 {a} 段）；{m} 镜缺少产物',
+  timelineClipUpdates: '{n} 个片段可更新',
+  timelineClipUpdatesApply: '更新这些片段',
+  timelineClipUpdatesDone: '已更新 {n} 个片段',
   canvasCloseInspector: '关闭参数面板',
   canvasReplaceTemplate: '用这张模板替换当前画布？',
   canvasReplaceImport: '用导入的工作流替换当前画布？',

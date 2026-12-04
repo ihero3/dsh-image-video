@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.3'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.4'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -331,6 +331,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 阻塞级：比 error 更响——左红条 + 更大呼吸，用于"已阻止生成" */
 .iv-notice--block{border-left:3px solid var(--iv-danger);padding:var(--iv-sp-4) var(--iv-sp-5);font-weight:var(--iv-fw-medium)}
 .iv-notice .iv-ico{margin-top:2px}
+/* P1-5：节点重跑后的可更新提示条（常驻时间轴头部下方，不遮轨道） */
+.iv-timeline-updates{align-items:center;gap:var(--iv-sp-3);padding:6px 10px;
+  border-bottom:1px solid var(--iv-line);background:var(--iv-panel-2)}
 
 /* 演示模式提示条：常驻一行，说清数据来历并给出清除 / 重新载入入口。
    取 info 色而非 success：这是持续的状态说明，不是一次性的"操作成功"。 */
@@ -1216,6 +1219,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-media-play{display:grid;place-items:center;width:18px;height:18px;flex:none;border-radius:50%;
   background:var(--iv-acc-soft);color:var(--iv-acc)}
 .iv-node-media-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* P1-5：视频产物的一键入轨入口，跟在缩略图下面，不与预览按钮抢命中区 */
+.iv-node-timeline{display:flex;align-items:center;justify-content:center;gap:var(--iv-sp-2);width:100%;
+  padding:3px 8px;border:0;border-top:1px solid var(--iv-line);background:var(--iv-panel-2);
+  color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);cursor:pointer}
+.iv-node-timeline:hover{color:var(--iv-acc);background:var(--iv-acc-soft)}
 /* 引用节点选中即完成：图片和视频都铺首帧缩略图，视频叠播放徽标而不是文件名条带 */
 .iv-node .iv-node-media[data-workflow-node-ref-thumb=true]{display:block;height:96px;padding:0;background:var(--iv-monitor)}
 .iv-node .iv-node-media[data-workflow-node-ref-thumb=true] img,

@@ -21,6 +21,7 @@
 
 ## 既定设计决策
 
+- **画布↔时间轴只靠 `shotId` 建桥**（2026-12-04，P1-5）：节点 `params.shotId` ↔ `clip.shotId`。整集入轨只补缺、不重排已有片段（用户改过起点/转场的必须原样保留）；片段更新按「轨道 id + 片段 id + shotId」三元组匹配，只换 `assetPath`，不动时长/速度/字幕，避免同镜头误伤。外部请求节点选中（`focusNodeRequest`）要等 `seededId.current === record.id` 才执行，否则切模式挂载时刚选中就被后面的播种 effect 清空。运行记录 `runs` 在 workflow/timeline 两个模式都要保留，离开画布模式别清空，否则时间轴看不到「可更新」提示。
 - **画布播种只认 `record.id`，绝不能按内容判换代**（2026-12-03 定案，是当天反复踩出来的）：画布每次 `onChange` 回写都会生成新 `record` 对象，按「id + 内容指纹」判换代 → 指纹变 → 重播 → 用盘上旧值覆盖 `nodes` 并 `setSelectedIds([])`。用户看到的就是「输入一闪就没了、连检视器都跟着消失」。用 `selfPushed` 之类的标记去区分「自己推的 / 外部换的」不可靠——任何一次无关渲染都会把标记消耗掉。模板市场那种「同 id 整图替换」走独立的 `replaceRevision` effect（历史提交、保住撤销栈），别让播种 effect 掺和。代价：同一集在别处改过、切回来不自动刷新，这个取舍是明确的。
 - **effect 依赖不要放从数组 `find` 出来的对象**（2026-12-03 现场坑）：`activeProject = projects.find(...)`，而统一轮询每 5s `setProjects(新数组)`，宿主每次返回新对象，引用一变 effect 就重跑（重读盘上的图、重拉运行记录）。凡是要「只在换项目时跑」的 effect，依赖写 `activeProject?.id`。
 - **自动保存不能无条件用宿主返回值回灌画布**：提交的是 800ms 前的 `pending` 快照，等待期间用户还在敲字，直接 `setWorkflow(stored)` 会把新字换回旧值。只在「画布内容自提交后没再变过」时接受回流；保存期间又改了要重新标 `dirty`（置 `saving` 后 `workflowDirty` 为 false，effect 被跳过，不补标就再没人写这几笔）。
