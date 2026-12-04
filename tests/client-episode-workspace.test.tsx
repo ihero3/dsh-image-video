@@ -960,3 +960,125 @@ describe('镜头卡片折叠与操作按钮排布', () => {
     expect((duration.children[1] as HTMLElement).textContent).toBe(en.segmentDurationLabel)
   })
 })
+
+describe('生成队列（P2-1）', () => {
+  /** 把 `generateMedia` 换成手动放行的闸门，用来观察真实并发。 */
+  function gateGenerate(host: Awaited<ReturnType<typeof renderWorkspace>>['host']) {
+    const started: string[] = []
+    const gates: Array<() => void> = []
+    let inFlight = 0
+    let peak = 0
+    const original = host.api.generateMedia
+    host.api.generateMedia = async input => {
+      started.push(String(input.shotId))
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise<void>(resolve => {
+        gates.push(() => { inFlight -= 1; resolve() })
+      })
+      return { mediaMode: input.mediaMode, path: '/tmp/outputs/generated.png', bytes: 1 }
+    }
+    /** 放行最早的一条并等它真的结算。 */
+    const release = async (): Promise<void> => {
+      await waitFor(() => { expect(gates.length).toBeGreaterThan(0) })
+      gates.shift()!()
+    }
+    return { started, release, peak: () => peak, original }
+  }
+
+  it('一键生成最多两条同时在飞，第三条排队并显示位次', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2), shot('shot-3', 3)])],
+    })
+    const gate = gateGenerate(host)
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+
+    await waitFor(() => { expect(gate.started).toHaveLength(2) })
+    expect(gate.peak()).toBe(2)
+    // 第三条还没发出去，按钮上如实写排队位次
+    expect(gate.started).not.toContain('shot-3')
+    const queued = view.container.querySelector('[data-shot-generate-image="shot-3"]') as HTMLElement
+    expect(queued.getAttribute('data-shot-generate-state')).toBe('queued')
+    expect(queued.textContent).toContain(en.shotQueuePosition.replace('{n}', '1'))
+    // 队列行给出在跑/排队/完成三段计数
+    const line = view.container.querySelector('[data-segment-queue="seg-1"]') as HTMLElement
+    expect(line.textContent).toContain(en.segmentQueueStatus
+      .replace('{running}', '2').replace('{queued}', '1').replace('{done}', '0').replace('{total}', '3'))
+
+    await gate.release()
+    await waitFor(() => { expect(gate.started).toHaveLength(3) })
+    expect(gate.peak()).toBe(2)
+
+    // 放完剩下的两条，收尾汇总按成功数报（三条各需放行一次）
+    await gate.release()
+    await gate.release()
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '3').replace('{total}', '3'),
+      )
+    })
+  })
+
+  it('点排队中的生成按钮即取消，被取消的一条不会再发出去', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2), shot('shot-3', 3)])],
+    })
+    const gate = gateGenerate(host)
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(gate.started).toHaveLength(2) })
+
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-3"]') as HTMLElement)
+    await waitFor(() => {
+      const button = view.container.querySelector('[data-shot-generate-image="shot-3"]') as HTMLElement
+      expect(button.getAttribute('data-shot-generate-state')).toBe('cancelled')
+    })
+
+    await gate.release()
+    await gate.release()
+    // 两条跑完就收尾，第三条始终没发
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '2').replace('{total}', '3'),
+      )
+    })
+    expect(gate.started).toEqual(['shot-1', 'shot-2'])
+    // 取消的一条进入「重试失败」入口，而不是被静默忘掉
+    expect(view.container.querySelector('[data-segment-queue-retry="seg-1"]')?.textContent)
+      .toContain(en.segmentQueueRetry.replace('{n}', '1'))
+  })
+
+  it('单条失败只报该镜，失败的任务可重试且计数按累计口径', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2)])],
+    })
+    let failFirst = true
+    host.api.generateMedia = async input => {
+      if (input.shotId === 'shot-1' && failFirst) {
+        failFirst = false
+        throw new Error('服务商限流')
+      }
+      return { mediaMode: input.mediaMode, path: '/tmp/outputs/generated.png', bytes: 1 }
+    }
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(`${en.shotName.replace('{n}', '1')} · ${en.shotGenerateFailed}：服务商限流`)
+    })
+    // 一成一败：汇总用错误色，且给重试入口
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '1').replace('{total}', '2'),
+      )
+    })
+    const retry = view.container.querySelector('[data-segment-queue-retry="seg-1"]') as HTMLElement
+    expect(retry.textContent).toContain(en.segmentQueueRetry.replace('{n}', '1'))
+
+    fireEvent.click(retry)
+    await waitFor(() => {
+      // 重试成功：累计 2/2，重试按钮消失
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '2').replace('{total}', '1'),
+      )
+    })
+    expect(view.container.querySelector('[data-segment-queue-retry="seg-1"]')).toBeNull()
+  })
+})

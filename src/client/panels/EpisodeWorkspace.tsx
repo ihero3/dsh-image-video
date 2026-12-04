@@ -26,6 +26,9 @@ import {
 import type { FinalPromptLabels } from '../../workbench/episodes.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
+import { taskById } from '../../workbench/generation-queue.ts'
+import type { GenerationTask } from '../../workbench/generation-queue.ts'
+import { useGenerationQueue } from '../use-generation-queue.ts'
 import { planStoryboard, type StoryboardShot } from '../../workbench/storyboard.ts'
 import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
 import { MAX_SPLIT_SEGMENTS } from '../../workbench/script-split.ts'
@@ -494,9 +497,17 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   /** 自动拆段进行中：与单段保存互斥，避免模型跑着时用户又新建分段。 */
   const [splitting, setSplitting] = useState(false)
   const [planningId, setPlanningId] = useState<string | undefined>(undefined)
-  const [generatingShotId, setGeneratingShotId] = useState<string | undefined>(undefined)
-  /** 一键生成进行中的分段与媒体类型（两个按钮互斥）。 */
-  const [generatingAll, setGeneratingAll] = useState<{ segmentId: string; mode: 'image' | 'video' } | undefined>(undefined)
+  /**
+   * 生成队列（`P2-1`）：单镜生成与一键生成共用一条队列，并发上限 2。
+   * 单镜和批量任务同池，才能保证「点十次单镜」不会绕过并发限制把服务商打满。
+   */
+  const generationQueue = useGenerationQueue({
+    onSettled: (task, error) => {
+      if (error !== undefined) onNotice(`${task.label} · ${t('shotGenerateFailed')}：${error}`, 'error')
+    },
+  })
+  /** 一键生成进行中的分段与媒体类型（两个按钮互斥）；`total` 是这批的点名总数。 */
+  const [generatingAll, setGeneratingAll] = useState<{ segmentId: string; mode: 'image' | 'video'; total: number } | undefined>(undefined)
   /** 分镜呈现方式：默认卡片，表格是叠加视图，老 DOM 契约一个不动。 */
   const [shotViews, setShotViews] = useState<Readonly<Record<string, 'card' | 'table'>>>({})
   /** 后端 `storyboard/replan` 已在跑的镜头（只重写这一镜）。 */
@@ -1172,8 +1183,21 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     void commitDurations(next, spread)
   }
 
-  /** 就地生成一镜：图片同步返回，视频进任务列表（`wait:false`）。 */
-  const generateShot = async (segment: SegmentRecord, shot: ShotRecord, mode: 'image' | 'video'): Promise<void> => {
+  /** 队列里的任务（按「模式:镜id」单飞）。 */
+  const taskFor = (mode: 'image' | 'video', shotId: string): GenerationTask | undefined =>
+    taskById(generationQueue.queue, `${mode}:${shotId}`)
+
+  /**
+   * 就地生成一镜：图片同步返回，视频进任务列表（`wait:false`）。
+   *
+   * 走队列（`P2-1`）：同一镜连点第二次会落到队列的单飞键上被忽略，界面表现为
+   * 「排队中 · 点一下取消」；并发由队列统一限流，单镜与批量共用额度。
+   */
+  const generateShot = (segment: SegmentRecord, shot: ShotRecord, mode: 'image' | 'video'): void => {
+    const taskId = `${mode}:${shot.id}`
+    const existing = taskById(generationQueue.queue, taskId)
+    if (existing?.status === 'queued') { generationQueue.cancel(taskId); return }
+    if (existing?.status === 'running') return
     const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
     if (prompt === '') { onNotice(t('storyboardEmptyPrompt'), 'error'); return }
     // 引用 → 参考图（`P1-4` 补全）：只有图片模式带，视频模式由 `generateRefArgs` 挡掉
@@ -1182,41 +1206,42 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     if (mode === 'image' && refImages.skipped.length > 0) {
       onNotice(t('shotRefSkipped').replace('{n}', String(refImages.skipped.length)), 'info')
     }
-    setGeneratingShotId(shot.id)
-    try {
-      const result = await api.generateMedia({
-        mediaMode: mode,
-        prompt,
-        projectId,
-        episodeId: episode.id,
-        segmentId: segment.id,
-        shotId: shot.id,
-        ...refArgs,
-        ...shot.imageModel === undefined || mode !== 'image' ? {} : { model: shot.imageModel },
-        ...mode === 'video'
-          ? { duration: shot.durationSec, wait: false, ...shot.videoModel === undefined ? {} : { model: shot.videoModel } }
-          : {},
-      })
-      await onMediaGenerated()
-      if (result.pending === true) {
-        onNotice(t('shotVideoQueued').replace('{n}', String(shot.order)), 'info')
-      } else {
-        onNotice(t('shotImageDone').replace('{n}', String(shot.order)), 'info')
-      }
-    } catch (error) {
-      onNotice(`${t('shotGenerateFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
-    } finally {
-      setGeneratingShotId(undefined)
-    }
+    generationQueue.submit([{
+      id: taskId,
+      key: taskId,
+      label: t('shotName').replace('{n}', String(shot.order)),
+      mode,
+      run: async () => {
+        const result = await api.generateMedia({
+          mediaMode: mode,
+          prompt,
+          projectId,
+          episodeId: episode.id,
+          segmentId: segment.id,
+          shotId: shot.id,
+          ...refArgs,
+          ...shot.imageModel === undefined || mode !== 'image' ? {} : { model: shot.imageModel },
+          ...mode === 'video'
+            ? { duration: shot.durationSec, wait: false, ...shot.videoModel === undefined ? {} : { model: shot.videoModel } }
+            : {},
+        })
+        await onMediaGenerated()
+        if (result.pending === true) {
+          onNotice(t('shotVideoQueued').replace('{n}', String(shot.order)), 'info')
+        } else {
+          onNotice(t('shotImageDone').replace('{n}', String(shot.order)), 'info')
+        }
+      },
+    }])
   }
 
   /**
    * 一键生成本段全部分镜：图片同步返回，视频逐条入队（`wait:false`）。
    *
-   * 模型优先用镜头自己的选择（沿用分段设置），否则回到模块级默认；单镜失败只报
-   * 该镜并继续，最后给一条「已完成 n/总数」的汇总。
+   * 走队列（`P2-1`）：并发 2，排队位置与取消都在队列行上；单镜失败只报该镜，
+   * 末尾给一条「已完成 n/总数」的汇总（`failed > 0` 用错误色）。
    */
-  const generateAllShots = async (segment: SegmentRecord, mode: 'image' | 'video'): Promise<void> => {
+  const generateAllShots = (segment: SegmentRecord, mode: 'image' | 'video'): void => {
     if (mode === 'video' && segment.durationSec > 30) {
       onNotice(t('segmentVideoTooLong'), 'error')
       return
@@ -1226,16 +1251,21 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       onNotice(t('segmentStoryboardNone'), 'error')
       return
     }
-    setGeneratingAll({ segmentId: segment.id, mode })
-    let done = 0
-    try {
-      for (const shot of storyboard.shots) {
-        const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
-        if (prompt === '') continue
-        const model = mode === 'image'
-          ? shot.imageModel ?? segment.imageModel
-          : shot.videoModel ?? segment.videoModel
-        try {
+    // 上一轮已结束才清表：还在跑时两个按钮都是禁用的，正常走不到这里
+    if (generationQueue.isIdle) generationQueue.reset()
+    const items = storyboard.shots.flatMap(shot => {
+      const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
+      if (prompt === '') return []
+      const model = mode === 'image'
+        ? shot.imageModel ?? segment.imageModel
+        : shot.videoModel ?? segment.videoModel
+      const taskId = `${mode}:${shot.id}`
+      return [{
+        id: taskId,
+        key: taskId,
+        label: t('shotName').replace('{n}', String(shot.order)),
+        mode,
+        run: async (): Promise<void> => {
           await api.generateMedia({
             mediaMode: mode,
             prompt,
@@ -1247,25 +1277,39 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             ...model === undefined || model === '' ? {} : { model },
             ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
           })
-          done += 1
-        } catch (error) {
-          onNotice(
-            `${t('shotName').replace('{n}', String(shot.order))} · ${t('shotGenerateFailed')}：${error instanceof Error ? error.message : String(error)}`,
-            'error',
-          )
-        }
+        },
+      }]
+    })
+    if (items.length === 0) {
+      onNotice(t('storyboardEmptyPrompt'), 'error')
+      return
+    }
+    setGeneratingAll({ segmentId: segment.id, mode, total: items.length })
+    generationQueue.submit(items)
+  }
+
+  /**
+   * 队列从「有任务」回到「全部结束」时收尾：刷新素材、给汇总提示、解锁批量按钮。
+   * 用「上一轮是否在忙」的 ref 判翻转，重试用例里也能再次收尾（汇总按累计口径）。
+   */
+  const batchBusyRef = useRef(false)
+  useEffect(() => {
+    const busy = !generationQueue.isIdle
+    if (batchBusyRef.current && !busy) {
+      const summary = generationQueue.summary
+      const active = generatingAll
+      if (active !== undefined) {
+        void onMediaGenerated()
+        const template = active.mode === 'image' ? t('segmentGenerateAllImagesDone') : t('segmentGenerateAllVideosDone')
+        onNotice(
+          template.replace('{done}', String(summary.succeeded)).replace('{total}', String(active.total)),
+          summary.failed > 0 || summary.cancelled > 0 ? 'error' : 'info',
+        )
       }
-      await onMediaGenerated()
-      onNotice(
-        (mode === 'image' ? t('segmentGenerateAllImagesDone') : t('segmentGenerateAllVideosDone'))
-          .replace('{done}', String(done))
-          .replace('{total}', String(storyboard.shots.length)),
-        'info',
-      )
-    } finally {
       setGeneratingAll(undefined)
     }
-  }
+    batchBusyRef.current = busy
+  }, [generationQueue.isIdle, generationQueue.summary, generatingAll, onMediaGenerated, onNotice, t])
 
   /** 一条分段的行内编辑区（折叠时只留标题行 + 提示词预览）。 */
   const segmentBody = (segment: SegmentRecord) => {
@@ -1547,6 +1591,54 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               : t('segmentGenerateAllVideos')}
           </button>
         </div>
+        {!generationQueue.isIdle || generationQueue.summary.failed + generationQueue.summary.cancelled > 0
+          ? (
+            <p className="iv-sb-queue" role="status" data-segment-queue={segment.id}>
+              <span className="iv-meta">
+                {t('segmentQueueStatus')
+                  .replace('{running}', String(generationQueue.summary.running))
+                  .replace('{queued}', String(generationQueue.summary.queued))
+                  .replace('{done}', String(generationQueue.summary.succeeded))
+                  .replace('{total}', String(generationQueue.summary.total))}
+              </span>
+              {generationQueue.isIdle
+                ? null
+                : (
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--sm iv-btn--ghost"
+                    data-segment-queue-cancel={segment.id}
+                    onClick={() => { generationQueue.cancelAll(); setGeneratingAll(undefined) }}
+                  >
+                    {t('segmentQueueCancel')}
+                  </button>
+                )}
+              {generationQueue.isIdle && generationQueue.summary.failed + generationQueue.summary.cancelled > 0
+                ? (
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--sm"
+                    data-segment-queue-retry={segment.id}
+                    onClick={() => {
+                      const failed = generationQueue.queue.tasks.filter(
+                        task => task.status === 'failed' || task.status === 'cancelled',
+                      )
+                      setGeneratingAll({
+                        segmentId: segment.id,
+                        mode: failed[0]?.mode ?? 'image',
+                        total: failed.length,
+                      })
+                      generationQueue.retryFailed()
+                    }}
+                  >
+                    {t('segmentQueueRetry')
+                      .replace('{n}', String(generationQueue.summary.failed + generationQueue.summary.cancelled))}
+                  </button>
+                )
+                : null}
+            </p>
+          )
+          : null}
         <div className="iv-shot-view-row">
           {(['card', 'table'] as const).map(view => (
             <button
@@ -1729,6 +1821,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
                 // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
                 const shotRefImages = resolveRefImages({ refs: shot.refs, resources, assets })
+                // 队列态（`P2-1`）：排队中显示位次、点击取消；在跑时禁用
+                const imageTask = taskFor('image', shot.id)
+                const videoTask = taskFor('video', shot.id)
                 return (
                 <div className="iv-sb-shot" key={shot.id} data-shot={shot.id}>
                   <div className="iv-sb-shot-body">
@@ -1879,12 +1974,17 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           </select>
                           <button
                             type="button"
-                            className="iv-btn iv-btn--action iv-btn--action--soft"
+                            className={`iv-btn iv-btn--action iv-btn--action--soft${imageTask?.status === 'running' ? ' iv-btn--busy' : ''}`}
                             data-shot-generate-image={shot.id}
-                            disabled={generatingShotId === shot.id}
-                            onClick={() => { void generateShot(segment, shot, 'image') }}
+                            data-shot-generate-state={imageTask?.status}
+                            disabled={imageTask?.status === 'running'}
+                            title={imageTask?.status === 'queued' ? t('shotQueueCancelHint') : undefined}
+                            onClick={() => { generateShot(segment, shot, 'image') }}
                           >
-                            <Icon name="image" size={11} />{t('shotGenerateImage')}
+                            <Icon name="image" size={11} />
+                            {imageTask?.status === 'queued'
+                              ? t('shotQueuePosition').replace('{n}', String(generationQueue.positions.get(`image:${shot.id}`) ?? 0))
+                              : imageTask?.status === 'running' ? t('shotGenerating') : t('shotGenerateImage')}
                           </button>
                         </div>
                         <label className="iv-sb-field">
@@ -1921,12 +2021,17 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           </select>
                           <button
                             type="button"
-                            className="iv-btn iv-btn--action iv-btn--action--soft"
+                            className={`iv-btn iv-btn--action iv-btn--action--soft${videoTask?.status === 'running' ? ' iv-btn--busy' : ''}`}
                             data-shot-generate-video={shot.id}
-                            disabled={generatingShotId === shot.id}
-                            onClick={() => { void generateShot(segment, shot, 'video') }}
+                            data-shot-generate-state={videoTask?.status}
+                            disabled={videoTask?.status === 'running'}
+                            title={videoTask?.status === 'queued' ? t('shotQueueCancelHint') : undefined}
+                            onClick={() => { generateShot(segment, shot, 'video') }}
                           >
-                            <Icon name="video" size={11} />{generatingShotId === shot.id ? t('shotGenerating') : t('shotGenerateVideo')}
+                            <Icon name="video" size={11} />
+                            {videoTask?.status === 'queued'
+                              ? t('shotQueuePosition').replace('{n}', String(generationQueue.positions.get(`video:${shot.id}`) ?? 0))
+                              : videoTask?.status === 'running' ? t('shotGenerating') : t('shotGenerateVideo')}
                           </button>
                         </div>
                         </>}

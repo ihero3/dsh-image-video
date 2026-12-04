@@ -1,3 +1,17 @@
+## 实施第十二轮：生成侧并发队列（P2-1 状态机 + v1，2026-12-04）
+
+- **先评审再实现**（差距分析 7.3 的要求）：新增 `docs/P2-1-生成队列状态机评审稿.md`，把 5 个状态、4 条约束、与 `busy` / 任务账本 / 渲染队列的关系、以及两个明确不做的项写清楚，代码按这份定义写。
+- **新领域模块 `src/workbench/generation-queue.ts`**（纯状态机，不碰 React、不发请求）：`queued / running / succeeded / failed / cancelled` 五态，转移只有 `enqueue → start → finish`、`cancel`、`retry` 三条路径。
+  - **单飞键 `key = "<模式>:<镜id>"`**：同键在途时再次入队直接返回已有任务（`added: false`），界面据此把按钮改成「排队 #n / 生成中」。图和视频是两个键、**不互斥**——出完图马上能生成视频，不必等一轮。
+  - **并发默认 2、夹在 1..4**：只做客户端自律（宿主仍有自己的限流与退避），上调不中断在跑任务。
+  - **取消分两种**：`queued` 取消立即退出队列、请求不会发出（不花钱）；`running` 取消只改状态、**不中止已发出的 RPC**（宿主已开始计费），界面 `title` 如实写「已发出的请求仍会跑完」。**迟到结果一律丢弃**——`finishTask` 见到 `cancelled` 原样返回，否则刚取消的镜头会翻回「已生成」。
+  - **重试保留原 `seq`**，排在未开始的新任务之前；`attempts` 每次 `startTask` 自增。
+- **React 外壳 `src/client/use-generation-queue.ts`**：`pump` 挑槽位、发请求、结算后再挑，直到队列空或槽位满。**结算后不删执行体**——删了重试只能报「任务没有执行体」，这是实现时用例当场抓到的坑（`单条失败只报该镜…可重试`）。
+- **接入面**：单镜生成与一键生成**共用同一条队列**（各走各的并发会把额度翻倍绕过限制）；队列行 `data-segment-queue` 显示「在跑 / 排队 / 完成」+ 全部取消 + 重试失败；单镜按钮排队时显示位次（`data-shot-generate-state`），点击即取消。`EpisodeWorkspace` 全局 `busy` **不动**——它管的是保存/拆段/同步这类改数据的操作，生成是追加产物，本来就不该占它的锁；`generatingShotId` 随之下线，改读队列状态。
+- **文案**：5 个新键中英三处同步（`shotQueuePosition`/`shotQueueCancelHint`/`segmentQueueStatus`/`segmentQueueCancel`/`segmentQueueRetry`）；`.iv-sb-queue` 只用 `--iv-sp-*` / `--iv-tx3` 令牌，`WORKBENCH_STYLE_VERSION` → `2026-12-04.11`。
+- **未完成（如实）**：**provider 健康度与自动降级**没做——宿主 `media/generate` 的返回是 `{mediaMode, path, bytes, asset, taskId, pending}`，**没有 provider 回执**，客户端连「刚才是谁跑的」都不知道；且自动换模型会改变画面一致性，那是换方案不是重试，该由用户点。要做需宿主先补 `provider` / `degradedFrom` 字段，单列。验收第 3 条「任务面板显示排队原因」只做到部分：位次与计数有，原因只有「槽位满 / 同键在途」两种，后者靠按钮文案表达。
+- 验证：typecheck 通过；定向 **16/16**（`generation-queue` 13 + 本集工作区新增 3）；全量 **259 文件通过 / 3 跳过，1792 通过 / 5 跳过 / 0 失败**（较上一轮 258 / 1776：+1 文件 / +16 例）；`pnpm exec tsdown` 通过；`check:bundle` 通过（入口 30,235 B 占 84%，总产物 raw 2,075,063 / gzip 474,193 占 85%）。
+
 ## 实施第十一轮：按句删除 + 合拢（P1-6 机械那一半，2026-12-04）
 
 - **新领域模块 `src/workbench/timeline-cut.ts`**：`cutTimelineRange(tracks, {startMs, endMs}, newId)` 删一段区间 + 三轨同步左移（ripple delete）。这是「按文本删口播」里不需要 ASR 的那一半：拿到一句字幕的时间码后，删它就是删这个区间。

@@ -756,6 +756,11 @@ export type WorkbenchLocaleKey =
   | 'shotTakeLabel'
   | 'shotGenerateVideo'
   | 'shotGenerating'
+  | 'shotQueuePosition'
+  | 'shotQueueCancelHint'
+  | 'segmentQueueStatus'
+  | 'segmentQueueCancel'
+  | 'segmentQueueRetry'
   | 'shotImageDone'
   | 'shotVideoQueued'
   | 'shotGenerateFailed'
@@ -2335,6 +2340,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotTakeLabel: 'Take',
   shotGenerateVideo: 'Generate video',
   shotGenerating: 'Generating…',
+  shotQueuePosition: 'Queued #{n}',
+  shotQueueCancelHint: 'Click to drop this queued task (already-sent requests keep running)',
+  segmentQueueStatus: 'Running {running} · queued {queued} · done {done}/{total}',
+  segmentQueueCancel: 'Cancel all',
+  segmentQueueRetry: 'Retry {n} failed',
   shotImageDone: 'Shot {n} image generated.',
   shotVideoQueued: 'Shot {n} video queued — follow the task list.',
   shotGenerateFailed: 'Generation failed',
@@ -3896,6 +3906,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotTakeLabel: '版本',
   shotGenerateVideo: '生成视频',
   shotGenerating: '生成中…',
+  shotQueuePosition: '排队 #{n}',
+  shotQueueCancelHint: '点击取消这条排队任务（已发出的请求仍会跑完）',
+  segmentQueueStatus: '在跑 {running} · 排队 {queued} · 完成 {done}/{total}',
+  segmentQueueCancel: '全部取消',
+  segmentQueueRetry: '重试失败 {n} 条',
   shotImageDone: '镜头 {n} 图片已生成。',
   shotVideoQueued: '镜头 {n} 视频已提交，去任务列表看进度。',
   shotGenerateFailed: '生成失败',

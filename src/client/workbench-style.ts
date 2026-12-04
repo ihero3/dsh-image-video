@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.10'
+export const WORKBENCH_STYLE_VERSION = '2026-12-04.11'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1415,6 +1415,10 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sb-seg-meta>.iv-sb-field{flex:0 0 auto}
 .iv-sb-field .iv-input{width:100%}
 .iv-sb-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end}
+/* 生成队列行（P2-1）：在跑 / 排队 / 完成数 + 全部取消 + 重试失败。刻意不做进度条——
+   宿主不给百分比，画一条假进度比不画更糟。 */
+.iv-sb-queue{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end;margin:0}
+.iv-sb-queue>.iv-meta{color:var(--iv-tx3)}
 /* 分镜表（LiblibTV 结构化字段）：默认仍是卡片，表格只是可切换的叠加视图 */
 .iv-shot-view-row{display:flex;gap:var(--iv-sp-2);justify-content:flex-end;flex-wrap:wrap}
 .iv-shot-details{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0;padding-top:var(--iv-sp-2);border-top:1px solid var(--iv-line)}
