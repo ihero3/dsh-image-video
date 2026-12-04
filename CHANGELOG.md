@@ -1,4 +1,13 @@
-## [未发布] - 2026-12-04
+## [1.0.10] - 2026-12-04
+
+## 修复「安装插件后工作台所有请求 405」：通道注册改走未代理的原始连接服务（2026-12-04）
+
+现场：Windows 用户装好插件后，工作台每个请求都返回 `HTTP 405`，`/image-video/status` 显示 `rpc.registered=false`、`error=cannot get property "webServer" without inject`。
+
+- **根因**：`connection` 是 Cordis 的 traceable 代理，公开的 `connection.rpc.handle` 在 `rpc` getter 里把 owner 解析成**提供 connection 的插件自己的 ctx**（只注入过 credentials）。`owner.effect(() => owner.webServer.register(route))` 因此必抛 `cannot get property "webServer" without inject`，被插件 catch 吞进状态——通道没建起来，页面所有接口 405。
+- **修法**：`registerWorkbenchRpc` 先走公开 `rpc.handle`；抛错时用 `Symbol.for('cordis.original')` 取回未代理的 service，直接用调用方 ctx（已注入 `webServer`）调内部 `register`。原始服务没有 `register` 时按原错误上报，不静默兜底。
+- **新增用例**：`host-rpc-real-service` 增加「公开入口把 owner 解析到 provider ctx 时改走原始服务」；原有「webServer 不可见时记录错误」继续覆盖失败路径。
+- 验证：typecheck 0 错；`host-rpc-real-service` 3 例全绿；现场 `/image-video/status` 的 `rpc.registered` 由 `false` 变 `true`。
 
 ## 提示词库分「本集 / 本剧」+ 角色卡新增「生成角色提示词」并自动入本集提示词库（2026-12-04）
 

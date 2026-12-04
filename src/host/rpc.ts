@@ -48,7 +48,7 @@ import { projectStats } from '../workbench/project-stats.ts'
 import { estimateExport, formatBytes } from '../workbench/estimate.ts'
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the host connection merge (`ctx.connection`) and the handler signature.
-import type { ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionRpcHandler, HostConnectionRpc } from '@deepseek-ai/dsh-client-connection'
 import { groupRenderSets, retryError } from '../media/render-registry.ts'
 import { PLUGIN_VERSION } from '../version.ts'
 import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
@@ -2945,6 +2945,57 @@ function field(payload: unknown, key: string): unknown {
  * @param ctx - host context already carrying the `connection` service.
  * @param deps - host facts the answers are built from.
  */
+/** 原始（未代理）连接服务上的通道注册入口，只在 `rpc.handle` 抛错时兜底使用。 */
+interface RawHostConnection {
+  readonly register?: (owner: Context, channel: string, handler: ConnectionRpcHandler) => () => Promise<void>
+}
+
+/** 把任意 `unknown` 转成可读的错误文本。 */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 注册工作台通道，并在公开入口失效时退回到原始服务。
+ *
+ * 现场失败（DSH 现行版本）：`connection` 是 Cordis 的 traceable 代理，`rpc`
+ * getter 内部把 owner 解析成了**提供 connection 的插件自己的 ctx**（它只注入
+ * 过 credentials），于是 `owner.effect(() => owner.webServer.register(…))`
+ * 抛出 `cannot get property "webServer" without inject`，通道根本没建起来，
+ * 页面每个请求都 405。`/image-video/status` 的 `rpc.error` 记的就是这条。
+ *
+ * 因此公开的 `rpc.handle` 抛错时，用 `Symbol.for('cordis.original')` 取回未
+ * 代理的 service，直接以**调用方 ctx**（已注入 webServer）调用它的 `register`。
+ * 原始服务没有这个方法就按原错误上报，不做静默兜底。
+ */
+function registerRpcChannel(
+  ctx: Context,
+  connection: object,
+  channel: string,
+  handler: ConnectionRpcHandler,
+): () => Promise<void> {
+  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
+  let publicError: unknown
+  if (rpc !== undefined) {
+    try {
+      return rpc.handle(channel, handler)
+    } catch (error) {
+      publicError = error
+    }
+  }
+  const raw = (connection as unknown as Record<symbol, unknown>)[Symbol.for('cordis.original')] as
+    | RawHostConnection
+    | undefined
+  if (raw !== undefined && typeof raw.register === 'function') {
+    try {
+      return raw.register(ctx, channel, handler)
+    } catch (error) {
+      throw new Error(`${messageOf(publicError ?? error)}；兜底 raw.register 也失败：${messageOf(error)}`)
+    }
+  }
+  throw publicError ?? new Error('connection.rpc is unavailable')
+}
+
 export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void {
   status = { ...status, awaiting: true }
   ctx.effect(() => {
@@ -2963,8 +3014,9 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
       const auth = createAuthRpcHandler(ctx, typeof directory === 'string' && directory !== ''
         ? { settings: createAuthSettingsStore(join(directory, 'auth-settings.json')) }
         : {})
-      const remove = connection.rpc.handle(WORKBENCH_RPC_CHANNEL, async (endpoint, payload, signal, peer) =>
-        endpoint.startsWith('auth/') ? auth(endpoint, payload) : workbench(endpoint, payload, signal, peer))
+      const handler: ConnectionRpcHandler = async (endpoint, payload, signal, peer) =>
+        endpoint.startsWith('auth/') ? auth(endpoint, payload) : workbench(endpoint, payload, signal, peer)
+      const remove = registerRpcChannel(ctx, connection, WORKBENCH_RPC_CHANNEL, handler)
       status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false }
       return () => {
         status = { channel: WORKBENCH_RPC_CHANNEL, registered: false, awaiting: false }

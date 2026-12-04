@@ -60,4 +60,36 @@ describe('workbench channel over the real HostConnectionService', () => {
     expect(String(status.error)).toMatch(/register|webServer|undefined/i)
     await ctx.fiber.dispose()
   })
+
+  it('falls back to the raw service when rpc.handle resolves the provider ctx (field 405)', async () => {
+    // 现场故障：traceable 代理把 owner 解析成 connection 插件自己的 ctx（没有
+    // webServer），公开 handle 必抛错。垫片应改走未代理的原始 service，用调用方
+    // ctx 注册，通道才能真的落到宿主 webServer 上。
+    const routes: Array<{ kind: string; path: string }> = []
+    const ctx = new Context()
+    ctx.provide('webServer', {
+      host: '127.0.0.1',
+      register: (route: { kind: string; path: string }) => { routes.push(route); return () => {} },
+    } as never)
+    const raw = {
+      register: (_owner: Context, channel: string) => {
+        routes.push({ kind: 'prefix', path: channel })
+        return async () => {}
+      },
+    }
+    ctx.provide('connection', {
+      rpc: {
+        handle: () => {
+          throw new Error('cannot get property "webServer" without inject')
+        },
+      },
+      [Symbol.for('cordis.original')]: raw,
+    } as never)
+
+    registerWorkbenchRpc(ctx, DEPS)
+    await vi.waitFor(() => { expect(routes.length).toBe(1) }, { timeout: 2_000 })
+    expect(routes[0]).toMatchObject({ kind: 'prefix', path: WORKBENCH_RPC_CHANNEL })
+    expect(workbenchRpcStatus()).toMatchObject({ channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false })
+    await ctx.fiber.dispose()
+  })
 })
