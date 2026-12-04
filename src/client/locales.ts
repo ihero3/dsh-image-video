@@ -1379,6 +1379,11 @@ export type WorkbenchLocaleKey =
   | 'planSegmentUnit'
   | 'timelineClipDeleted'
   | 'timelineUndo'
+  | 'timelineCutSubtitle'
+  | 'timelineCutHint'
+  | 'timelineCutDone'
+  | 'timelineCutNothing'
+  | 'timelineRangeCut'
   | 'tlAuxTools'
   | 'segPreviewRole'
   | 'clipInspectorAdvanced'
@@ -2819,6 +2824,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   planSegmentUnit: 'segs',
   timelineClipDeleted: 'Clip deleted',
   timelineUndo: 'Undo',
+  timelineCutSubtitle: 'Cut this line',
+  timelineCutHint: 'Delete this subtitle\'s time range and close the gap on all tracks',
+  timelineCutDone: 'Cut {ms}ms and closed the gap',
+  timelineCutNothing: 'Nothing under this range — timeline unchanged',
+  timelineRangeCut: 'Cut and closed the gap',
   tlAuxTools: 'More tools',
   segPreviewRole: 'Sequential preview · independent playback, does not move the playhead',
   clipInspectorAdvanced: 'More parameters',
@@ -4258,6 +4268,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   planSegmentUnit: '段',
   timelineClipDeleted: '已删除片段',
   timelineUndo: '撤销',
+  timelineCutSubtitle: '删这句',
+  timelineCutHint: '删掉这句字幕覆盖的时间区间，三条轨一起合拢',
+  timelineCutDone: '已删除 {ms}ms 并合拢',
+  timelineCutNothing: '这段区间里没有内容，时间轴未改动',
+  timelineRangeCut: '已删掉一段并合拢',
   tlAuxTools: '辅助工具',
   segPreviewRole: '顺序预览·独立播放，不影响播放头',
   clipInspectorAdvanced: '更多参数',

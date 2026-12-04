@@ -27,6 +27,7 @@ import {
   timelineDurationMs, type ClipTransition, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
 } from '../workbench/timeline.ts'
 import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbench/edits.ts'
+import { cutTimelineRange } from '../workbench/timeline-cut.ts'
 // `B2`：导出规格预览与宿主共用同一套档位换算，避免"显示 2K、实际 720p"
 import { resolveExportFormat } from '../workbench/export-selection.ts'
 import { DRAMA_TEMPLATES } from '../workbench/drama.ts'
@@ -2272,6 +2273,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 单条删除后给一次撤销入口（确认/撤销表：单条删除不弹模态）。 */
   const [clipUndo, setClipUndo] = useState<{ trackId: string; clip: TimelineClip; index: number } | undefined>(undefined)
   /**
+   * 区间删除（`P1-6` 删一句并合拢）的撤销快照：这一刀会动三条轨上的多条片段，
+   * 单片段的 `clipUndo` 盖不住，只能整轨回滚。
+   */
+  const [rangeUndo, setRangeUndo] = useState<readonly TimelineTrack[] | undefined>(undefined)
+  /**
    * 片段检查器要展示的片段：真正选中的优先；没选中时**展示**首个片段但不写入选中态
    * （`fallback`）。这样「进页面就能改参数」与「没有片段被高亮」两件事同时成立，
    * 也不会因为进页面就有选中态让 Delete 有误删风险。
@@ -2565,7 +2571,32 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }
 
-  /** 删除选中的片段（键盘 Delete 与垃圾桶按钮共用）。 */
+  /**
+   * 删掉这句字幕并合拢（`P1-6` 粗剪）：把该字幕覆盖的区间交给域层，三条轨一起删 + 左移。
+   *
+   * 撤销存整轨快照——这一刀通常会切到视频/音频片段，涉及的片段不止一条。
+   */
+  const cutSubtitleAndRipple = (clipId: string): void => {
+    if (timeline === undefined) return
+    const owner = timeline.tracks.find(item => item.clips.some(entry => entry.id === clipId))
+    const target = owner?.clips.find(entry => entry.id === clipId)
+    if (owner === undefined || target === undefined || owner.kind !== 'subtitle') return
+    const result = cutTimelineRange(
+      timeline.tracks,
+      { startMs: target.startMs, endMs: target.startMs + effectiveDurationMs(target) },
+      nextClipId,
+    )
+    if (result.removedMs === 0) {
+      setNotice({ text: t('timelineCutNothing'), tone: 'info' })
+      return
+    }
+    setRangeUndo(timeline.tracks)
+    setTimeline({ ...timeline, tracks: result.tracks })
+    setTimelineState('dirty')
+    setSelectedClipId(undefined)
+    setNotice({ text: t('timelineCutDone').replace('{ms}', String(result.removedMs)), tone: 'info' })
+  }
+
   /**
    * 删除选中片段：键盘 Delete/Backspace 与检视器垃圾桶共用一条路径（`F4`）。
    * 两条路径都必须写 `clipUndo`——否则键盘删了就再也找不回来，
@@ -6054,6 +6085,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               onClick={() => { claim(); splitClip(inspClip.id) }}>
                               <Icon name="storyboard" size={11} />
                             </button>
+                            {/* `P1-6` 粗剪：删掉这句字幕覆盖的区间，并把后面的内容左移合拢 */}
+                            {inspTrack.kind === 'subtitle'
+                              ? (
+                                <button type="button" className="iv-btn iv-btn--sm"
+                                  data-timeline-insp-cut-subtitle={inspClip.id}
+                                  aria-label={`${t('timelineCutSubtitle')} ${inspClip.id}`}
+                                  title={t('timelineCutHint')}
+                                  disabled={isInspectorFallback}
+                                  onClick={() => { claim(); cutSubtitleAndRipple(inspClip.id) }}>
+                                  <Icon name="subtitle" size={11} />
+                                </button>
+                              )
+                              : null}
                             <button type="button" className="iv-btn iv-btn--sm" data-timeline-insp-duplicate={inspClip.id}
                               aria-label={`${t('clipDuplicate')} ${inspClip.id}`} title={t('clipDuplicate')}
                               disabled={isInspectorFallback}
@@ -6618,6 +6662,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             })
                             setSelectedClipId(clip.id)
                             setClipUndo(undefined)
+                          }}>
+                          {t('timelineUndo')}
+                        </button>
+                      </p>
+                    )}
+                  {rangeUndo === undefined
+                    ? null
+                    : (
+                      <p className="iv-notice" role="status" data-timeline-range-undo="true">
+                        {t('timelineRangeCut')}
+                        <button type="button" className="iv-btn iv-btn--sm" data-timeline-range-undo-button="true"
+                          onClick={() => {
+                            const snapshot = rangeUndo
+                            setTimeline(current => current === undefined ? current : { ...current, tracks: snapshot })
+                            setTimelineState('dirty')
+                            setRangeUndo(undefined)
                           }}>
                           {t('timelineUndo')}
                         </button>
