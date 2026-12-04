@@ -9,6 +9,19 @@
 - **P0-4 分镜级重拍（代码侧）**：`ShotRecord` 加法字段 `takes?/activeTakeId?`，`normalizeShots` 白名单校验（非空 `assetPath`、`image|video`、`taskId` 幂等键、最多 20 条）；新领域模块 `src/workbench/shot-takes.ts` 提供 `createShotTake`/`addShotTake`/`selectShotTake`/`activeShotTake`/`replaceShotTimelineAsset`，替换只改 `assetPath` 与 `inMs`，保留起点/时长/速度/转场，字幕轨不参与。异步视频成功任务由工作区轮询按 `taskId` 幂等登记 take 并按 `shotId` 回链替换片段；产物入轨写入 `clip.shotId`（任务卡已带该字段）；分镜卡新增 take 切换下拉。新增 `tests/shot-takes.test.ts`（7 例）与入轨回链用例。**画布节点/时间轴片段上的独立「重拍」按钮未做**，仍走分镜卡现有生成按钮。
 - **P0-2 对话式入口（代码侧）**：新领域模块 `src/workbench/pipeline-intent.ts` 只从明确表述解析比例/模式/镜数/时长，「30 秒竖屏成片」按剧本句数确定性均摊，不推断模型/参考片；`estimatePipelineBudget` 按编排规则算调用次数（不估价格）。剧本卡新增可折叠「一句话成片计划」：先调已有 `pipelines/compose`（零花费），展示识别项、备注、参数编辑与预估调用，确认后才 `runWorkflow(workflowId)`（不重复编排），并接 `workflows/runs` 与 `workflows/run-retry` 显示/重试运行记录。新增 `tests/pipeline-intent.test.ts`（8 例）、`tests/client-pipeline-plan.test.tsx`（2 例，反向证明计划阶段不调用 `media/generate`）。**时间轴铺设与导出仍未纳入编排链**；付费真机验收待授权。
 - 验证：typecheck 通过；全量 **237 文件 / 1618 通过 / 5 跳过 / 0 失败**。`check:bundle` 仍为既有 185 B 欠账，本轮未重建 `lib/`，未抬基线。
+## [未发布] - 2026-12-04
+
+## 提示词库分「本集 / 本剧」+ 角色卡新增「生成角色提示词」并自动入本集提示词库（2026-12-04）
+
+用户反馈三件事：剧本提取出的角色只能「加入资源库」，没有「加入本集提示词库」；本集提示词库应当能反向取用；角色列表要有两个出口——生成角色图、生成角色提示词，后者自动保存并可加入本集提示词库。
+
+- **候选条目的第二个出口**：角色 / 场景 / 道具 / 服装的提取候选，说明非空时多一个「加入本集提示词库」按钮。它写 `prompts/save`（`episodeId` = 当前集，`category` 按分区映射），**不建资源、不改资源库**；「加入资源库」保持原样。没选集时按钮禁用并给出原因。
+- **提示词库面板分范围**：顶部三个按钮「全部提示词 / 本集提示词（n）/ 本剧（未归集）」。带 `episodeId` 的行额外挂一枚「本集提示词」标记；新建时编辑器里有「本集提示词」勾选框，在「本集」范围下新建默认勾上，并真实写入 `episodeId`——此前从别处存进来的一律只有 `projectId`，用户在本集里根本看不到自己刚存的提示词。
+- **角色卡两个出口**：「生成角色提示词」调新增的 `prompts/generate`（主体=角色名，线索=卡上默认值，额外要求沿用角色提取提示词与 Skill），结果同时回填到「生成提示词」与「默认值」，并**自动**存进本集提示词库（同名同内容不重复建条目，改过再点「提示词加入本集」会更新那一行而不是堆副本）；保存失败不吞生成结果，单独报错。「生成角色图」原逻辑不变。
+- **反向取用**：角色卡的默认值下方多一个「从本集提示词库取用」下拉（本集有提示词时才出现），选中即填入默认值与生成提示词。
+- **宿主**：新增 `prompts/generate`（`{subject,kind?,note?,instructions?,skillId?,provider?,model?}` → `{text}`），只生成不落库；缺主体 / 缺文本模型都如实报错。已写进 `docs/API-SURFACE.md`。
+- **新增用例**：候选加入本集提示词库、生成角色提示词自动入本集 + 同名更新不堆副本、提示词库范围筛选与本集新建（客户端），`prompts/generate` 的拒绝与正常路径（宿主 RPC）。
+- 验证：typecheck 0 错；定向 `client-role-cards` / `client-prompt-library-panel` / `client-prompt-library` / `client-script-tabs` / `rpc-new-endpoints` 全绿。
 
 ## [1.0.9] - 2026-12-04
 

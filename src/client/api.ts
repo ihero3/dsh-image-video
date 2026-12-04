@@ -915,6 +915,19 @@ export interface WorkbenchApi {
     readonly provider?: string
     readonly model?: string
   }) => Promise<ExtractedPrompt>
+  /**
+   * 提示词生成（`A-5` 补充）：给一个主体名（角色 / 场景 / 道具）+ 可选说明，
+   * 让文本模型写出可直接出图的定妆提示词。返回纯文本，落库由调用方决定。
+   */
+  generatePrompt: (input: {
+    readonly subject: string
+    readonly kind?: string
+    readonly note?: string
+    readonly instructions?: string
+    readonly skillId?: string
+    readonly provider?: string
+    readonly model?: string
+  }) => Promise<{ readonly text: string }>
   /** 剧本 → 分镜表（`A-7`）。传 `provider`+`model` 时走文本模型四步拆解（`B-20`）。 */
   planStoryboard: (input: {
     projectId: string
@@ -1294,6 +1307,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     generateMedia: input => call<MediaGenerateResult>('media/generate', input),
     composeMedia: input => call<ComposeMediaResult>('media/compose', input),
     extractPrompt: input => call<ExtractedPrompt>('prompts/extract', input),
+    generatePrompt: input => call<{ text: string }>('prompts/generate', input),
     planStoryboard: async input => {
       const plan = await call<StoryboardPlan>('storyboard/plan', input)
       return { ...plan, shots: plan.shots.map(shot => withShotFieldFallback(shot)) }

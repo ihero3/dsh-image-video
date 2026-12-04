@@ -162,6 +162,8 @@ export function fakeApi(options: {
   /** `B-10`：提示词库（内存态，`savePrompt`/`removePrompt` 会改它）。 */
   const prompts: PromptRecord[] = [...(options.prompts ?? [])]
   let promptSequence = prompts.length
+  /** `A-5` 补充：`generatePrompt` 收到的入参（测试断言用）。 */
+  const promptGenerateInputs: Array<{ subject: string; kind?: string; note?: string; provider?: string; model?: string }> = []
   /** `B-16`：导出历史（内存态，`recordExport`/`updateExport` 会改它）。 */
   const exportRecords: ExportRecord[] = [...(options.exports ?? [])]
   let exportSequence = exportRecords.length
@@ -231,6 +233,12 @@ export function fakeApi(options: {
     calls.push('prompts/extract')
     extractInputs.push(input)
     return { style: 'cinematic', subject: 'a courier in the rain', material: 'neon reflections', details: 'shallow depth of field' }
+  },
+  // `A-5` 补充：给单个主体写提示词（测试替身）。记录入参，回一段带主体名的固定文本。
+  generatePrompt: async input => {
+    calls.push('prompts/generate')
+    promptGenerateInputs.push(input)
+    return { text: `${input.subject}：黑发、旧夹克，站在雨里，冷色霓虹光，电影感浅景深` }
   },
   listPrompts: async filter => {
     calls.push('prompts/list')
@@ -1242,7 +1250,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

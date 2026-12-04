@@ -44,6 +44,7 @@
 | `prompts/list` | `{projectId?,episodeId?}` | `{prompts[]}` | **`A-5`** 提示词库（工作台目录下的独立 `prompts.json`，不动项目 schema；老版本 outputs 父目录的 `prompts.json` 自动只读迁移）；`category` 为单值分类（缺省「通用」）；**`episodeId` 只列本集提示词**（集重构 M4）|
 | `prompts/save` | `{id?,name,text,category?,source?,projectId?,episodeId?}` | `{prompt}` | **`A-5`** 新增/更新提示词（名称/内容不能为空）；带 `episodeId` 即落本集提示词库 |
 | `prompts/remove` | `{id}` | `{removed}` | **`A-5`** 删除 |
+| `prompts/generate` | `{subject,kind?,note?,instructions?,skillId?,provider?,model?}` | `{text}` | **`A-5`** 补充：给**单个主体**（角色 / 场景 / 道具）写一段可直接出图的提示词；`subject` 必填，`provider`+`model` 成对时由该文本模型生成，缺任一项如实报错。**宿主不落库**——存进本集提示词库 / 写进角色卡由界面决定 |
 | `prompts/extract` | `{path,skillId?}` | `{text}` | **`A-5`** 图片→提示词；`skillId` 取逆向库技能正文作为提取指令（不传即适配器默认口径）；**宿主未注入视觉模型时如实报错**（`R-BND-4` 不伪造）|
 | `prompts/check` | `{text}` | `{report:{level:ok|warn|block,hits[],advice[]}}` | **`B-6`** 提示词风险校验 |
 | `models/catalog` | `{refresh?: boolean}` | `{cards[],consistencyIssues[],generatedAt,live?}` | **`B-6`** 模型能力卡（与运行时能力常量自检）。`live` = **实时可用性**：`{probe:{attemptedAt,ok,ids[],reason?},targets{cardId:{status:available|missing|unknown,detail?}}}`；`refresh:true` 绕过 60s 缓存，**现场探测服务商 `GET /models`**；探测失败如实返回 `ok:false`+原因，不伪造可用 |

@@ -101,6 +101,7 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
   const [items, setItems] = useState<readonly ExtractItem[]>([])
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState('')
+  const [addingPrompt, setAddingPrompt] = useState('')
   const [error, setError] = useState<string>()
   const [roleCards, setRoleCards] = useWorkbenchField(api, 'roleCards')
   const [roleExtractPrompt, setRoleExtractPrompt] = useWorkbenchField(api, 'roleExtractPrompt')
@@ -183,6 +184,36 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
       onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
     } finally {
       setAdding('')
+    }
+  }
+
+  /**
+   * 把候选存进**本集提示词库**（而不是资源库）。
+   *
+   * 提取出的说明本身就是一段可出图的描述，用户看到它第一反应就是「这条提示词存下来」，
+   * 所以每条候选除了入库还必须有这条路（2026-12-04 反馈）。名称取角色名，正文取说明。
+   */
+  const addPrompt = async (item: ExtractItem): Promise<void> => {
+    const text = item.note.trim()
+    if (text === '' || projectId === undefined || episodeId === undefined || episodeId === '') {
+      onNotice(t('promptLibraryEpisodeNeedsOne'), 'error')
+      return
+    }
+    setAddingPrompt(item.name); setError(undefined)
+    try {
+      await api.savePrompt({
+        name: item.name,
+        text,
+        category: category === 'role' ? 'character' : category === 'scene' ? 'scene' : 'other',
+        projectId,
+        episodeId,
+        source: 'extract',
+      })
+      onNotice(t('extractAddedLibrary').replace('{name}', item.name), 'info')
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+    } finally {
+      setAddingPrompt('')
     }
   }
 
@@ -298,11 +329,27 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
           <div className="iv-sub" data-extract-items="true">
             {items.map(item => {
               const already = existing.some(resource => resource.name === item.name)
+              // 说明是空的就没东西可当提示词，按钮别摆在那儿误导人
+              const promptSaving = addingPrompt === item.name
               return (
                 <div className="iv-plan-row" data-extract-item={item.name} key={item.name}>
                   <span className="iv-meta">
                     <strong>{item.name}</strong>{item.note === '' ? '' : ` · ${item.note}`}
                   </span>
+                  {item.note.trim() === '' ? null : (
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--ghost iv-btn--sm"
+                      data-extract-add-prompt={item.name}
+                      disabled={promptSaving || episodeId === undefined || episodeId === ''}
+                      title={episodeId === undefined || episodeId === ''
+                        ? t('promptLibraryEpisodeNeedsOne')
+                        : t('extractAddLibrary')}
+                      onClick={() => { void addPrompt(item) }}
+                    >
+                      {t('extractAddLibrary')}
+                    </button>
+                  )}
                   {already
                     ? <span className="iv-chip" data-extract-existing="true">{t('extractExisting')}</span>
                     : (
@@ -332,6 +379,9 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
           existing={existing}
           cards={roleCards}
           onChange={setRoleCards}
+          promptModel={roleModel}
+          promptInstructions={stripSkillTokens(roleExtractPrompt, skills)}
+          promptSkillId={activeSkillId(roleExtractPrompt, skills)}
           onPreviewAsset={onPreviewAsset}
           onCreated={async () => { await onCreated(); await onMediaGenerated() }}
           onNotice={onNotice}

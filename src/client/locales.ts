@@ -141,6 +141,27 @@ export type WorkbenchLocaleKey =
   | 'extractAdd'
   | 'extractAdded'
   | 'extractExisting'
+  | 'promptLibraryScopeLabel'
+  | 'promptLibraryScopeAll'
+  | 'promptLibraryScopeEpisode'
+  | 'promptLibraryScopeProject'
+  | 'promptLibraryEpisodeSaved'
+  | 'promptLibraryEpisodeNeedsOne'
+  | 'extractAddLibrary'
+  | 'extractAddBoth'
+  | 'extractAddedLibrary'
+  | 'roleCardDefault'
+  | 'roleCardGenerateImage'
+  | 'roleCardGeneratePrompt'
+  | 'roleCardPromptGenerating'
+  | 'roleCardPromptSaved'
+  | 'roleCardPromptAutoSaved'
+  | 'roleCardPromptSaveFailed'
+  | 'roleCardPromptAddLibrary'
+  | 'roleCardPromptAddLibrarySaved'
+  | 'roleCardImportLibrary'
+  | 'roleCardImportLibraryHint'
+  | 'roleCardImportLibraryEmpty'
   | 'modulePipeline'
   | 'moduleEpisode'
   | 'moduleEpisodeDesc'
@@ -1476,6 +1497,20 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   extractAdd: 'Add to library',
   extractAdded: 'Added to library: {name}',
   extractExisting: 'In library',
+  extractAddLibrary: 'Add to episode prompts',
+  extractAddBoth: 'Add to library & episode prompts',
+  extractAddedLibrary: 'Added to episode prompts: {name}',
+  roleCardGenerateImage: 'Generate image',
+  roleCardGeneratePrompt: 'Generate prompt',
+  roleCardPromptGenerating: 'Writing prompt…',
+  roleCardPromptSaved: 'Prompt generated and saved: {name}',
+  roleCardPromptAutoSaved: 'Prompt auto-saved to this episode: {name}',
+  roleCardPromptSaveFailed: 'Prompt generated but not saved',
+  roleCardPromptAddLibrary: 'Add prompt to episode prompts',
+  roleCardPromptAddLibrarySaved: 'Added to episode prompts: {name}',
+  roleCardImportLibrary: 'Import from episode prompts',
+  roleCardImportLibraryHint: 'Use a saved episode prompt as this card\'s default value.',
+  roleCardImportLibraryEmpty: 'This episode has no prompts yet',
   scriptSharedInputTitle: 'Shared script input',
   scriptSharedInputDesc: 'One script and one import list across all four tabs; saved per episode.',
   extractModelLabel: 'Extraction text model',
@@ -2001,6 +2036,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   promptLibraryDesc: 'Reusable prompts: search, filter, edit, delete, and send one to the generation box.',
   promptLibrarySearch: 'Search prompts',
   promptLibraryAll: 'All categories',
+  promptLibraryScopeLabel: 'Scope',
+  promptLibraryScopeAll: 'All prompts',
+  promptLibraryScopeEpisode: 'This episode',
+  promptLibraryScopeProject: 'Series only (not per episode)',
+  promptLibraryEpisodeSaved: 'Saved to this episode: {name}',
+  promptLibraryEpisodeNeedsOne: 'Pick an episode first — episode prompts belong to one episode.',
   promptLibraryNew: 'New',
   promptLibraryRefresh: 'Refresh',
   promptLibraryEmpty: 'No prompts yet. Add one here or save a prompt from elsewhere.',
@@ -2882,7 +2923,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   motionFrameScale: '缩放',
   motionCompiledPrompt: '编译后的运镜提示词',
   extractRoleTitle: '角色提取',
-  extractRoleDesc: '从当前集剧本里挑出所有角色；每条都可以加入资源库，作为定妆照与出图引用。',
+  extractRoleDesc: '从当前集剧本里挑出所有角色；每条都可以加入资源库、加入本集提示词库，下面还能逐个生成角色图与角色提示词。',
   extractSceneTitle: '场景提取',
   extractSceneDesc: '从剧本里挑出所有地点与场景；说明带时间、光线与陈设，可直接用于出图提示词。',
   extractPropTitle: '道具·服装提取',
@@ -2898,6 +2939,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   extractAdd: '加入资源库',
   extractAdded: '已加入资源库：{name}',
   extractExisting: '已在资源库',
+  extractAddLibrary: '加入本集提示词库',
+  extractAddBoth: '加入资源库与本集提示词',
+  extractAddedLibrary: '已加入本集提示词库：{name}',
   scriptSharedInputTitle: '共享剧本输入',
   scriptSharedInputDesc: '四个分区共用这一份剧本与导入文件，按剧集分别保存。',
   extractModelLabel: '提取文本模型',
@@ -2930,6 +2974,17 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   autoLinkViaName: '名称',
   autoLinkViaAlias: '别名',
   autoLinkViaFolder: '标签',
+  roleCardGenerateImage: '生成角色图',
+  roleCardGeneratePrompt: '生成角色提示词',
+  roleCardPromptGenerating: '生成提示词中…',
+  roleCardPromptSaved: '提示词已生成并保存：{name}',
+  roleCardPromptAutoSaved: '提示词自动保存到本集：{name}',
+  roleCardPromptSaveFailed: '提示词已生成，但保存失败',
+  roleCardPromptAddLibrary: '提示词加入本集',
+  roleCardPromptAddLibrarySaved: '已加入本集提示词库：{name}',
+  roleCardImportLibrary: '从本集提示词库取用',
+  roleCardImportLibraryHint: '把本集已存的提示词填进这张卡的默认值，再按需改写。',
+  roleCardImportLibraryEmpty: '本集还没有提示词',
   modulePipeline: '剧本 → 分镜',
   modulePipelineDesc: '剧本 → 集 → 分段 → 分镜；每一级都能在下面继续增删、修改。',
   moduleEpisode: '本集工作区',
@@ -3423,6 +3478,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   promptLibraryDesc: '常用提示词集中管理：搜索、分类、改内容、删除；一键带入生图框。',
   promptLibrarySearch: '搜索提示词',
   promptLibraryAll: '全部分类',
+  promptLibraryScopeLabel: '范围',
+  promptLibraryScopeAll: '全部提示词',
+  promptLibraryScopeEpisode: '本集提示词',
+  promptLibraryScopeProject: '本剧（未归集）',
+  promptLibraryEpisodeSaved: '已存入本集提示词库：{name}',
+  promptLibraryEpisodeNeedsOne: '先选一集——本集提示词要归属到具体哪一集。',
   promptLibraryNew: '新增',
   promptLibraryRefresh: '刷新',
   promptLibraryEmpty: '还没有提示词。点「新增」或从别处把提示词存进来。',

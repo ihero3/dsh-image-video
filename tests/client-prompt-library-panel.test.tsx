@@ -144,4 +144,39 @@ describe('提示词库面板', () => {
     await waitFor(() => { expect(host.prompts[0]?.category).toBe('style') })
     expect(view.container.querySelector(`[data-prompt-library-category="${id}"]`)?.textContent).toBe('Style')
   })
+
+  it('按范围拆开本集提示词与整剧提示词，新建时可以把提示词存进本集', async () => {
+    const { host, view } = renderLibrary([
+      { id: 'prm-ep', name: '本集定妆', text: 'episode only prompt', category: 'character', projectId: 'prj-1', episodeId: 'ep-1' },
+      { id: 'prm-series', name: '整剧通用', text: 'series wide prompt', category: 'general', projectId: 'prj-1' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-ep', 'prm-series']) })
+    // 范围按钮上带本集条数，行上有「本集提示词」标记
+    expect(view.container.querySelector('[data-prompt-library-scope="episode"]')?.textContent).toContain('1')
+    expect(view.container.querySelector('[data-prompt-library-episode="prm-ep"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-prompt-library-episode="prm-series"]')).toBeNull()
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="episode"]') as HTMLElement)
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-ep']) })
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="project"]') as HTMLElement)
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-series']) })
+
+    // 在「本集提示词」下新建：默认勾选存进本集
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="episode"]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-prompt-library-new="true"]') as HTMLElement)
+    fireEvent.change(view.container.querySelector('[data-prompt-library-draft-text="true"]') as HTMLTextAreaElement, {
+      target: { value: '悟空：猴形，湿漉漉的毛，金色瞳孔' },
+    })
+    const episodeBox = view.container.querySelector('[data-prompt-library-draft-episode="true"]') as HTMLInputElement
+    expect(episodeBox.checked).toBe(true)
+    expect(episodeBox.disabled).toBe(false)
+    fireEvent.click(view.container.querySelector('[data-prompt-library-editor-save="true"]') as HTMLElement)
+
+    await waitFor(() => {
+      expect(host.prompts.some(row => row.text === '悟空：猴形，湿漉漉的毛，金色瞳孔' && row.episodeId === 'ep-1')).toBe(true)
+    })
+    const saved = host.prompts.find(row => row.text === '悟空：猴形，湿漉漉的毛，金色瞳孔')!
+    expect(saved.projectId).toBe('prj-1')
+    await waitFor(() => { expect(rowIds(view)).toEqual([saved.id, 'prm-ep']) })
+  })
 })

@@ -2,13 +2,18 @@
  * 角色卡片列表（角色提取分区的下半部分）。
  *
  * 每张卡是一个角色的定妆配置：默认值、可编辑提示词、生图模型、Skill、尺寸、风格。
- * 点「生成角色图」直接出图：图片随 `projectId` 自动登记到全局素材库，同时写入
- * 本剧资源库与本集资源引用；点缩略图送右侧预览面板。
+ * 两个出口分工明确：
+ * - 「生成角色图」直接出图：图片随 `projectId` 自动登记到全局素材库，同时写入
+ *   本剧资源库与本集资源引用；
+ * - 「生成角色提示词」让文本模型按角色名 + 剧本线索写一段定妆提示词，回填到卡上
+ *   **并自动存进本集提示词库**（2026-12-04 反馈），失败时如实提示但保留已生成的内容。
+ *
+ * 点缩略图送右侧预览面板。
  *
  * @module dsh-image-video/client/panels/RoleCardsPanel
  */
-import { useState } from 'react'
-import type { WorkbenchApi } from '../api.ts'
+import { useEffect, useState } from 'react'
+import type { PromptRecord, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { WorkbenchOptions } from '../../workbench-contract.ts'
 import type { MediaKind, ResourceRecord } from '../../workbench/records.ts'
@@ -16,6 +21,7 @@ import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
 import { checkRoleConsistency } from '../../workbench/role-consistency.ts'
+import { Icon } from '../icons.tsx'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 
@@ -30,6 +36,12 @@ export interface RoleCardsPanelProps {
   readonly existing: readonly ResourceRecord[]
   readonly cards: readonly RoleCard[]
   readonly onChange: (cards: readonly RoleCard[]) => void
+  /** 生成角色提示词用的文本模型；缺省时按钮给出明确提示，不静默失败。 */
+  readonly promptModel?: { readonly provider: string, readonly model: string }
+  /** 角色提取提示词（已去掉 Skill token），作为生成提示词时的额外要求。 */
+  readonly promptInstructions?: string
+  /** 角色提取选中的 Skill id。 */
+  readonly promptSkillId?: string
   readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   /** 出图后刷新素材、资源与集记录。 */
   readonly onCreated: () => void | Promise<void>
@@ -51,10 +63,24 @@ function thumbSrc(path: string): string {
  */
 export function RoleCardsPanel(props: RoleCardsPanelProps) {
   const { api, t, projectId, episodeId, options, skills, existing, cards, onChange,
-    onPreviewAsset, onCreated, onNotice } = props
+    promptModel, promptInstructions, promptSkillId, onPreviewAsset, onCreated, onNotice } = props
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [generating, setGenerating] = useState('')
+  const [writingPrompt, setWritingPrompt] = useState('')
+  /** 本集提示词库：卡上「从本集提示词库取用」挑一条填进默认值。 */
+  const [library, setLibrary] = useState<readonly PromptRecord[]>([])
   const canGenerate = projectId !== undefined && projectId !== '' && episodeId !== undefined && episodeId !== ''
+  const canWritePrompt = canGenerate && promptModel !== undefined
+
+  // 库内容随提取/生成变化：每次本集变了就重拉，不用给父级加刷新协议
+  useEffect(() => {
+    if (!canGenerate) { setLibrary([]); return }
+    let cancelled = false
+    void api.listPrompts({ episodeId })
+      .then(rows => { if (!cancelled) setLibrary(rows) })
+      .catch(() => { if (!cancelled) setLibrary([]) })
+    return () => { cancelled = true }
+  }, [api, episodeId, canGenerate, cards.length])
 
   const toggle = (id: string): void => {
     setCollapsed(current => {
@@ -87,6 +113,80 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
       return t('roleConsistencyMissingView').replace('{views}', names)
     }
     return t('roleConsistencyNoReference')
+  }
+
+  /**
+   * 把一段提示词存进本集提示词库：同名且同内容的不重复建条目（反复点「生成」不该堆副本）。
+   * @returns 是否真的写了一次。
+   */
+  const saveToEpisode = async (card: RoleCard, text: string): Promise<boolean> => {
+    if (!canGenerate) return false
+    const trimmed = text.trim()
+    if (trimmed === '') return false
+    const existingRow = library.find(row => row.name === card.name)
+    if (existingRow !== undefined && existingRow.text.trim() === trimmed) return false
+    const saved = await api.savePrompt({
+      ...existingRow === undefined ? {} : { id: existingRow.id },
+      name: card.name,
+      text: trimmed,
+      category: 'character',
+      projectId,
+      episodeId,
+      source: 'extract',
+    })
+    setLibrary(current => [saved, ...current.filter(row => row.id !== saved.id)])
+    return true
+  }
+
+  /**
+   * 生成角色提示词：主体取角色名，线索取卡上的默认值（提取说明），额外要求沿用角色提取提示词。
+   * 生成后**自动**回填到卡上并存进本集提示词库；保存失败不吞掉生成结果，单独报错。
+   */
+  const writePrompt = async (card: RoleCard): Promise<void> => {
+    if (!canWritePrompt) { onNotice(t('extractNeedsModel'), 'error'); return }
+    setWritingPrompt(card.id)
+    try {
+      const result = await api.generatePrompt({
+        subject: card.name,
+        kind: 'role',
+        ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
+        ...promptInstructions === undefined || promptInstructions.trim() === ''
+          ? {} : { instructions: promptInstructions.trim() },
+        ...promptSkillId === undefined || promptSkillId === '' ? {} : { skillId: promptSkillId },
+        provider: promptModel.provider,
+        model: promptModel.model,
+      })
+      const text = result.text.trim()
+      if (text === '') throw new Error(t('roleCardPromptSaveFailed'))
+      // 生成结果写进提示词（出图用）与默认值（留档，可再改）：用户点一下就能出图
+      patch(card.id, { prompt: text, defaultPrompt: text })
+      try {
+        const wrote = await saveToEpisode({ ...card, defaultPrompt: text }, text)
+        onNotice(
+          wrote ? t('roleCardPromptSaved').replace('{name}', card.name) : t('roleCardPromptAutoSaved').replace('{name}', card.name),
+          'info',
+        )
+      } catch (cause) {
+        onNotice(`${t('roleCardPromptSaveFailed')}：${cause instanceof Error ? cause.message : String(cause)}`, 'error')
+      }
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+    } finally {
+      setWritingPrompt('')
+    }
+  }
+
+  /** 手动把卡上的提示词存进本集（生成后改过、想覆盖库里的旧版本时用）。 */
+  const addPromptToEpisode = async (card: RoleCard): Promise<void> => {
+    try {
+      const wrote = await saveToEpisode(card, card.prompt)
+      onNotice(
+        wrote ? t('roleCardPromptAddLibrarySaved').replace('{name}', card.name) : t('roleCardPromptAutoSaved').replace('{name}', card.name),
+        'info',
+      )
+    } catch (cause) {
+      onNotice(`${t('roleCardPromptSaveFailed')}：${cause instanceof Error ? cause.message : String(cause)}`, 'error')
+    }
   }
 
   const generate = async (card: RoleCard): Promise<void> => {
@@ -223,6 +323,29 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                           onChange={event => { patch(card.id, { defaultPrompt: event.target.value }) }}
                         />
                       </label>
+                      {/* 反向取用：本集提示词库 → 角色卡默认值（生成提示词之外的另一种来源） */}
+                      {library.length === 0 ? null : (
+                        <label className="iv-sb-field">
+                          <span className="iv-meta">{t('roleCardImportLibrary')}</span>
+                          <select
+                            className="iv-select iv-select--sm"
+                            data-role-card-import-library={card.id}
+                            aria-label={t('roleCardImportLibrary')}
+                            title={t('roleCardImportLibraryHint')}
+                            value=""
+                            onChange={event => {
+                              const picked = library.find(row => row.id === event.target.value)
+                              if (picked === undefined) return
+                              patch(card.id, { defaultPrompt: picked.text, prompt: picked.text })
+                            }}
+                          >
+                            <option value="">{t('roleCardImportLibraryHint')}</option>
+                            {library.map(row => (
+                              <option key={row.id} value={row.id}>{row.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       <div className="iv-plan-row">
                         <button
                           type="button"
@@ -440,7 +563,28 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                           </select>
                         </label>
                       </div>
-                      <div className="iv-plan-row">
+                      {/* 两个出口：先生成提示词（文本模型，自动入本集提示词库），再生成角色图 */}
+                      <div className="iv-plan-row" data-role-card-actions={card.id}>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--sm"
+                          data-role-card-write-prompt={card.id}
+                          disabled={writingPrompt === card.id || !canWritePrompt}
+                          title={canWritePrompt ? undefined : t('extractNeedsModel')}
+                          onClick={() => { void writePrompt(card) }}
+                        >
+                          <Icon name="sparkles" size={11} />
+                          {writingPrompt === card.id ? t('roleCardPromptGenerating') : t('roleCardGeneratePrompt')}
+                        </button>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-role-card-prompt-library={card.id}
+                          disabled={!canGenerate || card.prompt.trim() === ''}
+                          onClick={() => { void addPromptToEpisode(card) }}
+                        >
+                          {t('roleCardPromptAddLibrary')}
+                        </button>
                         <button
                           type="button"
                           className="iv-btn iv-btn--acc iv-btn--sm iv-btn--action iv-btn--action--primary"
@@ -448,7 +592,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                           disabled={generating === card.id || !canGenerate}
                           onClick={() => { void generate(card) }}
                         >
-                          {generating === card.id ? t('roleCardGenerating') : t('roleCardGenerate')}
+                          {generating === card.id ? t('roleCardGenerating') : t('roleCardGenerateImage')}
                         </button>
                       </div>
                     </div>
