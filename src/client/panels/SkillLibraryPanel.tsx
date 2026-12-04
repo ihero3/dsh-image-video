@@ -3,12 +3,20 @@
  *
  * 导入源由宿主判定（本地路径 / https URL），这里只负责把输入原样提交并把
  * 宿主返回的错误如实展示；删除只删技能记录，宿主会先备份到 `_backup/`。
+ *
+ * 技能包（`P2-2`）：打包/预检/导入三段都在这里，但"打成什么、冲突怎么办"全在
+ * 域层与宿主决定——界面只把预检结果摆出来（条数、会生成副本的条目、被拒条目），
+ * 用户点"确认导入"才真的写。打包是写盘动作，导出后把落盘路径如实显示出来。
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '../icons.tsx'
 import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
+import type {
+  SkillPackExportView, SkillPackImportView,
+} from '../api.ts'
+import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
 
 export interface SkillLibraryPanelProps {
   readonly api: WorkbenchApi
@@ -16,6 +24,8 @@ export interface SkillLibraryPanelProps {
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
   /** 技能启用状态变化后刷新依赖它的界面（分段的 Skill 选择器）。 */
   readonly onSkillsChanged: () => Promise<void>
+  /** 当前项目：给了它，包里才会带上该项目的提示词与工作流模板。 */
+  readonly projectId?: string
 }
 
 /** 两个库的展示顺序与文案键。 */
@@ -25,7 +35,7 @@ const KIND_META: Record<SkillKind, { readonly label: WorkbenchLocaleKey; readonl
 }
 
 export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
-  const { api, t, onNotice, onSkillsChanged } = props
+  const { api, t, onNotice, onSkillsChanged, projectId } = props
   const [kind, setKind] = useState<SkillKind>('director')
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   const [loading, setLoading] = useState(false)
@@ -36,6 +46,15 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [draftName, setDraftName] = useState('')
   const [draftDescription, setDraftDescription] = useState('')
   const [draftPrompt, setDraftPrompt] = useState('')
+  /** 技能包：导出参数、导出结果、导入源、预检结果与导入结果。 */
+  const [packName, setPackName] = useState('技能包')
+  const [packVersion, setPackVersion] = useState('1.0.0')
+  const [packBuiltins, setPackBuiltins] = useState(false)
+  const [packSource, setPackSource] = useState('')
+  const [packExport, setPackExport] = useState<SkillPackExportView | undefined>(undefined)
+  const [packInspection, setPackInspection] = useState<SkillPackInspection | undefined>(undefined)
+  const [packImported, setPackImported] = useState<SkillPackImportView | undefined>(undefined)
+  const [packBusy, setPackBusy] = useState<'export' | 'inspect' | 'import' | undefined>(undefined)
 
   /** 读取当前库；失败保留旧列表并在顶部报原因。 */
   const load = async (target: SkillKind): Promise<void> => {
@@ -109,6 +128,73 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       if (!result.ok) onNotice(result.reason ?? result.path, 'error')
     } catch (thrown) {
       onNotice(`${t('skillLoadFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    }
+  }
+
+  /** 打包导出：技能 + （有项目时的）提示词与工作流模板。 */
+  const exportPack = async (): Promise<void> => {
+    setPackBusy('export')
+    setPackImported(undefined)
+    try {
+      const pack = await api.exportSkillPack({
+        includeBuiltins: packBuiltins,
+        name: packName.trim() === '' ? undefined : packName.trim(),
+        version: packVersion.trim() === '' ? undefined : packVersion.trim(),
+        ...projectId === undefined ? {} : { projectId },
+      })
+      setPackExport(pack)
+      onNotice(t('skillPackExported').replace('{path}', pack.path), 'info')
+    } catch (thrown) {
+      onNotice(`${t('skillPackFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setPackBusy(undefined)
+    }
+  }
+
+  /** 预检：只读，不落地。把"会导入几条 / 哪些会生成副本 / 哪些被拒"先摆出来。 */
+  const inspectPack = async (): Promise<void> => {
+    const trimmed = packSource.trim()
+    if (trimmed === '') return
+    setPackBusy('inspect')
+    setPackImported(undefined)
+    try {
+      setPackInspection(await api.inspectSkillPack({
+        path: trimmed,
+        ...projectId === undefined ? {} : { projectId },
+      }))
+    } catch (thrown) {
+      setPackInspection(undefined)
+      onNotice(`${t('skillPackFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setPackBusy(undefined)
+    }
+  }
+
+  /** 确认导入：同 id 生成副本（宿主保证不覆盖已有技能）。 */
+  const importPack = async (): Promise<void> => {
+    const trimmed = packSource.trim()
+    if (trimmed === '') return
+    setPackBusy('import')
+    try {
+      const result = await api.importSkillPack({
+        path: trimmed,
+        ...projectId === undefined ? {} : { projectId },
+      })
+      setPackImported(result)
+      onNotice(
+        t('skillPackImported')
+          .replace('{skills}', String(result.skills))
+          .replace('{prompts}', String(result.prompts))
+          .replace('{workflows}', String(result.workflows)),
+        result.rejected.length === 0 ? 'info' : 'error',
+      )
+      setPackInspection(undefined)
+      await load(kind)
+      await onSkillsChanged()
+    } catch (thrown) {
+      onNotice(`${t('skillPackFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setPackBusy(undefined)
     }
   }
 
@@ -243,6 +329,164 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               </div>
             ))}
       </div>
+
+      {/* 技能包（`P2-2`）：打包 / 预检 / 导入。默认折着——这是"换机器"时才用的动作 */}
+      <details className="iv-disclosure iv-skill-pack" data-skill-pack="true">
+        <summary className="iv-disclosure-head">
+          <Icon name="box" size={11} />{t('skillPackTitle')}
+          <Icon name="chevron" size={10} className="iv-caret" />
+        </summary>
+        <div className="iv-disclosure-body iv-skill-pack-body">
+          <span className="iv-meta">{t('skillPackDesc')}</span>
+          <div className="iv-skill-pack-grid">
+            <label className="iv-sb-field">
+              <span className="iv-meta">{t('skillPackName')}</span>
+              <input
+                className="iv-input"
+                value={packName}
+                data-skill-pack-name="true"
+                placeholder={t('skillPackName')}
+                onChange={event => { setPackName(event.target.value) }}
+              />
+            </label>
+            <label className="iv-sb-field">
+              <span className="iv-meta">{t('skillPackVersion')}</span>
+              <input
+                className="iv-input"
+                value={packVersion}
+                data-skill-pack-version="true"
+                placeholder="1.0.0"
+                onChange={event => { setPackVersion(event.target.value) }}
+              />
+            </label>
+          </div>
+          <label className="iv-inline-check">
+            <input
+              type="checkbox"
+              checked={packBuiltins}
+              data-skill-pack-builtins="true"
+              onChange={event => { setPackBuiltins(event.target.checked) }}
+            />
+            <span className="iv-meta">{t('skillPackIncludeBuiltins')}</span>
+          </label>
+          <button
+            type="button"
+            className="iv-btn iv-btn--sm"
+            data-skill-pack-export="true"
+            disabled={packBusy !== undefined}
+            onClick={() => { void exportPack() }}
+          >
+            <Icon name="download" size={11} />{t('skillPackExport')}
+          </button>
+          {packExport === undefined
+            ? null
+            : (
+                <div className="iv-skill-pack-result" data-skill-pack-export-result="true">
+                  <span className="iv-ellipsis" title={packExport.path}>{packExport.path}</span>
+                  <span className="iv-meta">
+                    {t('skillPackSummary')
+                      .replace('{skills}', String(packExport.skills))
+                      .replace('{prompts}', String(packExport.prompts))
+                      .replace('{workflows}', String(packExport.workflows))}
+                  </span>
+                </div>
+              )}
+
+          <div className="iv-skill-pack-grid">
+            <input
+              className="iv-input"
+              value={packSource}
+              data-skill-pack-source="true"
+              placeholder={t('skillPackImportPlaceholder')}
+              aria-label={t('skillPackImportPlaceholder')}
+              onChange={event => { setPackSource(event.target.value) }}
+            />
+          </div>
+          <div className="iv-skill-pack-actions">
+            <button
+              type="button"
+              className="iv-btn iv-btn--ghost iv-btn--sm"
+              data-skill-pack-inspect="true"
+              disabled={packBusy !== undefined || packSource.trim() === ''}
+              onClick={() => { void inspectPack() }}
+            >
+              {t('skillPackInspect')}
+            </button>
+            <button
+              type="button"
+              className="iv-btn iv-btn--acc iv-btn--sm"
+              data-skill-pack-import="true"
+              disabled={packBusy !== undefined || packInspection === undefined || packInspection.compatible !== true}
+              onClick={() => { void importPack() }}
+            >
+              <Icon name="upload" size={11} />{t('skillPackDoImport')}
+            </button>
+          </div>
+
+          {packInspection === undefined
+            ? null
+            : (
+                <div className="iv-skill-pack-preview" data-skill-pack-preview="true">
+                  <span className="iv-meta" data-skill-pack-counts="true">
+                    {t('skillPackSummary')
+                      .replace('{skills}', String(packInspection.counts.skills))
+                      .replace('{prompts}', String(packInspection.counts.prompts))
+                      .replace('{workflows}', String(packInspection.counts.workflows))}
+                    {` · ${packInspection.name} v${packInspection.version}`}
+                  </span>
+                  {packInspection.compatible ? null : (
+                    <div className="iv-alert" data-skill-pack-incompatible="true" role="alert">
+                      <Icon name="alert" size={12} />
+                      <span>{packInspection.reason}</span>
+                    </div>
+                  )}
+                  {packInspection.checksum.matches || packInspection.checksum.declared === undefined
+                    ? null
+                    : <span className="iv-chip iv-chip--warn" data-skill-pack-checksum="true">{t('skillPackChecksumBad')}</span>}
+                  {packInspection.conflicts.length === 0
+                    ? null
+                    : (
+                        <span className="iv-meta" data-skill-pack-conflicts="true">
+                          {t('skillPackConflicts').replace('{count}', String(packInspection.conflicts.length))}
+                          {`：${packInspection.conflicts.slice(0, 4).map(item => item.name).join('、')}`}
+                          {packInspection.conflicts.length > 4 ? '…' : ''}
+                        </span>
+                      )}
+                  {packInspection.rejected.length === 0
+                    ? null
+                    : (
+                        <ul className="iv-skill-pack-rejected" data-skill-pack-rejected="true">
+                          {packInspection.rejected.map(issue => (
+                            <li key={`${issue.path}:${issue.reason}`}>{issue.path}：{issue.reason}</li>
+                          ))}
+                        </ul>
+                      )}
+                  {packInspection.warnings.map(warning => (
+                    <span className="iv-meta" key={warning}>{warning}</span>
+                  ))}
+                </div>
+              )}
+
+          {packImported === undefined
+            ? null
+            : (
+                <div className="iv-skill-pack-preview" data-skill-pack-imported="true">
+                  <span className="iv-meta">
+                    {t('skillPackImported')
+                      .replace('{skills}', String(packImported.skills))
+                      .replace('{prompts}', String(packImported.prompts))
+                      .replace('{workflows}', String(packImported.workflows))}
+                  </span>
+                  {packImported.copied.length === 0
+                    ? null
+                    : <span className="iv-meta">{t('skillPackCopied').replace('{count}', String(packImported.copied.length))}：{packImported.copied.join('；')}</span>}
+                  {packImported.rejected.map(issue => (
+                    <span className="iv-meta" key={`${issue.path}:${issue.reason}`}>{issue.path}：{issue.reason}</span>
+                  ))}
+                </div>
+              )}
+        </div>
+      </details>
 
       <div className="iv-skill-create">
         <button

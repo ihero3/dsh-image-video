@@ -24,6 +24,7 @@ import type { EpisodeRecord, EpisodeRefCategory, SegmentRecord, SegmentRef, Shot
 import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/workbench/episodes.ts'
 import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
+import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
 export const OPTIONS = {
@@ -107,6 +108,9 @@ export function fakeApi(options: {
   /** 双技能库（内存态）。 */
   const skillRecords: SkillRecord[] = [...(options.skills ?? [])]
   let skillSequence = skillRecords.length
+  /** 技能包（`P2-2`）：替身里是一份 JSON + 最近一次导出的路径。测试可拿它验导入流程。 */
+  let skillPack: unknown
+  let skillPackPath: string | undefined
   const workflows: WorkflowRecord[] = [...(options.workflows ?? [])]
   const runs: WorkflowRunRecord[] = [...(options.runs ?? [])]
   const timelines: TimelineRecord[] = [...(options.timelines ?? [])]
@@ -928,6 +932,73 @@ export function fakeApi(options: {
       return true
     },
     revealSkill: async id => ({ ok: true, path: `/tmp/skills/${id}` }),
+    exportSkillPack: async input => {
+      const chosen = skillRecords.filter(skill =>
+        (input.skillIds === undefined ? true : input.skillIds.includes(skill.id))
+        && (input.includeBuiltins === true || !skill.builtin))
+      const chosenWorkflows = input.projectId === undefined
+        ? []
+        : workflows.filter(workflow => workflow.projectId === input.projectId)
+      const pack = buildSkillPack({
+        skills: chosen.map(skill => ({
+          kind: skill.kind, id: skill.id, name: skill.name,
+          description: skill.description, prompt: skill.prompt,
+        })),
+        workflows: chosenWorkflows.map(workflow => ({ name: workflow.name, nodes: workflow.nodes, edges: workflow.edges })),
+        ...input.name === undefined ? {} : { name: input.name },
+        ...input.version === undefined ? {} : { version: input.version },
+      })
+      skillPack = pack
+      skillPackPath = `/tmp/skill-packs/${pack.name}-v${pack.version}.json`
+      return {
+        path: skillPackPath, bytes: JSON.stringify(pack).length, checksum: pack.checksum,
+        name: pack.name, version: pack.version,
+        skills: pack.skills.length, prompts: 0, workflows: pack.workflows.length,
+      }
+    },
+    inspectSkillPack: async input => {
+      const raw = input.base64 === undefined ? skillPack : JSON.parse(input.base64)
+      if (raw === undefined) throw new Error(`技能包不存在：${input.path ?? '(未提供)'}`)
+      return inspectSkillPack(raw, {
+        skillIds: skillRecords.map(skill => skill.id),
+        skillNames: skillRecords.map(skill => skill.name),
+        promptIds: [],
+        workflowNames: workflows.map(workflow => workflow.name),
+        allowWorkflows: input.projectId !== undefined,
+      })
+    },
+    importSkillPack: async input => {
+      const raw = input.base64 === undefined ? skillPack : JSON.parse(input.base64)
+      if (raw === undefined) throw new Error(`技能包不存在：${input.path ?? '(未提供)'}`)
+      const plan = planSkillPackImport(raw, {
+        skillIds: skillRecords.map(skill => skill.id),
+        skillNames: skillRecords.map(skill => skill.name),
+        promptIds: [],
+        workflowNames: workflows.map(workflow => workflow.name),
+        allowWorkflows: input.projectId !== undefined,
+      })
+      const now = '2026-11-09T00:00:00.000Z'
+      for (const skill of plan.skills) {
+        skillRecords.push({
+          schemaVersion: 1, id: skill.id, kind: skill.kind, name: skill.name,
+          description: skill.description, prompt: skill.prompt, builtin: false, enabled: true,
+          createdAt: now, updatedAt: now,
+        })
+      }
+      for (const workflow of plan.workflows) {
+        if (input.projectId === undefined) continue
+        const record: WorkflowRecord = {
+          id: `fake-imported-${workflows.length + 1}`, projectId: input.projectId,
+          name: workflow.name, nodes: workflow.nodes as WorkflowRecord['nodes'],
+          edges: workflow.edges as WorkflowRecord['edges'], createdAt: now, updatedAt: now,
+        }
+        workflows.push(record)
+      }
+      return {
+        skills: plan.skills.length, prompts: plan.prompts.length, workflows: plan.workflows.length,
+        copied: plan.copied, rejected: plan.rejected,
+      }
+    },
     importEpisode: async input => {
       calls.push('episodes/import')
       const parsed = JSON.parse(Buffer.from(input.base64, 'base64').toString('utf8')) as {

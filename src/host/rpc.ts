@@ -23,6 +23,9 @@ import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRe
 import { ExportHistory } from '../workbench/exports.ts'
 import { PromptLibrary } from '../workbench/prompts.ts'
 import { SkillLibrary } from '../workbench/skills.ts'
+import {
+  buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
+} from '../workbench/skill-pack.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -64,7 +67,7 @@ import {
 import type { RenderPublishOptions } from '../media/render.ts'
 import { listOutputs, mediaKindOf, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
 import { dirname, join, resolve, sep } from 'node:path'
-import { stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { probeFfmpeg } from '../media/ffmpeg.ts'
@@ -406,6 +409,47 @@ function skillLibraryFor(deps: WorkbenchRpcDeps): SkillLibrary {
   const created = new SkillLibrary({ directory: deps.store.directory })
   skillLibraries.set(deps, created)
   return created
+}
+
+/**
+ * 读技能包内容：桌面壳给本地路径，网页给 base64（浏览器拿不到真实路径）。
+ *
+ * JSON 解析失败要给"这不是合法 JSON"，而不是把 `SyntaxError` 原样抛给界面——
+ * 用户看到 `Unexpected token < in JSON at position 0` 根本不知道发生了什么
+ * （常见于把 HTML 错误页当成包下载下来）。
+ * @param payload - RPC 载荷。
+ * @returns 解析后的包内容。
+ * @throws {Error} 两者都没给、文件读不到或不是合法 JSON 时。
+ */
+async function readSkillPackPayload(payload: unknown): Promise<unknown> {
+  const base64 = optionalText(payload, 'base64')
+  const raw = base64 === undefined || base64 === ''
+    ? await readFile(text(payload, 'path'), 'utf8')
+    : Buffer.from(base64, 'base64').toString('utf8')
+  try {
+    return JSON.parse(raw)
+  } catch (error) {
+    throw new Error(`技能包不是合法 JSON：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
+ * 收集"已存在什么"，用于判冲突与决定工作流模板能不能落地。
+ * @param deps - 宿主依赖。
+ * @param projectId - 目标项目（缺省 = 没有打开项目，工作流模板会逐条拒收）。
+ * @returns 已存在的 id / 名称。
+ */
+async function skillPackExistingFor(deps: WorkbenchRpcDeps, projectId: string | undefined) {
+  const skills = await skillLibraryFor(deps).list()
+  return {
+    skillIds: skills.map(skill => skill.id),
+    skillNames: skills.map(skill => skill.name),
+    promptIds: (await promptLibraryFor(deps).list()).map(prompt => prompt.id),
+    workflowNames: projectId === undefined
+      ? []
+      : (await deps.store.listWorkflows(projectId)).map(workflow => workflow.name),
+    allowWorkflows: projectId !== undefined,
+  }
 }
 
 /**
@@ -1579,6 +1623,117 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ? { ok: false, path: directory, reason: '宿主未装配目录打开能力' }
         : await deps.revealPath(directory)
       return { reveal }
+    }
+    // ---- 技能包（`P2-2`）：技能 + 提示词 + 工作流模板打成一份 JSON -------------------
+    case 'skills/export-pack': {
+      const library = skillLibraryFor(deps)
+      const all = await library.list()
+      const idsField = field(payload, 'skillIds')
+      if (idsField !== undefined && !Array.isArray(idsField)) {
+        // 静默当成"没指定"会把全部技能都打进去：用户以为只导了 3 条，实际是 200 条
+        throw new Error('invalid workbench payload: skillIds must be an array of skill ids')
+      }
+      const requested = Array.isArray(idsField)
+        ? idsField.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')
+        : undefined
+      const includeBuiltins = field(payload, 'includeBuiltins') === true
+      const projectId = optionalText(payload, 'projectId')
+      // 内置技能是插件自带的：同一版本的插件到哪台机器都有，默认不带（包更小、diff 更干净）；
+      // 要"自包含"就显式勾上，换到别的插件版本时包里的那份仍然能用。
+      const chosen = all.filter(skill =>
+        (requested === undefined ? (includeBuiltins || !skill.builtin) : requested.includes(skill.id)))
+      // 提示词：给了项目就带"本项目的 + 全局的"，没给项目只带全局的（别的剧集的提示词不该混进来）
+      const prompts = (await promptLibraryFor(deps).list())
+        .filter(prompt => projectId === undefined
+          ? prompt.projectId === undefined
+          : prompt.projectId === undefined || prompt.projectId === projectId)
+      const workflows = projectId === undefined ? [] : await deps.store.listWorkflows(projectId)
+      const pack = buildSkillPack({
+        skills: chosen.map(skill => ({
+          kind: skill.kind, id: skill.id, name: skill.name,
+          description: skill.description, prompt: skill.prompt,
+        })),
+        prompts: prompts.map(prompt => ({
+          id: prompt.id, name: prompt.name, text: prompt.text,
+          ...prompt.category === undefined ? {} : { category: prompt.category },
+          ...prompt.fields === undefined ? {} : { fields: prompt.fields },
+        })),
+        workflows: workflows.map(workflow => ({
+          name: workflow.name, nodes: workflow.nodes, edges: workflow.edges,
+        })),
+        ...optionalText(payload, 'name') === undefined ? {} : { name: optionalText(payload, 'name') },
+        ...optionalText(payload, 'version') === undefined ? {} : { version: optionalText(payload, 'version') },
+      })
+      // 安全边界：导出是写盘动作，只落在 packages/skill-packs/ 之下
+      const base = resolve(deps.outputsDir, '..', 'packages', 'skill-packs')
+      const target = resolve(base, skillPackFileName(pack.name, pack.version))
+      if (!target.startsWith(base + sep)) throw new Error('技能包文件名越界：拒绝写入')
+      await mkdir(base, { recursive: true })
+      const body = `${JSON.stringify(pack, undefined, 2)}\n`
+      await writeFile(target, body, 'utf8')
+      return {
+        pack: {
+          path: target, bytes: Buffer.byteLength(body, 'utf8'), checksum: pack.checksum,
+          name: pack.name, version: pack.version,
+          skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
+        },
+      }
+    }
+    // 预检与导入都吃「本地路径」或「浏览器粘进来的 base64」：桌面壳给路径，网页给文本。
+    case 'skills/inspect-pack': {
+      const raw = await readSkillPackPayload(payload)
+      const projectId = optionalText(payload, 'projectId')
+      return { inspection: inspectSkillPack(raw, await skillPackExistingFor(deps, projectId)) }
+    }
+    case 'skills/import-pack': {
+      const raw = await readSkillPackPayload(payload)
+      const projectId = optionalText(payload, 'projectId')
+      const plan = planSkillPackImport(raw, await skillPackExistingFor(deps, projectId))
+      const library = skillLibraryFor(deps)
+      const promptsLibrary = promptLibraryFor(deps)
+      const rejected = [...plan.rejected]
+      let skills = 0
+      let prompts = 0
+      let workflows = 0
+      for (const skill of plan.skills) {
+        try {
+          await library.save({
+            id: skill.id, kind: skill.kind, name: skill.name,
+            description: skill.description, prompt: skill.prompt,
+          })
+          skills += 1
+        } catch (error) {
+          // 单条写不进去就记下来继续：不能因为一条让用户以为"整包都没导进来"
+          rejected.push({ path: `skills:${skill.id}`, reason: error instanceof Error ? error.message : String(error) })
+        }
+      }
+      for (const prompt of plan.prompts) {
+        try {
+          await promptsLibrary.save({
+            id: prompt.id, name: prompt.name, text: prompt.text,
+            ...prompt.category === undefined ? {} : { category: prompt.category },
+            ...prompt.fields === undefined ? {} : { fields: prompt.fields },
+          })
+          prompts += 1
+        } catch (error) {
+          rejected.push({ path: `prompts:${prompt.id}`, reason: error instanceof Error ? error.message : String(error) })
+        }
+      }
+      for (const workflow of plan.workflows) {
+        // 计划里没有 projectId 时工作流已经进 rejected 了；这里再挡一次，避免把
+        // "undefined" 当项目 id 传给 store 变成一个看不懂的报错
+        if (projectId === undefined) continue
+        try {
+          await deps.store.saveWorkflow({
+            projectId, name: workflow.name,
+            nodes: workflow.nodes, edges: workflow.edges,
+          })
+          workflows += 1
+        } catch (error) {
+          rejected.push({ path: `workflows:${workflow.name}`, reason: error instanceof Error ? error.message : String(error) })
+        }
+      }
+      return { imported: { skills, prompts, workflows, copied: plan.copied, rejected } }
     }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':

@@ -586,6 +586,22 @@ export type WorkbenchLocaleKey =
   | 'skillSaveAction'
   | 'skillSaved'
   | 'skillBuiltinReadonly'
+  | 'skillPackTitle'
+  | 'skillPackDesc'
+  | 'skillPackName'
+  | 'skillPackVersion'
+  | 'skillPackIncludeBuiltins'
+  | 'skillPackExport'
+  | 'skillPackExported'
+  | 'skillPackSummary'
+  | 'skillPackImportPlaceholder'
+  | 'skillPackInspect'
+  | 'skillPackDoImport'
+  | 'skillPackConflicts'
+  | 'skillPackChecksumBad'
+  | 'skillPackImported'
+  | 'skillPackCopied'
+  | 'skillPackFailed'
   | 'skillsHint'
   | 'skillsRefresh'
   | 'skillInsert'
@@ -2134,6 +2150,22 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillSaveAction: 'Save skill',
   skillSaved: 'Saved {name}',
   skillBuiltinReadonly: 'Built-in skills are read-only; they can only be disabled',
+  skillPackTitle: 'Skill pack',
+  skillPackDesc: 'Bundle skills, prompts and workflow templates into one .json, then import it on another machine.',
+  skillPackName: 'Pack name',
+  skillPackVersion: 'Version',
+  skillPackIncludeBuiltins: 'Include built-in skills (self-contained pack)',
+  skillPackExport: 'Export pack',
+  skillPackExported: 'Saved to {path}',
+  skillPackSummary: '{skills} skills · {prompts} prompts · {workflows} templates',
+  skillPackImportPlaceholder: 'Path to a skill pack .json',
+  skillPackInspect: 'Preview',
+  skillPackDoImport: 'Import',
+  skillPackConflicts: '{count} entries clash by id and will be imported as copies',
+  skillPackChecksumBad: 'Content does not match its checksum',
+  skillPackImported: 'Imported {skills} skills / {prompts} prompts / {workflows} templates',
+  skillPackCopied: '{count} imported as copies (nothing was overwritten)',
+  skillPackFailed: 'Skill pack failed',
   skillsHint: 'Skills live under skills/ in the workbench data directory; built-in skills are read-only but can be disabled.',
   skillsRefresh: 'Refresh',
   skillInsert: 'Insert skill',
@@ -3670,6 +3702,22 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillSaveAction: '保存技能',
   skillSaved: '已保存 {name}',
   skillBuiltinReadonly: '内置技能只读，只能禁用',
+  skillPackTitle: '技能包',
+  skillPackDesc: '把技能、提示词、工作流模板打成一个 .json，换机器导进来就能用。',
+  skillPackName: '包名',
+  skillPackVersion: '版本',
+  skillPackIncludeBuiltins: '连内置技能一起打包（自包含）',
+  skillPackExport: '打包导出',
+  skillPackExported: '已保存到 {path}',
+  skillPackSummary: '{skills} 条技能 · {prompts} 条提示词 · {workflows} 个模板',
+  skillPackImportPlaceholder: '技能包 .json 的路径',
+  skillPackInspect: '预检',
+  skillPackDoImport: '导入',
+  skillPackConflicts: '{count} 条同 id 会生成副本',
+  skillPackChecksumBad: '内容与校验和不符',
+  skillPackImported: '已导入 {skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
+  skillPackCopied: '{count} 条生成了副本（没有覆盖你原有的）',
+  skillPackFailed: '技能包操作失败',
   skillsHint: '技能保存在工作台数据目录的 skills/ 下；内置技能只读但可以禁用。',
   skillsRefresh: '刷新',
   skillInsert: '插入 Skill',

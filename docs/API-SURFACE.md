@@ -249,6 +249,30 @@
 | `skills/toggle` | `{id,enabled}` | `{skill}`（内置技能也可禁用） |
 | `skills/remove` | `{id}` | `{removed}`（先备份；内置技能拒绝） |
 | `skills/reveal` | `{id}` | `{reveal}`（在文件管理器里打开技能目录） |
+| `skills/export-pack` | `{skillIds?,includeBuiltins?,projectId?,name?,version?}` | `{pack:{path,bytes,checksum,name,version,skills,prompts,workflows}}`（写成 `packages/skill-packs/<包名>-v<版本>.json`；`includeBuiltins` 默认关——内置技能是插件自带的；给了 `projectId` 才带该项目的提示词与工作流模板，否则只带全局提示词、不带模板） |
+| `skills/inspect-pack` | `{path?,base64?,projectId?}` | `{inspection}`（**只读**；识别不了的文件不抛错而是 `compatible:false` + `reason`，界面能直接把原因摆在按钮旁。`checksum.matches:false` 只警告不拦——包被改过要告知，但拦不拦由用户判断） |
+| `skills/import-pack` | `{path?,base64?,projectId?}` | `{imported:{skills,prompts,workflows,copied,rejected}}`（同 id 一律**生成副本**，内置 id 永不占用；没有 `projectId` 时包里的工作流模板进 `rejected` 并说明原因，不静默丢弃） |
+
+### 技能包（`P2-2`）
+
+一份 JSON（不是 zip）：技能包里全是文本，没有字节资产，单文件能看、能 diff、能贴进聊天窗口。
+
+```
+{
+  "formatVersion": 1, "plugin": "dsh-image-video", "pack": "skill-pack",
+  "name": "狐狸包", "version": "1.0.0", "exportedAt": "2026-12-04T…",
+  "skills":   [{ "kind": "director", "id": "fox", "name": "…", "description": "…", "prompt": "…" }],
+  "prompts":  [{ "id": "prm-1", "name": "…", "text": "…", "category": "…", "fields": {} }],
+  "workflows":[ { "name": "一镜到底", "nodes": [ … ], "edges": [ … ] } ],
+  "checksum": "sha256(前七项，键序无关)"
+}
+```
+
+- **幂等**：条目按 `kind`→`id` / `id` / `name` 排序，`checksum` 走 `stableStringify`（键序无关），同一批输入两次导出**逐字节相同**。
+- **逐条拒收**：id 带路径字符、提示词超长、`kind` 不是 director/reverse、同包内重复 id —— 只拒这一条并报 `skills[3]` 这样的位置，不废整包。
+- **条数上限**：技能 200 / 提示词 200 / 模板 50（防止一份"包"把库塞爆）。
+- **归属关系不随包走**：`prompt.projectId` / `episodeId` 是本机关系，导入后是全局提示词。
+- **不做**：云市场、签名证书、按需拉取。信任模型是"用户自己拿到的文件"。
 
 ### 项目包
 

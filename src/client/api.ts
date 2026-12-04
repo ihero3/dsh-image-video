@@ -16,6 +16,7 @@ import type {
 } from '../workbench/episodes.ts'
 import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
+import type { SkillPackInspection } from '../workbench/skill-pack.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -677,6 +678,47 @@ export interface ExtractEntitiesResult {
   readonly items: readonly ExtractItem[]
 }
 
+/** 技能包导出参数（`P2-2`）。 */
+export interface SkillPackExportInput {
+  /** 只打包这些技能 id；缺省 = 全部用户技能（+ `includeBuiltins` 时的内置技能）。 */
+  readonly skillIds?: readonly string[]
+  /** 是否把内置技能也打进包（内置是插件自带，默认不带）。 */
+  readonly includeBuiltins?: boolean
+  /** 顺带打包这个项目的工作流模板与该项目的提示词。 */
+  readonly projectId?: string
+  readonly name?: string
+  readonly version?: string
+}
+
+/** 技能包的输入源：桌面壳给路径，网页给 base64。 */
+export interface SkillPackSourceInput {
+  readonly path?: string
+  readonly base64?: string
+  /** 目标项目：没有它就导不了包里的工作流模板。 */
+  readonly projectId?: string
+}
+
+/** 导出结果。 */
+export interface SkillPackExportView {
+  readonly path: string
+  readonly bytes: number
+  readonly checksum: string
+  readonly name: string
+  readonly version: string
+  readonly skills: number
+  readonly prompts: number
+  readonly workflows: number
+}
+
+/** 导入结果：写进去几条、哪些生成了副本、哪些被拒（带原因）。 */
+export interface SkillPackImportView {
+  readonly skills: number
+  readonly prompts: number
+  readonly workflows: number
+  readonly copied: readonly string[]
+  readonly rejected: readonly { readonly path: string; readonly reason: string }[]
+}
+
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
@@ -850,6 +892,12 @@ export interface WorkbenchApi {
   removeSkill: (id: string) => Promise<boolean>
   /** 在文件管理器里打开技能目录。 */
   revealSkill: (id: string) => Promise<RevealResultView>
+  /** 把技能 / 提示词 / 工作流模板打包成一份 JSON（`P2-2`）。 */
+  exportSkillPack: (input: SkillPackExportInput) => Promise<SkillPackExportView>
+  /** 预检技能包：条数、同 id 冲突、被拒条目、校验和（不落地）。 */
+  inspectSkillPack: (input: SkillPackSourceInput) => Promise<SkillPackInspection>
+  /** 导入技能包：同 id 生成副本，坏条目逐条拒收（返回计划里的计数与拒收原因）。 */
+  importSkillPack: (input: SkillPackSourceInput) => Promise<SkillPackImportView>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
@@ -1266,6 +1314,9 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     toggleSkill: async (id, enabled) => (await call<{ skill: SkillRecord }>('skills/toggle', { id, enabled })).skill,
     removeSkill: async id => (await call<{ removed: boolean }>('skills/remove', { id })).removed,
     revealSkill: async id => (await call<{ reveal: RevealResultView }>('skills/reveal', { id })).reveal,
+    exportSkillPack: async input => (await call<{ pack: SkillPackExportView }>('skills/export-pack', input)).pack,
+    inspectSkillPack: async input => (await call<{ inspection: SkillPackInspection }>('skills/inspect-pack', input)).inspection,
+    importSkillPack: async input => (await call<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,

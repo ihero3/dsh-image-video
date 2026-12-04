@@ -7173,6 +7173,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   t={t}
                   onNotice={(text, tone) => { setNotice({ text, tone }) }}
                   onSkillsChanged={reloadDirectorSkills}
+                  {...activeProject === undefined ? {} : { projectId: activeProject.id }}
                 />
               </PaneBoundary>
             </section>
