@@ -60,10 +60,10 @@ function episode(options: {
   }
 }
 
-function resource(id: string, name: string): ResourceRecord {
+function resource(id: string, name: string, extra: Partial<ResourceRecord> = {}): ResourceRecord {
   return {
     schemaVersion: 1, id, projectId: 'prj-1', kind: 'role', name, scope: 'project',
-    createdAt: STAMP, updatedAt: STAMP,
+    createdAt: STAMP, updatedAt: STAMP, ...extra,
   } as ResourceRecord
 }
 
@@ -75,14 +75,16 @@ function asset(id: string, path: string, kind: AssetRecord['kind'] = 'image'): A
 }
 
 /** 挂载到「剧本生成」页的「本集工作区」出现为止。 */
-async function renderWorkspace(options: Parameters<typeof episode>[0] & { skills?: readonly SkillRecord[] } = {}) {
+async function renderWorkspace(
+  options: Parameters<typeof episode>[0] & { skills?: readonly SkillRecord[]; resources?: readonly ResourceRecord[] } = {},
+) {
   const host = fakeApi({
     episodes: [episode(options)],
     assets: [asset('ast-1', '/tmp/outputs/ref.png'), asset('ast-2', '/tmp/outputs/clip.mp4', 'video')],
     ...options.skills === undefined ? {} : { skills: options.skills },
   })
   host.projects.push(project() as never)
-  host.resources.push(resource('res-1', '主角'))
+  host.resources.push(...(options.resources ?? [resource('res-1', '主角')]))
   const view = render(<Workbench {...clientProps({ api: host.api })} />)
   fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
   await waitFor(() => { expect(view.container.querySelector('[data-episode-workspace="ep-1"]')).toBeTruthy() })
@@ -786,6 +788,49 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.generatePayloads[0]).toMatchObject({ shotId: 'shot-2', mediaMode: 'image', model: value })
     fireEvent.change(view.container.querySelector('[data-shot-video-model="shot-1"]') as HTMLSelectElement, { target: { value: '' } })
     await waitFor(() => { expect(host.episodes[0]?.storyboards[0]?.shots[0]?.videoModel).toBeUndefined() })
+  })
+
+  it('把分镜引用解析成参考图带进图片生成，视频不隐式注入', async () => {
+    const { host, view } = await renderWorkspace({
+      resources: [resource('res-1', '主角', { assetPaths: ['/tmp/outputs/role-front.png', '/tmp/outputs/role-side.png'] })],
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1, {
+        refs: [
+          { kind: 'resource', id: 'res-1', order: 1 },
+          { kind: 'asset', id: 'ast-1', order: 2 },
+          { kind: 'asset', id: 'ast-2', order: 3 },
+        ],
+      })])],
+    })
+    // 界面上如实说明「会带几张、几条没带上」（ast-2 是视频，带不了）
+    const hint = view.container.querySelector('[data-shot-ref-images="shot-1"]')
+    expect(hint?.textContent).toContain(en.shotRefImagesHint.replace('{n}', '3'))
+    expect(hint?.textContent).toContain(en.shotRefSkipped.replace('{n}', '1'))
+
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]).toMatchObject({ mediaMode: 'image', shotId: 'shot-1' })
+    // 顺序 = 引用 order：资源两张（底图在前）→ 素材图片；视频素材被跳过
+    expect(host.generatePayloads[0]?.images)
+      .toEqual(['/tmp/outputs/role-front.png', '/tmp/outputs/role-side.png', '/tmp/outputs/ref.png'])
+
+    fireEvent.click(view.container.querySelector('[data-shot-generate-video="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video')).toHaveLength(1) })
+    expect(host.generatePayloads.find(payload => payload.mediaMode === 'video')?.images).toBeUndefined()
+  })
+
+  it('引用全都拿不到参考图时只提示、不发参考图', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1, {
+        refs: [{ kind: 'resource', id: 'res-1', order: 1 }],
+      })])],
+    })
+    expect(view.container.querySelector('[data-shot-ref-images="shot-1"]')?.textContent).toContain(en.shotRefImagesNone)
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]?.images).toBeUndefined()
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.shotRefSkipped.replace('{n}', '1'))
+    })
   })
 })
 

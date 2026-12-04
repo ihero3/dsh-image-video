@@ -108,6 +108,20 @@
 `timelines/save.exportFormat`、`maintenance/retention`、`diagnostics.outputs`、`diagnostics.renders.stats`、`workflow templates/from-template`、`timeline add-subtitles`。
  |
 
+## 分镜引用 → 生成参考图（客户端口径，2026-12-04 `P1-4` 补全）
+
+分镜卡 / 宫格重拍的「引用」不再只是记账：`src/workbench/shot-refs.ts` 把 `shot.refs` 按 `order` 展开成
+**有序去重的图片路径**，作为 `media/generate` 的 `images` 发出（首图=底图）。契约与边界：
+
+- **只给图片模式**：视频模式宿主只认单张 `image`（图生视频首帧），隐式传会把画面钉死在定妆照上，
+  因此 `generateRefArgs('video', …)` 恒返回 `{}`。视频侧要参考素材走 `media[]`（`B-3`）或画布连线。
+- **每个引用怎么展开**：`kind=resource` 取 `assetPaths ?? [assetPath]`（全部带上，保持原顺序）；
+  `kind=asset` 只收 `kind==='image'`。同一路径（认反斜杠）只带一次。
+- **上限 4 张**（`MAX_REFERENCE_IMAGES`）：超出的引用记 `limit`，界面点名「n 条未带上」，不静默截断。
+- **不改提示词**：本链路只补图片路径。资源描述拼词是 `media/compose` 那条链（`roles/scenes/props` → 拼装
+  `composedPrompt`）的事，两条链互不污染；混合引用（资源 + 素材）也走 `media/generate`，
+  因为它保留任务账本 / `shotId` 归属 / 取消能力，换成 `media/compose` 会把这些丢掉。
+
 ## 完整端点表（A71 补齐）
 
 > 由 `tests/rpc-contract-drift.test.ts` 守护：`src/host/rpc.ts` 里的每个端点都必须出现在本文档，

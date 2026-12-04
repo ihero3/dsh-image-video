@@ -147,6 +147,8 @@ export function fakeApi(options: {
     shotId?: string
     model?: string
     size?: string
+    /** `P1-4` 补全：引用解析出来的参考图（按序，首图=底图）。 */
+    images?: readonly string[]
   }> = []
   /** `entities/extract` 收到的入参（角色提取提示词测试断言用）。 */
   const entityExtractInputs: Array<{ category: string; provider: string; model: string; instructions?: string; skillId?: string }> = []
@@ -202,10 +204,13 @@ export function fakeApi(options: {
       ...input.shotId === undefined ? {} : { shotId: input.shotId },
       ...input.model === undefined ? {} : { model: input.model },
       ...input.size === undefined ? {} : { size: input.size },
+      ...input.images === undefined ? {} : { images: input.images },
     })
     if (input.mediaMode === 'video') {
+      // 任务 id 必须唯一：固定 id 会让同时排两条视频的任务列表出现重复 key（React 会报
+      // 「two children with the same key」，把真正的告警淹掉）。取当前已有条数自增。
       const task = {
-        schemaVersion: 4, id: 'tsk-generate-video', kind: 'video', status: 'running',
+        schemaVersion: 4, id: `tsk-generate-video-${tasks.length + 1}`, kind: 'video', status: 'running',
         prompt: input.prompt, projectId: input.projectId,
         createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
       }
@@ -213,7 +218,8 @@ export function fakeApi(options: {
       return { mediaMode: 'video', pending: true, taskId: task.id }
     }
     const asset = {
-      schemaVersion: 4, id: 'ast-generated', projectId: input.projectId ?? 'prj-1', kind: 'image',
+      // 同理：素材 id 唯一，否则连出两张图时列表里会出现重复 key
+      schemaVersion: 4, id: `ast-generated-${assets.length + 1}`, projectId: input.projectId ?? 'prj-1', kind: 'image',
       path: '/tmp/outputs/generated.png', bytes: 2048, prompt: input.prompt,
       createdAt: '2026-10-21T00:00:00.000Z',
     }
@@ -225,7 +231,7 @@ export function fakeApi(options: {
     calls.push('media/compose')
     composePayloads.push(input)
     const asset = {
-      schemaVersion: 4, id: 'ast-composed', projectId: input.projectId, kind: 'image',
+      schemaVersion: 4, id: `ast-composed-${assets.length + 1}`, projectId: input.projectId, kind: 'image',
       path: '/tmp/outputs/composed.png', bytes: 3072, prompt: input.prompt,
       createdAt: '2026-10-22T00:00:00.000Z',
     }

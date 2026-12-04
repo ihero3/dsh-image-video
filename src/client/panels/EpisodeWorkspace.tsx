@@ -25,6 +25,7 @@ import {
 } from '../../workbench/episodes.ts'
 import type { FinalPromptLabels } from '../../workbench/episodes.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
+import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
 import { planStoryboard, type StoryboardShot } from '../../workbench/storyboard.ts'
 import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
 import { MAX_SPLIT_SEGMENTS } from '../../workbench/script-split.ts'
@@ -1175,6 +1176,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const generateShot = async (segment: SegmentRecord, shot: ShotRecord, mode: 'image' | 'video'): Promise<void> => {
     const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
     if (prompt === '') { onNotice(t('storyboardEmptyPrompt'), 'error'); return }
+    // 引用 → 参考图（`P1-4` 补全）：只有图片模式带，视频模式由 `generateRefArgs` 挡掉
+    const refImages = resolveRefImages({ refs: shot.refs, resources, assets })
+    const refArgs = generateRefArgs(mode, refImages.images)
+    if (mode === 'image' && refImages.skipped.length > 0) {
+      onNotice(t('shotRefSkipped').replace('{n}', String(refImages.skipped.length)), 'info')
+    }
     setGeneratingShotId(shot.id)
     try {
       const result = await api.generateMedia({
@@ -1184,6 +1191,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         episodeId: episode.id,
         segmentId: segment.id,
         shotId: shot.id,
+        ...refArgs,
         ...shot.imageModel === undefined || mode !== 'image' ? {} : { model: shot.imageModel },
         ...mode === 'video'
           ? { duration: shot.durationSec, wait: false, ...shot.videoModel === undefined ? {} : { model: shot.videoModel } }
@@ -1235,6 +1243,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             episodeId: episode.id,
             segmentId: segment.id,
             shotId: shot.id,
+            ...generateRefArgs(mode, resolveRefImages({ refs: shot.refs, resources, assets }).images),
             ...model === undefined || model === '' ? {} : { model },
             ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
           })
@@ -1718,6 +1727,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             <div className="iv-sb-list" data-segment-storyboard={segment.id}>
               {storyboard.shots.map((shot, index) => {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
+                // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
+                const shotRefImages = resolveRefImages({ refs: shot.refs, resources, assets })
                 return (
                 <div className="iv-sb-shot" key={shot.id} data-shot={shot.id}>
                   <div className="iv-sb-shot-body">
@@ -1977,6 +1988,18 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 onInsert: undefined,
                               })}
                             </div>
+                            <span
+                              className={`iv-meta iv-shot-ref-images${shotRefImages.skipped.length > 0 ? ' iv-shot-ref-images--warn' : ''}`}
+                              data-shot-ref-images={shot.id}
+                              title={t('shotRefImagesTitle')}
+                            >
+                              {shotRefImages.images.length === 0
+                                ? t('shotRefImagesNone')
+                                : t('shotRefImagesHint').replace('{n}', String(shotRefImages.images.length))}
+                              {shotRefImages.skipped.length === 0
+                                ? ''
+                                : ` · ${t('shotRefSkipped').replace('{n}', String(shotRefImages.skipped.length))}`}
+                            </span>
                           </div>
                           )
                           : null}

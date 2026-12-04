@@ -713,6 +713,10 @@ export type WorkbenchLocaleKey =
   | 'promptCategoryStyle'
   | 'promptCategoryOther'
   | 'shotRefAdd'
+  | 'shotRefImagesHint'
+  | 'shotRefImagesNone'
+  | 'shotRefImagesTitle'
+  | 'shotRefSkipped'
   | 'segmentRefsLabel'
   | 'episodeSyncWorkflow'
   | 'episodeSyncWorkflowHint'
@@ -2283,6 +2287,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioNoEpisode: 'Create an episode first',
   studioLoadFailed: 'Could not load the prompt studio',
   shotRefAdd: 'Pick image / video for this shot',
+  shotRefImagesHint: '{n} reference image(s) will be sent with image generation',
+  shotRefImagesNone: 'No usable reference image in these refs',
+  shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
+  shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
   episodeSyncWorkflow: 'Sync to workflow',
   episodeSyncWorkflowHint: 'Map the latest storyboard into this episode\'s workflow (repeat to refresh)',
   episodeSyncWorkflowDone: 'Storyboard synced to {name}',
@@ -3835,6 +3843,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioNoEpisode: '请先新建一集',
   studioLoadFailed: '提取提示词读取失败',
   shotRefAdd: '为本镜选择图片 / 视频',
+  shotRefImagesHint: '图片生成将带 {n} 张参考图',
+  shotRefImagesNone: '这些引用里没有可用的参考图',
+  shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
+  shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
   episodeSyncWorkflow: '同步到工作流',
   episodeSyncWorkflowHint: '用当前最新分镜生成/覆盖本集工作流，重复点击即刷新',
   episodeSyncWorkflowDone: '分镜已同步到 {name}',

@@ -1,3 +1,18 @@
+## 实施第十轮：引用真正进入生成请求（P1-4 补全 / P1-1 注入链路，2026-12-04）
+
+- **补的是一个断链**：分镜卡上的「引用」一直只是记账——`shot.refs` 存了资源/素材 id，但 `media/generate` 从没收到过任何参考图，「一键插入后带上参考图」并不成立。本轮把它接上。
+- **新领域模块 `src/workbench/shot-refs.ts`**：
+  - `resolveRefImages({refs, resources, assets, limit?})` 按 `ref.order` 展开成**有序去重**的图片路径：`kind=resource` 取 `assetPaths ?? [assetPath]` 全带上（首图=底图，保持原顺序）；`kind=asset` 只收 `kind==='image'`。去重键把反斜杠折成正斜杠——Windows 宿主给 `D:\out\a.png`、素材表里写 `D:/out/a.png` 时不能被当成两张。
+  - **上限 `MAX_REFERENCE_IMAGES = 4`**：超出的引用记 `limit`，界面点名「n 条未带上」，不静默截断。
+  - **三类跳过原因**：`missing`（引用失效 / 资源没挂参考图）、`not-image`（视频/音频当不了图片参考）、`limit`。都带可读名（素材取 basename，也认反斜杠）。
+  - `generateRefArgs(mode, images)` **只给图片模式**产出 `images`；视频模式恒返回 `{}`——宿主视频侧只认单张 `image`（图生视频首帧），把角色定妆照隐式塞进去会把画面钉死在定妆照上。
+- **为什么不切 `media/compose`**：它虽然会按资源 id 拼参考图 + 拼词，但不写任务账本、不带 `shotId`，换过去会把 P0-4 的 take 登记与取消能力一起丢掉；而 `media/generate` 的 `images` 通道（`F2`）本来就通，缺的是客户端没人填。资源描述拼词仍归 `media/compose` 那条链，两条链互不污染。
+- **客户端三处同口径**：分镜卡「生成图片」（单镜）、分镜卡「一键生成」、宫格「重拍图片」都带 `images`；分镜卡引用区新增 `data-shot-ref-images` 一行，如实写「图片生成将带 n 张参考图 · m 条引用未带上」（有跳过时换警示色，`title` 说明参考图只用于图片生成）。
+- **测试替身顺手修两处噪声**：`generateMedia` 的视频任务 id 与图片素材 id 原本是固定串（`tsk-generate-video` / `ast-generated`），同一用例连生成两条就会让 React 报「two children with the same key」，把真正的告警淹掉。改成按已有条数自增（无人断言这两个 id）。
+- **文案与样式**：4 个新文案键中英三处同步；样式新增 `.iv-shot-ref-images` / `--warn`（只用 `--iv-tx3` / `--iv-warn` 令牌），`MODERN_THEME_VERSION` → `2026-12-04.4`。
+- **未完成**：①素材（非资源）的**建议**仍不做——素材没有语义名，按文件名匹配误报率高，语义锚点只认资源；②「不手动加引用也自动带」的策略层没做（AutoLink 建议 + 默认勾选），链路本身已通；③真机付费验收待 owner 授权。
+- 验证：typecheck 通过；定向 **58/58**（`shot-refs` 9 + 本集工作区 43 + 宫格 6）；全量 **256 文件通过 / 3 跳过，1766 通过 / 5 跳过 / 0 失败**（较上一轮 255 / 1754：+1 文件 / +12 例）；`pnpm exec tsdown` 构建通过；`check:bundle` 通过（入口 30,235 B 占 84%，总产物 raw 2,049,159 / gzip 467,449 占 84%）。
+
 ## 实施第九轮：技能包导出（P2-2，2026-12-04）
 
 - **新领域模块 `src/workbench/skill-pack.ts`**：把**技能 + 提示词 + 工作流模板**打成一份 JSON。
