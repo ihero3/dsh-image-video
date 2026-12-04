@@ -15,7 +15,12 @@ import { afterEach } from 'vitest'
  * 演示提示条"已收起"的标记同理：上一例点过关掉，下一例的提示条就凭空消失，
  * 断言 `data-workbench-demo-banner` 的用例会无故变红。
  */
-const RESET_STORAGE_PREFIXES: readonly string[] = ['image-video:script-draft:', 'image-video:demo-banner-hidden']
+const RESET_STORAGE_PREFIXES: readonly string[] = [
+  'image-video:script-draft:',
+  // `P2-4`：发布规格按时间轴存草稿，不清理会让「上一个用例选过抖音」漏到下一个用例
+  'image-video:timeline-publish:',
+  'image-video:demo-banner-hidden',
+]
 afterEach(() => {
   if (typeof localStorage === 'undefined') return
   try {

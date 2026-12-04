@@ -1,3 +1,16 @@
+## 实施第八轮：发布规格适配 v1（P2-4，2026-12-04）
+
+- **新领域模块 `src/workbench/publish-spec.ts`**：6 个平台预设（抖音/视频号/小红书/B 站/YouTube/通用），每条带尺寸、帧率、码率、**封面尺寸**、标题/描述/话题上限、文件名后缀、一键套用的导出档位。尺寸全部落在 `EXPORT_DIMENSION_RANGE` 内且为偶数（有单测锁住，改表越界立刻红）；`PUBLISH_PLATFORM_REV` 记录平台规格版本，平台调参数时要 bump 并写进日志。
+- **文件名规范**：`buildPublishFileName` → `<项目>-<集>-<平台后缀>[-切片].<ext>`。非法字符折 `-`、连续横线合并、首尾 `-`/`.` 去掉、单段 ≤40 字 / 总长 ≤96 字（按字符不按字节，emoji 不会被腰斩）；**保留中文**（可读性优先，不转拼音）；集名以项目名开头时自动去重（默认时间轴名就是「<项目>-成片」，不去重会拼成 `霓虹雨夜-霓虹雨夜-成片`）；全空回退 `export`，绝不返回空名。
+- **元数据模板**：`buildPublishMeta` 支持 `{project}` `{episode}` `{date}` `{shots}` 占位符（域层不读时钟，日期由调用方给）；**超限只给 `warnings` + 建议值，不改写原文**——悄悄截断会让用户以为发出去的是整句；空标题回退「项目 集」；话题归一化（去 `#`、去空白、去重）；拼错的占位符原样保留并单独提示。
+- **交付清单**：`planPublishBundle` 给出这一次导出会拿到哪些文件（成片 → 封面 → 字幕 → 切片 → 清单），界面在**点导出之前**就把它摆出来。
+- **宿主**：`timelines/render` 入参加 `publish`（走 `normalizePublishRequest` 白名单：未知平台/类型不对/`fileName` 含路径分隔符一律入队前拒），渲染器新增**平台封面**（按 `coverWidth×coverHeight` 等比缩放后补边，不拉伸 16:9→3:4）与**交付清单** `<同名>.json`；`render` 结果加 `coverPath?`/`manifestPath?`，队列任务同步带上这两个字段。**不传 `publish` 时行为与旧版完全一致**（时间戳文件名、只有 480 宽缩略图、不写 json，有反向用例）。
+- **导出档位补 `1080`**：原先只有 480/768/1440，平台预设的「短边 1080」落不下去（会导出 1440×2560）。现在抖音/视频号选平台即得 1080×1920、小红书 1080×1440、B 站/YouTube 1920×1080——档位换算与宿主共用 `resolveExportFormat`，规格预览当场变。
+- **客户端**：导出条新增「发布平台」下拉（选平台顺带套分辨率/画幅，否则选「抖音」仍导出 720p 横屏）+「发布文案」折叠区（标题/描述/话题三项各带「已用/上限」计数、交付文件清单、超限提示、平台备注）。选择**按时间轴**存 localStorage（`image-video:timeline-publish:<id>`；共用一份会让第二支片子上次选的平台莫名其妙被套上），`tests/setup-dom.ts` 已加清理（不清理会串用例）。15 个文案键中英三处同步；样式新增 `.iv-publish*`/`.iv-field-note`，`WORKBENCH_STYLE_VERSION` → `2026-12-04.9`、`MODERN_THEME_VERSION` → `2026-12-04.2`。
+- **踩到的坑**：清单里的文件名原本用 `path.slice(path.lastIndexOf('/') + 1)` 取 basename，Windows 上是反斜杠 → 整条 `C://...` 被写进清单（与 `/outputs/` 路由同款坑，项目记忆里点过名），改用 `node:path` 的 `basename`。
+- **未完成**：①「一次导出产出多比例切片」仍走已有的 `timelines/render-ratios`（另起任务），没做成 publish 一个开关串起来——切片是多次编码，混在一个任务里进度语义会糊；②发布本身（平台授权/上传/审核）不做；③`generic` 平台不覆盖用户当前档位（只补封面与清单）；④真机点验待做。
+- 验证：typecheck 通过；定向 **70/70**（`publish-spec` 17 + `render-publish` 3（真跑 ffmpeg）+ `render-publish-queue` 2 + 客户端发布面板 4 + 设计系统 44）；全量 **252 文件通过 / 3 跳过，1727 通过 / 5 跳过 / 0 失败**（较上一轮 248 / 1701：+4 文件 / +26 例）；`pnpm exec tsdown` 构建通过；`check:bundle` 通过（入口 29,965 B 占 83%，总产物 raw 2,027,175 / gzip 463,014 占 83%）。
+
 ## 实施第七轮：时间轴表现力 v1（P1-3，2026-12-04）
 
 - **片段属性关键帧**：新领域模块 `src/workbench/clip-effects.ts`。`ClipKeyframe{atMs, opacity?, scale?, x?, y?, volume?}` 是**稀疏**模型——同一帧只写你真正设了的属性，各属性独立成曲线（加一帧只为设缩放，不会顺手把不透明度钉死）。`interpolateKeyframes` 与 `keyframeExpression` 是同一条曲线的两种形态（前者给界面与断言，后者给 ffmpeg），表达式为嵌套 `if(lt(t,T),ramp,…)` 分段线性；单帧 = 全程常量。`fitKeyframesToClip` 把越界帧压到新末尾并合并同点，挂在 `patchClip` 上——改时长/变速/裁剪都会让片段内坐标变短，而宿主对越界关键帧是「直接拒」，不收进来用户拖一下手柄就存不进去。

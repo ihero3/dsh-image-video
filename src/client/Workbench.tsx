@@ -31,6 +31,10 @@ import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbenc
 import { resolveExportFormat } from '../workbench/export-selection.ts'
 import { DRAMA_TEMPLATES } from '../workbench/drama.ts'
 import { planSubtitleClips } from '../workbench/subtitles.ts'
+// `P2-4` 发布规格：平台表/文件名/元数据/交付清单都在域层，界面只做选择与预览
+import {
+  PUBLISH_PLATFORMS, buildPublishMeta, charCount, planPublishBundle, type PlatformPreset,
+} from '../workbench/publish-spec.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { RenderJob } from '../media/render-registry.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
@@ -861,6 +865,44 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [exportFps, setExportFps] = useState(30)
   const [exportAspect, setExportAspect] = useState('landscape')
   /**
+   * `P2-4` 发布规格：平台 + 文案。按时间轴存 localStorage（不同片子发不同平台，
+   * 共用一份会让第二支片子上次选的平台莫名其妙被套上）。空平台 = 不启用。
+   */
+  const [publishSpec, setPublishSpec] = useState<{ platform: string; title: string; description: string; tags: string }>({
+    platform: '', title: '', description: '', tags: '',
+  })
+  useEffect(() => {
+    const id = timeline?.id
+    if (id === undefined) return
+    try {
+      const raw = window.localStorage.getItem(`image-video:timeline-publish:${id}`)
+      const parsed = raw === null ? undefined : JSON.parse(raw) as Record<string, unknown>
+      setPublishSpec({
+        platform: typeof parsed?.platform === 'string' ? parsed.platform : '',
+        title: typeof parsed?.title === 'string' ? parsed.title : '',
+        description: typeof parsed?.description === 'string' ? parsed.description : '',
+        tags: typeof parsed?.tags === 'string' ? parsed.tags : '',
+      })
+    } catch {
+      // 存储不可用/内容坏了就当没存过：不该因为一条草稿读不出来就炸掉时间轴
+      setPublishSpec({ platform: '', title: '', description: '', tags: '' })
+    }
+  }, [timeline?.id])
+  const updatePublishSpec = (patch: Partial<{ platform: string; title: string; description: string; tags: string }>): void => {
+    setPublishSpec(current => {
+      const next = { ...current, ...patch }
+      const id = timeline?.id
+      if (id !== undefined) {
+        try {
+          window.localStorage.setItem(`image-video:timeline-publish:${id}`, JSON.stringify(next))
+        } catch {
+          // 写不进去不影响本次导出（只是下次打开要重填）
+        }
+      }
+      return next
+    })
+  }
+  /**
    * 导出条的实时规格预览（`B2`）。
    *
    * 与宿主 `timelines/render` 调**同一个** `resolveExportFormat`，所以下拉上显示的尺寸
@@ -879,6 +921,30 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // B6 导出成功后「登记到素材库」的反馈。
   const [assetRegistered, setAssetRegistered] = useState(false)
   const [projects, setProjects] = useState<readonly ProjectRecord[]>([])
+  /** 选中的平台（含一键套用导出档位）；空/未知 = 不启用发布规格。 */
+  const publishPlatform: PlatformPreset | undefined = PUBLISH_PLATFORMS.find(platform => platform.id === publishSpec.platform)
+  /** 平台 + 文案的校验结果与交付清单：与宿主同一份域函数，导出前就能看见会拿到哪些文件。 */
+  const publishPreview = (() => {
+    if (publishPlatform === undefined || timeline === undefined) return undefined
+    const context = {
+      ...projects.find(project => project.id === timeline.projectId)?.name === undefined
+        ? {}
+        : { project: projects.find(project => project.id === timeline.projectId)!.name },
+      episode: timeline.name,
+      date: new Date().toISOString().slice(0, 10),
+    }
+    const meta = buildPublishMeta({
+      platform: publishPlatform,
+      ...publishSpec.title === '' ? {} : { title: publishSpec.title },
+      ...publishSpec.description === '' ? {} : { description: publishSpec.description },
+      ...publishSpec.tags === '' ? {} : { tags: publishSpec.tags.split(/[,，\s]+/u) },
+    }, context)
+    const bundle = planPublishBundle({
+      platform: publishPlatform, ...context,
+      hasSubtitles: timeline.tracks.some(track => track.kind === 'subtitle' && track.clips.length > 0),
+    })
+    return { meta, bundle }
+  })()
   const [activeId, setActiveId] = useWorkbenchField(api, 'activeId')
   const [assets, setAssets] = useState<readonly AssetRecord[]>([])
   const [outputs, setOutputs] = useState<readonly OutputFile[]>([])
@@ -6290,6 +6356,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <option value="default">{t('resolutionDefault')}</option>
                         <option value="480">{t('resolution480')}</option>
                         <option value="768">{t('resolution768')}</option>
+                        {/* `P2-4`：1080 档是平台预设的落点（抖音 1080×1920 / B 站 1920×1080） */}
+                        <option value="1080">{t('resolution1080')}</option>
                         <option value="2k">{t('resolution2k')}</option>
                       </select>
                     </label>
@@ -6315,6 +6383,97 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <option value="vertical">{t('ratioVertical')}</option>
                       </select>
                     </label>
+                    {/* `P2-4`：平台预设。选完顺手把分辨率/画幅档位换成平台推荐值——
+                        只选平台不改尺寸的话，选「抖音」仍会导出 720p 横屏，等于没适配。 */}
+                    <label className="iv-field">
+                      <span className="iv-field-label">{t('publishPlatform')}</span>
+                      <select className="iv-select iv-select--sm" data-timeline-publish-platform="true" aria-label={t('publishPlatform')}
+                        disabled={renderRunning}
+                        value={publishSpec.platform}
+                        onChange={event => {
+                          const id = event.target.value
+                          updatePublishSpec({ platform: id })
+                          const platform = PUBLISH_PLATFORMS.find(item => item.id === id)
+                          if (platform?.exportSelection !== undefined) {
+                            setExportResolution(platform.exportSelection.resolution)
+                            setExportAspect(platform.exportSelection.aspect)
+                            setAssetRegistered(false)
+                          }
+                        }}>
+                        <option value="">{t('publishNone')}</option>
+                        {PUBLISH_PLATFORMS.map(platform => (
+                          <option key={platform.id} value={platform.id}>{platform.name} · {platform.ratio}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {publishPlatform === undefined || publishPreview === undefined
+                      ? null
+                      : (
+                        <details className="iv-disclosure iv-publish" data-timeline-publish="true">
+                          <summary className="iv-disclosure-head">
+                            <Icon name="sliders" size={11} />{t('publishMeta')}
+                            <Icon name="chevron" size={10} className="iv-caret" />
+                          </summary>
+                          <div className="iv-disclosure-body iv-publish-body">
+                            <label className="iv-field iv-publish-field">
+                              <span className="iv-field-label">
+                                {t('publishTitle')}
+                                <i className="iv-field-note" data-timeline-publish-title-count="true">
+                                  {charCount(publishPreview.meta.title)}/{publishPlatform.titleMax}
+                                </i>
+                              </span>
+                              <input className="iv-input" data-timeline-publish-title="true"
+                                value={publishSpec.title}
+                                placeholder={t('publishTitlePlaceholder')}
+                                disabled={renderRunning}
+                                onChange={event => updatePublishSpec({ title: event.target.value })} />
+                            </label>
+                            <label className="iv-field iv-publish-field">
+                              <span className="iv-field-label">
+                                {t('publishDescription')}
+                                <i className="iv-field-note">{charCount(publishPreview.meta.description)}/{publishPlatform.descriptionMax}</i>
+                              </span>
+                              <input className="iv-input" data-timeline-publish-description="true"
+                                value={publishSpec.description}
+                                placeholder={t('publishDescriptionPlaceholder')}
+                                disabled={renderRunning}
+                                onChange={event => updatePublishSpec({ description: event.target.value })} />
+                            </label>
+                            <label className="iv-field iv-publish-field">
+                              <span className="iv-field-label">
+                                {t('publishTags')}
+                                <i className="iv-field-note">{publishPreview.meta.tags.length}/{publishPlatform.tagCountMax}</i>
+                              </span>
+                              <input className="iv-input" data-timeline-publish-tags="true"
+                                value={publishSpec.tags}
+                                placeholder={t('publishTagsPlaceholder')}
+                                disabled={renderRunning}
+                                onChange={event => updatePublishSpec({ tags: event.target.value })} />
+                            </label>
+                            {/* 交付清单先摆出来：点导出之前就知道会拿到哪几个文件 */}
+                            <div className="iv-publish-files" data-timeline-publish-files="true">
+                              <span className="iv-field-label">{t('publishFiles')}</span>
+                              <ul>
+                                {publishPreview.bundle.map(file => (
+                                  <li key={`${file.kind}:${file.fileName}`} data-publish-file-kind={file.kind} title={file.note}>
+                                    <b>{file.fileName}</b><i>{file.note}</i>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                            {publishPreview.meta.warnings.length === 0
+                              ? <p className="iv-hint">{t('publishOk')}</p>
+                              : (
+                                <ul className="iv-publish-warn" data-timeline-publish-warnings="true">
+                                  {publishPreview.meta.warnings.map(warning => (
+                                    <li key={`${warning.field}:${warning.message}`}>{warning.message}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            <p className="iv-hint">{publishPlatform.note}</p>
+                          </div>
+                        </details>
+                      )}
                     {/* 两个开关属于时间轴数据而非导出临时参数，放导出条语义更准 */}
                     <label className="iv-check">
                       <input type="checkbox" data-timeline-burn="true" checked={timeline.burnSubtitles}
@@ -6367,7 +6526,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           }
                           setRenderJob(await apiRef.current.renderTimeline(
                             timeline.id, timeline.projectId,
-                            { resolution: exportResolution, fps: exportFps, aspect: exportAspect },
+                            {
+                              resolution: exportResolution, fps: exportFps, aspect: exportAspect,
+                              // `P2-4`：选了平台才带 publish（不带就还是老行为：时间戳文件名、无封面清单）
+                              ...publishPlatform === undefined
+                                ? {}
+                                : {
+                                    publish: {
+                                      platform: publishPlatform.id,
+                                      ...publishSpec.title === '' ? {} : { title: publishSpec.title },
+                                      ...publishSpec.description === '' ? {} : { description: publishSpec.description },
+                                      ...publishSpec.tags === '' ? {} : { tags: publishSpec.tags.split(/[,，\s]+/u) },
+                                    },
+                                  },
+                            },
                           ))
                         })
                       }}>

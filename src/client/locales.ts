@@ -480,6 +480,18 @@ export type WorkbenchLocaleKey =
   | 'resolution480'
   | 'resolution768'
   | 'resolution2k'
+  | 'resolution1080'
+  | 'publishPlatform'
+  | 'publishNone'
+  | 'publishMeta'
+  | 'publishTitle'
+  | 'publishTitlePlaceholder'
+  | 'publishDescription'
+  | 'publishDescriptionPlaceholder'
+  | 'publishTags'
+  | 'publishTagsPlaceholder'
+  | 'publishFiles'
+  | 'publishOk'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2017,6 +2029,18 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
+  resolution1080: '1080',
+  publishPlatform: 'Platform',
+  publishNone: 'No preset',
+  publishMeta: 'Publish copy',
+  publishTitle: 'Title',
+  publishTitlePlaceholder: 'e.g. {project} · {episode}',
+  publishDescription: 'Description',
+  publishDescriptionPlaceholder: 'What the clip is about; {date} / {shots} also work',
+  publishTags: 'Tags',
+  publishTagsPlaceholder: 'Separate with spaces or commas',
+  publishFiles: 'Deliverables',
+  publishOk: 'Title and tags fit this platform.',
   rename: 'Rename',
   save: 'Save',
   cancel: 'Cancel',
@@ -3541,6 +3565,18 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
+  resolution1080: '1080',
+  publishPlatform: '发布平台',
+  publishNone: '不套预设',
+  publishMeta: '发布文案',
+  publishTitle: '标题',
+  publishTitlePlaceholder: '如 {project} · {episode}',
+  publishDescription: '描述',
+  publishDescriptionPlaceholder: '这条片子讲什么；也支持 {date} / {shots}',
+  publishTags: '话题',
+  publishTagsPlaceholder: '空格或逗号分隔',
+  publishFiles: '交付文件',
+  publishOk: '标题与话题都在该平台上限内。',
   rename: '改名',
   save: '保存',
   cancel: '取消',

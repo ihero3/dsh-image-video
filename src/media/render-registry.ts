@@ -5,7 +5,7 @@
  * 客户端每隔一会儿来 `timelines/renders` 看进度，取消走 `timelines/render-cancel`。
  */
 import { MAX_AUTO_RETRIES, isTransientRenderFailure } from './retry-policy.ts'
-import { RenderError, type RenderResult, type RenderService } from './render.ts'
+import { RenderError, type RenderPublishOptions, type RenderResult, type RenderService } from './render.ts'
 import type { TimelineExportFormat, TimelineRecord } from '../workbench/timeline.ts'
 import { normalizeExportFormat } from '../workbench/timeline.ts'
 import { buildRenderSummary, type RenderSummary } from './render-summary.ts'
@@ -329,6 +329,10 @@ export interface RenderJob {
    * 尾部用末帧定格补齐"。不改变 `status`，客户端可以只显示成片 + 一条提示。
    */
   readonly warnings?: readonly string[]
+  /** 发布级封面（`P2-4`，加法字段；只在请求了 publish 时存在）。 */
+  readonly coverPath?: string
+  /** 交付清单 json（`P2-4`，加法字段；与成片同名）。 */
+  readonly manifestPath?: string
 }
 
 /** 导出任务表（内存态即可：进程重启后"运行中"的渲染按失败收尾）。 */
@@ -354,6 +358,8 @@ export class RenderRegistry {
   private readonly thumbnailAt = new Map<string, number>()
   /** 每个任务的随片字幕格式（`A130`）。 */
   private readonly subtitleFormats = new Map<string, 'srt' | 'vtt'>()
+  /** `P2-4`：发布级附加产物。与 subtitleFormat 一样随任务存在、成功后不删（重试要复用）。 */
+  private readonly publishes = new Map<string, RenderPublishOptions>()
   /**
    * 每个任务的导出规格（`B2`）。
    *
@@ -563,6 +569,8 @@ export class RenderRegistry {
      * 不该顺手改写用户的工程数据。
      */
     exportFormat?: TimelineExportFormat
+    /** 发布级附加产物（`P2-4`）：规范文件名 / 平台封面 / 交付清单。 */
+    publish?: RenderPublishOptions
   } = {}): RenderJob {
     const id = `render-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const maxConcurrent = Math.max(1, this.deps.maxConcurrent ?? 1)
@@ -580,6 +588,7 @@ export class RenderRegistry {
     if (options.thumbnailAtMs !== undefined) this.thumbnailAt.set(id, options.thumbnailAtMs)
     if (options.subtitleFormat !== undefined) this.subtitleFormats.set(id, options.subtitleFormat)
     if (options.exportFormat !== undefined) this.exportFormats.set(id, options.exportFormat)
+    if (options.publish !== undefined) this.publishes.set(id, options.publish)
     // 优先级无条件记录（重试要复用它；早先只写在入队分支里 → 直接开跑的任务没有该字段）
     this.patch(id, { priority })
     if (this.controllers.size >= maxConcurrent) {
@@ -639,8 +648,10 @@ export class RenderRegistry {
     const controller = new AbortController()
     this.controllers.set(id, controller)
 
+    const publish = this.publishes.get(id)
     void this.deps.render.render(timeline, {
       signal: controller.signal,
+      ...publish === undefined ? {} : { publish },
       onProgress: progress => {
         const bucket = this.samples.get(id) ?? []
         if (bucket.length < 200) bucket.push({ percent: progress.percent, atMs: Date.now() })
@@ -656,6 +667,8 @@ export class RenderRegistry {
         outputPath: result.outputPath, bytes: result.bytes, durationMs: result.durationMs,
         // 成片能出但有话说（素材短、末尾定格）：加法字段，老客户端忽略即可
         ...result.warnings === undefined || result.warnings.length === 0 ? {} : { warnings: result.warnings },
+        ...result.coverPath === undefined ? {} : { coverPath: result.coverPath },
+        ...result.manifestPath === undefined ? {} : { manifestPath: result.manifestPath },
       })
       this.deps.log?.({
         event: 'render', renderId: id, timelineId: job.timelineId, status: 'succeeded',

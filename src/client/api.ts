@@ -45,6 +45,27 @@ export interface AssetProbeView {
 }
 
 /** Export parameters the export panel lets the user pick (B6). */
+/**
+ * 发布级导出参数（`P2-4`）。
+ *
+ * 只是**透传**给宿主：文件名/封面尺寸/元数据模板都在域层 `publish-spec.ts` 里算，
+ * 客户端算一遍只为预览（两边同一份域函数，不会各有各的口径）。
+ */
+export interface PublishExportOptions {
+  /** Platform preset id（`douyin` / `channels` / `xiaohongshu` / `bilibili` / `youtube` / `generic`）。 */
+  platform: string
+  /** 标题（可含 `{project}` `{episode}` `{date}` `{shots}` 占位符）。 */
+  title?: string
+  /** 描述（同上）。 */
+  description?: string
+  /** 话题/标签（不带 `#` 也行）。 */
+  tags?: readonly string[]
+  /** 封面抽帧位置（毫秒）。 */
+  coverAtMs?: number
+  /** 自定义文件名（不含路径）。 */
+  fileName?: string
+}
+
 export interface TimelineExportOptions {
   /** Resolution preset id: `default` | `480` | `768` | `2k`. */
   resolution?: string
@@ -52,6 +73,8 @@ export interface TimelineExportOptions {
   fps?: number
   /** Aspect-ratio preset id: `landscape` | `portrait` | `square` | `vertical`. */
   aspect?: string
+  /** 发布规格（`P2-4`）：带上就产出规范文件名 + 平台封面 + 交付清单。 */
+  publish?: PublishExportOptions
 }
 
 /** 诊断快照（`A9`）：出问题不用翻日志。结构与宿主 `diagnostics` 端点对齐。 */
@@ -1268,6 +1291,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         timelineId,
         ...(projectId !== undefined ? { projectId } : {}),
         ...(options !== undefined ? { resolution: options.resolution, fps: options.fps, aspect: options.aspect } : {}),
+        ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
     listRenders: async projectId =>
       (await call<{ renders: RenderJob[] }>('timelines/renders', projectId === undefined ? {} : { projectId })).renders,

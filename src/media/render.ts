@@ -12,7 +12,7 @@ import { serializeSrt, formatTimecode } from '../workbench/srt.ts'
 import { serializeVtt } from '../workbench/vtt.ts'
 import { spawn } from 'node:child_process'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { FFMPEG_PATH_ENV, probeFfmpeg, type FfmpegProbe } from './ffmpeg.ts'
 import { safeOutputFileName } from '../media-route.ts'
 import { estimateMaxCharsForWidth, wrapSubtitleLines } from '../workbench/subtitles.ts'
@@ -85,6 +85,26 @@ export interface RenderResult {
    * 目前只有"素材比片段短、尾部被定格补齐"。不拦导出，但要让用户知道哪几段是静止的。
    */
   readonly warnings?: readonly string[]
+  /** 发布级封面（`P2-4`；按平台推荐尺寸抽帧，只在请求了 publish 时存在）。 */
+  readonly coverPath?: string
+  /** 交付清单 `json`（`P2-4`；与成片同名，含平台/规格/文案/文件清单）。 */
+  readonly manifestPath?: string
+}
+
+/**
+ * 发布级导出的附加参数（`P2-4`）。
+ *
+ * 渲染器只认「文件名 / 封面尺寸 / 要写进清单的字段」，**不认识平台**——平台语义
+ * （文案上限、封面画幅从哪来）由 `workbench/publish-spec.ts` 解析后传进来，
+ * 这样渲染器不必跟着平台规格改。
+ */
+export interface RenderPublishOptions {
+  /** 自定义文件名（只给文件名，不含路径；由 `safeOutputFileName` 再校验一次）。 */
+  readonly fileName?: string
+  /** 封面尺寸与抽帧位置（缺省位置放片头 1 秒，超长夹到片尾）。 */
+  readonly cover?: { readonly width: number; readonly height: number; readonly atMs?: number }
+  /** 追加写进清单的字段（平台、标题、描述、话题、提示等）。 */
+  readonly manifest?: Readonly<Record<string, unknown>>
 }
 
 /** 渲染失败的机器码。 */
@@ -725,11 +745,14 @@ export class RenderService {
     thumbnailAtMs?: number
     /** 随片字幕格式（`A130`；默认 srt）。 */
     subtitleFormat?: 'srt' | 'vtt'
+    /** 发布级附加产物（`P2-4`）：自定义文件名、平台封面、交付清单。 */
+    publish?: RenderPublishOptions
   } = {}): Promise<RenderResult> {
     // 先校验文件名再做任何重活：写侧与读侧（media-route）对称防护。公共 API 一旦被
     // RPC 透传，未校验的 fileName 就是路径穿越；非法值直接拒，不探测 ffmpeg、不建目录。
     const stamp = this.deps.now?.() ?? new Date()
-    const requestedName = options.fileName ?? `${stamp.getTime()}-${Math.random().toString(36).slice(2, 8)}.mp4`
+    // 发布级导出优先用规范文件名（`项目-集-平台.mp4`）：导出目录里一眼能认出是哪一支
+    const requestedName = options.publish?.fileName ?? options.fileName ?? `${stamp.getTime()}-${Math.random().toString(36).slice(2, 8)}.mp4`
     const fileName = safeOutputFileName(requestedName, this.outputsDir)
     if (fileName === undefined) {
       throw new RenderError('MEDIA_OUTPUT_INVALID', `非法的输出文件名：${requestedName}（只允许 outputs 内的文件名，不含路径分隔符）`)
@@ -851,12 +874,52 @@ export class RenderService {
     const outputMs = measured ?? snapshot.durationMs
     const thumbnailAt = Math.max(0, Math.min(options.thumbnailAtMs ?? 1000, Math.max(0, outputMs - 100)))
     const thumbnailPath = await this.extractThumbnail(outputPath, thumbnailAt).catch(() => undefined)
+    const resultDuration = measured ?? snapshot.durationMs
+    // `P2-4`：发布级封面（按平台推荐尺寸抽帧，与列表缩略图的 480 宽是两回事）
+    const coverAt = Math.max(0, Math.min(options.publish?.cover?.atMs ?? thumbnailAt, Math.max(0, resultDuration - 100)))
+    const coverPath = options.publish?.cover === undefined
+      ? undefined
+      : await this.extractThumbnail(outputPath, coverAt, {
+        width: options.publish.cover.width, height: options.publish.cover.height, suffix: '',
+      }).catch(() => undefined)
+    // `P2-4`：交付清单。**失败不挡成片**——清单是便利产物，编码成功就该能用
+    // 没请求发布规格就不写清单：老流程（时间戳文件名 + 缩略图）零变化，导出目录不多一个 json
+    const manifestPath = options.publish === undefined ? undefined : await this.writeManifest(outputPath, {
+      ...options.publish?.manifest ?? {},
+      fileName,
+      format: { width: format.width, height: format.height, frameRate: format.frameRate, ...format.bitrateKbps === undefined ? {} : { bitrateKbps: format.bitrateKbps } },
+      durationMs: resultDuration,
+      bytes: info.size,
+      files: {
+        video: fileName,
+        // 用 `basename` 而不是 `slice(lastIndexOf('/'))`：Windows 给的是反斜杠路径，
+        // 只按 `/` 切会把整条 `C://...` 写进清单（与 `/outputs/` 路由同款坑）
+        ...coverPath === undefined ? {} : { cover: basename(coverPath) },
+        ...subtitlePath === undefined ? {} : { subtitle: basename(subtitlePath) },
+      },
+      ...warnings.length === 0 ? {} : { warnings },
+      generatedAt: stamp.toISOString(),
+    }).catch(() => undefined)
     return {
-      outputPath, bytes: info.size, durationMs: measured ?? snapshot.durationMs,
+      outputPath, bytes: info.size, durationMs: resultDuration,
       ...subtitlePath === undefined ? {} : { subtitlePath },
       ...thumbnailPath === undefined ? {} : { thumbnailPath },
+      ...coverPath === undefined ? {} : { coverPath },
+      ...manifestPath === undefined ? {} : { manifestPath },
       ...warnings.length === 0 ? {} : { warnings },
     }
+  }
+
+  /**
+   * 写交付清单（`P2-4`）：与成片同名的 `.json`。
+   * @param videoPath - 成片路径（清单放在同目录）。
+   * @param payload - 清单内容。
+   * @returns 清单路径。
+   */
+  private async writeManifest(videoPath: string, payload: Record<string, unknown>): Promise<string> {
+    const manifestPath = videoPath.replace(/\.[^./]+$/, '') + '.json'
+    await writeFile(manifestPath, `${JSON.stringify({ schemaVersion: 1, ...payload }, undefined, 2)}\n`, 'utf8')
+    return manifestPath
   }
 
   /**
@@ -864,13 +927,24 @@ export class RenderService {
    * @param videoPath - 成片路径。
    * @returns 缩略图路径；失败返回 undefined（不影响成片）。
    */
-  private async extractThumbnail(videoPath: string, atMs = 1000): Promise<string | undefined> {
+  private async extractThumbnail(videoPath: string, atMs = 1000, size?: {
+    readonly width: number
+    readonly height: number
+    /** 文件名后缀（封面用空串，即与成片同名 `.jpg`；缩略图用 `-thumb`）。 */
+    readonly suffix?: string
+  }): Promise<string | undefined> {
     const probe = await (this.deps.probe ?? (() => probeFfmpeg()))()
     const ffmpegPath = probe.path ?? 'ffmpeg'
-    const thumbnailPath = videoPath.replace(/\.[^./]+$/, '') + '-thumb.jpg'
+    const base = videoPath.replace(/\.[^./]+$/, '')
+    const thumbnailPath = base + (size?.suffix ?? '-thumb') + '.jpg'
     // ffmpeg 的 -ss 用点分隔毫秒（SRT 的逗号写法会被拒）
     const seek = formatTimecode(Math.max(0, Math.round(atMs))).replace(',', '.')
-    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-ss', seek, '-i', videoPath, '-frames:v', '1', '-vf', 'scale=480:-2', thumbnailPath]
+    // 封面要**正好**是平台尺寸：先等比缩到框内再补边，避免 16:9 成片抽出 3:4 时被拉变形
+    const filter = size === undefined
+      ? 'scale=480:-2'
+      : `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,`
+        + `pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2`
+    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-ss', seek, '-i', videoPath, '-frames:v', '1', '-vf', filter, thumbnailPath]
     const ok = await new Promise<boolean>(resolve => {
       const child = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'ignore'] })
       child.on('error', () => resolve(false))

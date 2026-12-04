@@ -58,6 +58,10 @@ import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION, MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
 } from '../runtime-defaults.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
+import {
+  PUBLISH_PLATFORM_REV, buildPublishFileName, buildPublishMeta, normalizePublishRequest, resolvePlatform,
+} from '../workbench/publish-spec.ts'
+import type { RenderPublishOptions } from '../media/render.ts'
 import { listOutputs, mediaKindOf, renameGeneratedOutput, type OutputFile } from '../workbench/outputs.ts'
 import { dirname, join, resolve, sep } from 'node:path'
 import { stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -2565,8 +2569,46 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       // 换算在这里做，且只覆盖**本次**导出——不改存储里的时间轴。
       const selection = exportSelectionFrom(payload)
       const resolved = hasExportSelection(selection) ? resolveExportFormat(timeline.exportFormat, selection) : undefined
+      // `P2-4` 发布级导出：平台 → 规范文件名 + 平台封面 + 交付清单。
+      // 清单内容在这里算好再交给渲染器（渲染器不认识平台语义，只管把文件名与字段落盘）。
+      const publishRequest = normalizePublishRequest(field(payload, 'publish'))
+      let publish: RenderPublishOptions | undefined
+      if (publishRequest !== undefined) {
+        const platform = resolvePlatform(publishRequest.platform)
+        const projectName = (await deps.store.listProjects()).find(project => project.id === timeline.projectId)?.name
+        const meta = buildPublishMeta(
+          {
+            platform,
+            ...publishRequest.title === undefined ? {} : { title: publishRequest.title },
+            ...publishRequest.description === undefined ? {} : { description: publishRequest.description },
+            ...publishRequest.tags === undefined ? {} : { tags: publishRequest.tags },
+          },
+          { ...projectName === undefined ? {} : { project: projectName }, episode: timeline.name, date: new Date().toISOString().slice(0, 10) },
+        )
+        publish = {
+          fileName: publishRequest.fileName ?? buildPublishFileName({
+            ...projectName === undefined ? {} : { project: projectName },
+            episode: timeline.name,
+            platform,
+          }),
+          cover: {
+            width: platform.coverWidth, height: platform.coverHeight,
+            ...publishRequest.coverAtMs === undefined ? {} : { atMs: publishRequest.coverAtMs },
+          },
+          manifest: {
+            platform: platform.id,
+            platformName: platform.name,
+            platformRev: PUBLISH_PLATFORM_REV,
+            title: meta.title,
+            description: meta.description,
+            tags: meta.tags,
+            ...meta.warnings.length === 0 ? {} : { publishWarnings: meta.warnings.map(warning => warning.message) },
+          },
+        }
+      }
       return {
         render: deps.renders.start(timeline, {
+          ...publish === undefined ? {} : { publish },
           ...optionalNumber(payload, 'priority') === undefined ? {} : { priority: optionalNumber(payload, 'priority') as number },
           ...field(payload, 'retryTransient') === true ? { retryTransient: true } : {},
           ...optionalNumber(payload, 'thumbnailAtMs') === undefined ? {} : { thumbnailAtMs: optionalNumber(payload, 'thumbnailAtMs') as number },

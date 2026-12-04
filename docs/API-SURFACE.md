@@ -179,9 +179,16 @@
 | `timelines/duplicate` | `{timelineId,name?}` | `{timeline}`（`A86` 整条复制为副本：片段 id 重新生成、素材共享、名字自动去重）|
 | `timelines/remove` | `{timelineId}` | `{removed}` |
 | `timelines/validate` | `{timelineId?}` 或 `{document?}`（inline ≤2MB / 片段 ≤400 / 轨道 ≤50） | `{ok,issues}` |
-| `timelines/render` | `{timelineId,priority?,resolution?,fps?,aspect?,retryTransient?,thumbnailAtMs?,subtitleFormat?}` | `{render}`（`resolution`/`fps`/`aspect` 是导出条档位：`480`/`768`/`2k`/`default`、`24`/`25`/`30`/`60`、`landscape`/`portrait`/`square`/`vertical`；宿主换算成 `exportFormat` **只作用于本次导出**，不改时间轴；未知档位直接报错，`B2`）|
+| `timelines/render` | `{timelineId,priority?,resolution?,fps?,aspect?,retryTransient?,thumbnailAtMs?,subtitleFormat?,publish?}` | `{render}`（`resolution`/`fps`/`aspect` 是导出条档位：`480`/`768`/`1080`/`2k`/`default`、`24`/`25`/`30`/`60`、`landscape`/`portrait`/`square`/`vertical`；宿主换算成 `exportFormat` **只作用于本次导出**，不改时间轴；未知档位直接报错，`B2`。`1080` 档是 `P2-4` 平台预设的落点：抖音/视频号短边 1080 竖屏 = 1080×1920、B 站/YouTube = 1920×1080。`publish` 见下方说明）|
 | `timelines/preflight` | `{timelineId}` | `{ok,issues,estimate,usage,summaryLine}`（`A84` 导出前体检：问题+体积+素材浪费一次给全）|
 | `timelines/estimate` | `{timelineId,width?,height?,frameRate?,bitrateKbps?,resolution?,fps?,aspect?}` | `{estimate}`（时长/规格/比例/预估体积；覆盖分辨率时码率自动重估，`A80`；档位与 `timelines/render` 同口径，显式 `width/height/frameRate` 优先，`B2`）|
+> **发布级导出 `publish`（`P2-4`，2026-12-04，加法字段）**：`{platform, title?, description?, tags?, coverAtMs?, fileName?}`。
+> - `platform` 必须是 `douyin` / `channels` / `xiaohongshu` / `bilibili` / `youtube` / `generic` 之一（未知值**入队前就拒**，别等编码完才说没生效）；
+> - 宿主据此产出：**规范文件名**（`<项目>-<集>-<平台后缀>.mp4`，项目名是集名前缀时自动去重、非法字符折 `-`、总长 ≤96 字）、**平台封面**（按该平台 `coverWidth×coverHeight` 抽帧，等比缩放后补边，不拉伸）、**交付清单** `<同名>.json`（`schemaVersion`/平台/规格/时长/字节/文件清单/文案/提示）；随片 SRT 与老流程一致；
+> - `title`/`description` 支持 `{project}` `{episode}` `{date}` `{shots}` 占位符；**超限只进清单的 `publishWarnings`，不截断正文**（悄悄改用户文案比提示更糟）；
+> - `fileName` 只给文件名，含 `\` 或 `/` 直接拒（RPC 入参不可信）；
+> - `render` 结果多出 `coverPath?` / `manifestPath?`（加法字段）；不传 `publish` 时行为与旧版完全一致（时间戳文件名、只有 480 宽缩略图、不写 json）。
+
 | `timelines/render-retry` | `{renderId}` | `{render,retriedFrom}`（复用原时间轴、优先级与**原导出规格**，`B2`） |
 | `timelines/renders` | `{projectId?}` | `{renders,sets}`（`sets` 为成片集聚合） |
 | `renders/overview` | — | `{overview}`（`A90` 队列全景：running/queued/recent/throughput + 诊断失败数 + `recentItems`（`A128` 最近成片：视频/封面/字幕路径））|

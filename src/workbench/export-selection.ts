@@ -25,6 +25,9 @@ import {
 export const EXPORT_RESOLUTION_SHORT_SIDES: Readonly<Record<string, number>> = {
   '480': 480,
   '768': 768,
+  // `P2-4`：平台预设要的正好是短边 1080（抖音 1080×1920、B 站 1920×1080），
+  // 原先只有 480/768/1440 三档，选平台时尺寸对不上平台推荐值
+  '1080': 1080,
   '2k': 1440,
 }
 

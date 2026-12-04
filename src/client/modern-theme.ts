@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-04.1'
+export const MODERN_THEME_VERSION = '2026-12-04.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -365,6 +365,17 @@ font-size:13px;line-height:1.55;
 .iv .iv-kf-hint{margin:0}
 .iv .iv-preset-row{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
 .iv .iv-clip-ins-field-label{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
+/* 发布规格（P2-4）：导出条里的「平台 + 文案 + 交付清单」 */
+.iv .iv-publish{flex:1 1 100%;min-width:0}
+.iv .iv-publish-body{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2);align-items:flex-start}
+.iv .iv-publish-field{flex:1 1 200px;min-width:0}
+.iv .iv-field-note{font-style:normal;margin-left:var(--iv-sp-2);color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
+.iv .iv-publish-files{flex:1 1 100%;min-width:0}
+.iv .iv-publish-files ul{margin:var(--iv-sp-1) 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--iv-sp-1)}
+.iv .iv-publish-files li{display:flex;gap:var(--iv-sp-2);align-items:baseline;font-size:var(--iv-fs-micro);color:var(--iv-tx3);min-width:0}
+.iv .iv-publish-files li b{font-weight:600;color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.iv .iv-publish-files li i{font-style:normal;flex:none}
+.iv .iv-publish-warn{flex:1 1 100%;margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn)}
 .iv .iv-inline-check{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 /* 波形压在片段下半部：文件名那一行保持干净，字不被波形顶花 */
 .iv .iv-clip-wave{position:absolute;left:8px;right:20px;bottom:1px;width:calc(100% - 28px);height:46%;
