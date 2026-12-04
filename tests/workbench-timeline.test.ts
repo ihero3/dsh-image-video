@@ -87,6 +87,26 @@ describe('timeline model (T5-1)', () => {
       })),
     }])).toThrow(/more than/)
   })
+
+  it('keeps shotId on media and subtitle clips for shot-level retakes', () => {
+    const tracks = normalizeTimelineTracks([
+      { id: 'v', kind: 'video', clips: [{ id: 'c1', shotId: ' shot-7 ', assetPath: '/a.mp4', startMs: 0, durationMs: 1000 }] },
+      { id: 's', kind: 'subtitle', clips: [{ id: 'c2', shotId: 'shot-7', text: '台词', startMs: 0, durationMs: 900 }] },
+    ])
+    // 回链字段要在两类 clip 上都保留，且去首尾空白；旧片段没有该字段时不凭空补。
+    expect(tracks[0]!.clips[0]).toMatchObject({ shotId: 'shot-7' })
+    expect(tracks[1]!.clips[0]).toMatchObject({ shotId: 'shot-7' })
+    const legacy = normalizeTimelineTracks([
+      { id: 'v', kind: 'video', clips: [{ id: 'c3', assetPath: '/a.mp4', startMs: 0, durationMs: 1000 }] },
+    ])
+    expect(legacy[0]!.clips[0]).not.toHaveProperty('shotId')
+
+    for (const shotId of ['', '   ', 123, null]) {
+      expect(() => normalizeTimelineTracks([
+        { id: 'v', kind: 'video', clips: [{ id: 'c4', shotId, assetPath: '/a.mp4', startMs: 0, durationMs: 1000 }] },
+      ])).toThrow(/shotId must be a non-empty string/)
+    }
+  })
 })
 
 describe('subtitle style and burn switch (T5-3)', () => {

@@ -51,6 +51,12 @@ export const DEFAULT_DUCKING_DB = -12
 /** 时间轴上的一个片段。 */
 export interface TimelineClip {
   readonly id: string
+  /**
+   * 归属的分镜 id（P0-4 单镜重拍回链，加法字段）：旧时间轴没有，读取时按「无」处理。
+   * 与 `TaskRecord.shotId` 同一套 id，用于「重拍这一镜」后定位并替换对应片段；
+   * `normalizeTimelineTracks` 只做格式校验，不校验该镜头是否仍存在（删镜后片段允许保留）。
+   */
+  readonly shotId?: string
   /** 素材引用：宿主 outputs 里的文件路径（视频/音频轨必填）。 */
   readonly assetPath?: string
   /** 字幕文本（字幕轨必填）。 */
@@ -314,7 +320,17 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         ? undefined
         : Math.round(numberField(clip.transitionDurationMs, `clip ${id} transitionDurationMs`, { min: 0, max: MAX_CLIP_TRANSITION_MS }))
 
+      // 分镜回链（P0-4）：只收「非空字符串」，空串/非字符串一律拒，不做静默丢弃。
+      let shotId: string | undefined
+      if (clip.shotId !== undefined) {
+        if (typeof clip.shotId !== 'string' || clip.shotId.trim() === '') {
+          throw new Error(`clip ${id} shotId must be a non-empty string`)
+        }
+        shotId = clip.shotId.trim()
+      }
+
       const extras = {
+        ...shotId === undefined ? {} : { shotId },
         ...transition === undefined ? {} : { transition },
         ...transitionDurationMs === undefined ? {} : { transitionDurationMs },
         ...speed === undefined ? {} : { speed },
