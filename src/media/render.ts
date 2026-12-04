@@ -345,10 +345,11 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
   let audioInput = segments.length
   audioTracks.forEach((track, trackIndex) => {
     const labels: string[] = []
-    track.segments.forEach((_segment, segmentIndex) => {
+    track.segments.forEach((segment, segmentIndex) => {
       const label = `a${trackIndex}_${segmentIndex}`
+      const tempo = segment.kind === 'clip' ? atempoChain(segment.speed) : ''
       chains.push(
-        `[${audioInput}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${track.volume.toFixed(2)}[${label}]`,
+        `[${audioInput}:a]${tempo}aresample=48000,aformat=channel_layouts=stereo,volume=${track.volume.toFixed(2)}[${label}]`,
       )
       labels.push(`[${label}]`)
       audioInput += 1
@@ -359,7 +360,9 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     if (track.crossfadeMs > 0 && allClips && labels.length > 1) {
       const segmentMs = (index: number): number => {
         const segment = track.segments[index]!
-        return segment.kind === 'filler' ? segment.durationMs : segment.durationMs
+        return segment.kind === 'filler'
+          ? segment.durationMs
+          : Math.max(1, Math.round(segment.durationMs / (segment.speed ?? 1)))
       }
       let accumulator = labels[0]!
       for (let index = 1; index < labels.length; index += 1) {
@@ -446,8 +449,31 @@ export interface PlannedAudioTrack {
 
 /** 音轨片段（结构与画面片段一致，只是来源是音频文件）。 */
 export type VideolessSegment =
-  | { readonly kind: 'clip'; readonly clipId: string; readonly assetPath: string; readonly inMs: number; readonly durationMs: number }
+  | {
+      readonly kind: 'clip'
+      readonly clipId: string
+      readonly assetPath: string
+      readonly inMs: number
+      /** 源素材上截取的长度（未折算）。 */
+      readonly durationMs: number
+      /** 变速倍数；占位长度 = durationMs / speed，与画面同口径。 */
+      readonly speed?: number
+    }
   | { readonly kind: 'filler'; readonly durationMs: number }
+
+/**
+ * ffmpeg `atempo` 只接受 0.5–2 倍，超出范围须串多个滤镜。
+ * 0.25 → 0.5×0.5，4 → 2×2；1 返回空串（不插滤镜）。
+ */
+export function atempoChain(speed: number | undefined): string {
+  let remaining = speed ?? 1
+  if (!Number.isFinite(remaining) || remaining <= 0) remaining = 1
+  const parts: string[] = []
+  while (remaining < 0.5) { parts.push('atempo=0.5000'); remaining *= 2 }
+  while (remaining > 2) { parts.push('atempo=2.0000'); remaining /= 2 }
+  if (Math.abs(remaining - 1) > 1e-6) parts.push(`atempo=${remaining.toFixed(4)}`)
+  return parts.length === 0 ? '' : `${parts.join(',')},`
+}
 
 /**
  * 规划参与导出的音轨（`R-TML-4`）：静音轨与 0 音量轨直接不输出；轨内重叠报错；
@@ -473,8 +499,13 @@ export function planAudioTracks(snapshot: TimelineSnapshot): PlannedAudioTrack[]
       if (assetPath === undefined) {
         throw new RenderError('MEDIA_ASSET_MISSING', `音轨片段 ${clip.id} 没有素材路径：重新选一次音频素材。`)
       }
-      segments.push({ kind: 'clip', clipId: clip.id, assetPath, inMs: clip.inMs ?? 0, durationMs: clip.durationMs })
-      cursor = clip.startMs + clip.durationMs
+      segments.push({
+        kind: 'clip', clipId: clip.id, assetPath, inMs: clip.inMs ?? 0, durationMs: clip.durationMs,
+        ...clip.speed === undefined ? {} : { speed: clip.speed },
+      })
+      // 与画面同口径：占位长度按变速折算；画面用 effectiveDurationMs，这里音轨不能再用原值，
+      // 否则 amix=duration=longest 会把成片拉长到原时长，导出校验报「时长相差超过 1 帧」。
+      cursor = clip.startMs + effectiveDurationMs(clip)
     }
     if (snapshot.durationMs > cursor) segments.push({ kind: 'filler', durationMs: snapshot.durationMs - cursor })
     tracks.push({

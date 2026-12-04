@@ -145,6 +145,47 @@ describe('导出混音（A1）', () => {
     expect(Math.abs(result.durationMs - 1000)).toBeLessThanOrEqual(40)
   }, 60_000)
 
+  it('音轨变速：规划时长按 speed 折算，filter 带 atempo（2026-12-04 回归）', () => {
+    const doc = timeline('/tmp/v.mp4', '/tmp/a.aac')
+    const track = doc.tracks[1]
+    if (track === undefined || track.kind !== 'audio') throw new Error('fixture audio track missing')
+    doc.tracks = doc.tracks.map((candidate, index) => index === 1
+      ? { ...track, clips: [{ ...track.clips[0]!, durationMs: 10_000, speed: 2 }] }
+      : candidate)
+
+    const snapshot = freezeTimeline(doc)
+    const planned = planAudioTracks(snapshot)[0]
+    // durationMs 是输入截取长度，必须保留原值 10s（与画面段同口径）；
+    // 占位长度由 speed 折算，总时长 10s/2 = 5s。修前 cursor 用原值 → 成片被拉长到 10s。
+    expect(planned?.segments[0]).toMatchObject({ durationMs: 10_000, speed: 2 })
+    expect(snapshot.durationMs).toBe(5000)
+
+    const args = buildRenderArgs(snapshot, { outputPath: '/tmp/out.mp4' })
+    const filter = args[args.indexOf('-filter_complex') + 1] ?? ''
+    expect(filter).toContain('atempo=2.0000')
+    expect(args).toContain('10.000') // -t 用原始截取长度，不是折算后的 5s
+  })
+
+  it('音轨极速/极慢：atempo 按 ffmpeg 0.5–2 范围链式分解', () => {
+    const speeds = [0.25, 0.5, 4]
+    for (const speed of speeds) {
+      const doc = timeline('/tmp/v.mp4', '/tmp/a.aac')
+      const track = doc.tracks[1]
+      if (track === undefined || track.kind !== 'audio') throw new Error('fixture audio track missing')
+      doc.tracks = doc.tracks.map((candidate, index) => index === 1
+        ? { ...track, clips: [{ ...track.clips[0]!, durationMs: 4000, speed }] }
+        : candidate)
+      const snapshot = freezeTimeline(doc)
+      const planned = planAudioTracks(snapshot)[0]
+      expect(planned?.segments[0]).toMatchObject({ durationMs: 4000, speed })
+      expect(snapshot.durationMs).toBe(Math.round(4000 / speed))
+      const args = buildRenderArgs(snapshot, { outputPath: '/tmp/out.mp4' })
+      const filter = args[args.indexOf('-filter_complex') + 1] ?? ''
+      if (speed === 0.25) expect(filter).toContain('atempo=0.5000,atempo=0.5000')
+      if (speed === 4) expect(filter).toContain('atempo=2.0000,atempo=2.0000')
+    }
+  })
+
   it('音频轨素材缺失时报 MEDIA_ASSET_MISSING（不静默出无声片）', async () => {
     const outputs = await temp('dsh-audio-missing-out-')
     const service = new RenderService({ outputsDir: outputs })
