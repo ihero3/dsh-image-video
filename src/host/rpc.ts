@@ -113,10 +113,12 @@ export type { WorkbenchHealth }
 export interface WorkbenchRpcStatus {
   /** Channel the workbench registers under. */
   readonly channel: string
-  /** `true` once `connection.rpc.handle` returned (the web route exists). */
+  /** `true` once the web route exists. */
   readonly registered: boolean
   /** `true` while the plugin is still waiting for the deferred injects. */
   readonly awaiting: boolean
+  /** 注册成功走的是哪条路径：`raw` = 未代理 service，`public` = `connection.rpc.handle`。 */
+  readonly via?: 'raw' | 'public'
   /** Registration failure message, when it threw. */
   readonly error?: string
 }
@@ -2956,7 +2958,7 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * 注册工作台通道，并在公开入口失效时退回到原始服务。
+ * 注册工作台通道：**优先**走未代理的原始 service，公开入口兜底。
  *
  * 现场失败（DSH 现行版本）：`connection` 是 Cordis 的 traceable 代理，`rpc`
  * getter 内部把 owner 解析成了**提供 connection 的插件自己的 ctx**（它只注入
@@ -2964,36 +2966,39 @@ function messageOf(error: unknown): string {
  * 抛出 `cannot get property "webServer" without inject`，通道根本没建起来，
  * 页面每个请求都 405。`/image-video/status` 的 `rpc.error` 记的就是这条。
  *
- * 因此公开的 `rpc.handle` 抛错时，用 `Symbol.for('cordis.original')` 取回未
- * 代理的 service，直接以**调用方 ctx**（已注入 webServer）调用它的 `register`。
- * 原始服务没有这个方法就按原错误上报，不做静默兜底。
+ * 原始 service 路径已在现场验证可用：用 `Symbol.for('cordis.original')` 取回
+ * 未代理实例，直接以**调用方 ctx**（已注入 webServer）调用它的内部 `register`。
+ * 因此有 `register` 就先走它；没有（或调用失败）再退回公开的 `rpc.handle`。
+ * 两条都失败时把两个错误一起上报，方便现场定位。
  */
 function registerRpcChannel(
   ctx: Context,
   connection: object,
   channel: string,
   handler: ConnectionRpcHandler,
-): () => Promise<void> {
-  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
-  let publicError: unknown
-  if (rpc !== undefined) {
-    try {
-      return rpc.handle(channel, handler)
-    } catch (error) {
-      publicError = error
-    }
-  }
+): { readonly remove: () => Promise<void>; readonly via: 'raw' | 'public' } {
   const raw = (connection as unknown as Record<symbol, unknown>)[Symbol.for('cordis.original')] as
     | RawHostConnection
     | undefined
+  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
+  let rawError: unknown
   if (raw !== undefined && typeof raw.register === 'function') {
     try {
-      return raw.register(ctx, channel, handler)
+      return { remove: raw.register(ctx, channel, handler), via: 'raw' }
     } catch (error) {
-      throw new Error(`${messageOf(publicError ?? error)}；兜底 raw.register 也失败：${messageOf(error)}`)
+      rawError = error
     }
   }
-  throw publicError ?? new Error('connection.rpc is unavailable')
+  if (rpc !== undefined) {
+    try {
+      return { remove: rpc.handle(channel, handler), via: 'public' }
+    } catch (error) {
+      throw rawError === undefined
+        ? error
+        : new Error(`原始 service register 失败：${messageOf(rawError)}；公开 rpc.handle 也失败：${messageOf(error)}`)
+    }
+  }
+  throw rawError ?? new Error('connection.rpc is unavailable')
 }
 
 export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void {
@@ -3016,11 +3021,11 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
         : {})
       const handler: ConnectionRpcHandler = async (endpoint, payload, signal, peer) =>
         endpoint.startsWith('auth/') ? auth(endpoint, payload) : workbench(endpoint, payload, signal, peer)
-      const remove = registerRpcChannel(ctx, connection, WORKBENCH_RPC_CHANNEL, handler)
-      status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false }
+      const registered = registerRpcChannel(ctx, connection, WORKBENCH_RPC_CHANNEL, handler)
+      status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false, via: registered.via }
       return () => {
         status = { channel: WORKBENCH_RPC_CHANNEL, registered: false, awaiting: false }
-        void remove()
+        void registered.remove()
       }
     } catch (error) {
       // 不抛出：注册失败不该连累工具与既有路由，但必须被记录（见 WorkbenchRpcStatus）。

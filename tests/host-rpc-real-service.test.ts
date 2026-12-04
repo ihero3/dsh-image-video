@@ -43,7 +43,10 @@ describe('workbench channel over the real HostConnectionService', () => {
     registerWorkbenchRpc(ctx, DEPS)
     await vi.waitFor(() => { expect(routes.length).toBe(1) }, { timeout: 2_000 })
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: WORKBENCH_RPC_CHANNEL })
-    expect(workbenchRpcStatus()).toMatchObject({ channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false })
+    // 原始 service 优先：它把路由挂到**调用方 ctx**，不受 traceable 代理解析 owner 的影响。
+    expect(workbenchRpcStatus()).toMatchObject({
+      channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false, via: 'raw',
+    })
     await ctx.fiber.dispose()
     expect(workbenchRpcStatus().registered).toBe(false)
   })
@@ -89,7 +92,26 @@ describe('workbench channel over the real HostConnectionService', () => {
     registerWorkbenchRpc(ctx, DEPS)
     await vi.waitFor(() => { expect(routes.length).toBe(1) }, { timeout: 2_000 })
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: WORKBENCH_RPC_CHANNEL })
-    expect(workbenchRpcStatus()).toMatchObject({ channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false })
+    expect(workbenchRpcStatus()).toMatchObject({
+      channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false, via: 'raw',
+    })
     await ctx.fiber.dispose()
+  })
+
+  it('uses the public rpc.handle when the raw service exposes no register', async () => {
+    // 未来 DSH 若移除内部 register，就退回公开入口；此时 via 应记为 public。
+    let removed = false
+    const ctx = new Context()
+    ctx.provide('connection', {
+      rpc: {
+        handle: () => async () => { removed = true },
+      },
+    } as never)
+    registerWorkbenchRpc(ctx, DEPS)
+    await vi.waitFor(() => {
+      expect(workbenchRpcStatus()).toMatchObject({ registered: true, via: 'public' })
+    }, { timeout: 2_000 })
+    await ctx.fiber.dispose()
+    expect(removed).toBe(true)
   })
 })
