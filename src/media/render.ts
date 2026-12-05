@@ -89,6 +89,8 @@ export interface RenderResult {
   readonly coverPath?: string
   /** 交付清单 `json`（`P2-4`；与成片同名，含平台/规格/文案/文件清单）。 */
   readonly manifestPath?: string
+  /** 随片 JSON 伴生文件（`P2-3` L1 审片包；`<成片基名>.review.json`）。 */
+  readonly sidecarPath?: string
 }
 
 /**
@@ -105,6 +107,29 @@ export interface RenderPublishOptions {
   readonly cover?: { readonly width: number; readonly height: number; readonly atMs?: number }
   /** 追加写进清单的字段（平台、标题、描述、话题、提示等）。 */
   readonly manifest?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * 随片 JSON 伴生文件（`P2-3` L1）。
+ *
+ * 和成片**同目录、同基名、不同后缀**：`<成片基名>.review.json`。这样一支片的
+ * proxy / srt / 清单 永远是一组，导出目录里同时存在多支片子也不会错配。
+ */
+export interface RenderSidecarOptions {
+  /** 文件名后缀部分（只给后缀，如 `.review.json`；不含路径分隔符）。 */
+  readonly suffix: string
+  /** 写进去的内容（调用方算好，渲染器不解释；`JSON.stringify` 直接落盘）。 */
+  readonly content: object
+}
+
+/**
+ * 伴生文件后缀是否安全：必须以 `.` 开头，且不含路径分隔符、`..`、NUL。
+ * 只允许后缀（不允许整段文件名）——成片基名由渲染器决定，后缀跟着走就不会跑到别的目录。
+ * @param suffix - 如 `.review.json`。
+ */
+export function isSafeSidecarSuffix(suffix: string): boolean {
+  if (!suffix.startsWith('.') || suffix === '.' || suffix === '..') return false
+  return !suffix.includes('/') && !suffix.includes('\\') && !suffix.includes('\0') && !suffix.includes('..')
 }
 
 /** 渲染失败的机器码。 */
@@ -747,6 +772,13 @@ export class RenderService {
     subtitleFormat?: 'srt' | 'vtt'
     /** 发布级附加产物（`P2-4`）：自定义文件名、平台封面、交付清单。 */
     publish?: RenderPublishOptions
+    /**
+     * 随片落一个 JSON 伴生文件（`P2-3` L1 审片包）：内容由调用方算好，渲染器只管落盘。
+     *
+     * 为什么不复用 `publish.manifest`：那份清单的语义是「交付给平台的规格与文案」，
+     * 审片包要写的是「锚点 + 评论位」，两者会各自长，混在一个字段里迟早互相牵制。
+     */
+    sidecar?: RenderSidecarOptions
   } = {}): Promise<RenderResult> {
     // 先校验文件名再做任何重活：写侧与读侧（media-route）对称防护。公共 API 一旦被
     // RPC 透传，未校验的 fileName 就是路径穿越；非法值直接拒，不探测 ffmpeg、不建目录。
@@ -756,6 +788,10 @@ export class RenderService {
     const fileName = safeOutputFileName(requestedName, this.outputsDir)
     if (fileName === undefined) {
       throw new RenderError('MEDIA_OUTPUT_INVALID', `非法的输出文件名：${requestedName}（只允许 outputs 内的文件名，不含路径分隔符）`)
+    }
+    // 伴生文件后缀同样先验：路径穿越不该等到成片渲完才被发现
+    if (options.sidecar !== undefined && !isSafeSidecarSuffix(options.sidecar.suffix)) {
+      throw new RenderError('MEDIA_OUTPUT_INVALID', `非法的伴生文件后缀：${options.sidecar.suffix}（只允许像 .review.json 这样的后缀）`)
     }
     const outputPath = join(this.outputsDir, fileName)
 
@@ -900,14 +936,37 @@ export class RenderService {
       ...warnings.length === 0 ? {} : { warnings },
       generatedAt: stamp.toISOString(),
     }).catch(() => undefined)
+    // `P2-3` L1：随片 JSON（审片清单）。与成片同基名、只换后缀，所以多支片同目录也不会错配。
+    // 和交付清单一样：**失败不挡成片**——编码已经成功，缺一份清单不该让用户重渲。
+    const sidecarPath = options.sidecar === undefined
+      ? undefined
+      : await this.writeSidecar(outputPath, options.sidecar).catch(() => undefined)
     return {
       outputPath, bytes: info.size, durationMs: resultDuration,
       ...subtitlePath === undefined ? {} : { subtitlePath },
       ...thumbnailPath === undefined ? {} : { thumbnailPath },
       ...coverPath === undefined ? {} : { coverPath },
       ...manifestPath === undefined ? {} : { manifestPath },
+      ...sidecarPath === undefined ? {} : { sidecarPath },
       ...warnings.length === 0 ? {} : { warnings },
     }
+  }
+
+  /**
+   * 写随片 JSON（`P2-3` L1 审片包）：`<成片基名><suffix>`，落在成片同目录。
+   * @param videoPath - 成片路径。
+   * @param sidecar - 后缀 + 内容。
+   * @returns 伴生文件路径。
+   * @throws {RenderError} 后缀含路径分隔符（路径穿越）时。
+   */
+  private async writeSidecar(videoPath: string, sidecar: RenderSidecarOptions): Promise<string> {
+    const suffix = sidecar.suffix
+    if (!isSafeSidecarSuffix(suffix)) {
+      throw new RenderError('MEDIA_OUTPUT_INVALID', `非法的伴生文件后缀：${suffix}（只允许像 .review.json 这样的后缀）`)
+    }
+    const target = videoPath.replace(/\.[^.]+$/, '') + suffix
+    await writeFile(target, `${JSON.stringify(sidecar.content, null, 2)}\n`, 'utf8')
+    return target
   }
 
   /**

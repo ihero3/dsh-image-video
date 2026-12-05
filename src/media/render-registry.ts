@@ -5,7 +5,7 @@
  * 客户端每隔一会儿来 `timelines/renders` 看进度，取消走 `timelines/render-cancel`。
  */
 import { MAX_AUTO_RETRIES, isTransientRenderFailure } from './retry-policy.ts'
-import { RenderError, type RenderPublishOptions, type RenderResult, type RenderService } from './render.ts'
+import { RenderError, type RenderPublishOptions, type RenderResult, type RenderSidecarOptions, type RenderService } from './render.ts'
 import type { TimelineExportFormat, TimelineRecord } from '../workbench/timeline.ts'
 import { normalizeExportFormat } from '../workbench/timeline.ts'
 import { buildRenderSummary, type RenderSummary } from './render-summary.ts'
@@ -333,6 +333,8 @@ export interface RenderJob {
   readonly coverPath?: string
   /** 交付清单 json（`P2-4`，加法字段；与成片同名）。 */
   readonly manifestPath?: string
+  /** 随片 JSON 伴生文件（`P2-3` L1 审片包，加法字段；`<成片基名>.review.json`）。 */
+  readonly sidecarPath?: string
 }
 
 /** 导出任务表（内存态即可：进程重启后"运行中"的渲染按失败收尾）。 */
@@ -358,8 +360,12 @@ export class RenderRegistry {
   private readonly thumbnailAt = new Map<string, number>()
   /** 每个任务的随片字幕格式（`A130`）。 */
   private readonly subtitleFormats = new Map<string, 'srt' | 'vtt'>()
+  /** 每个任务的自定义成片文件名（`P2-3`；审片包的 proxy 要可预期的名字）。 */
+  private readonly fileNames = new Map<string, string>()
   /** `P2-4`：发布级附加产物。与 subtitleFormat 一样随任务存在、成功后不删（重试要复用）。 */
   private readonly publishes = new Map<string, RenderPublishOptions>()
+  /** `P2-3` L1：随片 JSON（审片清单）。同 publishes，随任务存在、重试复用。 */
+  private readonly sidecars = new Map<string, RenderSidecarOptions>()
   /**
    * 每个任务的导出规格（`B2`）。
    *
@@ -571,6 +577,13 @@ export class RenderRegistry {
     exportFormat?: TimelineExportFormat
     /** 发布级附加产物（`P2-4`）：规范文件名 / 平台封面 / 交付清单。 */
     publish?: RenderPublishOptions
+    /** 随片 JSON（`P2-3` L1）：审片清单落在成片旁边。 */
+    sidecar?: RenderSidecarOptions
+    /**
+     * 自定义成片文件名（只给文件名）。原先只有 `publish.fileName` 能定名，
+     * 审片包要「proxy 与 srt / review.json 同名成组」，又不该被写一份交付清单。
+     */
+    fileName?: string
   } = {}): RenderJob {
     const id = `render-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const maxConcurrent = Math.max(1, this.deps.maxConcurrent ?? 1)
@@ -588,7 +601,9 @@ export class RenderRegistry {
     if (options.thumbnailAtMs !== undefined) this.thumbnailAt.set(id, options.thumbnailAtMs)
     if (options.subtitleFormat !== undefined) this.subtitleFormats.set(id, options.subtitleFormat)
     if (options.exportFormat !== undefined) this.exportFormats.set(id, options.exportFormat)
+    if (options.fileName !== undefined) this.fileNames.set(id, options.fileName)
     if (options.publish !== undefined) this.publishes.set(id, options.publish)
+    if (options.sidecar !== undefined) this.sidecars.set(id, options.sidecar)
     // 优先级无条件记录（重试要复用它；早先只写在入队分支里 → 直接开跑的任务没有该字段）
     this.patch(id, { priority })
     if (this.controllers.size >= maxConcurrent) {
@@ -649,9 +664,13 @@ export class RenderRegistry {
     this.controllers.set(id, controller)
 
     const publish = this.publishes.get(id)
+    const sidecar = this.sidecars.get(id)
+    const fileName = this.fileNames.get(id)
     void this.deps.render.render(timeline, {
       signal: controller.signal,
       ...publish === undefined ? {} : { publish },
+      ...sidecar === undefined ? {} : { sidecar },
+      ...fileName === undefined ? {} : { fileName },
       onProgress: progress => {
         const bucket = this.samples.get(id) ?? []
         if (bucket.length < 200) bucket.push({ percent: progress.percent, atMs: Date.now() })
@@ -669,6 +688,7 @@ export class RenderRegistry {
         ...result.warnings === undefined || result.warnings.length === 0 ? {} : { warnings: result.warnings },
         ...result.coverPath === undefined ? {} : { coverPath: result.coverPath },
         ...result.manifestPath === undefined ? {} : { manifestPath: result.manifestPath },
+        ...result.sidecarPath === undefined ? {} : { sidecarPath: result.sidecarPath },
       })
       this.deps.log?.({
         event: 'render', renderId: id, timelineId: job.timelineId, status: 'succeeded',

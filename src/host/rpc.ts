@@ -15,6 +15,9 @@ import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
+import {
+  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, planReviewTargets,
+} from '../workbench/review-package.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
 import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media/model-catalog.ts'
 import { compareCardsAgainstRegistry, type ModelCatalogLive, type ModelRegistryProbe } from '../media/model-health.ts'
@@ -2818,6 +2821,27 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           ...resolved === undefined || sameExportFormat(resolved, timeline.exportFormat) ? {} : { exportFormat: resolved },
         }),
       }
+    }
+    // ---- `P2-3` L1 审片包：proxy + 同名 srt + `<基名>.review.json`（本地产物，不上传）-------
+    case 'review/export': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      const project = (await deps.store.listProjects()).find(candidate => candidate.id === timeline.projectId)
+      if (project === undefined) throw new Error(`unknown project: ${timeline.projectId}`)
+      // 没有画面片段就没有可审的东西：直接拒，别渲一个 0 秒的 proxy 让评审人对着黑屏
+      if (planReviewTargets(timeline).length === 0) {
+        throw new Error('这条时间轴还没有画面片段，审片包无从生成：先铺画面再导出')
+      }
+      const fileName = buildReviewFileName({ projectName: project.name, timelineName: timeline.name })
+      const review = buildReviewManifest({ timeline, project: { id: project.id, name: project.name }, fileName })
+      const render = deps.renders.start(timeline, {
+        fileName,
+        // 代理档位只压分辨率与码率：帧率沿用时间轴，评审人才能和成片逐帧对照
+        exportFormat: buildReviewProxyFormat(timeline),
+        sidecar: { suffix: '.review.json', content: review },
+      })
+      return { render, review }
     }
     case 'timelines/renders':
       // `A56`：成片集归组（按项目+时间轴；只读聚合、纯加法字段，老客户端不受影响）
