@@ -7,6 +7,10 @@
 - **`smoke.mjs` 支持打远端**：新增 `SMOKE_BASE`（不启本地实例，直接验已部署的实例）与 `SMOKE_PROXY`（复用现成代理片，服务器上没有 ffmpeg 也能跑）。远端模式下「日志不含 token」自动跳过并说明原因——不打本地实例时拿不到 stdout。
 - **部署细节**：Node 22.20.0 解到 `/opt/node22`（npmmirror 二进制，不碰系统包管理），`node:sqlite` 实测加不加 `--experimental-sqlite` 都可用；服务监听 `127.0.0.1:8088`；`/etc/cron.d/p2-3` 装每日 04:17 备份与每日两次 `certbot renew`；冒烟残留数据已清，数据库为干净状态。
 - **运维观察**：常驻内存约 58 MB（`MemoryMax=256M` 上限充足），机器 2C/1.6G、可用约 950 MB，与现有 postgres/redis/sub2api 共存无压力。
+- **上线前最后一段接缝也验了**：新增 `tests/live-review-upload.test.ts`（默认跳过，`DSH_REVIEW_LIVE_URL` 开启），用**真实 `uploadReviewPackage`** 打**真实服务**——覆盖假服务端证不了的部分：`uploadedBytes` 与文件大小一致、字幕真传上去、随包两条评论都被接收、`Range` 回 206 且 `Content-Range` 精确、播放页带 `subtitle.vtt`、评论 `<b>` 未以字面形式进脚本块、清单 `targets` 2 条 / `durationMs` 4000。DNS 未生效时通过 SSH 隧道 + 临时 `PUBLIC_BASE` 指向隧道入口完成（不碰公网解析）。
+- **顺带验到一个硬事实（比代码更值钱）**：拿 `review.123.56.241.127.nip.io`（未备案域）打这台机器的 80，阿里云边缘直接返回 **`403 Non-compliance ICP Filing`**。即「对外必须用已备案域名」不是文档推测，是实测拦截；本地 `curl 127.0.0.1` 不受影响，所以很容易在服务器上自测通过、外部却全 403。已写进 README 前置条件。
+- **一个部署口径**：`PUBLIC_BASE` 必须等于客户端实际访问的地址。不一致时建包会成功（返回的 `uploadUrl` 指到 https 或别的域），上传却在证书/404 上失败，最容易被误判成网络问题。
+
 
 ## 实施第二十三轮：审片上传换链接（P2-3 L1 客户端接上服务端，2026-12-05）
 

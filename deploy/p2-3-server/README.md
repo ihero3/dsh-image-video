@@ -56,7 +56,7 @@ bash deploy-alinux.sh --cert   # ② DNS 生效后：签证书 + 换成 80→443
 
 1. DNS：阿里云 DNS 给 `threevideo.com` 加 `A` 记录 `review` → `123.56.241.127`（**不动根域与 www**）
 2. 安全组放行 `22`、`80`、`443`（已验证 80/443 对外可达）
-3. 备案：`threevideo.com` 根域已在大陆节点服务，子域同主体
+3. 备案：`threevideo.com` 根域已在大陆节点服务，子域同主体可用。**实测云侧确实在按备案拦**：拿一个未备案域名（`review.123.56.241.127.nip.io`）打这台机器的 80，返回 `403 Non-compliance ICP Filing`——所以子域必须挂在 `threevideo.com` 下，用别的域名绕不过去
 
 ## 三、验收
 
@@ -80,6 +80,23 @@ SMOKE_BASE=http://review.threevideo.com SMOKE_PROXY=/root/proxy-smoke.mp4 node s
 ```
 
 实测结果 **14/14**（打远端时「日志不含 token」那项按设计跳过）。
+**线上契约测试（真实客户端模块 → 真实服务，证书签发前也能跑）**
+
+`tests/live-review-upload.test.ts` 打的是真服务：四步顺序、`uploadedBytes` 与文件大小一致、字幕真的传上去、随包评论两条都被接收、`Range` 回 206 且 `Content-Range` 正确、播放页带 `subtitle.vtt`、评论里的 `<b>` 没以字面形式落进脚本块。
+
+DNS 还没生效时，用 SSH 隧道把服务「搬到」本机端口，并临时把 `PUBLIC_BASE` 指向隧道入口——否则建包返回的绝对地址是 `https://`，上传会撞到 443 上别家证书：
+
+```bash
+# 服务器上：临时 drop-in
+#   Environment=PUBLIC_BASE=http://127.0.0.1:18088   然后 systemctl restart p2-3
+ssh -N -L 18088:127.0.0.1:8088 root@123.56.241.127          # 本机
+DSH_REVIEW_LIVE_URL=http://127.0.0.1:18088 \
+  pnpm exec vitest run tests/live-review-upload.test.ts       # 本机
+# 跑完删掉 drop-in、恢复 PUBLIC_BASE、清 /var/lib/p2-3 的测试包
+```
+
+**这里藏着一个部署口径**：`PUBLIC_BASE` 必须等于客户端实际访问的地址。它一旦和入口地址不一致，建包返回的 `uploadUrl` 就会指到别处（https/别的域），上传在「证书不匹配」或「404」上失败，而建包本身是成功的——很容易误判成网络问题。
+
 证书签发后，标准验法是：
 
 ```bash
