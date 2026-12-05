@@ -7,7 +7,8 @@
   - 点导出：先提交主成片（带 `publish`），再调 `timelines/render-ratios` **另起 N 个渲染任务**。主成片照常排队；切片提交失败只报切片（主成片已经排上，不该连带报错）；某个画幅派生不出来用 `warnings` 点名。
   - 切片选择随平台草稿一起存 localStorage（同一个 key），读回时**只认能派生的画幅**——旧版本或手改的串带着去渲染只会失败。
 - **文案**：5 个新键中英三处同步（`publishSlices` / `publishSlicesHint` / `publishSlicesSubmitted` / `publishSlicesNone` / `publishSlicesFailed`）；`.iv-publish-slices` / `.iv-publish-slice-row` 只用现成令牌，`MODERN_THEME_VERSION` → `2026-12-05.1`。
-- **仍未做**：「批量导出」（跨时间轴 / 跨集一次导出）——那是另一种交互（多选时间轴 + 批量排队），与这一轮的「单次导出带切片」不是一回事，且要多一套任务归属与失败汇总；`SRT` 目前走 `subtitles/export` 单端点，清单里列出了文件名但没随发布包一起落盘，也留着。
+- **仍未做**：「批量导出」（跨时间轴 / 跨集一次导出）——那是另一种交互（多选时间轴 + 批量排队），与这一轮的「单次导出带切片」不是一回事，且要多一套任务归属与失败汇总。
+- **订正（写在这里以防下次又猜）**：SRT 自第八轮起就随成片**同名落盘**——`src/media/render.ts:868` 有字幕片段时写 `outputPath` 换后缀的 `.srt`，`tests/render-publish.test.ts` 断言 manifest 里的 `subtitle: '霓虹雨夜-第1集-douyin.srt'`。它不经过 `subtitles/export`（那个是「只导字幕」的独立入口）。本轮初稿曾误记为「清单列了名但没落盘」，已更正。
 - 验证：typecheck 通过；定向 `client-publish-panel` 6（含新增 2）+ `render-publish*` / `publish-spec` / 设计系统门禁 66 全绿；全量 **262 文件通过 / 3 跳过，1825 通过 / 5 跳过 / 0 失败**（较上一轮 1823：+2 例，文件数不变）；`pnpm exec tsdown` 通过；`check:bundle` 通过（入口 30,300 B 占 84%，总产物 raw 2,089,661 / gzip 477,902 占 86%）。
 
 ## 实施第十四轮：provider 回执与批内失败提示（P2-1 后半段，2026-12-05）
