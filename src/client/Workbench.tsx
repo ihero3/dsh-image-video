@@ -735,6 +735,44 @@ function onWindowStripDoubleClick(event: ReactMouseEvent<HTMLElement>): void {
   if (!isInteractiveTarget(event.target)) toggleWindowFullscreen()
 }
 
+/** 发布草稿（按时间轴存 localStorage）：平台、文案与附带切片画幅。 */
+interface PublishDraft {
+  readonly platform: string
+  readonly title: string
+  readonly description: string
+  readonly tags: string
+  readonly slices: readonly string[]
+}
+
+const EMPTY_PUBLISH_DRAFT: PublishDraft = { platform: '', title: '', description: '', tags: '', slices: [] }
+
+/**
+ * 读一条时间轴的发布草稿。
+ *
+ * 抽成函数是为了让「切时间轴」与「批量导出」用同一口径：批量导出要给每条时间轴
+ * 各自取草稿规格，读到坏数据也必须安全退回空草稿（不该因为一条草稿炸掉整轮导出）。
+ * @param timelineId - 时间轴 id。
+ * @returns 草稿；读不出来时是全空。
+ */
+function readPublishDraft(timelineId: string): PublishDraft {
+  try {
+    const raw = window.localStorage.getItem(`image-video:timeline-publish:${timelineId}`)
+    const parsed = raw === null ? undefined : JSON.parse(raw) as Record<string, unknown>
+    return {
+      platform: typeof parsed?.platform === 'string' ? parsed.platform : '',
+      title: typeof parsed?.title === 'string' ? parsed.title : '',
+      description: typeof parsed?.description === 'string' ? parsed.description : '',
+      tags: typeof parsed?.tags === 'string' ? parsed.tags : '',
+      // 只留能派生的画幅：草稿里可能留着旧版本/手改的串，带着它去渲染只会失败
+      slices: Array.isArray(parsed?.slices)
+        ? parsed.slices.filter((entry): entry is string => DERIVABLE_RATIOS.includes(entry as typeof DERIVABLE_RATIOS[number]))
+        : [],
+    }
+  } catch {
+    return EMPTY_PUBLISH_DRAFT
+  }
+}
+
 /** 自动检查新版本的间隔：一天一次就够，天天开面板也不至于反复打 registry。 */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 
@@ -883,23 +921,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   useEffect(() => {
     const id = timeline?.id
     if (id === undefined) return
-    try {
-      const raw = window.localStorage.getItem(`image-video:timeline-publish:${id}`)
-      const parsed = raw === null ? undefined : JSON.parse(raw) as Record<string, unknown>
-      setPublishSpec({
-        platform: typeof parsed?.platform === 'string' ? parsed.platform : '',
-        title: typeof parsed?.title === 'string' ? parsed.title : '',
-        description: typeof parsed?.description === 'string' ? parsed.description : '',
-        tags: typeof parsed?.tags === 'string' ? parsed.tags : '',
-        // 只留能派生的画幅：草稿里可能留着旧版本/手改的串，带着它去渲染只会失败
-        slices: Array.isArray(parsed?.slices)
-          ? parsed.slices.filter((entry): entry is string => DERIVABLE_RATIOS.includes(entry as typeof DERIVABLE_RATIOS[number]))
-          : [],
-      })
-    } catch {
-      // 存储不可用/内容坏了就当没存过：不该因为一条草稿读不出来就炸掉时间轴
-      setPublishSpec({ platform: '', title: '', description: '', tags: '', slices: [] })
-    }
+    // 读不出来就当没存过：不该因为一条草稿读不出来就炸掉时间轴
+    setPublishSpec(readPublishDraft(id))
   }, [timeline?.id])
   const updatePublishSpec = (
     patch: Partial<{ platform: string; title: string; description: string; tags: string; slices: readonly string[] }>,
@@ -1749,6 +1772,77 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   // 导出任务：进入时间轴时读回最近一次（运行中的进度刷新归统一轮询，`B1`）
   const renderRunning = renderJob?.status === 'running'
+  /** 批量导出进行中（提交阶段，不是渲染阶段）：按钮用它防连点。 */
+  const [bulkExporting, setBulkExporting] = useState(false)
+  /**
+   * 批量导出（`P2-4` 收尾）：把本项目**所有有视频片段的时间轴**一次排进渲染队列。
+   *
+   * 三条口径：
+   * 1. 仍是 **N 个独立任务**（各自进度、各自失败），不是一条编码里塞多集——否则
+   *    任何一条失败都会让整批一起红，也没法单独重试。
+   * 2. 每条时间轴用它**自己的发布草稿**：有平台的按平台推荐档位渲染（否则当前条
+   *    选的是 720p 横屏，批量出来的「抖音版」就还是横屏）；没有平台的沿用当前档位。
+   * 3. 提交失败**逐条点名**，不吞：一条时间轴素材缺失不该让其余几条也判失败。
+   */
+  const exportAllTimelines = async (): Promise<void> => {
+    // 批量导出只在时间轴模式下有入口，但这里的 `timeline` 还没经过非空收窄
+    const current = timeline
+    if (current === undefined) return
+    const projectId = current.projectId
+    setBulkExporting(true)
+    try {
+      const rows = await apiRef.current.listTimelines(projectId)
+      const targets = rows.filter(row => row.tracks.some(track => track.kind === 'video' && track.clips.length > 0))
+      if (targets.length === 0) {
+        setNotice({ text: t('exportAllNone'), tone: 'error' })
+        return
+      }
+      let queued = 0
+      const failed: string[] = []
+      for (const row of targets) {
+        try {
+          const draft = readPublishDraft(row.id)
+          const platform = draft.platform === '' ? undefined : PUBLISH_PLATFORMS.find(preset => preset.id === draft.platform)
+          const job = await apiRef.current.renderTimeline(row.id, projectId, {
+            // 有平台草稿就按平台的档位导（与「选平台顺手套档位」同一份 exportSelection）
+            resolution: platform?.exportSelection?.resolution ?? exportResolution,
+            fps: exportFps,
+            aspect: platform?.exportSelection?.aspect ?? exportAspect,
+            ...platform === undefined
+              ? {}
+              : {
+                  publish: {
+                    platform: platform.id,
+                    ...draft.title === '' ? {} : { title: draft.title },
+                    ...draft.description === '' ? {} : { description: draft.description },
+                    ...draft.tags === '' ? {} : { tags: draft.tags.split(/[,，\s]+/u) },
+                  },
+                },
+          })
+          // 当前条的任务挂到进度条上；其余条在渲染队列面板里各自可见
+          if (row.id === current.id) setRenderJob(job)
+          queued += 1
+        } catch (error) {
+          failed.push(`${row.name}：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      if (failed.length === 0) {
+        setNotice({ text: t('exportAllQueued').replace('{n}', String(queued)), tone: 'info' })
+      } else {
+        setNotice({
+          text: `${t('exportAllQueued').replace('{n}', String(queued))} · ${t('exportAllFailed').replace('{n}', String(failed.length))}：${failed.join('；')}`,
+          tone: 'error',
+        })
+      }
+    } catch (error) {
+      setNotice({
+        text: `${t('exportAllFailed').replace('{n}', '0')}：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      })
+    } finally {
+      setBulkExporting(false)
+    }
+  }
   useEffect(() => {
     if (mode !== 'timeline' || activeProject === undefined) return
     const project = activeProject
@@ -6740,6 +6834,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         })
                       }}>
                       {t('exportCancel')}
+                    </button>
+                    {/* `P2-4` 批量导出：本项目每条有时间轴内容的集各排一个任务（含当前条）。
+                        与「导出」并存而不是替换——单条导出仍是最常用的一条路径。 */}
+                    <button type="button" className="iv-btn iv-btn--sm" data-timeline-export-all="true"
+                      disabled={renderRunning || bulkExporting}
+                      title={t('exportAllHint')}
+                      onClick={() => { void exportAllTimelines() }}>
+                      <Icon name="layers" size={11} />{bulkExporting ? t('exportAllRunning') : t('exportAll')}
                     </button>
                     {renderJob === undefined
                       ? null

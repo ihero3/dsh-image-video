@@ -497,6 +497,12 @@ export type WorkbenchLocaleKey =
   | 'publishSlicesSubmitted'
   | 'publishSlicesNone'
   | 'publishSlicesFailed'
+  | 'exportAll'
+  | 'exportAllRunning'
+  | 'exportAllHint'
+  | 'exportAllQueued'
+  | 'exportAllFailed'
+  | 'exportAllNone'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2091,6 +2097,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   publishSlicesSubmitted: 'Queued {n} slice renders',
   publishSlicesNone: 'None of the selected ratios can be derived from this timeline',
   publishSlicesFailed: 'Slice renders were not queued',
+  exportAll: 'Export all episodes',
+  exportAllRunning: 'Queueing…',
+  exportAllHint: 'Queue one render per timeline in this project (each uses its own publish preset)',
+  exportAllQueued: 'Queued {n} renders',
+  exportAllFailed: '{n} timelines could not be queued',
+  exportAllNone: 'No timeline in this project has video content yet',
   rename: 'Rename',
   save: 'Save',
   cancel: 'Cancel',
@@ -3672,6 +3684,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   publishSlicesSubmitted: '已提交 {n} 个切片渲染',
   publishSlicesNone: '所选画幅都没法从这条时间轴派生出来',
   publishSlicesFailed: '切片渲染未提交',
+  exportAll: '批量导出',
+  exportAllRunning: '提交中…',
+  exportAllHint: '本项目每条时间轴各排一个渲染任务（各自按自己的发布预设）',
+  exportAllQueued: '已排入 {n} 个渲染任务',
+  exportAllFailed: '{n} 条时间轴没能排入',
+  exportAllNone: '本项目还没有任何时间轴带视频内容',
   rename: '改名',
   save: '保存',
   cancel: '取消',

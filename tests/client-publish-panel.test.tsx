@@ -13,6 +13,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
 afterEach(cleanup)
 
@@ -145,5 +146,95 @@ describe('publish spec panel (P2-4)', () => {
     fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
     fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
     await waitFor(() => { expect(platformSelect(view).value).toBe('bilibili') })
+  })
+})
+
+
+/* ------------------------------------------------------------ 批量导出（P2-4） */
+
+/** 一条带（或不带）视频片段的时间轴，用于批量导出用例。 */
+function timelineRow(id: string, name: string, assetPath: string | undefined): TimelineRecord {
+  const stamp = '2026-10-16T00:00:00.000Z'
+  return {
+    schemaVersion: 1, id, projectId: 'prj-1', name, frameRate: 30,
+    tracks: [
+      {
+        id: `${id}-video`, kind: 'video',
+        clips: assetPath === undefined
+          ? []
+          : [{ id: `${id}-clip`, startMs: 0, durationMs: 3000, assetPath }],
+      },
+      { id: `${id}-audio`, kind: 'audio', clips: [] },
+      { id: `${id}-subtitle`, kind: 'subtitle', clips: [] },
+    ],
+    burnSubtitles: true, createdAt: stamp, updatedAt: stamp,
+  }
+}
+
+async function renderWithTimelines(rows: readonly TimelineRecord[]) {
+  const host = fakeApi({
+    timelines: [...rows],
+    assets: [{
+      schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video',
+      path: '/tmp/outputs/clip.mp4', bytes: 1024, createdAt: '2026-10-16T00:00:00.000Z',
+    }],
+  })
+  host.projects.push({
+    schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+    createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+  })
+  const view = render(<Workbench {...clientProps({ api: host.api })} />)
+  fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+  await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+  return { host, view }
+}
+
+describe('bulk export (P2-4)', () => {
+  it('每条有视频的时间轴各排一个任务，并按各自的发布草稿定档位', async () => {
+    const { host, view } = await renderWithTimelines([
+      timelineRow('tml-a', '第1集', '/tmp/outputs/a.mp4'),
+      timelineRow('tml-b', '第2集', '/tmp/outputs/b.mp4'),
+      // 空时间轴不该被提交：没有画面渲出来就是一条失败
+      timelineRow('tml-c', '第3集', undefined),
+    ])
+    // B 的发布草稿选了视频号：批量导出要用它自己的平台档位，而不是当前条选的那套
+    window.localStorage.setItem(
+      'image-video:timeline-publish:tml-b',
+      JSON.stringify({ platform: 'channels', title: '第二集标题', tags: '剧情 短片' }),
+    )
+
+    fireEvent.click(view.container.querySelector('[data-timeline-export-all]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.renderRequests).toHaveLength(2) })
+    expect(host.renderRequests.map(request => request.timelineId).sort()).toEqual(['tml-a', 'tml-b'])
+    const second = host.renderRequests.find(request => request.timelineId === 'tml-b')
+    // 视频号 = 短边 1080 + 9:16，草稿里的文案跟着走
+    expect(second?.options).toMatchObject({ resolution: '1080', aspect: 'vertical' })
+    expect(second?.options?.publish).toMatchObject({ platform: 'channels', title: '第二集标题', tags: ['剧情', '短片'] })
+    // 没有草稿的那条沿用当前档位、不带 publish
+    const first = host.renderRequests.find(request => request.timelineId === 'tml-a')
+    expect(first?.options?.publish).toBeUndefined()
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.exportAllQueued.replace('{n}', '2'))
+    })
+  })
+
+  it('某一条提交失败时逐条点名，其余照排', async () => {
+    const { host, view } = await renderWithTimelines([
+      timelineRow('tml-a', '第1集', '/tmp/outputs/a.mp4'),
+      timelineRow('tml-b', '第2集', '/tmp/outputs/b.mp4'),
+    ])
+    const original = host.api.renderTimeline
+    host.api.renderTimeline = async (timelineId, projectId, options) => {
+      if (timelineId === 'tml-b') throw new Error('素材缺失')
+      return original(timelineId, projectId, options)
+    }
+    fireEvent.click(view.container.querySelector('[data-timeline-export-all]') as HTMLButtonElement)
+    await waitFor(() => {
+      const text = view.container.textContent ?? ''
+      // 成功的一条照排，失败的一条点名——不吞掉、也不连坐
+      expect(text).toContain(en.exportAllQueued.replace('{n}', '1'))
+      expect(text).toContain(en.exportAllFailed.replace('{n}', '1'))
+      expect(text).toContain('第2集：素材缺失')
+    })
   })
 })

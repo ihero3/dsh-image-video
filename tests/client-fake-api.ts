@@ -161,6 +161,8 @@ export function fakeApi(options: {
   ]
   /** `B-5`：`renderRatioSlices` 收到的入参（测试断言用）。 */
   const ratioPayloads: Array<{ timelineId: string; ratios: readonly string[] }> = []
+  /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
+  const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
   const redrawPayloads: Array<{ resourceId: string }> = []
   /** `B-6`：`checkPrompt` 收到的入参（测试断言用）。 */
@@ -1147,6 +1149,8 @@ export function fakeApi(options: {
     renderTimeline: async (timelineId, _projectId, options) => {
       calls.push('timelines/render')
       lastExportOptions = options
+      // 批量导出要断言「每条时间轴各自的档位/发布预设」，只留最后一次不够
+      renderRequests.push({ timelineId, options })
       renderJobs = [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
       return renderJobs[0]!
     },
@@ -1370,7 +1374,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
