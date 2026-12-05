@@ -346,3 +346,84 @@ describe('审片意见列表（P2-3 L1 本地侧）', () => {
     expect(endpoints).toEqual([{ endpoint: 'review/notes-save', payload: { timelineId: 'tml-1', notes } }])
   })
 })
+
+describe('上传换链接（P2-3 L1 服务端那一半）', () => {
+  const uploadButton = (view: ReturnType<typeof render>): HTMLButtonElement | null =>
+    view.container.querySelector('[data-timeline-review-upload]')
+  const share = {
+    timelineId: 'tml-a', reviewId: 'rv_old', reviewUrl: 'https://review.example.test/r/rv_old',
+    fileName: '霓虹雨夜-第1集-审片.mp4', targetCount: 2, noteCount: 0,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  }
+
+  it('offers the upload only after the copy is rendered, then shows the link', async () => {
+    const { host, view } = await renderWith(timelineRow(), { reviewImmediate: true })
+    // 还没导出：没有代理文件可传，按钮不该出现（点了也只能得到「文件不存在」）
+    expect(uploadButton(view)).toBeNull()
+
+    fireEvent.click(reviewButton(view))
+    await waitFor(() => { expect(uploadButton(view)).toBeTruthy() })
+    fireEvent.click(uploadButton(view)!)
+
+    await waitFor(() => { expect(host.calls).toContain('review/upload') })
+    // 点名这次导出的任务：界面上可能还留着上一次的审片包，传错版本就是发错片
+    expect(host.reviewUploadRequests).toEqual([{ timelineId: 'tml-a', renderId: 'review-1' }])
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-review-link]')?.textContent)
+        .toBe('https://review.example.test/r/rv_abcdefghijklmnopqrstuvwxyz')
+    })
+    // 链接要能点开验证（评审人拿到的就是它），别只给一段纯文本
+    expect(view.container.querySelector('[data-timeline-review-link]')?.getAttribute('href'))
+      .toBe('https://review.example.test/r/rv_abcdefghijklmnopqrstuvwxyz')
+  })
+
+  it('shows the link that was already sent when the app is reopened', async () => {
+    // 重开界面时没有渲染任务，但链接记录还在——否则每次都要重传 300 MB 才能再发一次
+    const { view } = await renderWith(timelineRow(), { reviewShares: { 'tml-a': [share] } })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-review-link]')?.textContent).toBe(share.reviewUrl)
+    })
+    expect(view.container.querySelector('[data-timeline-review-share]')?.getAttribute('title'))
+      .toContain('霓虹雨夜-第1集-审片.mp4')
+  })
+
+  it('names the failure and keeps the old link instead of pretending it worked', async () => {
+    const { view } = await renderWith(timelineRow(), {
+      reviewImmediate: true, reviewShares: { 'tml-a': [share] },
+      reviewUploadError: '建包失败：连不上审片服务',
+    })
+    fireEvent.click(reviewButton(view))
+    await waitFor(() => { expect(uploadButton(view)).toBeTruthy() })
+    fireEvent.click(uploadButton(view)!)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('.iv-notice')?.textContent).toContain('连不上审片服务')
+    })
+    // 失败不该把旧链接抹掉：评审人手里那条还在用
+    expect(view.container.querySelector('[data-timeline-review-link]')?.textContent).toBe(share.reviewUrl)
+  })
+
+  it('binds reviewUpload / listReviewShares at the transport level', async () => {
+    const endpoints: Array<{ endpoint: string, payload: unknown }> = []
+    const api = createWorkbenchApi({
+      rpc: {
+        call: async (_channel: string, endpoint: string, payload: unknown) => {
+          endpoints.push({ endpoint, payload })
+          return {
+            ok: true,
+            value: {
+              share, shares: [share], reviewUrl: share.reviewUrl, uploadedBytes: 4096,
+              subtitleUploaded: true, notesImported: 0, notesSkipped: [], warnings: [],
+            },
+          }
+        },
+      },
+    } as never)
+    await api.reviewUpload({ timelineId: 'tml-1', renderId: 'render-1' })
+    expect(await api.listReviewShares('tml-1')).toEqual([share])
+    expect(endpoints).toEqual([
+      { endpoint: 'review/upload', payload: { timelineId: 'tml-1', renderId: 'render-1' } },
+      { endpoint: 'review/shares', payload: { timelineId: 'tml-1' } },
+    ])
+  })
+})

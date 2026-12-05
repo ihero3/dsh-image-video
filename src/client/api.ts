@@ -25,7 +25,9 @@ import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { ResourceUsageRecord } from '../workbench/records.ts'
 import type { RenderJob } from '../media/render-registry.ts'
-import type { ReviewManifest, ReviewNote, ReviewNoteImport } from '../workbench/review-package.ts'
+import type {
+  ReviewManifest, ReviewNote, ReviewNoteImport, ReviewShare,
+} from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
 // Type-only: the host half owns the auth value shapes; importing them keeps the client
 // face and the dispatcher from drifting (the names never reach the bundle).
@@ -1134,6 +1136,29 @@ export interface WorkbenchApi {
    * 整份覆盖时悄悄少几条，等于替用户删了评审意见。
    */
   saveReviewNotes: (timelineId: string, notes: readonly ReviewNote[]) => Promise<readonly ReviewNote[]>
+  /**
+   * 把已导出的审片包传上服务器，换一条发给评审人的链接（`P2-3` L1 服务端那一半）。
+   *
+   * 不是「导出 + 上传」两步合一：渲染与上传失败原因完全不同（编码 vs 网络），
+   * 分开之后断网也能导出、上传失败还能拿三件套手工发。`renderId` 缺省 = 最近一次完成的审片包。
+   */
+  reviewUpload: (input: {
+    timelineId: string
+    renderId?: string
+    baseUrl?: string
+  }) => Promise<{
+    readonly share: ReviewShare
+    readonly shares: readonly ReviewShare[]
+    readonly reviewUrl: string
+    readonly uploadedBytes: number
+    readonly subtitleUploaded: boolean
+    readonly notesImported: number
+    readonly notesSkipped: readonly { readonly index: number; readonly reason: string }[]
+    /** 宿主如实报的偏差（如「渲染时的清单已不在，锚点按当前时间轴重算」），界面要点名。 */
+    readonly warnings: readonly string[]
+  }>
+  /** 这条时间轴发出去过的审片链接（新的在前）：界面重开还能再发一次，不必重传。 */
+  listReviewShares: (timelineId: string) => Promise<readonly ReviewShare[]>
   /** Export jobs, newest first. */
   listRenders: (projectId?: string) => Promise<RenderJob[]>
   /** Cancel a running export. */
@@ -1426,6 +1451,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     importReviewNotes: async input => call<ReviewNoteImport>('review/notes-import', input),
     saveReviewNotes: async (timelineId, notes) =>
       (await call<{ notes: ReviewNote[] }>('review/notes-save', { timelineId, notes })).notes,
+    reviewUpload: async input => await call<{
+      share: ReviewShare; shares: ReviewShare[]; reviewUrl: string; uploadedBytes: number
+      subtitleUploaded: boolean; notesImported: number
+      notesSkipped: Array<{ index: number; reason: string }>; warnings: string[]
+    }>('review/upload', input),
+    listReviewShares: async timelineId =>
+      (await call<{ shares: ReviewShare[] }>('review/shares', { timelineId })).shares,
     listRenders: async projectId =>
       (await call<{ renders: RenderJob[] }>('timelines/renders', projectId === undefined ? {} : { projectId })).renders,
     cancelRender: async renderId => (await call<{ cancelled: boolean }>('timelines/render-cancel', { renderId })).cancelled,

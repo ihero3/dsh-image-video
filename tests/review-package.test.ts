@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_REVIEW_BODY, MAX_REVIEW_NOTES, REVIEW_PROXY_BITRATE_KBPS,
+  MAX_REVIEW_BODY, MAX_REVIEW_NOTES, MAX_REVIEW_SHARES, REVIEW_PROXY_BITRATE_KBPS, appendReviewShare,
   buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, buildReviewRows, coerceReviewNotes, notesAt,
   parseReviewNotes, planReviewTargets, reviewNoteStats, setNoteResolved,
   type ReviewManifest, type ReviewNote,
@@ -311,5 +311,31 @@ describe('coerceReviewNotes（端点写回前的校验）', () => {
       id: `n${index}`, targetKind: 'timeline', body: 'x',
     }))
     expect(() => coerceReviewNotes(many, 5000)).toThrow(`最多 ${MAX_REVIEW_NOTES}`)
+  })
+})
+
+describe('审片链接记录（appendReviewShare）', () => {
+  const share = (reviewId: string, createdAt: string): ReviewShare => ({
+    timelineId: 'tml-1', reviewId, reviewUrl: `https://review.example.test/r/${reviewId}`,
+    fileName: '霓虹雨夜-第1集-审片.mp4', targetCount: 2, noteCount: 0, createdAt,
+  })
+
+  it('keeps the newest first and caps the list so repeated uploads do not grow workbench.json', () => {
+    let list: ReviewShare[] = []
+    for (let index = 0; index < MAX_REVIEW_SHARES + 3; index += 1) {
+      list = appendReviewShare(list, share(`rv_${index}`, `2026-12-0${index}T00:00:00.000Z`))
+    }
+    expect(list).toHaveLength(MAX_REVIEW_SHARES)
+    // 最后发的那条在最前；被挤掉的是最早的几条
+    expect(list[0]?.reviewId).toBe(`rv_${MAX_REVIEW_SHARES + 2}`)
+    expect(list.map(entry => entry.reviewId)).not.toContain('rv_0')
+  })
+
+  it('replaces the same reviewId instead of listing it twice', () => {
+    // 同一条链接被记录两次（重试、界面重复提交）时不该出现两个一样的地址
+    const once = appendReviewShare([], share('rv_a', '2026-12-05T00:00:00.000Z'))
+    const twice = appendReviewShare(once, share('rv_a', '2026-12-05T01:00:00.000Z'))
+    expect(twice).toHaveLength(1)
+    expect(twice[0]?.createdAt).toBe('2026-12-05T01:00:00.000Z')
   })
 })

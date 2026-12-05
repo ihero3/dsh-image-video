@@ -508,6 +508,15 @@ export type WorkbenchLocaleKey =
   | 'reviewExportQueued'
   | 'reviewPackageReady'
   | 'reviewPackageNoSubtitle'
+  | 'reviewUpload'
+  | 'reviewUploading'
+  | 'reviewUploadHint'
+  | 'reviewUploaded'
+  | 'reviewUploadNoSubtitle'
+  | 'reviewUploadNotesSkipped'
+  | 'reviewCopyLink'
+  | 'reviewCopied'
+  | 'reviewCopyFailed'
   | 'reviewNotes'
   | 'reviewNotesHint'
   | 'reviewNotesPlaceholder'
@@ -2135,6 +2144,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   reviewExportQueued: 'Review copy queued: {name} (subtitles and review.json land next to it)',
   reviewPackageReady: 'Review copy ready · {targets} shots · {notes} comments',
   reviewPackageNoSubtitle: 'This timeline has no subtitle clips, so no .srt is included',
+  reviewUpload: 'Upload for review',
+  reviewUploadHint: 'Upload this review copy to the review server and get one link to send. The link is the only credential — reviewers need no account. You can still export offline; upload is a separate step.',
+  reviewUploading: 'Uploading…',
+  reviewUploaded: 'Review link ready: {url} (copy it and send it out)',
+  reviewUploadNoSubtitle: 'no subtitles uploaded',
+  reviewUploadNotesSkipped: 'comments the server refused: ',
+  reviewCopyLink: 'Copy',
+  reviewCopied: 'Link copied',
+  reviewCopyFailed: 'Could not write to the clipboard — select the link text and copy it manually',
   reviewNotes: 'Import comments',
   reviewNotesHint: 'Bring back what the reviewer wrote: paste the path to their .json file, or paste the JSON itself. Comments are checked against this timeline — unknown shots and out-of-range timecodes are refused, not guessed.',
   reviewNotesPlaceholder: 'Path to review.json, or paste the JSON',
@@ -3751,6 +3769,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   reviewExportQueued: '审片包已排队：{name}（完成后同目录另有字幕与 review.json）',
   reviewPackageReady: '审片包就绪 · {targets} 镜 · {notes} 条评论',
   reviewPackageNoSubtitle: '这条时间轴没有字幕片段，包里不含 srt',
+  reviewUpload: '上传换链接',
+  reviewUploadHint: '把这份审片包传到审片服务器，换一条可以直接发出去的链接。链接就是唯一凭据，评审人不需要账号。断网也能先导出，上传是单独一步',
+  reviewUploading: '上传中…',
+  reviewUploaded: '审片链接已生成：{url}（复制发出去即可）',
+  reviewUploadNoSubtitle: '未带字幕',
+  reviewUploadNotesSkipped: '服务器没接收的评论：',
+  reviewCopyLink: '复制',
+  reviewCopied: '链接已复制',
+  reviewCopyFailed: '写不进剪贴板：请手动选中链接复制',
   reviewNotes: '导入评论',
   reviewNotesHint: '把评审人写的内容带回来：贴他发回的 .json 文件路径，或者直接贴 JSON 内容。评论会按当前这条时间轴校验——不认识的镜头、越界的时间码一律拒收，不做猜测',
   reviewNotesPlaceholder: 'review.json 的路径，或直接贴 JSON',

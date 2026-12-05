@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-05.2'
+export const MODERN_THEME_VERSION = '2026-12-05.3'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -459,6 +459,12 @@ font-size:13px;line-height:1.55;
 .iv .iv-review-author{color:var(--iv-tx3)}
 .iv .iv-review-text{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .iv .iv-review-actions{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* 审片链接：地址本身要给得出去（可点开验证），但不该把整行撑开——超长截断，title 里给全文 */
+.iv .iv-review-link{max-width:min(320px,38vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--iv-info);text-decoration:underline;text-underline-offset:2px}
+.iv .iv-review-copy{padding:0 var(--iv-sp-1);border:0;background:none;color:var(--iv-tx3);cursor:pointer;
+  font-family:inherit;font-size:var(--iv-fs-micro)}
+.iv .iv-review-copy:hover{color:var(--iv-tx)}
 .iv .iv-seg-preview{background:var(--iv-panel-2)}
 .iv .iv-clip-ins-more{border:0;border-top:1px solid var(--iv-line);border-radius:0;background:transparent;margin-top:var(--iv-sp-2)}
 .iv .iv-clip-ins-more>summary{padding:var(--iv-sp-2) 0;font-size:var(--iv-fs-micro)}

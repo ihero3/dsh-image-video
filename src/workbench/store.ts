@@ -19,7 +19,8 @@ import {
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
 import type { ExportPresetRecord, ResourceUsageRecord } from './records.ts'
-import type { ReviewNote, ReviewNotesRecord } from './review-package.ts'
+import { appendReviewShare } from './review-package.ts'
+import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
 import { inspectIntegrity } from './integrity.ts'
 import { duplicateTimeline, DEFAULT_FRAME_RATE, normalizeExportFormat, normalizeTimelineTracks, type TimelineRecord, type TimelineTrack } from './timeline.ts'
@@ -64,6 +65,11 @@ interface WorkbenchDocument {
    * 不进 `timeline.json`——评论不是渲染输入，混进去会让导出指纹跟着评论变。
    */
   reviewNotes: ReviewNotesRecord[]
+  /**
+   * 审片链接（`P2-3` L1）：一条时间轴一份，记的是「这一版画面发到哪儿去了」。
+   * 同样不进 `timeline.json`——链接不是渲染输入。
+   */
+  reviewShares: ReviewSharesRecord[]
 }
 
 /** Facts the store is constructed with. */
@@ -132,6 +138,7 @@ function emptyDocument(): WorkbenchDocument {
   return {
     schemaVersion: WORKBENCH_SCHEMA_VERSION, projects: [], assets: [], tasks: [], resources: [], workflows: [],
     runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
+    reviewShares: [],
   }
 }
 
@@ -207,6 +214,7 @@ export class WorkbenchStore {
     )
     document.timelines = document.timelines.filter(timeline => timeline.projectId !== id)
     document.reviewNotes = document.reviewNotes.filter(entry => !droppedTimelines.has(entry.timelineId))
+    document.reviewShares = document.reviewShares.filter(entry => !droppedTimelines.has(entry.timelineId))
     document.resourceUsage = document.resourceUsage.filter(usage => usage.projectId !== id)
     await this.save(document)
     return true
@@ -614,6 +622,35 @@ export class WorkbenchStore {
   }
 
   /**
+   * 读一条时间轴发出去过的审片链接（新的在前）。
+   * @param timelineId - 时间轴 id。
+   * @returns 链接列表（没有记录时是空数组，不抛错）。
+   */
+  async listReviewShares(timelineId: string): Promise<ReviewShare[]> {
+    const document = await this.load()
+    const record = document.reviewShares.find(entry => entry.timelineId === timelineId)
+    return record === undefined ? [] : [...record.shares]
+  }
+
+  /**
+   * 记一条新发出去的审片链接（同 `reviewId` 覆盖，最多留 `MAX_REVIEW_SHARES` 条）。
+   *
+   * 只 append 不删：每次重新发都是一条**新**链接，旧链接上还可能有评审人的意见没收回来，
+   * 从本地记录里抹掉它就等于把这层关系忘了。
+   * @param share - 上传成功后拿到的链接信息。
+   * @returns 记完之后的整份链接（新的在前）。
+   */
+  async saveReviewShare(share: ReviewShare): Promise<ReviewShare[]> {
+    const document = await this.load()
+    const rest = document.reviewShares.filter(entry => entry.timelineId !== share.timelineId)
+    const previous = document.reviewShares.find(entry => entry.timelineId === share.timelineId)
+    const shares = appendReviewShare(previous?.shares ?? [], share)
+    document.reviewShares = [...rest, { timelineId: share.timelineId, shares, updatedAt: this.now().toISOString() }]
+    await this.save(document)
+    return shares
+  }
+
+  /**
    * Create or update a timeline document.
    * @param input - id (update), project, name, tracks and frame rate.
    * @returns the stored record.
@@ -669,6 +706,7 @@ export class WorkbenchStore {
     if (document.timelines.length === before) return false
     // 评论跟着时间轴走：留下孤儿记录只会在文件里越攒越多，且 id 复用时会串到别的片子上
     document.reviewNotes = document.reviewNotes.filter(entry => entry.timelineId !== id)
+    document.reviewShares = document.reviewShares.filter(entry => entry.timelineId !== id)
     await this.save(document)
     return true
   }
@@ -1612,6 +1650,9 @@ export class WorkbenchStore {
       exportPresets: raw.exportPresets ?? [],
       episodes: raw.episodes ?? [],
       reviewNotes: (raw.reviewNotes ?? []).filter(record => typeof record?.timelineId === 'string'),
+      // 链接只做形状层过滤：`reviewUrl` 不是字符串的条目留着也没用，读到界面还得再防一遍
+      reviewShares: (raw.reviewShares ?? []).filter(record => typeof record?.timelineId === 'string'
+        && Array.isArray(record.shares)),
     }
   }
 

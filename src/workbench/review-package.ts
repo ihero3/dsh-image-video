@@ -71,6 +71,60 @@ export interface ReviewNotesRecord {
 }
 
 /**
+ * 已经发出去的审片链接。
+ *
+ * **一条时间轴可以有多条链接**：一次审片一条（改了剪辑就重新发一条），旧链接上收到的意见
+ * 时间码才对得上当时那版画面。这也是不存 `manageToken` 的原因——本机不需要再去改已发出去的内容。
+ *
+ * 存 `workbench.json` 而不是 `timeline.json`：链接不是渲染输入，混进去会让导出指纹跟着变。
+ */
+export interface ReviewShare {
+  readonly timelineId: string
+  readonly reviewId: string
+  /** 发给评审人的地址（链接即凭据，不含任何账号）。 */
+  readonly reviewUrl: string
+  /** 当时代理视频的文件名：多条链接并存时靠它分辨是哪一版。 */
+  readonly fileName: string
+  readonly targetCount: number
+  readonly noteCount: number
+  readonly createdAt: string
+}
+
+/** 本地保存的审片链接（一条时间轴一份，整份覆盖）。 */
+export interface ReviewSharesRecord {
+  readonly timelineId: string
+  readonly shares: readonly ReviewShare[]
+  readonly updatedAt: string
+}
+
+/** 一条时间轴最多留几条历史链接（反复点「上传」不该把 workbench.json 撑大）。 */
+export const MAX_REVIEW_SHARES = 10
+
+/**
+ * 上传成功后拿到的结果（客户端只用得到其中一部分，形状放在这里让浏览器侧不必引
+ * `review-upload.ts`——那个模块要 `node:fs`，进 chunk 就是错）。
+ */
+export interface ReviewUploadResult {
+  readonly reviewId: string
+  readonly reviewUrl: string
+  readonly uploadedBytes: number
+  readonly subtitleUploaded: boolean
+  readonly notesImported: number
+  /** 后端拒收的已有评论（`reason` 照抄后端六个字符串），界面要点名。 */
+  readonly notesSkipped: readonly { readonly index: number; readonly reason: string }[]
+}
+
+/**
+ * 追加一条链接（新的排最前，超出上限丢最旧的）。
+ * @param existing - 已有链接。
+ * @param share - 新链接。
+ * @returns 新数组（不改原数组）。
+ */
+export function appendReviewShare(existing: readonly ReviewShare[], share: ReviewShare): ReviewShare[] {
+  return [share, ...existing.filter(entry => entry.reviewId !== share.reviewId)].slice(0, MAX_REVIEW_SHARES)
+}
+
+/**
  * 一个片段在评论里的归属：与 {@link planReviewTargets} 同一口径
  * （有 `shot.id` 就是 `shot`，否则是 `clip`）。
  * @param clip - 视频轨上的片段。

@@ -19,6 +19,8 @@ import {
   buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, coerceReviewNotes, parseReviewNotes,
   planReviewTargets,
 } from '../workbench/review-package.ts'
+import type { ReviewManifest, ReviewShare } from '../workbench/review-package.ts'
+import { DEFAULT_REVIEW_BASE_URL, uploadReviewPackage } from '../workbench/review-upload.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
 import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media/model-catalog.ts'
 import { compareCardsAgainstRegistry, type ModelCatalogLive, type ModelRegistryProbe } from '../media/model-health.ts'
@@ -82,6 +84,7 @@ import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
+import type { RenderJob } from '../media/render-registry.ts'
 import { timelineDurationMs } from '../workbench/timeline.ts'
 import { exportProjectPackage, exportResourcePackage, importProjectPackage, importResourcePackage } from '../workbench/package.ts'
 import type { GenerationRegistry } from '../workbench/cancel.ts'
@@ -476,6 +479,95 @@ function decodeNotesBase64(base64: string): string {
     throw new Error(`评论文本 ${decoded.byteLength} 字节，超过 ${MAX_REVIEW_FILE_BYTES} 字节上限`)
   }
   return decoded.toString('utf8')
+}
+
+/**
+ * 读渲染时落盘的审片清单（`<基名>.review.json` 边车文件）。
+ *
+ * 上传必须以**渲染时那份清单**为准：它记录的锚点与时长是那版画面的，用「现在的时间轴」
+ * 重算一遍再配上旧视频，评审人就会在错的位置上写意见（而且一切看起来都正常）。
+ * @param path - 边车文件路径。
+ * @returns 清单；读不到或形状不对时 `undefined`（调用方退回重算并如实提示）。
+ */
+async function readReviewSidecar(path: string): Promise<ReviewManifest | undefined> {
+  const content = await readFile(path, 'utf8').catch(() => undefined)
+  if (content === undefined) return undefined
+  try {
+    const parsed = JSON.parse(content) as Partial<ReviewManifest>
+    if (parsed.kind !== 'review-package' || !Array.isArray(parsed.targets)) return undefined
+    return parsed as ReviewManifest
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 把一条已完成的审片包渲染传上服务器，换一条链接。
+ *
+ * 三个判断点，都是「看起来能跑、坏了很难查」的那类：
+ * - **清单以渲染时的边车文件为准**（见 {@link readReviewSidecar}）；读不到才退回重算并写进 `warnings`。
+ * - **字幕以同名 `.srt` 文件是否存在为准**，不按当前时间轴有没有字幕片段判断——那可能在渲染之后又改了。
+ * - **评论取当前的**（不走边车）：上一轮的意见要带给评审人当上下文，而「已处理」状态由上传模块剥掉。
+ * @param deps - 宿主依赖。
+ * @param input.timeline - 要发出去的时间轴。
+ * @param input.project - 所属项目。
+ * @param input.job - 已完成的渲染任务（必须带 `.review.json` 边车与 `outputPath`）。
+ * @param input.baseUrl - 审片服务地址（缺省走环境变量或内置域名）。
+ * @returns 链接 + 上传明细 + 需要如实告知的偏差。
+ */
+async function shareReview(deps: WorkbenchRpcDeps, input: {
+  timeline: TimelineRecord
+  project: { id: string; name: string }
+  job: RenderJob
+  baseUrl?: string
+}): Promise<Record<string, unknown>> {
+  const proxyPath = input.job.outputPath
+  if (proxyPath === undefined) throw new Error('渲染任务没有产物路径：先重新导出审片包')
+  const notes = await deps.store.listReviewNotes(input.timeline.id)
+  const warnings: string[] = []
+  const sidecar = input.job.sidecarPath === undefined
+    ? undefined
+    : await readReviewSidecar(input.job.sidecarPath)
+  if (sidecar === undefined) {
+    warnings.push('渲染时的审片清单已不在，锚点按当前时间轴重算：若这期间改过剪辑，评审人的评论可能与画面对不上')
+  }
+  const base = sidecar ?? buildReviewManifest({
+    timeline: input.timeline,
+    project: { id: input.project.id, name: input.project.name },
+    fileName: buildReviewFileName({ projectName: input.project.name, timelineName: input.timeline.name }),
+  })
+  // 评论是「此刻的」，锚点与时长是「渲染那版画面的」：两者各取权威来源
+  const manifest: ReviewManifest = { ...base, notes }
+  const subtitlePath = proxyPath.replace(/\.[^./\\]+$/, '.srt')
+  const hasSubtitle = (await stat(subtitlePath).catch(() => undefined))?.isFile() === true
+  const uploaded = await uploadReviewPackage({
+    baseUrl: input.baseUrl ?? process.env.DSH_REVIEW_BASE_URL ?? DEFAULT_REVIEW_BASE_URL,
+    manifest,
+    proxyPath,
+    ...hasSubtitle ? { subtitlePath } : {},
+    notes,
+  })
+  const share: ReviewShare = {
+    timelineId: input.timeline.id,
+    reviewId: uploaded.reviewId,
+    reviewUrl: uploaded.reviewUrl,
+    fileName: manifest.proxy.fileName,
+    targetCount: manifest.targets.length,
+    noteCount: notes.length,
+    createdAt: new Date().toISOString(),
+  }
+  const shares = await deps.store.saveReviewShare(share)
+  return {
+    share,
+    shares,
+    reviewUrl: uploaded.reviewUrl,
+    reviewId: uploaded.reviewId,
+    uploadedBytes: uploaded.uploadedBytes,
+    subtitleUploaded: uploaded.subtitleUploaded,
+    notesImported: uploaded.notesImported,
+    notesSkipped: uploaded.notesSkipped,
+    warnings,
+  }
 }
 
 /**
@@ -2927,6 +3019,62 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       // 不校验目标是否还在时间轴上：片段被删后评论仍是「孤儿」要留着，不是脏数据
       const notes = coerceReviewNotes(field(payload, 'notes'), timelineDurationMs(timeline.tracks))
       return { notes: await deps.store.saveReviewNotes(timelineId, notes) }
+    }
+    // ---- `P2-3` L1 上传：把导出好的代理版换成一条可以发给评审人的链接 --------------
+    //
+    // 为什么单独一步、不并进 `review/export`：渲染要几十秒到几分钟，上传又取决于网速，
+    // 两个都可能失败且失败原因完全不同（编码参数错 vs 服务器连不上）。分开之后「导出」永远是
+    // 本地动作，断网也能用；上传失败还能拿已导出的三件套手工发出去。
+    case 'review/upload': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      const project = (await deps.store.listProjects()).find(candidate => candidate.id === timeline.projectId)
+      if (project === undefined) throw new Error(`unknown project: ${timeline.projectId}`)
+
+      const wanted = optionalText(payload, 'renderId')
+      const all = deps.renders.list()
+      if (wanted !== undefined) {
+        const job = all.find(candidate => candidate.id === wanted)
+        if (job === undefined) throw new Error(`找不到渲染任务 ${wanted}：刷新渲染列表再试`)
+        if (job.timelineId !== timelineId) throw new Error(`渲染任务 ${wanted} 不属于这条时间轴`)
+        if (job.status !== 'succeeded' || job.outputPath === undefined) {
+          throw new Error(`渲染任务 ${wanted} 还没完成（${job.status}）：等导出完再上传`)
+        }
+        // 普通成片不上传：它没有审片清单，硬发出去评审人就没有「这一镜」的留言入口
+        if (job.sidecarPath === undefined || !job.sidecarPath.endsWith('.review.json')) {
+          throw new Error('这条渲染不是审片包：先点「审片包」导出，再上传')
+        }
+        return await shareReview(deps, {
+          timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'),
+        })
+      }
+      // 没指定就用最近一次**已完成的审片包**：`list()` 的顺序不保证，按完成时间挑
+      const done = all
+        .filter(job => job.timelineId === timelineId && job.status === 'succeeded'
+          && job.outputPath !== undefined && job.sidecarPath?.endsWith('.review.json') === true)
+        .sort((left, right) => (left.finishedAt ?? '').localeCompare(right.finishedAt ?? ''))
+      const latest = done[done.length - 1]
+      if (latest === undefined) {
+        // 还在渲染要说清楚：只说「没有审片包」会让人以为点击没生效，其实是导出还没完
+        const busy = all.find(job => job.timelineId === timelineId && job.status === 'running'
+          && job.sidecarPath?.endsWith('.review.json') === true)
+        if (busy !== undefined) {
+          throw new Error(`审片包还在渲染（${busy.percent}%）：等它完成再上传`)
+        }
+        throw new Error('还没有导出完成的审片包：先点「审片包」导出，好了再上传')
+      }
+      return await shareReview(deps, {
+        timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'),
+      })
+    }
+    // ---- 已发出去的审片链接（界面重开还能再发一次，不至于每次都要重传）-----
+    case 'review/shares': {
+      const timelineId = text(payload, 'timelineId')
+      if (await deps.store.findTimeline(timelineId) === undefined) {
+        throw new Error(`unknown timeline: ${timelineId}`)
+      }
+      return { shares: await deps.store.listReviewShares(timelineId) }
     }
     case 'timelines/renders':
       // `A56`：成片集归组（按项目+时间轴；只读聚合、纯加法字段，老客户端不受影响）

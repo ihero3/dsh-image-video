@@ -43,7 +43,7 @@ import type { RenderJob } from '../media/render-registry.ts'
 // 审片清单（`P2-3` L1）：只借类型算「几镜 / 几条评论 / 有没有字幕」，不在这儿重新推导
 import {
   buildReviewRows, notesForClip, planReviewTargets, reviewNoteStats, setNoteResolved,
-  type ReviewManifest, type ReviewNote,
+  type ReviewManifest, type ReviewNote, type ReviewShare,
 } from '../workbench/review-package.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
 import { VirtualList } from './VirtualList.tsx'
@@ -930,6 +930,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const [reviewPackage, setReviewPackage] = useState<{ readonly renderId: string; readonly review: ReviewManifest } | undefined>(undefined)
   /**
+   * `P2-3` L1 服务端那一半：这条时间轴发出去过的审片链接（宿主存 `workbench.json`）。
+   *
+   * 留着它是因为「重新打开界面还能把上次那条链接再发一次」——链接即凭据，
+   * 但没有记录就只能重传一遍 300 MB 代理视频才能拿到同一个地址。
+   */
+  const [reviewShares, setReviewShares] = useState<readonly ReviewShare[]>([])
+  /** 上传中：上传没有百分比进度（走的是流式 PUT），只能给个「正在传」的确定态。 */
+  const [reviewUploading, setReviewUploading] = useState(false)
+  /** 宿主如实报的偏差（清单按当前时间轴重算之类），要留在界面上而不是一闪而过的提示。 */
+  const [reviewUploadWarnings, setReviewUploadWarnings] = useState<readonly string[]>([])
+  /**
    * `P2-3` L1 审片评论：评审人带回来的意见，宿主存在 `workbench.json` 里。
    * 按时间轴读一次（`review/notes`），给画面片段挂角标；不参与渲染输入。
    */
@@ -971,12 +982,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setReviewImportOpen(false)
     setReviewImportDraft('')
     setReviewImportSummary(undefined)
-    if (id === undefined) { setReviewNotes([]); return }
+    setReviewUploadWarnings([])
+    if (id === undefined) { setReviewNotes([]); setReviewShares([]); return }
     let cancelled = false
     void apiRef.current.listReviewNotes(id)
       .then(notes => { if (!cancelled) setReviewNotes(notes) })
       // 读不出来按「还没有评论」处理：评论丢了不该连带时间轴打不开
       .catch(() => { if (!cancelled) setReviewNotes([]) })
+    // 链接同理：读不出来就当没发过，界面还能重发（而不是弹个错挡住整条时间轴）
+    void apiRef.current.listReviewShares(id)
+      .then(shares => { if (!cancelled) setReviewShares(shares) })
+      .catch(() => { if (!cancelled) setReviewShares([]) })
     return () => { cancelled = true }
   }, [timeline?.id])
   /**
@@ -989,6 +1005,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     [reviewNotes, timeline],
   )
   const reviewStats = useMemo(() => reviewNoteStats(reviewRows), [reviewRows])
+  /** 最近一条发出去的审片链接（宿主按「新的在前」存，取第一条就是最新）。 */
+  const latestReviewShare = reviewShares[0]
   // 「只看待处理」保留孤儿：目标失效的评论同样没被处理，藏起来就是掩盖问题
   const reviewVisibleRows = reviewPendingOnly
     ? reviewRows.filter(row => row.orphan || row.note.resolved !== true)
@@ -1013,6 +1031,23 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         })
       }
     })
+  }
+  /**
+   * 复制审片链接。
+   *
+   * 剪贴板不是必然可用（窗口未聚焦、权限被拒、非安全上下文），而 `navigator.clipboard` 在
+   * 某些环境里干脆是 `undefined`——必须先判存在再调，否则 `undefined.writeText` 直接抛在渲染里。
+   * 失败就说失败，别让用户以为复制成功了、发出去一个空白。
+   */
+  const copyReviewLink = (url: string): void => {
+    const write = navigator.clipboard?.writeText(url)
+    if (write === undefined) {
+      setNotice({ text: t('reviewCopyFailed'), tone: 'error' })
+      return
+    }
+    void write
+      .then(() => { setNotice({ text: t('reviewCopied'), tone: 'info' }) })
+      .catch(() => { setNotice({ text: t('reviewCopyFailed'), tone: 'error' }) })
   }
   const updatePublishSpec = (
     patch: Partial<{ platform: string; title: string; description: string; tags: string; slices: readonly string[] }>,
@@ -7038,6 +7073,29 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       onClick={() => { void exportAllTimelines() }}>
                       <Icon name="layers" size={11} />{bulkExporting ? t('exportAllRunning') : t('exportAll')}
                     </button>
+                    {/* 发出去的链接：本机留一份记录，重开界面还能再发一次。
+                        旧链接照样列在最前一条——评审人可能还在看它。 */}
+                    {latestReviewShare === undefined
+                      ? null
+                      : (
+                        <span className="iv-chip iv-chip--ok" data-timeline-review-share="true"
+                          title={[
+                            latestReviewShare.fileName,
+                            `${latestReviewShare.targetCount} 镜 · ${latestReviewShare.noteCount} 条评论`,
+                            latestReviewShare.createdAt,
+                          ].join('\n')}>
+                          <i className="iv-dot" aria-hidden="true" />
+                          <a className="iv-review-link" data-timeline-review-link="true"
+                            href={latestReviewShare.reviewUrl} target="_blank" rel="noreferrer">
+                            {latestReviewShare.reviewUrl}
+                          </a>
+                          <button type="button" className="iv-review-copy"
+                            data-timeline-review-copy="true"
+                            onClick={() => { copyReviewLink(latestReviewShare.reviewUrl) }}>
+                            {t('reviewCopyLink')}
+                          </button>
+                        </span>
+                      )}
                     {renderJob === undefined
                       ? null
                       : (
@@ -7105,6 +7163,50 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   ? ` · ${t('reviewPackageNoSubtitle')}`
                                   : ''}
                               </span>
+                            )}
+                          {/* `P2-3` L1 上传：把这次导出的代理版换成一条链接发出去。
+                              只在导出成功后可点——代理文件还没落盘就上传，只能得到「文件不存在」。 */}
+                          {reviewPackage === undefined || renderJob.id !== reviewPackage.renderId
+                            || renderJob.status !== 'succeeded'
+                            ? null
+                            : (
+                              <button type="button" className="iv-btn iv-btn--sm" data-timeline-review-upload="true"
+                                disabled={reviewUploading}
+                                title={t('reviewUploadHint')}
+                                onClick={() => {
+                                  void run(async () => {
+                                    setReviewUploading(true)
+                                    try {
+                                      const uploaded = await apiRef.current.reviewUpload({
+                                        timelineId: timeline.id, renderId: renderJob.id,
+                                      })
+                                      setReviewShares(uploaded.shares)
+                                      setReviewUploadWarnings(uploaded.warnings)
+                                      // 后端点名拒收的评论要如实说：静默少几条等于替评审人删意见
+                                      const summary = [
+                                        t('reviewUploaded').replace('{url}', uploaded.reviewUrl),
+                                        ...uploaded.subtitleUploaded ? [] : [t('reviewUploadNoSubtitle')],
+                                        ...uploaded.notesSkipped.length === 0
+                                          ? []
+                                          : [`${t('reviewUploadNotesSkipped')}${uploaded.notesSkipped.length}`],
+                                      ].join(' · ')
+                                      setNotice({ text: summary, tone: uploaded.notesSkipped.length === 0 ? 'info' : 'error' })
+                                    } finally {
+                                      setReviewUploading(false)
+                                    }
+                                  })
+                                }}>
+                                <Icon name="link" size={11} />{reviewUploading ? t('reviewUploading') : t('reviewUpload')}
+                              </button>
+                            )}
+                          {/* 宿主报的偏差留在界面上（如「锚点按当前时间轴重算」），
+                              一闪而过的提示等于没说。 */}
+                          {reviewUploadWarnings.length === 0
+                            ? null
+                            : (
+                              <p className="iv-notice" role="status" data-timeline-review-warnings="true">
+                                {reviewUploadWarnings.join(' · ')}
+                              </p>
                             )}
                         </>
                       )}

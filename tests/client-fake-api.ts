@@ -27,7 +27,8 @@ import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
 // 审片包替身用**真实域函数**算清单（替身应该仿真宿主，不能自己编锚点/规格）
 import {
-  buildReviewFileName, buildReviewManifest, coerceReviewNotes, parseReviewNotes, type ReviewManifest, type ReviewNote,
+  buildReviewFileName, buildReviewManifest, coerceReviewNotes, parseReviewNotes, planReviewTargets,
+  type ReviewManifest, type ReviewNote, type ReviewShare,
 } from '../src/workbench/review-package.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
@@ -91,6 +92,10 @@ export function fakeApi(options: {
   reviewImmediate?: boolean
   /** `P2-3` L1：时间轴上已有的审片评论（按 timelineId 给；角标用例用）。 */
   reviewNotes?: Readonly<Record<string, readonly ReviewNote[]>>
+  /** `P2-3` L1：已发出去的审片链接（按 timelineId 给；「重开界面还能再发」用例用）。 */
+  reviewShares?: Readonly<Record<string, readonly ReviewShare[]>>
+  /** `P2-3` L1：让 `reviewUpload` 抛这个错（测「上传失败的提示」）。 */
+  reviewUploadError?: string
   /** `update/check` 的答案（测试替身）：缺省「已是最新」；传 Error 模拟查询失败。 */
   update?: PluginUpdateStatus | Error
   /** 语音可用性（测试替身）：不给时返回「未配置凭证」的可用性；可传函数以模拟克隆后音色变多。 */
@@ -125,6 +130,10 @@ export function fakeApi(options: {
   /** `P2-3` L1 审片评论（替身内存态，与宿主同语义：按 timelineId 一份，整份覆盖）。 */
   const noteStores = new Map<string, ReviewNote[]>(
     Object.entries(options.reviewNotes ?? {}).map(([timelineId, list]) => [timelineId, [...list]]),
+  )
+  /** `P2-3` L1 审片链接（替身内存态，新的在前，与宿主同语义）。 */
+  const shareStores = new Map<string, ReviewShare[]>(
+    Object.entries(options.reviewShares ?? {}).map(([timelineId, list]) => [timelineId, [...list]]),
   )
   let runSequence = 0
   let renderJobs: Array<{ id: string; timelineId: string; projectId: string; status: 'running' | 'succeeded' | 'cancelled' | 'failed'; percent: number; startedAt: string; outputPath?: string; bytes?: number; durationMs?: number; error?: string; sidecarPath?: string }> = []
@@ -177,6 +186,8 @@ export function fakeApi(options: {
   const reviewRequests: string[] = []
   /** `P2-3` L1：`importReviewNotes` 收到的载荷（路径 / base64 分支断言用）。 */
   const reviewImportRequests: Array<{ timelineId: string; path?: string; base64?: string }> = []
+  /** `P2-3` L1：`reviewUpload` 收到的载荷（renderId / baseUrl 断言用）。 */
+  const reviewUploadRequests: Array<{ timelineId: string; renderId?: string; baseUrl?: string }> = []
   /** `P2-3` L1：`saveReviewNotes` 收到的整份写回（标记已处理断言用）。 */
   const reviewSaveRequests: Array<{ timelineId: string; notes: readonly ReviewNote[] }> = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
@@ -1243,6 +1254,32 @@ export function fakeApi(options: {
       noteStores.set(timelineId, saved)
       return saved
     },
+    // `P2-3` L1 上传：替身不出网，但按宿主口径记一条链接并回同一形状。
+    // 失败注入放最前面：真宿主也是先失败再什么都不会发生，链路顺序不能颠倒。
+    reviewUpload: async input => {
+      calls.push('review/upload')
+      reviewUploadRequests.push({ ...input })
+      if (options.reviewUploadError !== undefined) throw new Error(options.reviewUploadError)
+      const timeline = timelines.find(row => row.id === input.timelineId)
+      const fileName = buildReviewFileName({ projectName: '项目', timelineName: timeline?.name ?? '时间轴' })
+      const share: ReviewShare = {
+        timelineId: input.timelineId, reviewId: 'rv_abcdefghijklmnopqrstuvwxyz',
+        reviewUrl: 'https://review.example.test/r/rv_abcdefghijklmnopqrstuvwxyz',
+        fileName, targetCount: timeline === undefined ? 0 : planReviewTargets(timeline).length,
+        noteCount: (noteStores.get(input.timelineId) ?? []).length,
+        createdAt: '2026-10-16T00:00:00.000Z',
+      }
+      const shares = [share, ...(shareStores.get(input.timelineId) ?? [])]
+      shareStores.set(input.timelineId, shares)
+      return {
+        share, shares, reviewUrl: share.reviewUrl, uploadedBytes: 4096,
+        subtitleUploaded: true, notesImported: share.noteCount, notesSkipped: [], warnings: [],
+      }
+    },
+    listReviewShares: async timelineId => {
+      calls.push('review/shares')
+      return [...(shareStores.get(timelineId) ?? [])]
+    },
     listRenders: async () => {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
@@ -1463,7 +1500,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewNotes: noteStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
