@@ -1,3 +1,17 @@
+## 实施第十三轮：语音转写接线（P1-6 转写那一半，服务商路线，2026-12-05）
+
+- **背景**：上一轮只做了「按句删除 + 合拢」，转写那一半空着；owner 选了**服务商路线**（本地 whisper 的接线不难，但模型 142MB~466MB + whisper.cpp 二进制都得用户自己装，仓库内没有任何下载/解压能力，开箱可用这一关过不了）。
+- **新领域模块 `src/media/asr.ts`**：`createAsrService` 走 OpenAI 兼容 `POST {base}/audio/transcriptions`（multipart，`model` / `language` / `response_format=verbose_json`）。
+  - **凭证三层回落**：`asr.apiKey` → `asr.apiKeyEnv` → `tts` 段（再回落激活服务商）。转写与语音同一个网关账号，用户通常只有一把 Key，没必要配第二把（`resolveAsrCredentials` 在 `src/config.ts`）。
+  - **抽音轨在宿主做**（`extractAudioForAsr`）：`-vn -ac 1 -ar 16000 -c:a pcm_s16le`，每分钟约 1.9MB。视频原文件动辄上百 MB，超端点 25MB 上限；16k 单声道已经高于 whisper 的输入采样率，再高只是白传。临时 wav 在 `finally` 里清。
+  - **绝不编时间码**：端点只回全文、没有 `segments` 时返回 `cues: []` + `notes` 说明。拿全文凑一条覆盖整段音频的字幕，会让「删这句」一次删掉整段口播——比不做更糟。零长度/倒序的分段直接丢（不是夹到 1ms，否则会留下删不掉的闪现残片）。
+  - **不自动重试**（转写按音频时长计费，请求抵达上游就可能已计费）。唯一例外：端点 400 且抱怨 `response_format` 时退回 `json` 重试一次（那次请求没有产出任何结果），并记一条降级说明。
+- **新端点 `media/transcribe`**（`src/host/rpc.ts`）：`{path,language?,model?,prompt?}` → `{text,cues[],srt,language?,durationMs?,model,notes?,path}`。`path` 沿用既有边界校验（outputs 内或已登记素材）；`srt` 字段可直接喂 `subtitles/import`，不另造一套字幕写入逻辑。
+- **界面**：时间轴字幕轨新增「转写字幕」行（`data-timeline-transcribe`）——从**已在轨道上的音视频片段**里选一个（`data-timeline-transcribe-pick`），点「转写」追加到该字幕轨。时间码按**两套时长坐标**换算：服务端给的是源文件内秒数，落时间轴要 `startMs + (源内 - inMs) / speed`（用例：`inMs=500` / `speed=1.5` / 起点 4000 → 3667ms，直接拿源内毫秒当时间轴位置会整体前移）。
+- **文案**：7 个新键中英三处同步（`transcribePick`/`transcribeRun`/`transcribing`/`transcribeDone`/`transcribeNoTiming`/`transcribeFailed`/`transcribeHint`）。**没加新样式**（复用 `.iv-add-row`），因此样式版本号不 bump。
+- **实测发现的硬情况（务必先读）**：网关 `/v1/audio/transcriptions` **路由存在、但当前不可用**。不带 key 返回 `401 API_KEY_REQUIRED`（对照 `/v1/nope123` 是 404，说明路由真实注册）；带 key 打 5 个模型名（whisper-1 / whisper-large-v3 / gpt-4o-transcribe / paraformer-v2 / sensevoice）× 静音 1.5s 与真实中文语音（先用 `speech-2.8-hd` 合成）两种素材，**全部 502 `Audio file request failed`**；同一把 key 打 `/v1/audio/speech` 用 `speech-2.8-hd` 是 **200**（而 `qwen-audio-3.1-tts-flash` 也是 502）。结论：是上游转写路由没接/没开通，不是客户端代码问题。**功能已接线，端点通之前点「转写」只会拿到那条 502 原文**（界面如实展示，不静默失败）。
+- 验证：typecheck 通过；定向 **15/15**（`asr-service` 12 + 客户端转写 3）；全量 **261 文件通过 / 3 跳过，1809 通过 / 5 跳过 / 0 失败**（较上一轮 259 / 1792：+2 文件 / +17 例）；`pnpm exec tsdown` 通过；`check:bundle` 通过（入口 30,235 B 占 84%，总产物 raw 2,080,693 / gzip 475,526 占 85%）。
+
 ## [未发布] - 2026-12-04
 
 ## 实施第十二轮：生成侧并发队列（P2-1 状态机 + v1，2026-12-04）

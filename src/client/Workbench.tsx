@@ -815,6 +815,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [clipAssetPath, setClipAssetPath] = useState('')
   const [subtitleDraft, setSubtitleDraft] = useState('')
   const [subtitleBatchDraft, setSubtitleBatchDraft] = useState('')
+  /** 转写（`P1-6`）：选中的音视频片段 id 与进行中标记。 */
+  const [transcribeSourceId, setTranscribeSourceId] = useState('')
+  const [transcribing, setTranscribing] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   /** 一键导入本集工作流进行中（避免重复点、同步失败后能重试）。 */
   const [workflowImportBusy, setWorkflowImportBusy] = useState(false)
@@ -2216,6 +2219,57 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     // 批量落地的第一批直接进检查器（选第一个），否则检查器会停在上一段的 fallback
     const first = clips[0]
     if (first !== undefined) setSelectedClipId(first.id)
+  }
+
+  /** 时间轴上能转写的来源：音频轨与视频轨里已经带文件的片段。 */
+  const transcribeSources = (timeline?.tracks ?? []).flatMap(track => (track.kind === 'audio' || track.kind === 'video')
+    ? track.clips
+      .filter(clip => clip.assetPath !== undefined && clip.assetPath !== '')
+      .map(clip => ({ clip, trackKind: track.kind }))
+    : [])
+
+  /**
+   * 把一段音视频转写成字幕，追加到字幕轨（`P1-6` 的转写入口）。
+   *
+   * 时间码换算走**两套时长坐标**：服务端给的是源文件内的秒数，落到时间轴要
+   * `startMs + (源内 - inMs) / speed`——直接拿源内毫秒当时间轴位置，剪过头的
+   * 片段会把字幕整体前移，变速片段会错位。
+   */
+  const transcribeIntoSubtitles = async (subtitleTrackId: string): Promise<void> => {
+    const source = transcribeSources.find(item => item.clip.id === transcribeSourceId)
+    const assetPath = source?.clip.assetPath
+    if (source === undefined || assetPath === undefined || assetPath === '') return
+    setTranscribing(true)
+    try {
+      const result = await apiRef.current.transcribeMedia({ path: assetPath })
+      if (result.cues.length === 0) {
+        // 只有全文、没有分段时间码：如实说，不拿全文硬凑一条盖住整段（那样「删这句」会删掉全部）
+        setNotice({
+          text: [t('transcribeNoTiming'), ...result.notes ?? []].join(' '),
+          tone: 'error',
+        })
+        return
+      }
+      const clip = source.clip
+      const inMs = clip.inMs ?? 0
+      const speed = clip.speed === undefined || clip.speed <= 0 ? 1 : clip.speed
+      const prefix = `clip-tr-${Date.now().toString(36)}`
+      const clips = result.cues.map((cue, index) => {
+        const startMs = Math.max(0, Math.round(clip.startMs + (cue.startMs - inMs) / speed))
+        const durationMs = Math.max(1, Math.round((cue.endMs - cue.startMs) / speed))
+        return { id: `${prefix}-${index}`, startMs, durationMs, text: cue.text }
+      })
+      patchTrack(subtitleTrackId, track => ({ ...track, clips: [...track.clips, ...clips] }))
+      setSelectedClipId(clips[0]?.id)
+      setNotice({ text: t('transcribeDone').replace('{n}', String(clips.length)), tone: 'info' })
+    } catch (error) {
+      setNotice({
+        text: `${t('transcribeFailed')}：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      })
+    } finally {
+      setTranscribing(false)
+    }
   }
 
   /**
@@ -6005,6 +6059,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       aria-label={t('subtitlesBatch')} data-timeline-subtitles-batch-apply="true"
                                       onClick={() => { applyBatchSubtitles(track.id, subtitleBatchDraft); setSubtitleBatchDraft('') }}>
                                       <Icon name="subtitle" />{t('subtitlesBatch')}
+                                    </button>
+                                  </div>
+                                  {/* `P1-6`：从时间轴上的音视频转写字幕（服务商 ASR，宿主抽音轨再上传） */}
+                                  <div className="iv-add-row" data-timeline-transcribe="true">
+                                    <select className="iv-select" style={{ flex: 1, minWidth: '140px' }}
+                                      aria-label={t('transcribePick')} title={t('transcribeHint')}
+                                      data-timeline-transcribe-pick="true"
+                                      value={transcribeSourceId}
+                                      onChange={event => { setTranscribeSourceId(event.target.value) }}>
+                                      <option value=''>{t('transcribePick')}</option>
+                                      {transcribeSources.map(item => (
+                                        <option key={item.clip.id} value={item.clip.id}>
+                                          {`${item.trackKind === 'audio' ? t('trackAudioId') : t('trackVideoId')} · ${baseName(item.clip.assetPath ?? '')} · ${Math.round(item.clip.startMs / 1000)}s`}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button type="button" className="iv-btn iv-btn--sm"
+                                      aria-label={t('transcribeRun')} title={t('transcribeHint')}
+                                      data-timeline-transcribe-run="true"
+                                      disabled={transcribing || transcribeSourceId === ''}
+                                      onClick={() => { void transcribeIntoSubtitles(track.id) }}>
+                                      <Icon name="subtitle" />{transcribing ? t('transcribing') : t('transcribeRun')}
                                     </button>
                                   </div>
                                 </>

@@ -37,7 +37,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
-import { Config, hasConfiguredCredentials, normalizeConfig, resolveActiveProvider, resolveTtsCredentials } from './config.ts'
+import { Config, hasConfiguredCredentials, normalizeConfig, resolveActiveProvider, resolveAsrCredentials, resolveTtsCredentials } from './config.ts'
 import type { ApiKeyResolver } from './config.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Provider } from './config.ts'
@@ -61,6 +61,7 @@ import { planRetention } from './media/retention.ts'
 import { listOutputs } from './workbench/outputs.ts'
 import { RenderService } from './media/render.ts'
 import { createTtsService } from './media/tts.ts'
+import { createAsrService } from './media/asr.ts'
 import { VoiceCloneLibrary } from './workbench/voice-clones.ts'
 import { TaskManager } from './task-manager.ts'
 import { createGenerateImageTool } from './tools/generate-image.ts'
@@ -241,6 +242,15 @@ export function apply(ctx: Context, rawConfig: Config): void {
       if (!available.available) return undefined
       return (await probeMediaSpec(available.path ?? 'ffmpeg', file))?.durationMs
     },
+  })
+
+  // 语音转写（ASR）：口播 → 带时间码字幕。凭证先看 asr 段，再回落 tts 段
+  // （语音与转写同一个网关账号，用户通常只有一把 Key）。
+  const asrService = createAsrService({
+    settings: config.asr,
+    timeoutMs: config.timeoutMs,
+    retryTimes: config.retryTimes,
+    resolveCredentials: () => resolveAsrCredentials(config, resolveApiKey),
   })
 
   // 运行时生成默认值：桌面 composer 热更新覆盖值的内存态存储（不落盘，
@@ -433,6 +443,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
       get attachments() { return extractServices.attachments },
       // 语音：同步合成 / 语音克隆 / 长文本异步（端点见 docs/API-SURFACE.md 的 voice/*）
       voice: ttsService,
+      // 转写：口播 → 带时间码字幕（端点见 docs/API-SURFACE.md 的 media/transcribe）
+      asr: asrService,
       probeCache,
       // 生效默认值：与 composer 注入用同一口径（运行时覆盖 ?? settings 持久默认）
       defaults: () => resolveDefaultsView(runtimeDefaults, persistedDefaults) as Record<string, string | number | null>,

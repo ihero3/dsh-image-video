@@ -70,6 +70,7 @@ export interface WatermarkConfig {
 }
 
 import type { TtsSettings } from './media/tts.ts'
+import type { AsrSettings } from './media/asr.ts'
 
 export interface Config {
   /** 当前激活的服务商，切换后立即生效（HMR）。旧值 `threerouter` 会在加载时归一为 `threevideo`。 */
@@ -129,6 +130,7 @@ export interface Config {
    * 生成服务商**——语音与生图/生视频走同一个网关账号，用户不必配两遍 Key。
    */
   tts: TtsSettings
+  asr: AsrSettings
 }
 
 /** 服务商凭证 schema，复用于 threevideo/wanx/minimax/seedance。apiKey 可空（未激活的 provider 留空）。 */
@@ -204,6 +206,14 @@ export const Config: z<Config> = z.object({
     baseURL: '', model: '', defaultVoice: '', voices: [], responseFormat: 'mp3',
     cloneModel: '', instruction: '', asyncThresholdChars: 800,
   }).description('语音（TTS）：同步合成 / 语音克隆 / 长文本异步；空凭证回落激活服务商的 Key'),
+  asr: z.object({
+    apiKey: z.string().default('').description('转写服务的 API Key；留空走凭证引用，再留空回落 tts / 激活服务商'),
+    apiKeyEnv: z.string().role('credential-ref').default('THREEVIDEO_ASR_API_KEY').description('转写 Key 的凭证引用名；解析不到时依次回落 tts 与激活服务商'),
+    baseURL: z.string().default('').description('转写接口地址，留空跟随 tts / 激活服务商的 baseURL（形如 https://www.threerouter.com/v1）'),
+    model: z.string().default('').description('转写模型，留空使用内置默认（whisper-1）'),
+    language: z.string().default('').description('默认语言代码（zh / en / ja …），留空让服务端自动识别'),
+  }).default({ apiKey: '', apiKeyEnv: 'THREEVIDEO_ASR_API_KEY', baseURL: '', model: '', language: '' })
+    .description('语音转写（ASR）：口播 → 带时间码字幕；空凭证依次回落 tts 段与激活服务商'),
 })
 
 /**
@@ -388,5 +398,43 @@ export async function resolveTtsCredentials(
     apiKey: fallback.apiKey,
     baseURL: tts.baseURL.trim() || fallback.baseURL || defaultBaseURL('threevideo'),
     source: 'provider',
+  }
+}
+
+/**
+ * 解析转写（ASR）凭证与端点。
+ *
+ * 取值优先级：`asr.apiKey` → `asr.apiKeyEnv` → **tts 段**（含其自身回落激活服务商的
+ * 口径）。转写与语音同一个网关账号，用户通常只有一把 Key，没必要再配第二把；
+ * 而 `asr.baseURL` 只在显式填写时覆盖，否则沿用 tts / 服务商地址。
+ *
+ * @param config - 已校验的插件配置。
+ * @param resolveApiKey - 按引用名解析凭证值的回调。
+ * @returns 转写凭证、端点与来源（`asr` 段 / `tts` 段或其回落）。
+ * @throws 当三层都拿不到非空 API Key 时。
+ */
+export async function resolveAsrCredentials(
+  config: Config,
+  resolveApiKey: ApiKeyResolver,
+): Promise<{ apiKey: string; baseURL: string; source: 'asr' | 'tts' }> {
+  const asr = config.asr
+  const literal = asr.apiKey.trim()
+  const ref = (asr.apiKeyEnv ?? '').trim()
+  let apiKey = literal !== '' ? literal : undefined
+  if (apiKey === undefined && ref !== '') {
+    apiKey = (await resolveApiKey(ref))?.trim() || undefined
+  }
+  if (apiKey !== undefined) {
+    return {
+      apiKey,
+      baseURL: asr.baseURL.trim() || defaultBaseURL('threevideo'),
+      source: 'asr',
+    }
+  }
+  const fallback = await resolveTtsCredentials(config, resolveApiKey)
+  return {
+    apiKey: fallback.apiKey,
+    baseURL: asr.baseURL.trim() || fallback.baseURL || defaultBaseURL('threevideo'),
+    source: 'tts',
   }
 }

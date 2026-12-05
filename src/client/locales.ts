@@ -814,6 +814,13 @@ export type WorkbenchLocaleKey =
   | 'transportPlay'
   | 'timelineZoom'
   | 'trackVideoId'
+  | 'transcribePick'
+  | 'transcribeRun'
+  | 'transcribing'
+  | 'transcribeDone'
+  | 'transcribeNoTiming'
+  | 'transcribeFailed'
+  | 'transcribeHint'
   | 'trackAudioId'
   | 'trackSubtitleId'
   | 'paneError'
@@ -2398,6 +2405,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   transportPlay: 'Play',
   timelineZoom: 'Zoom',
   trackVideoId: 'V1',
+  transcribePick: 'Pick an audio/video clip to transcribe',
+  transcribeRun: 'Transcribe',
+  transcribing: 'Transcribing…',
+  transcribeDone: 'Added {n} subtitle lines',
+  transcribeNoTiming: 'The service returned text without timings — cannot build a subtitle track.',
+  transcribeFailed: 'Transcription failed',
+  transcribeHint: 'Sends this clip’s audio to the speech service and appends timed subtitles',
   trackAudioId: 'A1',
   trackSubtitleId: 'S1',
   paneError: 'This panel hit an error',
@@ -3964,6 +3978,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   transportPlay: '播放',
   timelineZoom: '缩放',
   trackVideoId: 'V1',
+  transcribePick: '选一段音视频转写',
+  transcribeRun: '转写字幕',
+  transcribing: '转写中…',
+  transcribeDone: '已追加 {n} 条字幕',
+  transcribeNoTiming: '服务端只返回了全文、没有分段时间码，无法生成字幕轨。',
+  transcribeFailed: '转写失败',
+  transcribeHint: '把这段音频送到语音服务转写，并按时间码追加到字幕轨',
   trackAudioId: 'A1',
   trackSubtitleId: 'S1',
   paneError: '该面板出错',

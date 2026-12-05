@@ -20,6 +20,7 @@ import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media
 import { compareCardsAgainstRegistry, type ModelCatalogLive, type ModelRegistryProbe } from '../media/model-health.ts'
 import { assertPromptAllowed, scanPrompt } from '../media/prompt-safety.ts'
 import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRequest, type TtsService } from '../media/tts.ts'
+import { AsrNotReadyError, extractAudioForAsr, type AsrService } from '../media/asr.ts'
 import { ExportHistory } from '../workbench/exports.ts'
 import { PromptLibrary } from '../workbench/prompts.ts'
 import { SkillLibrary } from '../workbench/skills.ts'
@@ -185,6 +186,11 @@ export interface WorkbenchRpcDeps {
    * （`voice/status` 会如实说明原因，不会假装可用）。
    */
   readonly voice?: TtsService
+  /**
+   * 语音转写服务（ASR）：缺省表示宿主没装配转写
+   * （`media/transcribe` 会如实报「未装配」，不会退回假字幕）。
+   */
+  readonly asr?: AsrService
   /** 生效默认值视图（`T2-11`）；缺省时不带该字段。 */
   defaults?: () => Record<string, string | number | null>
   /**
@@ -2582,6 +2588,36 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ffmpeg: await probeFfmpeg(candidate === undefined || candidate === ''
           ? {}
           : { candidates: [candidate], strict: true }),
+      }
+    }
+    // `P1-6`：语音转写（口播 → 带时间码字幕）。先抽 16k 单声道 wav，再交 ASR 服务。
+    // 为什么在宿主抽：视频动辄上百 MB，超端点上传上限；且转写只关心人声。
+    case 'media/transcribe': {
+      if (deps.asr === undefined) throw new AsrNotReadyError('此宿主没有装配转写服务')
+      const relative = text(payload, 'path')
+      const absolute = resolve(deps.outputsDir, relative)
+      const known = new Set(await deps.store.referencedAssetPaths())
+      const inside = absolute === deps.outputsDir || absolute.startsWith(`${deps.outputsDir}${sep}`)
+      if (!inside && !known.has(relative)) {
+        throw new Error(`只能转写 outputs 目录内或已登记的素材（收到 ${relative}）`)
+      }
+      const probe = await probeFfmpeg()
+      if (!probe.available) throw new Error(probe.message ?? 'ffmpeg 不可用，无法抽音轨')
+      const language = optionalText(payload, 'language')
+      const model = optionalText(payload, 'model')
+      const prompt = optionalText(payload, 'prompt')
+      const extracted = await extractAudioForAsr({ ffmpegPath: probe.path ?? 'ffmpeg', sourcePath: absolute })
+      try {
+        const result = await deps.asr.transcribe({
+          filePath: extracted.audioPath,
+          ...language === undefined ? {} : { language },
+          ...model === undefined ? {} : { model },
+          ...prompt === undefined ? {} : { prompt },
+        })
+        return { ...result, path: relative }
+      } finally {
+        // 临时 wav 只在这次调用里有意义，不清理会在临时目录里攒下整部片子的音轨
+        await extracted.cleanup()
       }
     }
     // ---- 时间轴（阶段 5）--------------------------------------------------------

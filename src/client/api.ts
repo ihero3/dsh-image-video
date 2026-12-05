@@ -114,6 +114,28 @@ export interface MediaGenerateResult {
 }
 
 /**
+ * 一次语音转写的结果（`P1-6` / `media/transcribe`）。
+ *
+ * `cues` 为空表示服务端只回了全文、没给分段时间码——界面必须如实说明，
+ * 不能拿全文去凑一条覆盖整段音频的字幕（那样「删这句」会删掉整段口播）。
+ */
+export interface TranscriptionView {
+  /** 转写全文。 */
+  readonly text: string
+  /** 带时间码的字幕（毫秒）。 */
+  readonly cues: readonly { readonly index: number, readonly startMs: number, readonly endMs: number, readonly text: string }[]
+  /** 由 `cues` 序列化出的 SRT；`cues` 为空时是空串。 */
+  readonly srt: string
+  readonly language?: string
+  readonly durationMs?: number
+  readonly model: string
+  /** 如实告知的降级/缺失（如「端点不支持 verbose_json」）。 */
+  readonly notes?: readonly string[]
+  /** 相对 outputs 的源文件路径。 */
+  readonly path: string
+}
+
+/**
  * `tasks/running` 的一条在飞生成（`F3`）：客户端据此算"已用时"。
  * 宿主注册表在生成**开始前**就落账，所以拿到 taskId 时这条一定在。
  */
@@ -1112,6 +1134,18 @@ export interface WorkbenchApi {
   /** 一键流水线：把剧本编排成工作流（只落库、不起跑）。`signal` 取消后宿主会中断模型调用。 */
   composePipeline: (input: PipelineRunInput, signal?: AbortSignal) => Promise<PipelineResult>
   /** 一键流水线：编排并立刻起跑（剧本 → 分镜 → 生图 → 生视频）。 */
+  /**
+   * 语音转写（`P1-6`）：把一段音视频里的人声转成带时间码的字幕。
+   * 宿主负责抽 16k 单声道 wav，再交转写服务；`cues` 为空时要如实提示。
+   */
+  transcribeMedia: (input: {
+    /** 相对 outputs 的路径（或已登记素材的路径）。 */
+    readonly path: string
+    readonly language?: string
+    readonly model?: string
+    /** 专有名词纠错提示词。 */
+    readonly prompt?: string
+  }) => Promise<TranscriptionView>
   /** 语音可用性：未配置凭证时 `available: false` + 可读原因。 */
   voiceStatus: () => Promise<VoiceStatus>
   /** 从时间轴字幕生成配音计划（零花费；只读）。 */
@@ -1365,6 +1399,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     composePipeline: (input, signal) =>
       call<{ pipeline: PipelineResult }>('pipelines/compose', input, signal).then(result => result.pipeline),
     runPipeline: input => call<{ pipeline: PipelineResult; run: WorkflowRunRecord }>('pipelines/run', input),
+    transcribeMedia: input => call<TranscriptionView>('media/transcribe', input),
     voiceStatus: async () => (await call<{ voice: VoiceStatus }>('voice/status', {})).voice,
     voicePlan: input => call<{ plan: DubPlanView; voice: VoiceStatus }>('voice/plan', { timelineId: input }),
     voiceSynthesize: input => call<{ audio: SpeechAudioView }>('voice/synthesize', input),

@@ -150,6 +150,8 @@ export function fakeApi(options: {
     /** `P1-4` 补全：引用解析出来的参考图（按序，首图=底图）。 */
     images?: readonly string[]
   }> = []
+  /** `P1-6`：`transcribeMedia` 收到的入参（测试断言用）。 */
+  const transcribePayloads: Array<{ path: string; language?: string; model?: string; prompt?: string }> = []
   /** `entities/extract` 收到的入参（角色提取提示词测试断言用）。 */
   const entityExtractInputs: Array<{ category: string; provider: string; model: string; instructions?: string; skillId?: string }> = []
   /** `B-6`：`modelsCatalog` 返回的卡片（测试替身，固定两份）。 */
@@ -193,6 +195,21 @@ export function fakeApi(options: {
     return { created: created.length, assets: created }
   },
   importMedia: async input => ({ imported: input.paths.length, assets: [], skipped: [] }),
+  // `P1-6`：语音转写（测试替身）。默认回两段带时间码的字幕；测试可覆写本方法模拟
+  // 「只回全文没有分段」或「端点 502」。
+  transcribeMedia: async input => {
+    transcribePayloads.push({ path: input.path })
+    return {
+      text: '转写第一句 转写第二句',
+      cues: [
+        { index: 1, startMs: 0, endMs: 1000, text: '转写第一句' },
+        { index: 2, startMs: 1000, endMs: 2500, text: '转写第二句' },
+      ],
+      srt: '1\n00:00:00,000 --> 00:00:01,000\n转写第一句\n',
+      model: 'whisper-1',
+      path: input.path,
+    }
+  },
   // `A149`：工作台内生成（测试替身）。图片立即"登记"一张素材；视频返回 pending + taskId。
   generateMedia: async input => {
     generatePayloads.push({
@@ -1346,7 +1363,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */
