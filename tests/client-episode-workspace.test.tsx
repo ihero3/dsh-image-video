@@ -1143,4 +1143,27 @@ describe('生成队列（P2-1）', () => {
     // 失败不归因：没有回执就不该冒出「本批由某某跑」的统计
     expect(view.container.querySelector('[data-segment-queue-providers]')).toBeNull()
   })
+
+  it('同镜引用多个角色时给出可操作提示，单角色不提示（P1-1）', async () => {
+    const { view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [
+        shot('shot-multi', 1, {
+          refs: [
+            { kind: 'resource', id: 'res-1', order: 1 },
+            { kind: 'resource', id: 'res-2', order: 2 },
+          ],
+        }),
+        shot('shot-single', 2, { refs: [{ kind: 'resource', id: 'res-1', order: 1 }] }),
+      ])],
+      resources: [resource('res-1', '主角'), resource('res-2', '配角')],
+    })
+    const hint = await waitFor(() => {
+      const node = view.container.querySelector('[data-shot-multi-role="shot-multi"]')
+      if (node === null) throw new Error('missing multi-role hint')
+      return node as HTMLElement
+    })
+    expect(hint.textContent).toBe(en.shotMultiRoleRoles.replace('{names}', '主角、配角'))
+    expect(hint.getAttribute('title')).toBe(en.shotMultiRoleHint)
+    expect(view.container.querySelector('[data-shot-multi-role="shot-single"]')).toBeNull()
+  })
 })

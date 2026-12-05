@@ -768,6 +768,8 @@ export type WorkbenchLocaleKey =
   | 'shotRefImagesNone'
   | 'shotRefImagesTitle'
   | 'shotRefSkipped'
+  | 'shotMultiRoleRoles'
+  | 'shotMultiRoleHint'
   | 'segmentRefsLabel'
   | 'episodeSyncWorkflow'
   | 'episodeSyncWorkflowHint'
@@ -1434,6 +1436,15 @@ export type WorkbenchLocaleKey =
   | 'roleViewFront'
   | 'roleViewSide'
   | 'roleViewBack'
+  | 'roleViewsBatchGenerate'
+  | 'roleViewsBatchGenerating'
+  | 'roleViewsBatchHint'
+  | 'roleViewsBatchDone'
+  | 'roleViewsBatchPartial'
+  | 'roleViewsBatchFailed'
+  | 'roleViewPromptFront'
+  | 'roleViewPromptSide'
+  | 'roleViewPromptBack'
   | 'rolePrimaryView'
   | 'roleTagOutfit'
   | 'roleTagExpression'
@@ -1769,6 +1780,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleViewFront: 'Front',
   roleViewSide: 'Side',
   roleViewBack: 'Back',
+  roleViewsBatchGenerate: 'Generate 3 views',
+  roleViewsBatchGenerating: 'Generating 3 views…',
+  roleViewsBatchHint: 'Runs front / side / back in sequence (3 billed image calls) and overwrites existing views.',
+  roleViewsBatchDone: 'Generated {n}/{total} views',
+  roleViewsBatchPartial: 'Not generated: {names}',
+  roleViewsBatchFailed: 'No view was generated: {reason}',
+  roleViewPromptFront: 'full-body front view, standing straight, eye level, same character',
+  roleViewPromptSide: 'full-body side view, standing straight, eye level, same character',
+  roleViewPromptBack: 'full-body back view, standing straight, eye level, same character',
   rolePrimaryView: 'Primary reference',
   roleTagOutfit: 'Outfit',
   roleTagExpression: 'Expression',
@@ -2427,6 +2447,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: 'No usable reference image in these refs',
   shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
   shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
+  shotMultiRoleRoles: 'Multiple characters in this shot: {names}',
+  shotMultiRoleHint: 'Several characters\' reference images compete here. Generation still runs; consider keeping one lead per shot and letting the others appear without a reference.',
   episodeSyncWorkflow: 'Sync to workflow',
   episodeSyncWorkflowHint: 'Map the latest storyboard into this episode\'s workflow (repeat to refresh)',
   episodeSyncWorkflowDone: 'Storyboard synced to {name}',
@@ -3392,6 +3414,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleViewFront: '正面',
   roleViewSide: '侧面',
   roleViewBack: '背面',
+  roleViewsBatchGenerate: '生成三视图',
+  roleViewsBatchGenerating: '正在生成三视图…',
+  roleViewsBatchHint: '按正面 / 侧面 / 背面连续生成 3 张（计费 3 次），已有视图会被覆盖。',
+  roleViewsBatchDone: '三视图已生成 {n}/{total}',
+  roleViewsBatchPartial: '未生成：{names}',
+  roleViewsBatchFailed: '三视图没生成出来：{reason}',
+  roleViewPromptFront: '正面全身定妆照，正面站姿，平视镜头，同一角色',
+  roleViewPromptSide: '侧面全身定妆照，侧面站姿，平视镜头，同一角色',
+  roleViewPromptBack: '背面全身定妆照，背面站姿，平视镜头，同一角色',
   rolePrimaryView: '主参考图',
   roleTagOutfit: '服装',
   roleTagExpression: '表情',
@@ -4061,6 +4092,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: '这些引用里没有可用的参考图',
   shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
   shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
+  shotMultiRoleRoles: '同镜有多个角色：{names}',
+  shotMultiRoleHint: '多个角色的参考图会互相竞争。生成照常执行；建议每镜只留一个主角带参考图，其他角色靠提示词出现。',
   episodeSyncWorkflow: '同步到工作流',
   episodeSyncWorkflowHint: '用当前最新分镜生成/覆盖本集工作流，重复点击即刷新',
   episodeSyncWorkflowDone: '分镜已同步到 {name}',

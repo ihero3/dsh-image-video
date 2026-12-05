@@ -51,6 +51,9 @@ export interface RoleCardsPanelProps {
 /** 场景裁剪的默认框：归一化 0..1。 */
 const DEFAULT_CROP = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }
 
+/** 三视图的固定字段顺序：批量出图按这个顺序跑，界面也按这个顺序展示。 */
+const VIEW_FIELDS = ['front', 'side', 'back'] as const
+
 /** 产物路径 → 浏览器可访问的缩略图地址（宿主把 outputs 挂在 /outputs）。 */
 function thumbSrc(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path
@@ -66,6 +69,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
     promptModel, promptInstructions, promptSkillId, onPreviewAsset, onCreated, onNotice } = props
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [generating, setGenerating] = useState('')
+  const [generatingViews, setGeneratingViews] = useState('')
   const [writingPrompt, setWritingPrompt] = useState('')
   /** 本集提示词库：卡上「从本集提示词库取用」挑一条填进默认值。 */
   const [library, setLibrary] = useState<readonly PromptRecord[]>([])
@@ -269,6 +273,85 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
       onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
     } finally {
       setGenerating('')
+    }
+  }
+
+  /**
+   * `P1-1` 三视图批量出图：按正面 / 侧面 / 背面**顺序**各出一张，成功一张记一张。
+   *
+   * 刻意不走融合参数（姿态/镜头/裁剪）：三视图要的是同一站姿的全身像，
+   * 叠上裁剪或特写镜头反而让三张对不齐；模型与尺寸沿用卡上的设置。
+   * 部分失败不推翻已成功的视图；一张都没成功才按失败报。资源库只同步主参考图，
+   * 与单张生成同口径（同名角色只更新图片，不重复建条目）。
+   */
+  const generateViews = async (card: RoleCard): Promise<void> => {
+    if (!canGenerate) { onNotice(t('roleCardNeedsProject'), 'error'); return }
+    setGeneratingViews(card.id)
+    const clean = stripSkillTokens(card.prompt, skills)
+    const style = card.style.trim() === '' ? '' : `，风格：${card.style.trim()}`
+    // 与单张生成同一条模型校验：旧数据可能把服务商 id 当模型存着，宁可不传
+    const imageModel = card.imageModel !== '' && !(options?.imageProviders ?? []).includes(card.imageModel)
+      ? card.imageModel
+      : ''
+    const views: { front?: string; side?: string; back?: string } = { ...card.views }
+    const failed: string[] = []
+    try {
+      for (const field of VIEW_FIELDS) {
+        const label = t(`roleView${field.charAt(0).toUpperCase()}${field.slice(1)}` as WorkbenchLocaleKey)
+        const viewPrompt = t(`roleViewPrompt${field.charAt(0).toUpperCase()}${field.slice(1)}` as WorkbenchLocaleKey)
+        try {
+          const result = await api.generateMedia({
+            mediaMode: 'image',
+            prompt: `${clean}${style}，${viewPrompt}`,
+            projectId,
+            episodeId,
+            ...imageModel === '' ? {} : { model: imageModel },
+            ...card.size === '' ? {} : { size: card.size },
+          })
+          const path = result.asset?.path ?? result.path
+          if (path === undefined) throw new Error('生成结果里没有图片路径')
+          views[field] = path
+        } catch (cause) {
+          failed.push(`${label}（${cause instanceof Error ? cause.message : String(cause)}）`)
+        }
+      }
+      const generated = VIEW_FIELDS.filter(field => views[field] !== undefined).length
+      if (generated === 0) {
+        onNotice(t('roleViewsBatchFailed').replace('{reason}', failed.join('；')), 'error')
+        return
+      }
+      const front = views.front ?? views.side ?? views.back!
+      // 一次 patch 写回全部视图：逐张 patch 会各自拿旧快照合并，后写的把前面的覆盖掉
+      patch(card.id, {
+        views: { ...views },
+        assetPath: front,
+        ...card.primaryView === undefined || card.primaryView.trim() === '' ? { primaryView: front } : {},
+      })
+      const known = existing.find(resource => resource.kind === 'role' && resource.name === card.name)
+      if (known === undefined) {
+        const resource = await api.createResource({
+          projectId,
+          kind: 'role',
+          name: card.name,
+          ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
+          assetPath: front,
+        })
+        await api.episodeResources(episodeId, 'add', { resourceId: resource.id })
+      } else {
+        await api.updateResource({ id: known.id, assetPath: front })
+      }
+      await onCreated()
+      const doneText = t('roleViewsBatchDone').replace('{n}', String(generated)).replace('{total}', String(VIEW_FIELDS.length))
+      onNotice(
+        failed.length === 0
+          ? doneText
+          : `${doneText} · ${t('roleViewsBatchPartial').replace('{names}', failed.join('、'))}`,
+        failed.length === 0 ? 'info' : 'error',
+      )
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+    } finally {
+      setGeneratingViews('')
     }
   }
 
@@ -587,9 +670,20 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                         </button>
                         <button
                           type="button"
+                          className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-role-card-generate-views={card.id}
+                          disabled={generating === card.id || generatingViews === card.id || !canGenerate}
+                          title={canGenerate ? t('roleViewsBatchHint') : t('roleCardNeedsProject')}
+                          onClick={() => { void generateViews(card) }}
+                        >
+                          <Icon name="image" size={11} />
+                          {generatingViews === card.id ? t('roleViewsBatchGenerating') : t('roleViewsBatchGenerate')}
+                        </button>
+                        <button
+                          type="button"
                           className="iv-btn iv-btn--acc iv-btn--sm iv-btn--action iv-btn--action--primary"
                           data-role-card-generate={card.id}
-                          disabled={generating === card.id || !canGenerate}
+                          disabled={generating === card.id || generatingViews === card.id || !canGenerate}
                           onClick={() => { void generate(card) }}
                         >
                           {generating === card.id ? t('roleCardGenerating') : t('roleCardGenerateImage')}

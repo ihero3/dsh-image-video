@@ -26,6 +26,7 @@ import {
 import type { FinalPromptLabels } from '../../workbench/episodes.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
+import { checkMultiRole } from '../../workbench/role-consistency.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
 import { createProviderHealth, recordProviderResult } from '../../workbench/provider-health.ts'
@@ -1879,6 +1880,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
                 // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
                 const shotRefImages = resolveRefImages({ refs: shot.refs, resources, assets })
+                // 同镜多角色（`P1-1`）：多个角色的定妆图会互相竞争，只提示不阻断
+                const multiRole = checkMultiRole(shot.refs, resources)
                 // 队列态（`P2-1`）：排队中显示位次、点击取消；在跑时禁用
                 const imageTask = taskFor('image', shot.id)
                 const videoTask = taskFor('video', shot.id)
@@ -2171,6 +2174,15 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 ? ''
                                 : ` · ${t('shotRefSkipped').replace('{n}', String(shotRefImages.skipped.length))}`}
                             </span>
+                            {multiRole.length === 0 ? null : (
+                              <span
+                                className="iv-meta iv-shot-ref-images--warn"
+                                data-shot-multi-role={shot.id}
+                                title={t('shotMultiRoleHint')}
+                              >
+                                {t('shotMultiRoleRoles').replace('{names}', multiRole[0]!.detail)}
+                              </span>
+                            )}
                           </div>
                           )
                           : null}

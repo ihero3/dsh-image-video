@@ -262,6 +262,51 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')?.text).toBe('林夏：红雨衣、撑伞，冷色路灯')
   })
 
+  it('三视图批量出图：按正面/侧面/背面顺序生成并写回视图与主参考图（P1-1）', async () => {
+    const { host, view } = await renderRoles()
+    await extractRoles(view)
+    const cardId = view.container.querySelector('[data-role-card-head]')!.getAttribute('data-role-card-head')!
+    // 替身默认三张都返回同一路径，看不出「各自落到哪个字段」；这里按序给不同路径
+    const inputs: Array<{ prompt: string }> = []
+    let generated = 0
+    host.api.generateMedia = async input => {
+      generated += 1
+      inputs.push({ prompt: input.prompt })
+      const path = `/tmp/outputs/view-${generated}.png`
+      return {
+        mediaMode: 'image', path, bytes: 100,
+        asset: { schemaVersion: 4, id: `ast-view-${generated}`, projectId: 'prj-1', kind: 'image', path, bytes: 100, createdAt: stamp },
+      } as never
+    }
+    fireEvent.click(view.container.querySelector(`[data-role-card-generate-views="${cardId}"]`) as HTMLButtonElement)
+
+    await waitFor(() => { expect(inputs).toHaveLength(3) })
+    expect(inputs[0]?.prompt).toContain(en.roleViewPromptFront)
+    expect(inputs[1]?.prompt).toContain(en.roleViewPromptSide)
+    expect(inputs[2]?.prompt).toContain(en.roleViewPromptBack)
+
+    const viewValue = (field: string): string => {
+      const input = view.container.querySelector(
+        `[data-role-card-view-id="${cardId}"][data-role-card-view="${field}"]`,
+      ) as HTMLInputElement
+      return input.value
+    }
+    await waitFor(() => {
+      expect(viewValue('front')).toBe('/tmp/outputs/view-1.png')
+      expect(viewValue('side')).toBe('/tmp/outputs/view-2.png')
+      expect(viewValue('back')).toBe('/tmp/outputs/view-3.png')
+    })
+    // 主参考图自动取正面（原先为空）；资源库只更新一张主图，不重复建条目
+    expect((view.container.querySelector(`[data-role-card-primary-view="${cardId}"]`) as HTMLInputElement).value)
+      .toBe('/tmp/outputs/view-1.png')
+    await waitFor(() => {
+      expect(host.resources.filter(item => item.name === '林夏')).toHaveLength(1)
+      expect(host.resources.find(item => item.name === '林夏')?.assetPath).toBe('/tmp/outputs/view-1.png')
+    })
+    // 三视图齐 + 主参考齐 → 一致性提示回到「参考齐备」
+    await waitFor(() => { expect(view.container.textContent).toContain(en.roleConsistencyOk) })
+  })
+
   it('角色卡与提取配置按剧集保存，切集后互不串台', async () => {
     const { host, view } = await renderRoles()
     await extractRoles(view)
