@@ -1,0 +1,34 @@
+[Unit]
+Description=P2-3 review server (dsh-image-video)
+Documentation=file:///opt/p2-3/server.mjs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=p2-3
+Group=p2-3
+WorkingDirectory=/opt/p2-3
+# `node:sqlite` 在 Node 22 需要显式开启；Node 24+ 仍接受该参数
+ExecStart=/usr/bin/env node --experimental-sqlite /opt/p2-3/server.mjs
+Restart=on-failure
+RestartSec=2
+# 只监听回环：公网流量必须经过反代（TLS、限速、日志在那里）
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+Environment=DATA_DIR=/var/lib/p2-3
+Environment=TTL_DAYS=90
+Environment=MAX_PROXY_BYTES=314572800
+# 上传是流式写盘，单进程内存给 256M 足够（不要按 300MB 视频大小配）
+MemoryMax=256M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/p2-3
+# 日志进 journald，不在磁盘上另存一份
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

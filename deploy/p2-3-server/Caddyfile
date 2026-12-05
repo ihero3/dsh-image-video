@@ -1,0 +1,29 @@
+# P2-3 审片服务 · Caddy 配置（服务器上没有 nginx 时用这份）
+# install.sh 会把域名与端口替换后写入 /etc/caddy/Caddyfile
+review.threevideo.com {
+	encode zstd gzip
+
+	# 直传是 300MB 级别的代理片；上限要比应用层（300MB）略高，让应用层先给出人话错误
+	request_body {
+		max_size 320MB
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		# 上传/下载都是流式：不要在反代里攒够再转发
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	log {
+		output file /var/log/caddy/p2-3.log {
+			roll_size 50MB
+			roll_keep 5
+		}
+		format json
+	}
+}

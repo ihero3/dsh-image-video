@@ -1,3 +1,21 @@
+## 实施第二十二轮：审片服务落地（P2-3 L1 后端那一半，2026-12-05）
+
+- **做了什么**：把 `docs/P2-3-后端需求.md` 从纸面变成可运行服务——`deploy/p2-3-server/`（Node 22 + `node:sqlite`，**零第三方依赖**，单文件 `server.mjs`）。建包 / 直传 / 字幕 / 随包导入 / finalize / 播放页 / 留言 / 下载评论 / 删包，端点与字段严格照抄需求文档（客户端能直接拿 `manifest` 喂 `parseReviewNotes`）。
+- **owner 授权代定的七项**：对象存储=本机磁盘（`BlobStore` 接口按 S3 写，出网 >50 GB/月再迁）；域名=**`review.threevideo.com`**（根域 `threevideo.com` 当前解析到 114.55.105.55 跑着生产站，nginx + Stripe/Airwallex/腾讯验证码，**不能占**）；保留期 90 天；不加口令（链接即凭据）；允许下载 proxy；境内单区域；owner 自运维。
+- **三个实现决定**：① 直传不另发 upload token，用 `manageToken` 走 `PUT /v1/upload/:id?token=…`（30 分钟有效），换 B 方案只替换这一处；② 上传完成 ≠ 就绪，`finalize` 校验后才是 `ready`；③ 网页端**没有**「标记已处理」，后端也不接受 `resolved` 回写（I-2/§6.4），作者在本地标记、回传时按判重键跳过。
+- **几处必须做对、做错就静默坏的地方**：
+  - **Range/HEAD/416**：不做这些，iOS Safari 直接黑屏（页面不报错）。实测 206 + `Content-Range: bytes 0-1023/<总长>`、HEAD 的 `Content-Length` 正确、越界 416。
+  - **SRT → VTT**：浏览器 `<track>` 只认 WebVTT，`.srt` 挂上去是无声失败。`finalize` 时转一次落盘（`WEBVTT\n\n` + 时间码逗号换点），页面挂 vtt。
+  - **评论正文转义**：页面内联 JSON 把 `<` 编成 `\u003c`（`</script>` 闭合不了脚本），列表用 `textContent`/`escapeHtml`；冒烟里专门用一条带 `<b>标签</b>` 的评论验这条。
+  - **媒体不读进内存**：A 方案下 proxy 必然过应用服务，因此上传与下载都是 `stream.pipeline`，先写 `.part` 再改名（进程被杀不会留下「看起来完整」的半截 mp4）；`MemoryMax=256M` 与 300 MB 上传不矛盾。
+  - **日志不含凭据**：只记方法/路径/状态/耗时，`/r/<id>` 与 `/v1/upload/<id>` 脱敏；冒烟断言 `manageToken` 与 upload token 都不出现在日志里。
+- **部署**：`install.sh` 自动分叉——nginx 在跑就写**独立** server 块 + certbot（三步走：先只开 80 → 申请证书 → 再上 443；一上来就引用未签发证书会让 `nginx -t` 失败），否则装 Caddy 自动 HTTPS。systemd 只监听 `127.0.0.1:8080`（公网必须过反代），`ProtectSystem=strict` + `ReadWritePaths=/var/lib/p2-3`。`backup.sh` 用 `VACUUM INTO` 做在线快照（`cp` 在 WAL 下会缺最新事务）。
+- **验证**：`deploy/p2-3-server/smoke.mjs` **15/15**（真 ffmpeg 1 秒代理片，走完建包 → 直传 → 字幕 → 随包导入三种拒绝 → finalize → manifest → Range → 播放页 → 留言 → 越界 422 → 未就绪 409 → notes.json 合并 → 删包 → 日志不含 token）。本轮**未改 `src/`**，全量基线仍是 267 文件 / 1881 通过 / 5 跳过 / 0 失败。
+- **两个必须 owner 处理的阻塞**（我这边做不了）：
+  1. **DNS**：`threevideo.com` 现在指向 114.55.105.55，需要在阿里云 DNS 加 `review` A 记录 → `123.56.241.127`（**不动根域与 www**）；
+  2. **22 端口**：从我这侧 `kex_exchange_identification: Connection closed by remote host`（OpenSSH 与 plink 一致），TCP 建连后被对端立即断开——安全组未放行或 sshd 禁了密码登录。放行后我才能远程部署，否则按 README 手动执行 `install.sh`。
+- **安全提醒**：明文口令已出现在聊天记录，建议 `passwd` 改掉并换 SSH key；部署文件里**没有**写入任何口令（已 grep 全仓确认）。
+
 ## 实施第二十一轮：审片意见列表面板 + 逐条标记已处理（P2-3 L1 本地侧收尾，2026-12-05）
 
 - **做了什么**：给时间轴加了「审片意见」折叠面板（`data-timeline-review-board`），把评论按**画面位置**排成一列，每条能「定位到这个时刻」和「标记已处理 / 撤销」。上一轮只做到「片段角标 + 导入」，评审人提十几条时只能一个格子一个格子点开看，也没地方记「这条改完了」。
