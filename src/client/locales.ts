@@ -508,6 +508,14 @@ export type WorkbenchLocaleKey =
   | 'reviewExportQueued'
   | 'reviewPackageReady'
   | 'reviewPackageNoSubtitle'
+  | 'reviewNotes'
+  | 'reviewNotesHint'
+  | 'reviewNotesPlaceholder'
+  | 'reviewNotesApply'
+  | 'reviewNotesClose'
+  | 'reviewNotesImported'
+  | 'reviewNotesRejected'
+  | 'reviewNotesBadge'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2111,6 +2119,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   reviewExportQueued: 'Review copy queued: {name} (subtitles and review.json land next to it)',
   reviewPackageReady: 'Review copy ready · {targets} shots · {notes} comments',
   reviewPackageNoSubtitle: 'This timeline has no subtitle clips, so no .srt is included',
+  reviewNotes: 'Import comments',
+  reviewNotesHint: 'Bring back what the reviewer wrote: paste the path to their .json file, or paste the JSON itself. Comments are checked against this timeline — unknown shots and out-of-range timecodes are refused, not guessed.',
+  reviewNotesPlaceholder: 'Path to review.json, or paste the JSON',
+  reviewNotesApply: 'Import',
+  reviewNotesClose: 'Close',
+  reviewNotesImported: 'Imported {added} comments ({duplicates} duplicates skipped)',
+  reviewNotesRejected: '{n} not taken: {detail}',
+  reviewNotesBadge: '{n} comments',
   exportAllFailed: '{n} timelines could not be queued',
   exportAllNone: 'No timeline in this project has video content yet',
   rename: 'Rename',
@@ -3703,6 +3719,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   reviewExportQueued: '审片包已排队：{name}（完成后同目录另有字幕与 review.json）',
   reviewPackageReady: '审片包就绪 · {targets} 镜 · {notes} 条评论',
   reviewPackageNoSubtitle: '这条时间轴没有字幕片段，包里不含 srt',
+  reviewNotes: '导入评论',
+  reviewNotesHint: '把评审人写的内容带回来：贴他发回的 .json 文件路径，或者直接贴 JSON 内容。评论会按当前这条时间轴校验——不认识的镜头、越界的时间码一律拒收，不做猜测',
+  reviewNotesPlaceholder: 'review.json 的路径，或直接贴 JSON',
+  reviewNotesApply: '导入',
+  reviewNotesClose: '关闭',
+  reviewNotesImported: '已导入 {added} 条评论（{duplicates} 条重复已跳过）',
+  reviewNotesRejected: '{n} 条未收下：{detail}',
+  reviewNotesBadge: '{n} 条评论',
   exportAllFailed: '{n} 条时间轴没能排入',
   exportAllNone: '本项目还没有任何时间轴带视频内容',
   rename: '改名',

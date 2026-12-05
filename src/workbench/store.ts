@@ -19,6 +19,7 @@ import {
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
 import type { ExportPresetRecord, ResourceUsageRecord } from './records.ts'
+import type { ReviewNote, ReviewNotesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
 import { inspectIntegrity } from './integrity.ts'
 import { duplicateTimeline, DEFAULT_FRAME_RATE, normalizeExportFormat, normalizeTimelineTracks, type TimelineRecord, type TimelineTrack } from './timeline.ts'
@@ -58,6 +59,11 @@ interface WorkbenchDocument {
   exportPresets: ExportPresetRecord[]
   /** 集（episode）：剧集下的第二层实体，含分段与分镜。 */
   episodes: EpisodeRecord[]
+  /**
+   * 审片评论（`P2-3` L1）：一条时间轴一份，评审人带回来的意见。
+   * 不进 `timeline.json`——评论不是渲染输入，混进去会让导出指纹跟着评论变。
+   */
+  reviewNotes: ReviewNotesRecord[]
 }
 
 /** Facts the store is constructed with. */
@@ -125,7 +131,7 @@ export const MAX_TASKS = 1000
 function emptyDocument(): WorkbenchDocument {
   return {
     schemaVersion: WORKBENCH_SCHEMA_VERSION, projects: [], assets: [], tasks: [], resources: [], workflows: [],
-    runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [],
+    runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
   }
 }
 
@@ -195,7 +201,12 @@ export class WorkbenchStore {
     document.resources = document.resources.filter(resource => resource.projectId !== id)
     document.workflows = document.workflows.filter(workflow => workflow.projectId !== id)
     document.runs = document.runs.filter(run => run.projectId !== id)
+    // 先记下要删的时间轴 id：评论按 timelineId 存，不先收集就会留下孤儿记录
+    const droppedTimelines = new Set(
+      document.timelines.filter(timeline => timeline.projectId === id).map(timeline => timeline.id),
+    )
     document.timelines = document.timelines.filter(timeline => timeline.projectId !== id)
+    document.reviewNotes = document.reviewNotes.filter(entry => !droppedTimelines.has(entry.timelineId))
     document.resourceUsage = document.resourceUsage.filter(usage => usage.projectId !== id)
     await this.save(document)
     return true
@@ -575,6 +586,34 @@ export class WorkbenchStore {
   }
 
   /**
+   * 读一条时间轴上的审片评论。
+   * @param timelineId - 时间轴 id。
+   * @returns 评论（没有记录时是空数组，不抛错——评论丢了不该连带时间轴打不开）。
+   */
+  async listReviewNotes(timelineId: string): Promise<ReviewNote[]> {
+    const document = await this.load()
+    const record = document.reviewNotes.find(entry => entry.timelineId === timelineId)
+    return record === undefined ? [] : [...record.notes]
+  }
+
+  /**
+   * 覆盖保存一条时间轴的审片评论（评论只会被 append，所以整份替换是安全的）。
+   * @param timelineId - 时间轴 id。
+   * @param notes - 完整评论列表；给空数组就是清空该条记录（不留在文件里空耗）。
+   * @returns 保存后的评论。
+   */
+  async saveReviewNotes(timelineId: string, notes: readonly ReviewNote[]): Promise<ReviewNote[]> {
+    const document = await this.load()
+    const rest = document.reviewNotes.filter(entry => entry.timelineId !== timelineId)
+    const kept = [...notes]
+    document.reviewNotes = kept.length === 0
+      ? rest
+      : [...rest, { timelineId, notes: kept, updatedAt: this.now().toISOString() }]
+    await this.save(document)
+    return kept
+  }
+
+  /**
    * Create or update a timeline document.
    * @param input - id (update), project, name, tracks and frame rate.
    * @returns the stored record.
@@ -628,6 +667,8 @@ export class WorkbenchStore {
     const before = document.timelines.length
     document.timelines = document.timelines.filter(timeline => timeline.id !== id)
     if (document.timelines.length === before) return false
+    // 评论跟着时间轴走：留下孤儿记录只会在文件里越攒越多，且 id 复用时会串到别的片子上
+    document.reviewNotes = document.reviewNotes.filter(entry => entry.timelineId !== id)
     await this.save(document)
     return true
   }
@@ -1570,6 +1611,7 @@ export class WorkbenchStore {
       resourceUsage: raw.resourceUsage ?? [],
       exportPresets: raw.exportPresets ?? [],
       episodes: raw.episodes ?? [],
+      reviewNotes: (raw.reviewNotes ?? []).filter(record => typeof record?.timelineId === 'string'),
     }
   }
 

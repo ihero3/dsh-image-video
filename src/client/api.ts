@@ -25,7 +25,7 @@ import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { ResourceUsageRecord } from '../workbench/records.ts'
 import type { RenderJob } from '../media/render-registry.ts'
-import type { ReviewManifest } from '../workbench/review-package.ts'
+import type { ReviewManifest, ReviewNote, ReviewNoteImport } from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
 // Type-only: the host half owns the auth value shapes; importing them keeps the client
 // face and the dispatcher from drifting (the names never reach the bundle).
@@ -1109,6 +1109,24 @@ export interface WorkbenchApi {
    * 客户端拿它算角标，别指望它带网络信息。返回的任务按 `listRenders` 轮询。
    */
   reviewExport: (timelineId: string) => Promise<{ readonly render: RenderJob; readonly review: ReviewManifest }>
+  /**
+   * 读这条时间轴上保存的审片评论（时间轴角标用）。
+   *
+   * 读不出来时客户端按「还没有评论」处理——评论丢了不该连带时间轴打不开。
+   */
+  listReviewNotes: (timelineId: string) => Promise<readonly ReviewNote[]>
+  /**
+   * 导入评审人带回来的评论（`P2-3` L1）。
+   *
+   * 校验在宿主做（用**当前时间轴**重算锚点），客户端只传原文：桌面壳给 `path`，
+   * 网页壳读不到本地文件，把内容以 `base64` 塞进载荷。返回里带 `rejected`
+   * （每条带下标与原因），界面必须如实点名，不许静默少几条。
+   */
+  importReviewNotes: (input: {
+    timelineId: string
+    path?: string
+    base64?: string
+  }) => Promise<ReviewNoteImport>
   /** Export jobs, newest first. */
   listRenders: (projectId?: string) => Promise<RenderJob[]>
   /** Cancel a running export. */
@@ -1396,6 +1414,9 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
     reviewExport: async timelineId => call<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),
+    listReviewNotes: async timelineId =>
+      (await call<{ notes: ReviewNote[] }>('review/notes', { timelineId })).notes,
+    importReviewNotes: async input => call<ReviewNoteImport>('review/notes-import', input),
     listRenders: async projectId =>
       (await call<{ renders: RenderJob[] }>('timelines/renders', projectId === undefined ? {} : { projectId })).renders,
     cancelRender: async renderId => (await call<{ cancelled: boolean }>('timelines/render-cancel', { renderId })).cancelled,

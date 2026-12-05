@@ -26,7 +26,7 @@ import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
 // 审片包替身用**真实域函数**算清单（替身应该仿真宿主，不能自己编锚点/规格）
-import { buildReviewFileName, buildReviewManifest } from '../src/workbench/review-package.ts'
+import { buildReviewFileName, buildReviewManifest, parseReviewNotes, type ReviewManifest, type ReviewNote } from '../src/workbench/review-package.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
 export const OPTIONS = {
@@ -87,6 +87,8 @@ export function fakeApi(options: {
   projectStats?: AssetProjectStats
   /** `P2-3`：`reviewExport` 直接返回完成态（省掉轮询；用来断言完成后的界面）。 */
   reviewImmediate?: boolean
+  /** `P2-3` L1：时间轴上已有的审片评论（按 timelineId 给；角标用例用）。 */
+  reviewNotes?: Readonly<Record<string, readonly ReviewNote[]>>
   /** `update/check` 的答案（测试替身）：缺省「已是最新」；传 Error 模拟查询失败。 */
   update?: PluginUpdateStatus | Error
   /** 语音可用性（测试替身）：不给时返回「未配置凭证」的可用性；可传函数以模拟克隆后音色变多。 */
@@ -118,6 +120,10 @@ export function fakeApi(options: {
   const workflows: WorkflowRecord[] = [...(options.workflows ?? [])]
   const runs: WorkflowRunRecord[] = [...(options.runs ?? [])]
   const timelines: TimelineRecord[] = [...(options.timelines ?? [])]
+  /** `P2-3` L1 审片评论（替身内存态，与宿主同语义：按 timelineId 一份，整份覆盖）。 */
+  const noteStores = new Map<string, ReviewNote[]>(
+    Object.entries(options.reviewNotes ?? {}).map(([timelineId, list]) => [timelineId, [...list]]),
+  )
   let runSequence = 0
   let renderJobs: Array<{ id: string; timelineId: string; projectId: string; status: 'running' | 'succeeded' | 'cancelled' | 'failed'; percent: number; startedAt: string; outputPath?: string; bytes?: number; durationMs?: number; error?: string; sidecarPath?: string }> = []
   let renderPolls = 0
@@ -167,6 +173,8 @@ export function fakeApi(options: {
   const ratioPayloads: Array<{ timelineId: string; ratios: readonly string[] }> = []
   /** `P2-3`：`reviewExport` 收到的 timelineId（审片包断言用）。 */
   const reviewRequests: string[] = []
+  /** `P2-3` L1：`importReviewNotes` 收到的载荷（路径 / base64 分支断言用）。 */
+  const reviewImportRequests: Array<{ timelineId: string; path?: string; base64?: string }> = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
@@ -1186,6 +1194,36 @@ export function fakeApi(options: {
       renderPolls = 0
       return { render: renderJobs[0]!, review }
     },
+    // `P2-3` L1 评论：替身照宿主口径校验（同一份 `parseReviewNotes`），
+    // 只有「贴 JSON」这条路能真跑；`path` 分支替身没有文件系统，只回显路径。
+    listReviewNotes: async timelineId => {
+      calls.push('review/notes')
+      return [...(noteStores.get(timelineId) ?? [])]
+    },
+    importReviewNotes: async input => {
+      calls.push('review/notes-import')
+      reviewImportRequests.push(input)
+      const existing = noteStores.get(input.timelineId) ?? []
+      if (input.path !== undefined) {
+        return { notes: [...existing], added: 0, duplicates: 0, rejected: [] }
+      }
+      const timeline = timelines.find(row => row.id === input.timelineId)
+      const fileName = buildReviewFileName({ projectName: '项目', timelineName: timeline?.name ?? '时间轴' })
+      const manifest: ReviewManifest = timeline === undefined
+        ? {
+            formatVersion: 1, plugin: 'dsh-image-video', kind: 'review-package',
+            exportedAt: '2026-10-16T00:00:00.000Z',
+            project: { id: 'prj-1', name: '项目' },
+            timeline: { id: input.timelineId, name: '时间轴', durationMs: 0, frameRate: 30 },
+            proxy: { fileName, width: 640, height: 360, bitrateKbps: 800 },
+            subtitle: null, targets: [], notes: [],
+          }
+        : buildReviewManifest({ timeline, project: { id: timeline.projectId, name: '项目' }, fileName })
+      const bytes = Uint8Array.from(atob(input.base64 ?? ''), character => character.charCodeAt(0))
+      const result = parseReviewNotes(JSON.parse(new TextDecoder().decode(bytes)), manifest, existing)
+      noteStores.set(input.timelineId, [...result.notes])
+      return result
+    },
     listRenders: async () => {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
@@ -1406,7 +1444,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewNotes: noteStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

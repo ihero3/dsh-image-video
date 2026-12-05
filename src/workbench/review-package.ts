@@ -10,8 +10,8 @@
  * - **不认识的目标就拒**：`targetId` 不在本包的 `targets` 里就报出来，不塞进「整条时间轴」凑数。
  * - **不静默丢**：每一条被拒的评论都要有 `index` + `reason`，界面能点名说清楚哪条没进来。
  */
-import { safeName } from './package.ts'
-import { timelineDurationMs, type TimelineRecord, type TimelineTrack } from './timeline.ts'
+import { safeName } from './file-names.ts'
+import { timelineDurationMs, type TimelineClip, type TimelineRecord, type TimelineTrack } from './timeline.ts'
 
 /** 审片清单的格式版本（与项目包的 `formatVersion` 各自演进，别混用）。 */
 export const REVIEW_FORMAT_VERSION = 1
@@ -56,6 +56,44 @@ export interface ReviewNote {
   /** 只在拿到**合法**时间时才写，解析不出来就不写（不拿导入时间顶替）。 */
   readonly createdAt?: string
   readonly resolved?: boolean
+}
+
+/**
+ * 本地保存的评论（一条时间轴一份，整份覆盖）。
+ *
+ * 评论**不进** `timeline.json`：它是评审人对画面的意见，不是渲染输入；混进去会让
+ * 每次渲染的输入指纹跟着评论变（导出结果没变却像「素材改了」）。
+ */
+export interface ReviewNotesRecord {
+  readonly timelineId: string
+  readonly notes: readonly ReviewNote[]
+  readonly updatedAt: string
+}
+
+/**
+ * 一个片段在评论里的归属：与 {@link planReviewTargets} 同一口径
+ * （有 `shot.id` 就是 `shot`，否则是 `clip`）。
+ * @param clip - 视频轨上的片段。
+ * @returns 评论锚点（`kind` + `id`）。
+ */
+export function clipReviewTarget(clip: TimelineClip): {
+  readonly targetKind: 'shot' | 'clip'
+  readonly targetId: string
+} {
+  return clip.shotId === undefined
+    ? { targetKind: 'clip', targetId: clip.id }
+    : { targetKind: 'shot', targetId: clip.shotId }
+}
+
+/**
+ * 落在某个片段上的评论（时间轴角标用）。
+ * @param notes - 全部评论。
+ * @param clip - 目标片段。
+ * @returns 属于这个片段的评论（顺序保持原样）。
+ */
+export function notesForClip(notes: readonly ReviewNote[], clip: TimelineClip): ReviewNote[] {
+  const target = clipReviewTarget(clip)
+  return notes.filter(note => note.targetKind === target.targetKind && note.targetId === target.targetId)
 }
 
 /** 审片清单（`review.json` 的内容）。 */

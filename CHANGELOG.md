@@ -1,3 +1,15 @@
+## 实施第二十轮：审片评论回收（P2-3 L1 本地侧闭环，2026-12-05）
+
+- **做了什么**：把「评审人写回来的意见」接回时间轴——宿主持久化 + 两个端点 + 画面片段角标 + 导入入口。到此 L1 的本地回路完整：导出审片包 → 发出去 → 意见带回来 → 挂到镜头上 → 再导一次仍然带着。上传与评论表单页仍等后端（`docs/P2-3-后端需求.md`）。
+- **评论存在哪**：`workbench.json` 新增 `reviewNotes`（一条时间轴一份，整份覆盖）。**不进 `timeline.json`**——评论不是渲染输入，混进去会让每次导出的输入指纹跟着评论变（画面没动却像素材改了）。删时间轴 / 删项目时同步清掉，不留孤儿记录（否则换一条新片复用 id 会串到别人身上）。
+- **端点**：`review/notes`（读）与 `review/notes-import`（导入）。导入**用当前时间轴重算锚点与时长**做校验，不信文件里自报的 `targets`——评审人那份可能来自旧版片子。`path` 给桌面壳（宿主自己读，先 `stat` 判存在与 8 MB 上限），`base64` 给网页壳（浏览器读不到本地文件）；两条路都进同一个校验函数 `parseReviewNotes`。
+- **一个既有缺口被补上**：`review/export` 之前**没把已存评论传给 `buildReviewManifest`**，于是「再导一次会带上评审人意见」这句只写在文档里、代码没做——重新导出等于把上一轮评论抹掉。现在真正带上（用例钉住：清单 `notes` 里有那条意见，`targets` 仍是按当前时间轴算的 2 个锚点）。
+- **界面**：画面片段右上角显示评论条数（`data-timeline-clip-notes`），完整内容在 `title` 里、已处理的带 `✓`；字幕/音频轨**不挂**角标（评审人看的是画面，别处挂只是噪音）。导出条新增「导入评论」：一个 textarea 同时吃「文件路径」和「贴进来的 JSON」——**用 textarea 不用 input**，单行 input 会把换行抹掉、贴进来就是坏 JSON。有 `{`/`[` 开头按 JSON 处理（编码成 base64），否则按路径。导入结果留在条上的 chip 里（关掉输入框也能看到）：成功条数 + 重复条数 + **被拒条目点名**（前两条 + 总数），不静默少几条。
+- **顺手做的边界**：`safeName` 从 `package.ts`（依赖 `node:crypto` / `node:fs`）抽到纯模块 `src/workbench/file-names.ts` 并原样转出——客户端要用 `notesForClip`，不该为一个拼名字的函数把宿主依赖打进 bundle。实测 chunk 里 `node:crypto` / `createHash` 仍为 0。
+- **测试**：`tests/review-notes.test.ts`（7 例，真 store + 真文件）：落盘与重开可读、评论不进 timeline、删时间轴/删项目清记录（读 `workbench.json` 原文断言）、导入按路径 + base64、拒绝三类（不认识锚点 / 越界时间码 / 空正文）各带 `index` + `reason`、重复再导为零新增、坏文件与非法 JSON 的报错文案、`review/export` 带上已存评论。`tests/client-review-export.test.tsx` 扩到 10 例：角标条数与 `title`、贴 JSON 走 base64 且解出来正是刚贴的内容、贴路径走 `path`、以及 `listReviewNotes` / `importReviewNotes` 的**传输层端点映射**（替身证不了这条：把端点改成 `review/note` 与 `review/note/import` 时界面用例仍全绿，补的传输层用例立刻红）。
+- **反向证明**：临时去掉 `review/export` 的 `existing` 与 `removeTimeline` 的清理 → 对应用例两条变红；恢复后 7/7。
+- 验证：typecheck 通过；新用例 7/7；客户端 10/10；全量 **267 文件 / 1865 通过 / 5 跳过 / 3 文件 live 跳过 / 0 失败**（上轮 266/1854，+1 文件 +11 例）；`tsdown`、`check:bundle` 通过——入口 raw 30,550 B（85%）/ gzip 10,214 B，总 raw 2,107,639 / gzip 482,496（87%，较上轮 +9,051 raw / +2,161 gzip，主要是 `review-package` 的纯函数进了客户端 chunk）。样式新增 `.iv-clip-notes` 并 bump `WORKBENCH_STYLE_VERSION` 到 `2026-12-05.2`。
+
 ## 实施第十九轮：审片包客户端入口（P2-3 L1，2026-12-05）
 
 - **做了什么**：把第十八轮的宿主端点接到界面上——`api.ts` 新增 `reviewExport(timelineId)`（端点 `review/export`，返回 `{render, review}`），导出条新增「审片包」按钮（`data-timeline-review-export`），与「导出」「批量导出」并存。**产物仍在本地 outputs**：`proxy.mp4` + 同名 `.srt` + `<基名>.review.json`；上传与评论回传等后端（D2/B 方案需求见 `docs/P2-3-后端需求.md`）。

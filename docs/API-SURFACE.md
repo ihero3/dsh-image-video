@@ -185,7 +185,9 @@
 | 端点 | 参数 | 返回 |
 | --- | --- | --- |
 | `timelines/list` | `{projectId}` | `{timelines}` |
-| `review/export` | `{timelineId}` | `{render, review}`（**`P2-3` L1 审片包**：起一个**代理档位**渲染任务——长边压到 640、码率 800k、帧率沿用时间轴——并在成片旁落 `<基名>.srt` 与 `<基名>.review.json`；清单含项目/时间轴/时长/锚点（`shot` 或 `clip`，按时间轴占用排序）与已有评论。**本地产物，不上传、不需要账号**；没有画面片段直接报错，不渲黑屏）|
+| `review/export` | `{timelineId}` | `{render, review}`（**`P2-3` L1 审片包**：起一个**代理档位**渲染任务——长边压到 640、码率 800k、帧率沿用时间轴——并在成片旁落 `<基名>.srt` 与 `<基名>.review.json`；清单含项目/时间轴/时长/锚点（`shot` 或 `clip`，按时间轴占用排序）与**已存评论**（再导一次会带上评审人写回来的意见，不抹掉）。**本地产物，不上传、不需要账号**；没有画面片段直接报错，不渲黑屏）|
+| `review/notes` | `{timelineId}` | `{notes:[ReviewNote]}`（**`P2-3` L1**：这条时间轴上保存的审片评论；读不出来按「还没有评论」处理，评论丢了不该连带时间轴打不开）|
+| `review/notes-import` | `{timelineId, path?, base64?}` | `{notes, added, duplicates, rejected[]}`（**`P2-3` L1**：导入评审人带回来的评论。**校验用当前时间轴**重算锚点与时长，不信文件里自报的 `targets`——那可能来自旧版片子；`path` 给桌面壳、`base64` 给网页壳（浏览器读不到本地文件）；每条被拒带 `index` + `reason` + 人话，不静默少几条；导入即落 `workbench.json`，**不进 `timeline.json`**）|
 | `timelines/render-ratios` | `{timelineId, ratios: string[], priority?, thumbnailAtMs?}` | `{timelineId, slices:[{ratio,width,height}], jobs[], warnings[]}` | **`B-5`** 多比例切片：9:16/1:1/4:3 各导出一次（只编码，不重新生成）|
 | `timelines/save` | `{projectId,id?,tracks,frameRate?,burnSubtitles?,exportFormat?,normalizeLoudness?,burnLanguage?}` | `{timeline}` |
 | `subtitles/export` | `{timelineId,trackId?,format?}` | `{srt,cues}`（`A118` 导出标准 SRT）|

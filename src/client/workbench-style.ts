@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-05.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-05.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -862,6 +862,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-clip-top .iv-ico{color:var(--iv-tx3)}
 .iv-clip-dur{margin-left:auto;font-family:var(--iv-mono);font-size:var(--iv-fs-micro);color:var(--iv-tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
 .iv-clip-row{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+/* P2-3 L1：画面片段上的审片评论角标（条数）；完整内容在 title 里 */
+.iv-clip-notes{display:inline-flex;align-items:center;padding:0 var(--iv-sp-1);height:14px;
+  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn);
+  font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);font-variant-numeric:tabular-nums;white-space:nowrap}
 .iv-clip .iv-input{height:18px;font-size:var(--iv-fs-meta);width:56px;padding:0 4px}
 .iv-clip .iv-select{height:18px;font-size:var(--iv-fs-meta);width:74px;padding:0 16px 0 5px}
 .iv-clip .iv-color{width:22px;height:18px}

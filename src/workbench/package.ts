@@ -20,6 +20,7 @@ import type { ExportPresetRecord, ResourceUsageRecord, AssetRecord, ResourceReco
 import type { TimelineRecord } from './timeline.ts'
 import type { WorkflowRecord } from './workflow.ts'
 import { DEFAULT_PROMPT_CATEGORY, DEFAULT_PROMPTS, PromptLibrary, type PromptRecord } from './prompts.ts'
+import { safeName } from './file-names.ts'
 
 /** 当前包格式版本。 */
 export const PACKAGE_FORMAT_VERSION = 3
@@ -79,9 +80,7 @@ export async function sha256File(path: string): Promise<string> {
 }
 
 /** 把项目名压成安全的目录名片段。 */
-export function safeName(name: string): string {
-  return name.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project'
-}
+export { safeName }
 
 /**
  * 项目包里的提示词：本项目的 + 全局的，不足 10 条用固定默认提示词补齐。

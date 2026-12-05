@@ -16,7 +16,7 @@ import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.t
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
 import {
-  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, planReviewTargets,
+  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, parseReviewNotes, planReviewTargets,
 } from '../workbench/review-package.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
 import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media/model-catalog.ts'
@@ -442,6 +442,38 @@ async function readSkillPackPayload(payload: unknown): Promise<unknown> {
   } catch (error) {
     throw new Error(`技能包不是合法 JSON：${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+/** 评论文件体积上限：正常一包评论几百 KB 就够，8 MB 之外基本是拿错文件了。 */
+const MAX_REVIEW_FILE_BYTES = 8 * 1024 * 1024
+
+/**
+ * 读评审人带回来的评论文件（桌面壳给真实路径）。
+ * @param path - 用户给的路径。
+ * @returns 文件原文。
+ * @throws {Error} 读不到、不是文件或超过体积上限时（如实说原因，不静默当空评论）。
+ */
+async function readNotesFile(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined)
+  if (info === undefined || !info.isFile()) throw new Error(`读不到评论文件：${path}`)
+  if (info.size > MAX_REVIEW_FILE_BYTES) {
+    throw new Error(`评论文件 ${info.size} 字节，超过 ${MAX_REVIEW_FILE_BYTES} 字节上限`)
+  }
+  return readFile(path, 'utf8')
+}
+
+/**
+ * 解码网页壳传来的评论文本（浏览器读不到本地文件，只能把内容塞进载荷）。
+ * @param base64 - base64 文本。
+ * @returns 文件原文。
+ * @throws {Error} 超过体积上限时。
+ */
+function decodeNotesBase64(base64: string): string {
+  const decoded = Buffer.from(base64, 'base64')
+  if (decoded.byteLength > MAX_REVIEW_FILE_BYTES) {
+    throw new Error(`评论文本 ${decoded.byteLength} 字节，超过 ${MAX_REVIEW_FILE_BYTES} 字节上限`)
+  }
+  return decoded.toString('utf8')
 }
 
 /**
@@ -2834,7 +2866,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         throw new Error('这条时间轴还没有画面片段，审片包无从生成：先铺画面再导出')
       }
       const fileName = buildReviewFileName({ projectName: project.name, timelineName: timeline.name })
-      const review = buildReviewManifest({ timeline, project: { id: project.id, name: project.name }, fileName })
+      // 再导一次要把评审人已经写回来的意见带上，否则新一轮导出等于把上一轮的评论抹掉
+      const review = buildReviewManifest({
+        timeline, project: { id: project.id, name: project.name }, fileName,
+        existing: await deps.store.listReviewNotes(timelineId),
+      })
       const render = deps.renders.start(timeline, {
         fileName,
         // 代理档位只压分辨率与码率：帧率沿用时间轴，评审人才能和成片逐帧对照
@@ -2842,6 +2878,43 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         sidecar: { suffix: '.review.json', content: review },
       })
       return { render, review }
+    }
+    // ---- `P2-3` L1 审片评论：读回来、导进来（都不涉及网络与账号）-----------------
+    case 'review/notes': {
+      const timelineId = text(payload, 'timelineId')
+      if (await deps.store.findTimeline(timelineId) === undefined) {
+        throw new Error(`unknown timeline: ${timelineId}`)
+      }
+      return { notes: await deps.store.listReviewNotes(timelineId) }
+    }
+    case 'review/notes-import': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      const project = (await deps.store.listProjects()).find(candidate => candidate.id === timeline.projectId)
+      if (project === undefined) throw new Error(`unknown project: ${timeline.projectId}`)
+      // 桌面壳给本地路径；网页壳拿不到真实路径，传 base64 文本（与 `episodes/import` 同一口径）
+      const base64 = optionalText(payload, 'base64')
+      const content = base64 === undefined || base64 === ''
+        ? await readNotesFile(text(payload, 'path'))
+        : decodeNotesBase64(base64)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(content)
+      } catch {
+        throw new Error('评论文件不是合法 JSON')
+      }
+      const existing = await deps.store.listReviewNotes(timelineId)
+      // 校验用的是**本包清单**（锚点与时长），所以必须按当前时间轴重算一份，
+      // 不能信文件里自报的 targets——那可能来自另一个版本的片子。
+      const manifest = buildReviewManifest({
+        timeline,
+        project: { id: project.id, name: project.name },
+        fileName: buildReviewFileName({ projectName: project.name, timelineName: timeline.name }),
+      })
+      const result = parseReviewNotes(parsed, manifest, existing)
+      const saved = await deps.store.saveReviewNotes(timelineId, result.notes)
+      return { ...result, notes: saved }
     }
     case 'timelines/renders':
       // `A56`：成片集归组（按项目+时间轴；只读聚合、纯加法字段，老客户端不受影响）

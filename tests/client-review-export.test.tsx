@@ -17,6 +17,7 @@ import { createWorkbenchApi } from '../src/client/api.ts'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
+import type { ReviewNote } from '../src/workbench/review-package.ts'
 
 afterEach(cleanup)
 
@@ -132,6 +133,94 @@ describe('review copy export (P2-3 L1)', () => {
     } as never)
     await api.reviewExport('tml-1')
     expect(endpoints).toEqual([{ endpoint: 'review/export', payload: { timelineId: 'tml-1' } }])
+  })
+
+  it('marks each picture clip with how many review comments it carries', async () => {
+    const note = (id: string, targetId: string, body: string, resolved?: boolean): ReviewNote => ({
+      id, targetKind: 'clip', targetId, atMs: 300, author: '导演', body,
+      ...resolved === true ? { resolved: true } : {},
+    })
+    const { view } = await renderWith(timelineRow(), {
+      reviewNotes: {
+        'tml-a': [
+          note('n1', 'tml-a-c1', '这里太快'),
+          note('n2', 'tml-a-c1', '再来一条', true),
+          note('n3', 'tml-a-c2', '这镜留着'),
+        ],
+      },
+    })
+
+    // 角标挂在片段上，条数按锚点归集（第一个片段 2 条，第二个 1 条）
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-clip="tml-a-c1"] [data-timeline-clip-notes]')?.getAttribute('data-timeline-clip-notes')).toBe('2')
+    })
+    const badge = view.container.querySelector('[data-timeline-clip="tml-a-c1"] [data-timeline-clip-notes]') as HTMLElement
+    // 完整内容在 title 里：已处理的带 ✓，别让人点开才发现是旧意见
+    expect(badge.getAttribute('title')).toBe('导演：这里太快\n✓ 导演：再来一条')
+    expect(view.container.querySelector('[data-timeline-clip="tml-a-c2"] [data-timeline-clip-notes]')?.getAttribute('data-timeline-clip-notes')).toBe('1')
+    // 字幕/音频轨不挂角标（评审人看的是画面）
+    expect(view.container.querySelector('[data-timeline-clip="tml-a-s1"] [data-timeline-clip-notes]')).toBeNull()
+  })
+
+  it('imports pasted JSON as base64 and reports what was taken and what was refused', async () => {
+    const { host, view } = await renderWith(timelineRow())
+    fireEvent.click(view.container.querySelector('[data-timeline-review-import]') as HTMLElement)
+
+    const input = view.container.querySelector('[data-timeline-review-import-input]') as HTMLTextAreaElement
+    const payload = JSON.stringify([
+      { targetKind: 'clip', targetId: 'tml-a-c1', atMs: 300, author: '导演', body: '这里太快' },
+      // 不认识的锚点：必须点数说清，不许静默少一条
+      { targetKind: 'clip', targetId: 'tml-a-c9', author: '导演', body: '哪个镜头？' },
+    ])
+    fireEvent.change(input, { target: { value: payload } })
+    fireEvent.click(view.container.querySelector('[data-timeline-review-import-apply]') as HTMLElement)
+
+    await waitFor(() => { expect(host.calls).toContain('review/notes-import') })
+    // 贴 JSON 走 base64（网页壳读不到本地文件）；解的正是刚贴的那份
+    const sent = host.reviewImportRequests[0]
+    expect(sent?.timelineId).toBe('tml-a')
+    expect(sent?.path).toBeUndefined()
+    expect(JSON.parse(Buffer.from(sent?.base64 ?? '', 'base64').toString('utf8'))).toEqual(JSON.parse(payload))
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-clip="tml-a-c1"] [data-timeline-clip-notes]')).toBeTruthy()
+    })
+    const summary = view.container.querySelector('[data-timeline-review-import-summary]')?.textContent ?? ''
+    expect(summary).toContain(en.reviewNotesImported.replace('{added}', '1').replace('{duplicates}', '0'))
+    expect(summary).toContain(en.reviewNotesRejected.replace('{n}', '1').replace('{detail}', ''))
+    expect(summary).toContain('tml-a-c9')
+  })
+
+  it('sends a file path instead when the draft is not JSON (desktop shell reads it host-side)', async () => {
+    const { host, view } = await renderWith(timelineRow())
+    fireEvent.click(view.container.querySelector('[data-timeline-review-import]') as HTMLElement)
+    fireEvent.change(view.container.querySelector('[data-timeline-review-import-input]') as HTMLTextAreaElement, {
+      target: { value: 'C:////out////霓虹雨夜-第1集-审片.review.json' },
+    })
+    fireEvent.click(view.container.querySelector('[data-timeline-review-import-apply]') as HTMLElement)
+
+    await waitFor(() => { expect(host.calls).toContain('review/notes-import') })
+    expect(host.reviewImportRequests[0]).toEqual({ timelineId: 'tml-a', path: 'C:////out////霓虹雨夜-第1集-审片.review.json' })
+  })
+
+  it('binds the review-note endpoints at the transport level too', async () => {
+    // 与上面同一条教训：替身拦在 `api.listReviewNotes` 这一层，端点名根本没经过它。
+    // 端点写错（少个 s、写成 `review/notes/list`）界面用例仍会全绿。
+    const endpoints: Array<{ endpoint: string, payload: unknown }> = []
+    const api = createWorkbenchApi({
+      rpc: {
+        call: async (_channel: string, endpoint: string, payload: unknown) => {
+          endpoints.push({ endpoint, payload })
+          return { ok: true, value: { notes: [], added: 0, duplicates: 0, rejected: [] } }
+        },
+      },
+    } as never)
+    expect(await api.listReviewNotes('tml-1')).toEqual([])
+    await api.importReviewNotes({ timelineId: 'tml-1', base64: 'W10=' })
+    expect(endpoints).toEqual([
+      { endpoint: 'review/notes', payload: { timelineId: 'tml-1' } },
+      { endpoint: 'review/notes-import', payload: { timelineId: 'tml-1', base64: 'W10=' } },
+    ])
   })
 
   it('stays disabled while the timeline has no picture to review', async () => {

@@ -41,7 +41,7 @@ import { DERIVABLE_RATIOS } from '../workbench/derive-ratios.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { RenderJob } from '../media/render-registry.ts'
 // 审片清单（`P2-3` L1）：只借类型算「几镜 / 几条评论 / 有没有字幕」，不在这儿重新推导
-import type { ReviewManifest } from '../workbench/review-package.ts'
+import { notesForClip, type ReviewManifest, type ReviewNote } from '../workbench/review-package.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
 import { VirtualList } from './VirtualList.tsx'
 import { PaneBoundary } from './PaneBoundary.tsx'
@@ -497,6 +497,19 @@ function clockTime(iso: string): string {
 }
 
 /** File name of an absolute path (POSIX or Windows — 宿主在 Windows 上给的是反斜杠路径). */
+/**
+ * 文本转 base64：网页壳读不到本地文件，只能把 JSON 内容塞进 RPC 载荷。
+ * （桌面壳直接给宿主路径，宿主自己读——两条路都走 `review/notes-import`。）
+ * @param value - 原始文本。
+ * @returns base64。
+ */
+function toBase64(value: string): string {
+  const bytes = new TextEncoder().encode(value)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return window.btoa(binary)
+}
+
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
 }
@@ -913,6 +926,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 用 `renderId` 把它和 `renderJob` 对上，别让两套进度各说各话。
    */
   const [reviewPackage, setReviewPackage] = useState<{ readonly renderId: string; readonly review: ReviewManifest } | undefined>(undefined)
+  /**
+   * `P2-3` L1 审片评论：评审人带回来的意见，宿主存在 `workbench.json` 里。
+   * 按时间轴读一次（`review/notes`），给画面片段挂角标；不参与渲染输入。
+   */
+  const [reviewNotes, setReviewNotes] = useState<readonly ReviewNote[]>([])
+  const [reviewImportOpen, setReviewImportOpen] = useState(false)
+  const [reviewImportDraft, setReviewImportDraft] = useState('')
+  /** 导入结果（成功条数 + 被拒条目），空串表示这次还没导过。 */
+  const [reviewImportSummary, setReviewImportSummary] = useState<string | undefined>(undefined)
   const [health, setHealth] = useState<HealthState>({ status: 'checking' })
   // B6 导出面板：分辨率 / 帧率 / 宽高比选择（默认 = 跟随模型 / 30fps / 16:9）。
   const [exportResolution, setExportResolution] = useState('default')
@@ -932,6 +954,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (id === undefined) return
     // 读不出来就当没存过：不该因为一条草稿读不出来就炸掉时间轴
     setPublishSpec(readPublishDraft(id))
+  }, [timeline?.id])
+  useEffect(() => {
+    const id = timeline?.id
+    // 换片子要清空：上一支片的评论挂到这一支的片段上就是错指
+    setReviewImportOpen(false)
+    setReviewImportDraft('')
+    setReviewImportSummary(undefined)
+    if (id === undefined) { setReviewNotes([]); return }
+    let cancelled = false
+    void apiRef.current.listReviewNotes(id)
+      .then(notes => { if (!cancelled) setReviewNotes(notes) })
+      // 读不出来按「还没有评论」处理：评论丢了不该连带时间轴打不开
+      .catch(() => { if (!cancelled) setReviewNotes([]) })
+    return () => { cancelled = true }
   }, [timeline?.id])
   const updatePublishSpec = (
     patch: Partial<{ platform: string; title: string; description: string; tags: string; slices: readonly string[] }>,
@@ -6071,6 +6107,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     //（与域层 splitClipAt 同口径；两端点上是无效拆分）
                                     const splitInside = playheadMs > clip.startMs
                                       && playheadMs < clip.startMs + effectiveDurationMs(clip)
+                                    // `P2-3` L1：这个片段上的审片评论（只有画面轨有意义——
+                                    // 评审人看的是画面，字幕/音频轨挂角标只是噪音）
+                                    const clipNotes = track.kind === 'video'
+                                      ? notesForClip(reviewNotes, clip)
+                                      : []
                                     return (
                                       <div
                                         key={clip.id}
@@ -6127,6 +6168,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                           <span className="iv-ellipsis" title={clip.assetPath ?? clip.text ?? ''}>
                                             {track.kind === 'subtitle' ? (clip.text ?? '') : baseName(clip.assetPath ?? '')}
                                           </span>
+                                          {clipNotes.length === 0
+                                            ? null
+                                            : (
+                                              <span
+                                                className="iv-clip-notes"
+                                                data-timeline-clip-notes={String(clipNotes.length)}
+                                                title={clipNotes
+                                                  .map(note => `${note.resolved === true ? '✓ ' : ''}${note.author}：${note.body}`)
+                                                  .join('\n')}
+                                              >
+                                                <Icon name="eye" size={9} />{clipNotes.length}
+                                              </span>
+                                            )}
                                           <span className="iv-clip-dur">{(clip.durationMs / 1000).toFixed(1)}s</span>
                                         </div>
                                         {track.kind === 'subtitle'
@@ -6853,6 +6907,74 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       }}>
                       <Icon name="eye" size={11} />{t('reviewExport')}
                     </button>
+                    {/* `P2-3` L1 评论回收：评审人把 review.json / notes.json 发回来后，
+                        贴路径（桌面壳）或贴 JSON（网页壳）就能挂到片段上。 */}
+                    <button type="button" className="iv-btn iv-btn--sm" data-timeline-review-import="true"
+                      aria-expanded={reviewImportOpen ? 'true' : undefined}
+                      title={t('reviewNotesHint')}
+                      onClick={() => {
+                        setReviewImportOpen(current => !current)
+                        setReviewImportSummary(undefined)
+                      }}>
+                      <Icon name="clipboard" size={11} />{t('reviewNotes')}{reviewNotes.length === 0 ? '' : ` · ${reviewNotes.length}`}
+                    </button>
+                    {reviewImportOpen
+                      ? (
+                        <span className="iv-add-row" style={{ flex: '1 1 260px' }} data-timeline-review-import-row="true">
+                          {/* 用 textarea 不用 input：贴进来的 JSON 通常带换行，
+                              单行 input 会把换行抹掉，解析出来就是坏 JSON */}
+                          <textarea className="iv-input" rows={2} style={{ flex: 1, minWidth: '160px', resize: 'vertical' }}
+                            placeholder={t('reviewNotesPlaceholder')} aria-label={t('reviewNotesPlaceholder')}
+                            data-timeline-review-import-input="true"
+                            value={reviewImportDraft}
+                            onChange={event => { setReviewImportDraft(event.target.value) }} />
+                          <button type="button" className="iv-btn iv-btn--sm" data-timeline-review-import-apply="true"
+                            disabled={reviewImportDraft.trim() === ''}
+                            onClick={() => {
+                              const draft = reviewImportDraft.trim()
+                              if (draft === '') return
+                              void run(async () => {
+                                // 以 `{`/`[` 开头当「贴进来的 JSON」，否则当文件路径：
+                                // 网页壳读不到本地文件，只有这条路能让它也能导入
+                                const imported = await apiRef.current.importReviewNotes(
+                                  draft.startsWith('{') || draft.startsWith('[')
+                                    ? { timelineId: timeline.id, base64: toBase64(draft) }
+                                    : { timelineId: timeline.id, path: draft },
+                                )
+                                setReviewNotes(imported.notes)
+                                setReviewImportDraft('')
+                                const summary = [
+                                  t('reviewNotesImported')
+                                    .replace('{added}', String(imported.added))
+                                    .replace('{duplicates}', String(imported.duplicates)),
+                                  ...imported.rejected.length === 0
+                                    ? []
+                                    : [t('reviewNotesRejected')
+                                      .replace('{n}', String(imported.rejected.length))
+                                      // 前两条点名 + 剩余条数：界面不静默少几条，也不刷屏
+                                      .replace('{detail}', imported.rejected.slice(0, 2).map(entry => entry.message).join('；')
+                                        + (imported.rejected.length > 2 ? `…（共 ${imported.rejected.length} 条）` : ''))],
+                                ].join(' · ')
+                                setReviewImportSummary(summary)
+                              })
+                            }}>
+                            <Icon name="check" size={11} />{t('reviewNotesApply')}
+                          </button>
+                          <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" data-timeline-review-import-close="true"
+                            onClick={() => { setReviewImportOpen(false) }}>
+                            {t('reviewNotesClose')}
+                          </button>
+                        </span>
+                      )
+                      : null}
+                    {/* 导入结果留在条上（关掉输入框也能看到），被拒条目同样在这里点名 */}
+                    {reviewImportSummary === undefined
+                      ? null
+                      : (
+                        <span className="iv-chip" data-timeline-review-import-summary="true">
+                          {reviewImportSummary}
+                        </span>
+                      )}
                     <button type="button" className="iv-btn iv-btn--sm" disabled={!renderRunning} data-timeline-export-cancel="true"
                       onClick={() => {
                         void run(async () => {
