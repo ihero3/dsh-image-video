@@ -1,0 +1,10 @@
+# 部署包要在 Linux 上直接执行：换行符必须是 LF。
+# Windows 检出默认会转 CRLF（core.autocrlf=true），到服务器上会变成
+# `bash: $'\r': command not found` —— 这条属性覆盖它。
+* text=auto eol=lf
+*.sh text eol=lf
+*.mjs text eol=lf
+*.service text eol=lf
+Caddyfile text eol=lf
+*.md text eol=lf
+*.json text eol=lf
