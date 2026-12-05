@@ -163,8 +163,8 @@ export async function exportProjectPackage(input: {
       timelines: (await store.listTimelines(projectId)).length,
       workflows: (await store.listWorkflows(projectId)).length,
       totalDurationMs: (await store.listTimelines(projectId)).reduce((longest, timeline) => Math.max(longest, timeline.tracks.reduce((end, track) => Math.max(end, track.clips.reduce((inner, clip) => Math.max(inner, clip.startMs + clip.durationMs), 0)), 0)), 0),
-      missing: 0,
-      exportedAt: new Date().toISOString(),
+      missing: missing.length,
+      exportedAt: (input.now?.() ?? new Date()).toISOString(),
       pluginVersion: PLUGIN_VERSION,
     },
     // `A53`：自定义导出预设随包走（全局库，导入侧按名称去重合并）
@@ -278,15 +278,26 @@ export async function importProjectPackage(input: {
 
   const skippedResources: string[] = []
   const seenResourceNames = new Set<string>()
+  /** 旧资源 id → 新资源 id：`resourceUsage` 必须跟着换 id，否则「用过几次」查不到。 */
+  const resourceIdMap = new Map<string, string>()
   for (const resource of raw.resources ?? []) {
     const key = `${resource.kind}:${resource.name}`
     if (seenResourceNames.has(key)) { skippedResources.push(resource.name); continue }
     seenResourceNames.add(key)
-    await store.createResource({
+    // 参考图路径也要走 mapping：包里的 originPath 在导入机上已经换成 outputs 里的新副本，
+    // 只传 `assetPath` 不改写的话，资源会指向**导出那台机器**的绝对路径（换机就断），
+    // 等于把「多角度定妆照」丢掉（`A153` / `A-3`）。映射不到的保留原值（structure-only 口径）。
+    const remap = (path: string): string => mapping.get(path) ?? path
+    const created = await store.createResource({
       projectId: project.id, kind: resource.kind, name: resource.name,
       ...resource.note === undefined ? {} : { note: resource.note },
+      // `B-7` 分类：漏接会让导入后的资源全掉回「未分类」（往返无损用例钉住这一条）
+      ...resource.folder === undefined ? {} : { folder: resource.folder },
       ...resource.keyframes === undefined ? {} : { keyframes: resource.keyframes },
+      ...resource.assetPath === undefined ? {} : { assetPath: remap(resource.assetPath) },
+      ...resource.assetPaths === undefined ? {} : { assetPaths: resource.assetPaths.map(remap) },
     })
+    resourceIdMap.set(resource.id, created.id)
   }
 
   // `A53`：把包里的自定义预设并入全局库（同名/非法跳过，不覆盖用户已有预设）
@@ -323,7 +334,13 @@ export async function importProjectPackage(input: {
     }
   }
 
-  const usageEntries = (raw.resourceUsage ?? []).map(entry => ({ ...entry, projectId: project.id }))
+  // 使用记录：`resourceId` 换成新 id、`assetPath` 换成新副本；映射不到（资源被同名跳过）的条目丢弃，
+  // 留着旧 id 会变成悬空引用，统计里查不到也不报错。
+  const usageEntries = (raw.resourceUsage ?? []).flatMap(entry => {
+    const resourceId = resourceIdMap.get(entry.resourceId)
+    if (resourceId === undefined) return []
+    return [{ ...entry, projectId: project.id, resourceId, assetPath: mapping.get(entry.assetPath) ?? entry.assetPath }]
+  })
   if (usageEntries.length > 0) await store.recordResourceUsage(usageEntries)
 
   for (const timeline of raw.timelines ?? []) {
