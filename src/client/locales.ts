@@ -422,6 +422,8 @@ export type WorkbenchLocaleKey =
   | 'timelineOpenCanvas'
   | 'timelineOpenCanvasHint'
   | 'timelineOpenCanvasMissing'
+  | 'retakeShot'
+  | 'retakeShotMissing'
   | 'episodeAddToTimeline'
   | 'episodeAddToTimelineHint'
   | 'episodeAddTimelineDone'
@@ -1123,6 +1125,13 @@ export type WorkbenchLocaleKey =
   | 'pipelinePlanDone'
   | 'pipelinePlanRuns'
   | 'pipelinePlanRetry'
+  | 'pipelinePlanResumeExact'
+  | 'pipelinePlanDeliver'
+  | 'pipelinePlanDelivering'
+  | 'pipelinePlanDeliverDone'
+  | 'pipelinePlanDeliverNoOutput'
+  | 'pipelinePlanDeliverMissing'
+  | 'pipelinePlanDelivered'
   | 'pipelinePlanNoScript'
   | 'pipelineMissingTitle'
   | 'pipelineMissingHint'
@@ -1541,6 +1550,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanDone: 'Started. Check the run list below.',
   pipelinePlanRuns: 'Runs',
   pipelinePlanRetry: 'Retry failed',
+  pipelinePlanResumeExact: 'Rerun failed only',
+  pipelinePlanDeliver: 'Lay out timeline & export',
+  pipelinePlanDelivering: 'Laying out & exporting…',
+  pipelinePlanDeliverDone: 'Timeline saved, export started',
+  pipelinePlanDeliverNoOutput: 'No successful video output yet — let a run finish first',
+  pipelinePlanDeliverMissing: '{n} shot(s) had no output and were skipped',
+  pipelinePlanDelivered: 'Timeline {id} · {n} clip(s)',
   pipelinePlanNoScript: 'Write a script first',
   pipelineMissingTitle: 'Missing materials',
   pipelineMissingHint: 'Names the script mentions but the resource library does not have yet. Strict mode refuses to run; register one and matching re-runs automatically.',
@@ -2059,6 +2075,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineOpenCanvas: 'Open in canvas',
   timelineOpenCanvasHint: 'Jump to the node that produced this clip',
   timelineOpenCanvasMissing: 'Producing node not found on the canvas',
+  retakeShot: 'Retake this shot',
+  retakeShotMissing: 'Shot not found; cannot retake',
   episodeAddToTimeline: 'Add episode to timeline',
   episodeAddToTimelineHint: 'Append missing shots in order; existing clips stay untouched',
   episodeAddTimelineDone: 'Added {n} clips ({a} audio); {m} shots need media',
@@ -3166,6 +3184,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanDone: '已开始执行，可在下方运行记录看进度',
   pipelinePlanRuns: '运行记录',
   pipelinePlanRetry: '重试失败节点',
+  pipelinePlanResumeExact: '只重跑失败节点',
+  pipelinePlanDeliver: '铺时间轴并导出成片',
+  pipelinePlanDelivering: '正在铺轨并导出…',
+  pipelinePlanDeliverDone: '时间轴已保存，导出已开始',
+  pipelinePlanDeliverNoOutput: '还没有成功的视频产物：先等运行跑完',
+  pipelinePlanDeliverMissing: '有 {n} 镜没有产物，已跳过',
+  pipelinePlanDelivered: '时间轴 {id} · {n} 段',
   pipelinePlanNoScript: '请先写剧本',
   pipelineMissingTitle: '物料缺失',
   pipelineMissingHint: '剧本提到、剧集资源里还没有的角色/场景/物品：照常能生成，但这些物料没有参考图，一致性不保证；登记后会自动重新匹配。',
@@ -3684,6 +3709,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineOpenCanvas: '回开画布',
   timelineOpenCanvasHint: '跳到产出这段片段的画布节点',
   timelineOpenCanvasMissing: '画布上找不到产出节点',
+  retakeShot: '重拍这一镜',
+  retakeShotMissing: '找不到这个镜头，无法重拍',
   episodeAddToTimeline: '整集入轨',
   episodeAddToTimelineHint: '按镜号补齐缺失片段，已有剪辑不动',
   episodeAddTimelineDone: '已入轨 {n} 段（音频 {a} 段）；{m} 镜缺少产物',

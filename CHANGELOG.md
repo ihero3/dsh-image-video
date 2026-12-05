@@ -1,3 +1,23 @@
+## 实施第二十六轮：P0-2 编排链接上时间轴与导出（2026-12-05）
+
+- **做了什么**：把一键流水线从「止于生视频」接到成片。① `planPipeline` 给每个生图/生视频节点写稳定 `shotId`（`pipe-shot-N`），画布节点、任务账本、时间轴片段从此同一套 id；② 新增纯函数 `planPipelineDelivery`：从运行记录里取**最新**成功的 `video-generate` 产物，按镜号复用 `planEpisodeTimeline` 铺视频轨（逐镜时长、起点累加、缺镜跳过不留空档）；③ 计划卡运行记录区新增「铺时间轴并导出成片」，走既有 `timelines/save` + `timelines/render`，不新增端点、不额外产生模型费用。
+- **为什么导出仍要显式点一次**：编排和执行已经有两道确认，铺轨渲染放在最后独立确认，避免「一键跑到尾」的黑盒；本机 ffmpeg 渲染虽不花钱，但会占机器并落盘成片。没有成功产物时按钮灰掉并写明原因；部分镜头失败时照常铺成功的那些，同时在界面列出缺哪几镜。
+- **复用而不是另造时间轴语义**：片段排布直接调 `planEpisodeTimeline`，所以「只补缺、按 `order` 排序、时长按折算后占用接尾」与画布整集入轨完全一致；`shotId` 用同一个 `pipelineShotId()` 生成，后续重拍回链同样认得出这些片段。旧宿主没回传 `shotDetails` 时按镜数补默认时长（6 秒），不猜提示词。
+- **测试**：`tests/pipeline-delivery.test.ts` 5 例（排序/逐镜时长/shotId、缺镜、部分成功不留空档、最新运行覆盖旧产物、节点带 shotId）；`tests/client-pipeline-plan.test.tsx` +3（界面先 save 再 render 且片段内容正确、无产物不露出按钮、传输层钉住 `timelines/save` / `timelines/render` 端点与载荷）。替身只能证明调了 api 方法，端点映射另行直接断言。
+- **前端契约**：新增 6 个文案键（中英与联合类型三处同步）；`data-pipeline-intent-delivery` / `-deliver` / `-deliver-missing` / `-delivered` 全是新增属性，按钮组复用 `.iv-plan-run-actions`，未改样式表，因此不 bump `WORKBENCH_STYLE_VERSION`；无新增浏览器存储型状态，`tests/setup-dom.ts` 不需要清理。未改宿主端点，`docs/API-SURFACE.md` 无需改。
+- **验证**：typecheck 通过；定向 12/12；全量 **270 文件通过 / 4 跳过（274 文件）/ 1913 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过——入口 raw 30,847 B（86%）/ gzip 10,271 B（85%），总 raw 2,142,991 B（88%）/ gzip 490,833 B（88%）。
+- **文档回写**：竞品分析 P0-2 增加第二十六轮交付记录，并给第 9.7/9.8 节的历史「未做」快照加状态更新注。**仍未做**：P0-2 真机付费验收（含预算上限实际扣费核对）与自由对话入口；P0-4 真机验证「只重拍一镜、其他镜不重复调用」；P1-1/2/3/4/6 剩余 UI；P2-3 L2 与审片域名公网最后一跳。
+
+## 实施第二十五轮：补 P0-2 续跑入口与 P0-4 独立重拍按钮（2026-12-05）
+
+- **做了什么**：按上一轮状态盘点继续收口两个有明确验收口径的 UI 缺口。① `PipelinePlanPanel` 的失败运行在「重试失败节点」（`workflows/run-retry`，含下游）旁新增「只重跑失败节点」：取 `run.nodeRuns.status === 'failed'` 的节点 id（去重），调 `api.runWorkflow(workflowId, only, true)` → `workflows/run` 的 `only + exactOnly`。② 画布生成节点卡（`data-workflow-node-retake`）与片段检查器（`data-timeline-insp-retake`）各加独立「重拍这一镜」按钮，统一走 `regenerateGridShot(shot, mode)` → 生成 → take 登记 → 按 `shotId` 回链时间轴；没有对应镜头时灰掉并写明原因，不空跑一次付费生成。
+- **两档续跑语义分开**：`retryRun` 是「失败节点 + 下游」，`only + exactOnly` 是「恰好这些失败节点」。界面用两个按钮而不是一个开关，避免用户以为两档等价；传输层用例直接断言 `endpoint === 'workflows/run'` 与 `{ workflowId, only: ['shot-2'], exactOnly: true }`——替身只能证明调了 `api.runWorkflow`，端点写错时界面用例仍会全绿。
+- **重拍不另造生成链路**：按钮接过 shotId 后交给分镜域既有的 `regenerateGridShot`，图片/视频由节点种类决定；因此引用→参考图、take 幂等登记、时间轴只换 `assetPath`（不动时长/字幕/转场）全部复用，没有第二套 `generateMedia` 参数口径。片段检查器只在有 `shotId` 的画面片段露出按钮，fallback 态禁点。
+- **前端契约**：新增 `pipelinePlanResumeExact` / `retakeShot` / `retakeShotMissing` 三个文案键，中英与联合类型三处同步；计划卡账本按钮组新增 `.iv-plan-run-actions`，`WORKBENCH_STYLE_VERSION` → `2026-12-05.3`；`data-*` 全部新增，既有测试契约未改；无新增浏览器存储型状态，`tests/setup-dom.ts` 不需要清理。
+- **文档回写**：`docs/P2-3-云端协作立项.md` 把过期的「服务端上线等 22/80/443 放行」改成第二十四轮实机部署 + 14/14 冒烟的事实，同时如实标「DNS/证书待生效、公网未验收」；`docs/竞品差距分析-剪映与LibTV-2026-12-04.md` 的 P0-2/P0-4「仍未完成」删掉本次已补的两条 UI 缺口。
+- **验证**：typecheck 通过；定向 `tests/client-pipeline-plan.test.tsx` 4/4 + `tests/client-canvas-timeline-link.test.tsx` 5/5；全量 **269 文件通过 / 4 跳过（273 文件）/ 1905 通过 / 6 跳过 / 0 失败**（live 跳过数随环境浮动）；`tsdown` + `check:bundle` 通过——入口 raw 30,847 B（86%）/ gzip 10,271 B（85%），总 raw 2,135,302 B（88%）/ gzip 488,917 B（88%，较上轮 +4,052 raw / +739 gzip，主要是两个新按钮与用例无关的产物增量）。本轮未改宿主端点，`docs/API-SURFACE.md` 不需改。
+- **仍未做**：P0-2 时间轴铺设/导出纳入链与真机付费验收；P0-4 真机验证「只重拍一镜、其他镜不重复调用」；P1-1/2/3/4/6 的剩余 UI 与真机验收；P2-3 L2 元数据镜像与审片域名公网最后一跳。
+
 ## 实施第二十四轮：审片服务上线到 123.56.241.127（P2-3 L1 服务端实机部署，2026-12-05）
 
 - **结果**：服务已在目标机跑起来并验收通过——`systemctl is-active p2-3` active、`/healthz` 返回 `{"ok":true}`、经 nginx 的完整协议冒烟 **14/14**（建包→直传→字幕→导入→finalize→manifest→Range 206→播放页→留言→越界 422→未就绪 409→notes.json→删包）。**只差 DNS**：`review.threevideo.com` 仍是 NXDOMAIN，证书要等它生效才能签。

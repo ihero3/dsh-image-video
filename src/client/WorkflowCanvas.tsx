@@ -325,6 +325,11 @@ export interface WorkflowCanvasProps {
    */
   readonly onAddToTimeline?: (path: string, shotId?: string) => void
   /**
+   * `P0-4`：节点上的独立「重拍」按钮。按 `shotId` 重新生成一镜并登记新 take，
+   * 不再复用分镜卡上的通用生成按钮。不传时节点卡不显示这一格。
+   */
+  readonly onRetakeShot?: (shotId: string, mode: 'image' | 'video') => void
+  /**
    * `P1-5`：时间轴片段「回开画布」的定位请求。按 `revision` 变化触发一次，
    * 节点还没播种好时会等下一轮渲染再试，不靠 setTimeout 赌时序。
    */
@@ -554,12 +559,14 @@ function nextNodeId(kind: WorkflowNodeKind): string {
  * 不被 `merge` 持久化——运行记录是宿主侧的事实，卡片只是它的镜子。
  */
 function WorkflowNodeCard({
-  id, data, selected, t, onPreview, onActivate, onAddToTimeline,
+  id, data, selected, t, onPreview, onActivate, onAddToTimeline, onRetakeShot,
 }: NodeProps<CanvasNode> & {
   t: (key: WorkbenchLocaleKey) => string
   onPreview?: (path: string, kind: 'image' | 'video', autoplay?: boolean) => void
   /** `P1-5`：把视频产物追加到时间轴；不传时节点卡不显示这个按钮。 */
   onAddToTimeline?: (path: string, shotId?: string) => void
+  /** `P0-4`：只重拍这一镜（登记新 take），不复用分镜卡的生成按钮。 */
+  onRetakeShot?: (shotId: string, mode: 'image' | 'video') => void
   /** `F18`：键盘 Enter/Space 激活 = 单选该节点（与点选同一路，检视器由此出现）。 */
   onActivate?: (nodeId: string) => void
 }): JSX.Element {
@@ -713,6 +720,25 @@ function WorkflowNodeCard({
           <Icon name="film" size={10} />{t('canvasAddToTimeline')}
         </button>
       ) : null}
+      {(() => {
+        const shotId = typeof data.params.shotId === 'string' ? data.params.shotId.trim() : ''
+        const mode = data.kind === 'image-generate' ? 'image' : data.kind === 'video-generate' ? 'video' : undefined
+        if (shotId === '' || mode === undefined || onRetakeShot === undefined) return null
+        return (
+          <button
+            type="button"
+            className="iv-node-timeline"
+            data-workflow-node-retake={id}
+            title={t('retakeShot')}
+            onClick={event => {
+              event.stopPropagation()
+              onRetakeShot(shotId, mode)
+            }}
+          >
+            <Icon name="refresh" size={10} />{t('retakeShot')}
+          </button>
+        )
+      })()}
       {failed && bubbleOpen ? (
         <div className="iv-node-bubble" data-workflow-node-error-bubble="true" role="status">
           {data.runError ?? t('statusFailed')}
@@ -774,7 +800,7 @@ function CanvasOnboarding({
 
 /** 画布内部实现（需要 `ReactFlowProvider` 才能调用 `fitView`）。 */
 function CanvasSurface({
-  record, onChange, t, run, onNotice, onPreview, onAddToTimeline, focusNodeRequest,
+  record, onChange, t, run, onNotice, onPreview, onAddToTimeline, onRetakeShot, focusNodeRequest,
   api, referenceSources, replaceRevision,
 }: WorkflowCanvasProps): JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record, referenceSources))
@@ -1104,9 +1130,10 @@ function CanvasSurface({
 
   const nodeTypes = useMemo(() => ({
     workbench: (nodeProps: NodeProps<CanvasNode>) => (
-      <WorkflowNodeCard {...nodeProps} t={t} onPreview={onPreview} onActivate={activateNode} onAddToTimeline={onAddToTimeline} />
+      <WorkflowNodeCard {...nodeProps} t={t} onPreview={onPreview} onActivate={activateNode}
+        onAddToTimeline={onAddToTimeline} onRetakeShot={onRetakeShot} />
     ),
-  }), [t, onPreview, activateNode, onAddToTimeline])
+  }), [t, onPreview, activateNode, onAddToTimeline, onRetakeShot])
 
   /**
    * 应用一张新图：改本地状态 + 推历史 + 回写事实源（回写由上面的 effect 完成）。

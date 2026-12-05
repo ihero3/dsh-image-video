@@ -119,6 +119,15 @@ export interface PipelineDraft {
 /** 分镜上限：与画布规模上限对齐（每镜最多 2 个节点）。 */
 const MAX_SHOTS = 60
 
+/**
+ * 流水线分镜的稳定 id（`P0-2` 交付段）：工作流保存到画布后，节点、任务账本、
+ * 时间轴片段三处都用同一个 id，后续「整集入轨 / 重拍回链」才认得这些镜头。
+ * 与 `ShotRecord.id` 不同源（流水线不建分镜集），所以用 `pipe-shot-` 前缀区分。
+ */
+export function pipelineShotId(index: number): string {
+  return `pipe-shot-${index}`
+}
+
 /** 模式的中文标签：工作流名字与诊断共用一份，避免两处各写一套口径。 */
 const MODE_LABELS: Readonly<Record<PipelineMode, string>> = {
   'image-to-video': '图生视频',
@@ -301,6 +310,7 @@ export function planPipeline(input: {
           ...options.imageModel === undefined ? {} : { model: options.imageModel },
           prompt: imagePrompt,
           ratio,
+          shotId: pipelineShotId(shotNo),
         },
       })
     }
@@ -312,6 +322,7 @@ export function planPipeline(input: {
         ...options.videoModel === undefined ? {} : { model: options.videoModel },
         prompt: videoPrompt,
         ratio,
+        shotId: pipelineShotId(shotNo),
         // `B4`/`B5`：节点参数用本镜自己的秒数，不能全用全局值
         duration: shotDuration,
         resolution: '',

@@ -5876,6 +5876,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     onPreview={(path, kind, autoplay) => { previewAsset(path, kind, autoplay === true) }}
                     // `P1-5`：节点产物一键入轨；节点没有 shotId 时仍可入轨（只是没有回链）
                     onAddToTimeline={(path, shotId) => { appendToTimeline(path, shotId) }}
+                    // `P0-4`：节点上的「重拍」走分镜域的同一条生成/登记 take 链路，
+                    // 不在这里另造一套 generateMedia，否则 take 与时间轴回链会各说各话。
+                    onRetakeShot={(shotId, mode) => {
+                      const found = gridShots.find(item => item.shot.id === shotId)
+                      if (found !== undefined) regenerateGridShot(found.shot, mode)
+                    }}
                     focusNodeRequest={focusNodeRequest}
                     run={{
                       ...(runs.find(run => run.id === selectedRunId) ?? runs[0]) === undefined
@@ -6375,6 +6381,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     const canvasNode = inspClip.shotId === undefined || inspClip.shotId === ''
                       ? undefined
                       : findCanvasNodeForShot(workflow?.nodes ?? [], inspClip.shotId)
+                    // `P0-4`：片段上的独立「重拍」只认本集真实存在的镜头；没有就灰掉，不空跑一次生成。
+                    const retakeShot = inspClip.shotId === undefined || inspClip.shotId === ''
+                      ? undefined
+                      : gridShots.find(item => item.shot.id === inspClip.shotId)?.shot
                     return (
                       <div className={`iv-clip-ins${isInspectorFallback ? ' iv-clip-ins--fallback' : ''}`}
                         tabIndex={-1}
@@ -6403,6 +6413,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             >
                               <Icon name="flow" size={11} />
                             </button>
+                            {inspTrack.kind === 'subtitle' || inspClip.shotId === undefined || inspClip.shotId === '' ? null : (
+                              <button type="button" className="iv-btn iv-btn--sm"
+                                data-timeline-insp-retake={inspClip.id}
+                                aria-label={`${t('retakeShot')} ${inspClip.id}`}
+                                title={retakeShot === undefined ? t('retakeShotMissing') : t('retakeShot')}
+                                disabled={isInspectorFallback || retakeShot === undefined}
+                                onClick={() => {
+                                  claim()
+                                  if (retakeShot !== undefined) regenerateGridShot(retakeShot, 'video')
+                                }}
+                              >
+                                <Icon name="refresh" size={11} />
+                              </button>
+                            )}
                             <button type="button" className="iv-btn iv-btn--sm" data-timeline-insp-split={inspClip.id}
                               aria-label={`${t('clipSplit')} ${inspClip.id}`}
                               title={inspSplitInside ? t('clipSplit') : t('clipSplitOutsideHint')}

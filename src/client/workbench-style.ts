@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-05.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-05.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1534,6 +1534,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-plan-fields .iv-plan-field .iv-input{width:100%}
 .iv-plan-result{padding:var(--iv-sp-3);border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
 .iv-plan-runs .iv-meta{display:flex;align-items:center;gap:var(--iv-sp-2)}
+.iv-plan-run-actions{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-ico--up{transform:rotate(-90deg)}
 .iv-ico--down{transform:rotate(90deg)}
 /* B-16 导出历史面板 */

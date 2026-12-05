@@ -175,4 +175,56 @@ describe('P1-5 canvas timeline link', () => {
     })
     expect(view.container.querySelector('[data-timeline-updatable-count]')).toBeNull()
   })
+
+  it('片段检查器的独立重拍按钮只重新生成这一镜', async () => {
+    const clip = { id: 'clip-s1', shotId: 's1', assetPath: '/outputs/old.mp4', startMs: 0, durationMs: 3000 }
+    const host = fakeApi({
+      episodes: [episode([shot('s1', 1), shot('s2', 2)])],
+      workflows: [workflow()],
+      timelines: [timeline([clip])],
+      assetProbe: () => ({ durationMs: 3000 }),
+    })
+    const { view } = renderWorkbench(host)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    const clipEl = await waitFor(() => {
+      const element = view.container.querySelector('[data-timeline-clip="clip-s1"]')
+      if (element === null) throw new Error('片段没出现')
+      return element as HTMLElement
+    })
+    fireEvent.click(clipEl)
+    const button = await waitFor(() => {
+      const element = view.container.querySelector('[data-timeline-insp-retake="clip-s1"]')
+      if (element === null) throw new Error('片段上的独立重拍按钮没出现')
+      return element as HTMLButtonElement
+    })
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]).toMatchObject({
+      mediaMode: 'video', shotId: 's1', episodeId: 'ep-1', segmentId: 'seg-1',
+    })
+    expect(host.generatePayloads[0]?.shotId).not.toBe('s2')
+  })
+
+  it('画布生成节点上的独立重拍按钮登记新 take，不连带其它镜', async () => {
+    const host = fakeApi({
+      episodes: [episode([shot('s1', 1), shot('s2', 2)])],
+      workflows: [workflow()],
+      timelines: [timeline([])],
+    })
+    const { view } = renderWorkbench(host)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeWorkflow }))
+    const button = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-node-retake="vid-s1"]')
+      if (element === null) throw new Error('画布节点上的独立重拍按钮没出现')
+      return element as HTMLButtonElement
+    })
+    // ReactFlow 会在挂载后重排节点，waitFor 拿到的元素可能已被替换；点击前再取一次当前 DOM。
+    expect(button).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-workflow-node-retake="vid-s1"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]).toMatchObject({
+      mediaMode: 'video', shotId: 's1', episodeId: 'ep-1', segmentId: 'seg-1',
+    })
+  })
 })

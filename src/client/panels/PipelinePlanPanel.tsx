@@ -10,7 +10,8 @@
 import { useEffect, useState } from 'react'
 import type { WorkbenchApi, PipelineResult } from '../api.ts'
 import type { WorkflowRunRecord } from '../../workbench/workflow.ts'
-import type { PipelineMode } from '../../workbench/pipeline.ts'
+import type { PipelineMode, PipelineShot } from '../../workbench/pipeline.ts'
+import { planPipelineDelivery } from '../../workbench/pipeline-delivery.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { estimatePipelineBudget, parsePipelineIntent } from '../../workbench/pipeline-intent.ts'
 
@@ -34,6 +35,22 @@ interface PlanParams {
 const MODES: readonly PipelineMode[] = ['image-to-video', 'text-to-video', 'video-to-video']
 const RATIOS: readonly string[] = ['9:16', '16:9', '1:1', '3:4', '4:3']
 
+/** 一次运行里真正失败的节点；按 id 去重，送给 `workflows/run` 的 `only`。 */
+function failedNodeIds(run: WorkflowRunRecord): readonly string[] {
+  return [...new Set(run.nodeRuns.filter(node => node.status === 'failed').map(node => node.nodeId))]
+}
+
+/** 旧宿主没回传 `shotDetails` 时按镜数补一份，供铺轨阶段拿时长；不猜提示词。 */
+function fallbackShots(plan: PipelineResult): readonly PipelineShot[] {
+  return plan.shotDetails ?? Array.from({ length: plan.shots }, (_, index) => ({
+    index: index + 1,
+    shot: `镜头 ${index + 1}`,
+    duration: 6,
+    imagePrompt: '',
+    videoPrompt: '',
+  }))
+}
+
 export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
   const { api, t, projectId, script, onNotice } = props
   const [request, setRequest] = useState('')
@@ -44,12 +61,20 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
   const [runs, setRuns] = useState<readonly WorkflowRunRecord[]>([])
   const [composing, setComposing] = useState(false)
   const [executing, setExecuting] = useState(false)
+  const [delivering, setDelivering] = useState(false)
+  const [delivered, setDelivered] = useState<{
+    readonly timelineId: string
+    readonly renderId: string
+    readonly attached: number
+    readonly missingShots: readonly number[]
+  } | undefined>(undefined)
 
   /** 换剧集时旧计划和旧运行记录不再属于当前项目，全部清掉。 */
   useEffect(() => {
     setPlan(undefined)
     setRuns([])
     setParams(undefined)
+    setDelivered(undefined)
   }, [projectId])
 
   const compose = async (): Promise<void> => {
@@ -57,6 +82,7 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
     if (script.trim() === '') { onNotice(t('pipelinePlanNoScript'), 'error'); return }
     setComposing(true)
     setPlan(undefined)
+    setDelivered(undefined)
     try {
       // 第一次点「生成计划」按原话解析；之后用户改了参数就按改后的值重排计划。
       const parsed = params === undefined
@@ -92,6 +118,7 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
   const execute = async (): Promise<void> => {
     if (plan === undefined || projectId === undefined) return
     setExecuting(true)
+    setDelivered(undefined)
     try {
       // 跑已保存的那张图：不重新 compose，也就不会因二次编排多扣一次拆解费用。
       await api.runWorkflow(plan.workflowId)
@@ -114,7 +141,54 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
     }
   }
 
+  /** `run.only + exactOnly`：只重跑失败节点，不连带下游；与 `retryRun` 的两档语义分开。 */
+  const resumeExact = async (run: WorkflowRunRecord): Promise<void> => {
+    if (plan === undefined || projectId === undefined) return
+    const only = failedNodeIds(run)
+    if (only.length === 0) return
+    setExecuting(true)
+    try {
+      await api.runWorkflow(plan.workflowId, only, true)
+      setRuns(await api.listRuns(projectId, plan.workflowId))
+      onNotice(t('pipelinePlanDone'), 'info')
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setExecuting(false)
+    }
+  }
+
+  /**
+   * `P0-2` 交付段：把成功运行的视频产物按镜号铺成时间轴，再起本地渲染。
+   * 两步都走既有端点（`timelines/save` + `timelines/render`），不新增编排端点；
+   * 渲染是本机 ffmpeg，不产生额外模型费用，但仍需用户显式确认才执行。
+   */
+  const deliver = async (): Promise<void> => {
+    if (plan === undefined || projectId === undefined || projectId === '') return
+    const next = planPipelineDelivery({ shots: fallbackShots(plan), runs })
+    if (next.attached === 0) { onNotice(t('pipelinePlanDeliverNoOutput'), 'error'); return }
+    setDelivering(true)
+    try {
+      const timeline = await api.saveTimeline({
+        projectId,
+        name: `${plan.name} · 成片`,
+        tracks: next.tracks,
+      })
+      const render = await api.renderTimeline(timeline.id, projectId)
+      setDelivered({
+        timelineId: timeline.id, renderId: render.id,
+        attached: next.attached, missingShots: next.missingShots,
+      })
+      onNotice(t('pipelinePlanDeliverDone'), 'info')
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setDelivering(false)
+    }
+  }
+
   const budget = estimatePipelineBudget(params?.mode, plan?.shots ?? 0)
+  const delivery = plan === undefined ? undefined : planPipelineDelivery({ shots: fallbackShots(plan), runs })
 
   return (
     <details className="iv-plan-details" data-pipeline-plan-details="true">
@@ -241,15 +315,52 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
       {runs.length === 0 ? null : (
         <div className="iv-plan-runs" data-pipeline-intent-runs="true">
           <p className="iv-meta">{t('pipelinePlanRuns')}</p>
-          {runs.map(run => (
-            <p className="iv-meta" key={run.id} data-pipeline-intent-run={run.id}>
-              {run.status} · {run.id}
-              {run.status === 'failed'
-                ? <button type="button" className="iv-btn iv-btn--sm" data-pipeline-intent-retry={run.id}
-                  onClick={() => { void retry(run.id) }}>{t('pipelinePlanRetry')}</button>
-                : null}
-            </p>
-          ))}
+          {runs.map(run => {
+            const only = failedNodeIds(run)
+            return (
+              <p className="iv-meta" key={run.id} data-pipeline-intent-run={run.id}>
+                {run.status} · {run.id}
+                {run.status === 'failed' && only.length > 0 ? (
+                  <span className="iv-plan-run-actions" data-pipeline-intent-run-actions={run.id}>
+                    <button type="button" className="iv-btn iv-btn--sm" data-pipeline-intent-retry={run.id}
+                      onClick={() => { void retry(run.id) }}>{t('pipelinePlanRetry')}</button>
+                    <button type="button" className="iv-btn iv-btn--sm" data-pipeline-intent-resume-exact={run.id}
+                      disabled={executing}
+                      onClick={() => { void resumeExact(run) }}>{t('pipelinePlanResumeExact')}</button>
+                  </span>
+                ) : null}
+              </p>
+            )
+          })}
+        </div>
+      )}
+
+      {plan === undefined || runs.length === 0 ? null : (
+        <div className="iv-plan-run-actions" data-pipeline-intent-delivery="true">
+          <button
+            type="button"
+            className="iv-btn iv-btn--sm"
+            data-pipeline-intent-deliver="true"
+            title={delivery?.attached === 0 ? t('pipelinePlanDeliverNoOutput') : t('pipelinePlanDeliver')}
+            disabled={delivering || (delivery?.attached ?? 0) === 0}
+            onClick={() => { void deliver() }}
+          >
+            {delivering ? t('pipelinePlanDelivering') : t('pipelinePlanDeliver')}
+          </button>
+          {delivery === undefined || delivery.missingShots.length === 0 ? null : (
+            <span className="iv-meta" data-pipeline-intent-deliver-missing="true">
+              {t('pipelinePlanDeliverMissing').replace('{n}', String(delivery.missingShots.length))}
+              {' '}{delivery.missingShots.join('、')}
+            </span>
+          )}
+          {delivered === undefined ? null : (
+            <span className="iv-meta" data-pipeline-intent-delivered={delivered.timelineId}>
+              {t('pipelinePlanDelivered')
+                .replace('{id}', delivered.timelineId)
+                .replace('{n}', String(delivered.attached))}
+              {' · '}{delivered.renderId}
+            </span>
+          )}
         </div>
       )}
     </details>
