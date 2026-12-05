@@ -70,34 +70,44 @@ function check(name, fn) {
   checks.push({ name, fn })
 }
 
+// 两种跑法：
+//   node smoke.mjs                          起一个临时实例，验协议（本机开发用）
+//   SMOKE_BASE=https://... node smoke.mjs   打已部署的实例（走真反代/证书，验部署）
+// 打远端时本地日志拿不到，「日志不含 token」那条自动跳过并明说。
+const externalBase = process.env.SMOKE_BASE
+const hasLocalServer = externalBase === undefined
 const dir = await mkdtemp(join(tmpdir(), 'p2-3-smoke-'))
 const dataDir = join(dir, 'data')
-const proxyPath = join(dir, 'proxy.mp4')
-const port = await freePort()
-const base = `http://127.0.0.1:${port}`
+const proxyPath = process.env.SMOKE_PROXY ?? join(dir, 'proxy.mp4')
+const port = hasLocalServer ? await freePort() : 0
+const base = externalBase ?? `http://127.0.0.1:${port}`
 
-await runFfmpeg([
-  '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=30:duration=1',
-  '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-  '-b:v', '800k', '-movflags', '+faststart', proxyPath,
-])
+if (process.env.SMOKE_PROXY === undefined) {
+  await runFfmpeg([
+    '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=30:duration=1',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-b:v', '800k', '-movflags', '+faststart', proxyPath,
+  ])
+}
 const proxyInfo = await stat(proxyPath)
 assert.ok(proxyInfo.size > 1000, '测试片没生成成功')
 
-const child = spawn(process.execPath, ['--experimental-sqlite', 'server.mjs'], {
-  cwd: import.meta.dirname,
-  env: {
-    ...process.env,
-    PORT: String(port),
-    PUBLIC_BASE: base,
-    DATA_DIR: dataDir,
-    TTL_DAYS: '90',
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-})
+const child = hasLocalServer
+  ? spawn(process.execPath, ['--experimental-sqlite', 'server.mjs'], {
+      cwd: import.meta.dirname,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        PUBLIC_BASE: base,
+        DATA_DIR: dataDir,
+        TTL_DAYS: '90',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  : undefined
 let serverLog = ''
-child.stdout.on('data', chunk => { serverLog += chunk })
-child.stderr.on('data', chunk => { serverLog += chunk })
+child?.stdout.on('data', chunk => { serverLog += chunk })
+child?.stderr.on('data', chunk => { serverLog += chunk })
 let failed = false
 
 try {
@@ -318,7 +328,7 @@ try {
     assert.equal(media.status, 404)
   })
 
-  check('日志里不出现 manageToken / upload token', async () => {
+  if (hasLocalServer) check('日志里不出现 manageToken / upload token', async () => {
     assert.ok(!serverLog.includes(created.body.manageToken), '日志泄露了 manageToken')
     assert.ok(!serverLog.includes(created.body.uploadUrl.split('token=')[1]), '日志泄露了 upload token')
     assert.ok(!serverLog.includes('\n    at '), '日志里有堆栈（不该出现在正常路径）')
@@ -334,16 +344,19 @@ try {
     }
   }
 } finally {
-  child.kill()
-  await new Promise(resolve => {
-    const timer = setTimeout(resolve, 2000)
-    child.on('exit', () => { clearTimeout(timer); resolve() })
-  })
+  child?.kill()
+  if (child !== undefined) {
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 2000)
+      child.on('exit', () => { clearTimeout(timer); resolve() })
+    })
+  }
   await rm(dir, { recursive: true, force: true })
 }
 
 if (failed) {
-  console.error('\n冒烟失败。服务日志尾部：\n' + serverLog.split('\n').slice(-20).join('\n'))
+  if (hasLocalServer) console.error('\n冒烟失败。服务日志尾部：\n' + serverLog.split('\n').slice(-20).join('\n'))
+  else console.error('\n冒烟失败（打的是远端 ' + base + '，日志请查目标机 journalctl -u p2-3）')
   process.exit(1)
 }
 console.log(`\n全部通过：${checks.length} 项`)

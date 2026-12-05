@@ -18,14 +18,22 @@ mkdir -p "$DEST"
 if command -v sqlite3 >/dev/null 2>&1; then
   sqlite3 "$DATA_DIR/p2-3.sqlite" "VACUUM INTO '$DEST/db-$STAMP.sqlite'"
 else
-  node --experimental-sqlite -e '
-    const { DatabaseSync } = require("node:sqlite")
-    const [dbPath, out] = process.argv.slice(1)
-    const db = new DatabaseSync(dbPath)
-    db.exec(`VACUUM INTO ${JSON.stringify(out)}`)
-    db.close()
-  ' "$DATA_DIR/p2-3.sqlite" "$DEST/db-$STAMP.sqlite"
+  # `VACUUM INTO` 的目标必须是**单引号字符串字面量**：写成 JSON.stringify 的双引号
+  # 会被当成列名（`no such column: "/var/backups/..."`）。路径里的单引号按 SQL 规则双写。
+  VACUUM_JS=$(mktemp /tmp/p2-3-vacuum.XXXXXX.mjs)
+  cat > "$VACUUM_JS" <<'JS'
+import { DatabaseSync } from 'node:sqlite'
+const [dbPath, out] = process.argv.slice(2)
+const db = new DatabaseSync(dbPath)
+db.exec(`VACUUM INTO '${out.replaceAll("'", "''")}'`)
+db.close()
+JS
+  node --experimental-sqlite "$VACUUM_JS" "$DATA_DIR/p2-3.sqlite" "$DEST/db-$STAMP.sqlite"
+  rm -f "$VACUUM_JS"
 fi
+
+# 产物必须真的出现：`VACUUM INTO` 失败时退出码可能仍是 0，靠这个兜住
+[ -s "$DEST/db-$STAMP.sqlite" ] || { echo "备份失败：$DEST/db-$STAMP.sqlite 没生成" >&2; exit 1; }
 
 # 媒体只打包，不压缩成单文件绝对路径（保留 rv_* 目录结构，恢复时直接解到 DATA_DIR）
 if [ -d "$DATA_DIR/media" ]; then

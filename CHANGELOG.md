@@ -1,3 +1,13 @@
+## 实施第二十四轮：审片服务上线到 123.56.241.127（P2-3 L1 服务端实机部署，2026-12-05）
+
+- **结果**：服务已在目标机跑起来并验收通过——`systemctl is-active p2-3` active、`/healthz` 返回 `{"ok":true}`、经 nginx 的完整协议冒烟 **14/14**（建包→直传→字幕→导入→finalize→manifest→Range 206→播放页→留言→越界 422→未就绪 409→notes.json→删包）。**只差 DNS**：`review.threevideo.com` 仍是 NXDOMAIN，证书要等它生效才能签。
+- **为什么用新脚本 `deploy-alinux.sh`**：目标机是 **Alibaba Cloud Linux 4**，`install.sh` 的四个假设都不成立——没有 `apt-get`（只有 `dnf`）、nginx 用 `conf.d` 没有 `sites-available`、没有 Node、`127.0.0.1:8080` 已被 `sub2api` 占用。`install.sh` 保留为 Debian 系通用版。
+- **踩到的一个「现有站点静默受损」的坑**：配置名一开始写 `p2-3-review.conf`，`conf.d/*.conf` 按字母序载入，nginx 取**第一个** `listen 80` 的 server 当默认站——于是直接访问 IP 的人看到的是审片服务的 404，而现有 `threerouter.com` 站点「看起来没坏」。改名 `zz-p2-3-review.conf` 后排到最后，默认站恢复。已在脚本与 README 里写明原因。
+- **`backup.sh` 两个真 bug**：① `VACUUM INTO` 的目标写成 `JSON.stringify` 的双引号，SQLite 当成列名报 `no such column`；改单引号字面量（路径里单引号按 SQL 规则双写，并用 heredoc 落地避免 shell 引号打架）。② `VACUUM INTO` 失败时退出码可能仍为 0，补一条「产物必须存在且非空」的兜底。修完实跑通过，`db-*.sqlite` + `media-*.tar.gz` 都生成了。
+- **`smoke.mjs` 支持打远端**：新增 `SMOKE_BASE`（不启本地实例，直接验已部署的实例）与 `SMOKE_PROXY`（复用现成代理片，服务器上没有 ffmpeg 也能跑）。远端模式下「日志不含 token」自动跳过并说明原因——不打本地实例时拿不到 stdout。
+- **部署细节**：Node 22.20.0 解到 `/opt/node22`（npmmirror 二进制，不碰系统包管理），`node:sqlite` 实测加不加 `--experimental-sqlite` 都可用；服务监听 `127.0.0.1:8088`；`/etc/cron.d/p2-3` 装每日 04:17 备份与每日两次 `certbot renew`；冒烟残留数据已清，数据库为干净状态。
+- **运维观察**：常驻内存约 58 MB（`MemoryMax=256M` 上限充足），机器 2C/1.6G、可用约 950 MB，与现有 postgres/redis/sub2api 共存无压力。
+
 ## 实施第二十三轮：审片上传换链接（P2-3 L1 客户端接上服务端，2026-12-05）
 
 - **做了什么**：把上一轮写的服务端接进产品——新模块 `src/workbench/review-upload.ts`（四步：`POST /v1/reviews` 建包 → 流式直传 proxy → 传字幕 → `finalize`）、宿主端点 `review/upload` 与 `review/shares`、客户端「上传换链接」按钮与链接条。到此 L1 形成完整回路：导出审片包 → **上传换一条链接** → 发出去 → 意见带回来 → 再发一条新链接。

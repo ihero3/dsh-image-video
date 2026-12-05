@@ -25,27 +25,38 @@
 - **上传完成 ≠ 就绪**：`finalize` 校验文件与字幕后才 `ready`（与文档 §5.1 一致）。
 - **网页端没有「标记已处理」**：后端也不接受 `resolved` 回写（I-2、§6.4）。作者在客户端本地标记，回传时按判重键跳过。
 
-## 二、部署（在 123.56.241.127 上）
+## 二、部署（在 123.56.241.127 上，2026-12-05 实测）
+
+实际机器是 **Alibaba Cloud Linux 4**，与 `install.sh` 的假设有四处差异，所以用 `deploy-alinux.sh`：
+
+| 差异 | 影响 |
+| --- | --- |
+| 没有 `apt-get`（只有 `dnf`） | 不能走 NodeSource 脚本，Node 改为官方二进制解到 `/opt/node22` |
+| nginx 用 `conf.d`，没有 `sites-available` | 配置写 `/etc/nginx/conf.d/`，不再 `ln -s` |
+| `127.0.0.1:8080` 被 `sub2api` 占用 | 审片服务用 **8088** |
+| 已有 `threerouter.com` / `yaokong.com` 站点 | 只新增一个 server 块，整目录先备份 |
 
 ```bash
-# 1) 把本目录传上去（在你本机执行）
-scp -r deploy/p2-3-server root@123.56.241.127:/root/
+# 本机
+tar -czf /tmp/p2-3.tgz -C deploy p2-3-server
+scp /tmp/p2-3.tgz root@123.56.241.127:/root/
 
-# 2) 登录服务器
-ssh root@123.56.241.127
-
-# 3) 一键部署（会装 Node 22 / systemd / 反代证书，只新增配置）
-cd /root/p2-3-server
-DOMAIN=review.threevideo.com EMAIL=你的邮箱 bash install.sh
+# 服务器
+cd /root && tar xzf p2-3.tgz && cd p2-3-server
+bash deploy-alinux.sh          # ① 装服务 + 开 80（8088 端口，写 zz-p2-3-review.conf）
+bash deploy-alinux.sh --cert   # ② DNS 生效后：签证书 + 换成 80→443
 ```
 
-**前置条件（缺一条就跑不通，脚本会逐条报）**
+**两个必须记住的细节**
 
-1. DNS：在阿里云 DNS 给 `threevideo.com` 加一条 `A` 记录
-   `review` → `123.56.241.127`（**不要动根域与 www 的现有记录**）
-2. 安全组：放行 `22`、`80`、`443`
-3. 备案：大陆节点未备案会被云厂商拦 80/443（`threevideo.com` 已有备案则子域同主体可用）
-4. 系统：Ubuntu/Debian（有 `apt-get`）；已有 Node ≥ 22.5 可直接复用
+1. **配置文件名 `zz-p2-3-review.conf` 不能省。** nginx 把 `conf.d/*.conf` 里**第一个** `listen 80` 的 server 当默认站。叫 `p2-3-review.conf` 排在 `sub2api` 前面，会抢走默认站——直接访问 IP 的人看到的是审片服务的 404，而现有站点「看起来没坏」。实测踩过。
+2. **`PUBLIC_BASE` 决定建包返回的绝对地址。** 它设成 `https://…` 时，返回的 `uploadUrl` 就是 https；域名未解析、443 还挂在别家证书上时，上传会以证书不匹配失败。所以在证书签发前只能验到 80（见下方 `SMOKE_BASE`）。
+
+**前置条件（缺一条就跑不通）**
+
+1. DNS：阿里云 DNS 给 `threevideo.com` 加 `A` 记录 `review` → `123.56.241.127`（**不动根域与 www**）
+2. 安全组放行 `22`、`80`、`443`（已验证 80/443 对外可达）
+3. 备案：`threevideo.com` 根域已在大陆节点服务，子域同主体
 
 ## 三、验收
 
@@ -58,12 +69,23 @@ node smoke.mjs
 
 用真 ffmpeg 造 1 秒代理片，走完：建包 → 直传 → 字幕 → 随包导入（含三种拒绝）→ finalize（SRT→VTT）→ manifest → Range 206 / HEAD / 416 → 播放页转义 → 网页留言 → 越界拒绝 → 未就绪 409 → notes.json 合并 → 删包 → 日志不含 token。**15 项**。
 
-**服务器上（部署后）**
+**服务器上（部署后，证书签发前也能验：经 nginx 走一遍完整协议）**
 
 ```bash
-curl -fsS https://review.threevideo.com/healthz              # {"ok":true}
-curl -sI https://review.threevideo.com/v1/reviews/nope        # 404 + JSON 错误
-journalctl -u p2-3 -n 20 --no-pager                          # 只有 JSON 行，无 token
+# 让本机把域名解析到自己，绕开还没配的公网 DNS；跑完删掉这行
+echo "127.0.0.1 review.threevideo.com" >> /etc/hosts
+# 注意：此时 PUBLIC_BASE 仍是 https，返回的 uploadUrl 走 443 会撞别家证书，
+# 故临时把 PUBLIC_BASE 改成 http 再验，验完改回来（见 override.conf）
+SMOKE_BASE=http://review.threevideo.com SMOKE_PROXY=/root/proxy-smoke.mp4 node smoke.mjs
+```
+
+实测结果 **14/14**（打远端时「日志不含 token」那项按设计跳过）。
+证书签发后，标准验法是：
+
+```bash
+curl -fsS https://review.threevideo.com/healthz               # {"ok":true}
+curl -sI https://review.threevideo.com/v1/reviews/nope         # 404 + JSON 错误
+journalctl -u p2-3 -n 20 --no-pager                           # 只有 JSON 行，无 token
 ```
 
 **人工走一遍**
@@ -102,8 +124,9 @@ curl -X POST -H "Authorization: Bearer <manageToken>" http://127.0.0.1:8080/v1/r
 
 | 事项 | 做法 |
 | --- | --- |
-| 日志 | `journalctl -u p2-3 -f`；反代日志 `/var/log/caddy/p2-3.log` 或 nginx access log |
-| 备份 | `DEST=/var/backups/p2-3 bash /opt/p2-3/backup.sh`（建议加 cron，见脚本头） |
+| 日志 | `journalctl -u p2-3 -f`；反代日志走 nginx 的 access log（本项目不单独开文件） |
+| 备份 | **cron 已装** `/etc/cron.d/p2-3`：每天 04:17，`DATA_DIR=… DEST=/var/backups/p2-3 bash /opt/p2-3/backup.sh`，日志 `/var/log/p2-3-backup.log`，保留 14 天 |
+| 证书续期 | 同上 cron，`certbot renew --quiet --deploy-hook "systemctl reload nginx"`，每天 03:30 / 15:30 |
 | 恢复 | 停服务 → 用备份 `db-*.sqlite` 覆盖 `p2-3.sqlite`（先删 `-wal/-shm`）→ 解 `media-*.tar.gz` 到 `/var/lib/p2-3` → 启动 |
 | 保留期 | `systemctl edit p2-3` 改 `Environment=TTL_DAYS=`；每小时自动清过期 |
 | 限速 | 应用内：建包 20/分/IP、留言 30/分/IP；要更严在反代加 `limit_req` |
@@ -125,6 +148,8 @@ curl -X POST -H "Authorization: Bearer <manageToken>" http://127.0.0.1:8080/v1/r
 
 | 文档 | 实现 | 说明 |
 | --- | --- | --- |
+| 部署假设 Ubuntu + `install.sh` | 实际机是 Alinux 4，用 `deploy-alinux.sh` | 系统差异（dnf / conf.d / 端口 8088 / Node 路径）都在那一份里处理；`install.sh` 仍是 Debian 系通用版 |
+| 反代配置名任意 | 必须 `zz-p2-3-review.conf` | 文件名决定 `conf.d` 载入顺序，nginx 取第一个 `listen 80` 的 server 作默认站，排前面会抢走现有站点的默认分流 |
 | `uploadUrl` 为「预签名 PUT」 | 带 `manageToken` 的 `PUT /v1/upload/:id`，30 分钟有效 | A 方案没有对象存储预签名；行为等价（限时、仅作者可传），换 B 时替换这里即可 |
 | `POST /v1/reviews` 返回 `{reviewId, reviewUrl, uploadUrl, uploadExpiresAt, manageToken}` | 同字段，若带 `notes` 多一个 `import:{imported,skipped}` | 加法字段，不影响客户端 |
 | 保留期默认 30 天 | 90 天 | 我把「审片链接至少活过一个季度」放在省存储前面；`TTL_DAYS` 可改回 30 |
