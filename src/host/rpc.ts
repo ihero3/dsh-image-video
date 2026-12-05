@@ -2980,7 +2980,6 @@ function registerRpcChannel(
   const raw = (connection as unknown as Record<symbol, unknown>)[Symbol.for('cordis.original')] as
     | RawHostConnection
     | undefined
-  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
   let rawError: unknown
   if (raw !== undefined && typeof raw.register === 'function') {
     try {
@@ -2989,6 +2988,10 @@ function registerRpcChannel(
       rawError = error
     }
   }
+  // 公开入口只在实际要用到时才读：老版本 DSH 的 `rpc` getter 会捕获一个指向
+  // connection 插件自身 ctx 的 owner（见上方注释），读它本身无害，但没必要在
+  // raw 路径可用时先去碰它；留给「raw 缺失/失败」的兜底分支即可。
+  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
   if (rpc !== undefined) {
     try {
       return { remove: rpc.handle(channel, handler), via: 'public' }

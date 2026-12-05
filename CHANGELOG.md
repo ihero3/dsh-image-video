@@ -1,3 +1,21 @@
+## [1.1.2] - 2026-12-05
+
+本版是 1.1.1 的收口加固：1.1.1 的通道注册修复本身已经正确（`raw.register` 优先），这里把「公开入口」的读取也收进兜底分支，并清掉误入库的 agent 记忆文件。
+
+## 注册路径加固：`connection.rpc` 改为惰性读取（2026-12-05）
+
+**背景**：现场反馈「1.1.1 发布后安装仍报 405」。核对 npm 上 `dsh-image-video@1.1.1` 的 tarball，`lib/index.js` 里 raw 优先的注册逻辑齐备；出问题的安装副本 `/image-video/status` 报的是 `"version":"1.0.8"` —— 修复没进到那份安装里。本版把这条路径再收紧一层，让状态字段能一眼判定。
+
+- **`registerRpcChannel` 不再提前读 `connection.rpc`**：只有未代理 `register` 缺失或抛错时才取公开 getter。老版本 DSH 的 `get rpc()` 会把 owner 解析成 connection 插件自己的 ctx（其 `inject` 只有 `credentials`），读它虽不抛错，但没必要在 raw 路径可用时先去触发那次 owner 捕获；现在的读取顺序与 `via: 'raw' | 'public'` 的语义严格一致。
+- **失败信息不变**：raw 与公开入口都失败时，两个错误仍一并写进 `rpc.error`，`/image-video/status` 可直接读到。
+- **仓库清理**：移出误提交的 `.workbuddy/`（agent 记忆，`.gitignore` 本就忽略）与空文件 `_commit_msg.txt`。
+- **验证**：typecheck 0 错；`host-rpc-real-service` / `host-rpc-integration` 全绿；体积门禁通过（入口 29,892 B，总产物 1,857,777 B）。
+
+## 升级后仍是 405 的排查顺序
+
+1. `GET /image-video/status` 看 `version`：必须是 `1.1.2`；仍是旧版本说明安装副本没更新，关掉再打开 `include:image-video`（触发重新 import）或卸载重装。
+2. 版本正确时看 `rpc.registered` / `rpc.via`：`true` + `raw` 即通道已挂在宿主 `webServer` 上；`registered:false` 时把 `rpc.error` 原文取证。
+
 ## [1.1.1] - 2026-12-04
 
 ## 通道注册改为「原始 service 优先」，并让 `/image-video/status` 报出实际走通的路径（2026-12-04）
