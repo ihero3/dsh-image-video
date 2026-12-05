@@ -761,6 +761,9 @@ export type WorkbenchLocaleKey =
   | 'segmentQueueStatus'
   | 'segmentQueueCancel'
   | 'segmentQueueRetry'
+  | 'segmentQueueProviders'
+  | 'segmentQueueStalling'
+  | 'shotRunsOn'
   | 'shotImageDone'
   | 'shotVideoQueued'
   | 'shotGenerateFailed'
@@ -2352,6 +2355,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentQueueStatus: 'Running {running} · queued {queued} · done {done}/{total}',
   segmentQueueCancel: 'Cancel all',
   segmentQueueRetry: 'Retry {n} failed',
+  segmentQueueProviders: 'Served by {list}',
+  segmentQueueStalling: 'Last {n} runs failed in a row — check the provider (quota / rate limit / network) before retrying.',
+  shotRunsOn: 'Ran on {provider}',
   shotImageDone: 'Shot {n} image generated.',
   shotVideoQueued: 'Shot {n} video queued — follow the task list.',
   shotGenerateFailed: 'Generation failed',
@@ -3925,6 +3931,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentQueueStatus: '在跑 {running} · 排队 {queued} · 完成 {done}/{total}',
   segmentQueueCancel: '全部取消',
   segmentQueueRetry: '重试失败 {n} 条',
+  segmentQueueProviders: '本批由 {list} 跑',
+  segmentQueueStalling: '已连续失败 {n} 条：先核对服务商额度 / 限流 / 网络，再点重试。',
+  shotRunsOn: '由 {provider} 跑完',
   shotImageDone: '镜头 {n} 图片已生成。',
   shotVideoQueued: '镜头 {n} 视频已提交，去任务列表看进度。',
   shotGenerateFailed: '生成失败',

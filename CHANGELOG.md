@@ -1,3 +1,21 @@
+## 实施第十四轮：provider 回执与批内失败提示（P2-1 后半段，2026-12-05）
+
+- **背景**：第十二轮点名的「provider 健康度未做」不是宿主不给——生成工具**本来就报** `provider` / `model` / `notes`（`GenerateImageOutput` / `GenerateVideoOutput` 都有字段），是宿主 `media/generate` 没带出来、任务账本只写了装配时的激活服务商。这一轮把这条断链接上。
+- **领域层**
+  - `extractOutcome` 增加 `notes` 解析（工具自述的「模型自动路由回退：…最终由 X 提交」）。
+  - `TaskPatch` / `updateTask` 支持改写 `provider` / `model`：开跑时只能写 `deps.provider`，模型自动路由回退后账本会声称是首发那家，结算时按**工具回报的实际值**覆盖。
+  - 队列任务（`generation-queue.ts`）新增 `provider` / `model` / `notes`：`finishTask` 成功时写入、**失败与重试时清空**——上一次的结论不属于这一次尝试（用例钉住「同 id 再入队不带旧 provider」）。
+  - 新模块 `src/workbench/provider-health.ts`：只统计**有回执**的尝试（没回执就不归因，猜错会把好的那家标成坏的），连续 2 次可疑、3 次在挂、成功即清零；`troubledProviders` 按连续失败降序。
+- **宿主**：`media/generate` 响应体新增 `provider` / `model` / `notes`；**工具没回报就不出现这三个字段**（客户端按「未知」处理，不拿激活服务商顶替）。账本同步改写实际值。
+- **界面**（分镜页）
+  - 队列行保留「本批由 {provider} ×n 跑」（`data-segment-queue-providers`），`title` 挂宿主自述的降级说明；**收尾后这一行不再消失**——成功场景下它是唯一的服务商信息。
+  - 单镜按钮成功后 `title` 写「由 X 跑完 · 模型」。
+  - **失败不归因**：失败没有 provider 回执，按激活服务商猜会标错人。改成「连续失败满 2 条」给一条可操作提示（先核对服务商额度 / 限流 / 网络），**每满两条一次**，避免整批失败刷屏。
+  - 一键生成开始时服务商统计与任务表**同口径清空**，否则「本批由谁跑」会把上一批算进来。
+- **明确不做**：自动降级。从 wanx 换到 seedance 不是「重试一次」，而是换一套模型重画，画面一致性会变，属产品决策不是重试；且真断网时所有 provider 都挂，自动切换只会把错误藏起来。
+- **文案**：3 个新键中英三处同步（`segmentQueueProviders` / `segmentQueueStalling` / `shotRunsOn`）；`.iv-sb-queue-runs` 只用现成令牌，`WORKBENCH_STYLE_VERSION` → `2026-12-05.1`。
+- 验证：typecheck 通过；定向 `provider-health` 6 + `generation-queue` 15 + `host-media-generate` 12 + `client-episode-workspace` 50 全绿；全量 **262 文件通过 / 3 跳过，1823 通过 / 5 跳过 / 0 失败**（较上一轮 261 / 1809：+1 文件 / +14 例）；`pnpm exec tsdown` 通过；`check:bundle` 通过（入口 30,300 B 占 84%，总产物 raw 2,086,008 / gzip 477,136 占 86%）。
+
 ## 实施第十三轮：语音转写接线（P1-6 转写那一半，服务商路线，2026-12-05）
 
 - **背景**：上一轮只做了「按句删除 + 合拢」，转写那一半空着；owner 选了**服务商路线**（本地 whisper 的接线不难，但模型 142MB~466MB + whisper.cpp 二进制都得用户自己装，仓库内没有任何下载/解压能力，开箱可用这一关过不了）。

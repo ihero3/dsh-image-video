@@ -2258,11 +2258,20 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           await deps.store.updateTask(task.id, {
             status: 'succeeded', outputPath,
             ...outcome.bytes === undefined ? {} : { bytes: outcome.bytes },
+            // 实际跑的是哪家：开跑时只能写激活服务商，模型自动路由回退时这里才是真值。
+            // 拿不到回执就不传，别把账本写成猜测。
+            ...outcome.provider === undefined ? {} : { provider: outcome.provider },
+            ...outcome.model === undefined ? {} : { model: outcome.model },
           })
         }
         return {
           mediaMode, path: outputPath,
           ...outcome.bytes === undefined ? {} : { bytes: outcome.bytes },
+          // `P2-1` provider 回执：客户端据此显示「这镜是谁跑的」并统计健康度。
+          // 缺字段时界面按「未知」处理，不猜。
+          ...outcome.provider === undefined ? {} : { provider: outcome.provider },
+          ...outcome.model === undefined ? {} : { model: outcome.model },
+          ...outcome.notes === undefined ? {} : { notes: outcome.notes },
           ...asset === undefined ? {} : { asset },
           ...task === undefined ? {} : { taskId: task.id },
           ...promptRisk.hits.length === 0 ? {} : { promptWarnings: promptRisk.advice },

@@ -96,6 +96,12 @@ export interface TaskPatch {
   readonly segmentId?: string
   readonly shotId?: string
   readonly error?: string
+  /**
+   * 结算时补的**实际**服务商/模型。开跑时只能写装配时的激活服务商，遇到模型自动
+   * 路由回退就到不了这里；不补的话账本会一直声称是首发那家。
+   */
+  readonly provider?: string
+  readonly model?: string
 }
 
 /** What the client may register as an asset. */
@@ -1016,6 +1022,8 @@ export class WorkbenchStore {
       ...patch.segmentId === undefined ? {} : { segmentId: patch.segmentId },
       ...patch.shotId === undefined ? {} : { shotId: patch.shotId },
       ...patch.error === undefined ? {} : { error: patch.error },
+      ...patch.provider === undefined || patch.provider === '' ? {} : { provider: patch.provider },
+      ...patch.model === undefined || patch.model === '' ? {} : { model: patch.model },
       updatedAt: this.now().toISOString(),
     }
     document.tasks = document.tasks.map(task => (task.id === id ? updated : task))

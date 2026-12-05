@@ -1081,4 +1081,66 @@ describe('生成队列（P2-1）', () => {
     })
     expect(view.container.querySelector('[data-segment-queue-retry="seg-1"]')).toBeNull()
   })
+
+  it('单镜生成成功后按钮 title 写实际服务商与模型（provider 回执）', async () => {
+    const { view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      const button = view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement
+      expect(button.getAttribute('data-shot-generate-state')).toBe('succeeded')
+    })
+    const button = view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement
+    // 替身回报 provider=threevideo / model=wan2.5-t2i（宿主真实回执的形状）
+    expect(button.getAttribute('title')).toContain(en.shotRunsOn.replace('{provider}', 'threevideo'))
+    expect(button.getAttribute('title')).toContain('wan2.5-t2i')
+  })
+
+  it('一键生成收尾后队列行仍保留「本批由谁跑」', async () => {
+    const { view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2)])],
+    })
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+    await waitFor(() => {
+      const runs = view.container.querySelector('[data-segment-queue-providers="seg-1"]') as HTMLElement
+      expect(runs).not.toBeNull()
+      expect(runs.textContent).toContain(en.segmentQueueProviders.replace('{list}', 'threevideo ×2'))
+    })
+    // 收尾后（队列 idle）这一行依然在——成功场景下它是唯一的服务商信息
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '2').replace('{total}', '2'),
+      )
+    })
+    expect(view.container.querySelector('[data-segment-queue-providers="seg-1"]')).not.toBeNull()
+  })
+
+  it('宿主不回报 provider 时不编服务商：不显示统计，按钮也没有 title', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    host.api.generateMedia = async input => ({ mediaMode: input.mediaMode, path: '/tmp/outputs/generated.png', bytes: 1 })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      const button = view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement
+      expect(button.getAttribute('data-shot-generate-state')).toBe('succeeded')
+    })
+    const button = view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement
+    expect(button.getAttribute('title')).toBeNull()
+    expect(view.container.querySelector('[data-segment-queue-providers]')).toBeNull()
+  })
+
+  it('连续失败两条给一条可操作的「先核对服务商」提示', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2)])],
+    })
+    host.api.generateMedia = async () => { throw new Error('429 限流') }
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.segmentQueueStalling.replace('{n}', '2'))
+    })
+    // 失败不归因：没有回执就不该冒出「本批由某某跑」的统计
+    expect(view.container.querySelector('[data-segment-queue-providers]')).toBeNull()
+  })
 })

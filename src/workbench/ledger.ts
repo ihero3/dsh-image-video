@@ -21,6 +21,8 @@ export interface GenerationOutcome {
   prompt?: string
   outputPath?: string
   bytes?: number
+  /** 工具自述的说明（如「模型自动路由回退：…最终由 X 提交」）。 */
+  notes?: string[]
 }
 
 /**
@@ -53,9 +55,7 @@ const PATH_KEYS = ['localPath', 'outputPath', 'path', 'videoPath', 'filePath'] a
 export function extractOutcome(value: unknown): GenerationOutcome {
   if (typeof value !== 'object' || value === null) return {}
   const record = value as Record<string, unknown>
-  const outcome: {
-    provider?: string; model?: string; prompt?: string; outputPath?: string; bytes?: number
-  } = {}
+  const outcome: GenerationOutcome = {}
   if (typeof record.provider === 'string') outcome.provider = record.provider
   if (typeof record.model === 'string') outcome.model = record.model
   if (typeof record.prompt === 'string') outcome.prompt = record.prompt
@@ -63,6 +63,10 @@ export function extractOutcome(value: unknown): GenerationOutcome {
     if (typeof record[key] === 'string' && record[key] !== '') { outcome.outputPath = record[key]; break }
   }
   if (typeof record.bytes === 'number' && Number.isFinite(record.bytes)) outcome.bytes = record.bytes
+  if (Array.isArray(record.notes)) {
+    const notes = record.notes.filter((note): note is string => typeof note === 'string' && note.trim() !== '')
+    if (notes.length > 0) outcome.notes = notes
+  }
   return outcome
 }
 

@@ -41,6 +41,17 @@ export interface GenerationTask {
   readonly attempts: number
   readonly error?: string
   readonly seq: number
+  /**
+   * 上一次成功时**实际**服务商与模型（宿主回报，`P2-1` 的 provider 回执）。
+   *
+   * 为什么记在任务上而不是只留提示：`deps.provider` 是装配时的激活服务商，遇到
+   * 模型自动路由回退时跟真正跑的那家不是同一个；界面要能显示「这镜其实是 X 跑的」。
+   * 失败与重试后清空，避免把上次的结论挂在新一次尝试上。
+   */
+  readonly provider?: string
+  readonly model?: string
+  /** 宿主回传的降级说明（如「模型自动路由回退：…最终由 X 提交」）。 */
+  readonly notes?: readonly string[]
 }
 
 export interface GenerationQueue {
@@ -142,7 +153,12 @@ export function startTask(queue: GenerationQueue, id: string): GenerationQueue {
   }
 }
 
-export type GenerationOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string }
+/**
+ * 一次结算：成功时带上宿主回报的实际服务商/模型与降级说明（拿不到就不带）。
+ */
+export type GenerationOutcome =
+  | { readonly ok: true, readonly provider?: string, readonly model?: string, readonly notes?: readonly string[] }
+  | { readonly ok: false, readonly error: string }
 
 /**
  * `running → succeeded | failed`。
@@ -155,9 +171,15 @@ export function finishTask(queue: GenerationQueue, id: string, outcome: Generati
     ...queue,
     tasks: queue.tasks.map(task => {
       if (task.id !== id) return task
-      return outcome.ok
-        ? { ...task, status: 'succeeded', error: undefined }
-        : { ...task, status: 'failed', error: outcome.error }
+      if (!outcome.ok) return { ...task, status: 'failed', error: outcome.error, provider: undefined, model: undefined, notes: undefined }
+      return {
+        ...task,
+        status: 'succeeded',
+        error: undefined,
+        ...outcome.provider === undefined || outcome.provider === '' ? {} : { provider: outcome.provider },
+        ...outcome.model === undefined || outcome.model === '' ? {} : { model: outcome.model },
+        ...outcome.notes === undefined || outcome.notes.length === 0 ? {} : { notes: outcome.notes },
+      }
     }),
   }
 }
@@ -177,13 +199,18 @@ export function cancelAllTasks(queue: GenerationQueue): GenerationQueue {
   }
 }
 
-/** 重试：失败/取消的任务回到队列，沿用原 `seq` 所以排在尚未开始的任务前面。 */
+/**
+ * 重试：失败/取消的任务回到队列，沿用原 `seq` 所以排在尚未开始的任务前面。
+ * 上一次的失败原因与 provider 结论一起清掉——它们不属于这一次尝试。
+ */
 export function retryTask(queue: GenerationQueue, id: string): GenerationQueue {
   const target = queue.tasks.find(task => task.id === id)
   if (target === undefined || (target.status !== 'failed' && target.status !== 'cancelled')) return queue
   return {
     ...queue,
-    tasks: queue.tasks.map(task => (task.id === id ? { ...task, status: 'queued', error: undefined } : task)),
+    tasks: queue.tasks.map(task => (task.id === id
+      ? { ...task, status: 'queued', error: undefined, provider: undefined, model: undefined, notes: undefined }
+      : task)),
   }
 }
 
@@ -192,7 +219,9 @@ export function retryFailedTasks(queue: GenerationQueue): GenerationQueue {
   return {
     ...queue,
     tasks: queue.tasks.map(task =>
-      task.status === 'failed' || task.status === 'cancelled' ? { ...task, status: 'queued', error: undefined } : task),
+      task.status === 'failed' || task.status === 'cancelled'
+        ? { ...task, status: 'queued', error: undefined, provider: undefined, model: undefined, notes: undefined }
+        : task),
   }
 }
 

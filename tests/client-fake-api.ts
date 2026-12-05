@@ -232,7 +232,11 @@ export function fakeApi(options: {
         createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
       }
       tasks.push(task as never)
-      return { mediaMode: 'video', pending: true, taskId: task.id }
+      // `P2-1`：真实宿主现在会回报实际服务商；替身默认带上，用例可覆写本方法模拟「没有回执」
+      return {
+        mediaMode: 'video', pending: true, taskId: task.id,
+        provider: 'threevideo', ...input.model === undefined ? {} : { model: input.model },
+      }
     }
     const asset = {
       // 同理：素材 id 唯一，否则连出两张图时列表里会出现重复 key
@@ -241,7 +245,10 @@ export function fakeApi(options: {
       createdAt: '2026-10-21T00:00:00.000Z',
     }
     assets.push(asset as never)
-    return { mediaMode: 'image', path: asset.path, bytes: 2048, asset: asset as never }
+    return {
+      mediaMode: 'image', path: asset.path, bytes: 2048, asset: asset as never,
+      provider: 'threevideo', model: input.model ?? 'wan2.5-t2i',
+    }
   },
   // `B-9`：融合生图（测试替身）。记录入参并"登记"一张合成素材。
   composeMedia: async input => {

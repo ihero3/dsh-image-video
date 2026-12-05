@@ -111,6 +111,14 @@ export interface MediaGenerateResult {
   readonly taskId?: string
   /** `wait:false` 时为 true：结果要自己轮询 `listTasks` 拿。 */
   readonly pending?: boolean
+  /**
+   * **实际**提交的服务商与模型（`P2-1` 回执）。缺省表示宿主没回报——界面按「未知」
+   * 处理，不拿激活服务商顶替（模型自动路由回退时两者不是同一个）。
+   */
+  readonly provider?: string
+  readonly model?: string
+  /** 宿主自述的降级说明（如「模型自动路由回退：…最终由 X 提交」）。 */
+  readonly notes?: readonly string[]
 }
 
 /**

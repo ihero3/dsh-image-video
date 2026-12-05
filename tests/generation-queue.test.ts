@@ -166,6 +166,48 @@ describe('生成队列（P2-1）', () => {
     expect(fresh).toEqual({ tasks: [], limit: 3, seq: 0 })
   })
 
+  it('成功结算记下实际服务商/模型与降级说明，失败与重试都清掉', () => {
+    let queue = enqueueTask(createGenerationQueue(), item('a')).queue
+    queue = startTask(queue, 'a')
+    queue = finishTask(queue, 'a', {
+      ok: true, provider: 'threevideo', model: 'wan2.5-t2i', notes: ['模型自动路由回退：由 threevideo 提交'],
+    })
+    expect(taskById(queue, 'a')).toMatchObject({
+      status: 'succeeded', provider: 'threevideo', model: 'wan2.5-t2i',
+      notes: ['模型自动路由回退：由 threevideo 提交'],
+    })
+
+    // 同 id 再入队（重拍同一镜）：旧记录的 provider 不跟着新一次尝试
+    queue = enqueueTask(queue, item('a')).queue
+    expect(taskById(queue, 'a')?.provider).toBeUndefined()
+    expect(taskById(queue, 'a')?.model).toBeUndefined()
+    expect(taskById(queue, 'a')?.notes).toBeUndefined()
+
+    // 失败也要清：别把上一次成功的那家挂在新一次失败上（重试路径 variant 更易踩）
+    queue = startTask(queue, 'a')
+    queue = finishTask(queue, 'a', {
+      ok: true, provider: 'wanx', model: 'wan2.5',
+    })
+    queue = enqueueTask(queue, item('a')).queue
+    queue = startTask(queue, 'a')
+    queue = finishTask(queue, 'a', { ok: false, error: '502' })
+    expect(taskById(queue, 'a')).toMatchObject({ status: 'failed', error: '502' })
+    expect(taskById(queue, 'a')?.provider).toBeUndefined()
+    // 失败后可重试，重试同样不带上次结论
+    queue = retryTask(queue, 'a')
+    expect(taskById(queue, 'a')?.provider).toBeUndefined()
+  })
+
+  it('宿主没回执时成功也不编 provider，空串同理', () => {
+    let queue = enqueueTask(createGenerationQueue(), item('a')).queue
+    queue = startTask(queue, 'a')
+    queue = finishTask(queue, 'a', { ok: true, provider: '', model: '', notes: [] })
+    expect(taskById(queue, 'a')?.status).toBe('succeeded')
+    expect(taskById(queue, 'a')?.provider).toBeUndefined()
+    expect(taskById(queue, 'a')?.model).toBeUndefined()
+    expect(taskById(queue, 'a')?.notes).toBeUndefined()
+  })
+
   it('结束后同 id 可再次入队（重拍同一镜），旧记录被替换而不是并存', () => {
     let queue = enqueueTask(createGenerationQueue(), item('a')).queue
     queue = startTask(queue, 'a')

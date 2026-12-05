@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-04.11'
+export const WORKBENCH_STYLE_VERSION = '2026-12-05.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1419,6 +1419,8 @@ background:var(--iv-panel-3);cursor:pointer}
    宿主不给百分比，画一条假进度比不画更糟。 */
 .iv-sb-queue{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end;margin:0}
 .iv-sb-queue>.iv-meta{color:var(--iv-tx3)}
+/* provider 回执（P2-1）：与计数同样式但更弱一级，靠 title 给出降级说明 */
+.iv-sb-queue-runs{font-variant-numeric:tabular-nums}
 /* 分镜表（LiblibTV 结构化字段）：默认仍是卡片，表格只是可切换的叠加视图 */
 .iv-shot-view-row{display:flex;gap:var(--iv-sp-2);justify-content:flex-end;flex-wrap:wrap}
 .iv-shot-details{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0;padding-top:var(--iv-sp-2);border-top:1px solid var(--iv-line)}

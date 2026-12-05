@@ -75,6 +75,43 @@ describe('media/generate (A145)', () => {
     void store
   })
 
+  it('reports the provider that actually ran and files it into the task ledger (P2-1 回执)', async () => {
+    const { ok, outputsDir, project } = await harness({
+      image: {
+        async execute() {
+          // 工具能报出真正提交的服务商/模型：宿主必须原样带出，别用 deps.provider 顶替
+          return {
+            localPath: join(outputsDir, 'routed.png'), bytes: 12,
+            provider: 'wanx', model: 'wan2.5-t2i',
+            notes: ['模型自动路由回退：threevideo 不接受该模型；最终由 wanx 提交'],
+          }
+        },
+      },
+    })
+    const result = await ok<{ provider?: string; model?: string; notes?: string[]; taskId?: string }>(
+      'media/generate', { mediaMode: 'image', prompt: '一只猫', projectId: project.id },
+    )
+    expect(result.provider).toBe('wanx')
+    expect(result.model).toBe('wan2.5-t2i')
+    expect(result.notes?.[0]).toContain('最终由 wanx 提交')
+    // 账本同步补上实际服务商（开跑时只能写激活服务商 threevideo）
+    const tasks = await ok<{ tasks: Array<{ id: string; provider?: string; model?: string }> }>('tasks/list', {})
+    const row = tasks.tasks.find(task => task.id === result.taskId)
+    expect(row).toMatchObject({ provider: 'wanx', model: 'wan2.5-t2i' })
+  })
+
+  it('host tool without a provider report keeps the response free of guesses', async () => {
+    const { ok, outputsDir, project } = await harness({
+      image: { async execute() { return { localPath: join(outputsDir, 'plain.png'), bytes: 1 } } },
+    })
+    const result = await ok<{ provider?: string; model?: string }>(
+      'media/generate', { mediaMode: 'image', prompt: '一只狗', projectId: project.id },
+    )
+    // 没有回执就不带字段：客户端据此显示「未知」，而不是标成 threevideo
+    expect(result.provider).toBeUndefined()
+    expect(result.model).toBeUndefined()
+  })
+
   it('names generated files after the series and episode, numbering per episode', async () => {
     let count = 0
     const { ok, store, outputsDir, project } = await harness({

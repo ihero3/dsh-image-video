@@ -20,7 +20,18 @@ export interface GenerationQueueItem {
   readonly key: string
   readonly label: string
   readonly mode: GenerationMode
-  readonly run: () => Promise<void>
+  /**
+   * 执行体。成功时可以回报宿主给出的实际服务商/模型——队列把它记在任务上，
+   * 界面据此显示「这镜是谁跑的」并累计健康度。不回报就按「未知」处理。
+   */
+  readonly run: () => Promise<GenerationRunResult | void>
+}
+
+/** 一次成功生成可以回报的元信息（`P2-1` provider 回执）。 */
+export interface GenerationRunResult {
+  readonly provider?: string
+  readonly model?: string
+  readonly notes?: readonly string[]
 }
 
 export interface GenerationQueueController {
@@ -51,7 +62,7 @@ export function useGenerationQueue(options: {
   // 状态机是纯函数，但「开跑 → 异步 → 收尾 → 再挑」这条链要读到最新队列，
   // 用 ref 做同步镜像，避免把副作用塞进 setState 的 updater。
   const queueRef = useRef<GenerationQueue>(queue)
-  const runners = useRef(new Map<string, () => Promise<void>>())
+  const runners = useRef(new Map<string, () => Promise<GenerationRunResult | void>>())
   const onSettledRef = useRef(options.onSettled)
   onSettledRef.current = options.onSettled
 
@@ -73,22 +84,28 @@ export function useGenerationQueue(options: {
         continue
       }
       void run().then(
-        () => {
-          const settled = finishTask(queueRef.current, task.id, { ok: true })
+        (result: GenerationRunResult | void) => {
+          const settled = finishTask(queueRef.current, task.id, {
+            ok: true,
+            ...result === undefined || result === null ? {} : {
+              ...result.provider === undefined ? {} : { provider: result.provider },
+              ...result.model === undefined ? {} : { model: result.model },
+              ...result.notes === undefined ? {} : { notes: result.notes },
+            },
+          })
           apply(settled)
-          // 已取消的任务只丢结果、不回调——否则「取消后仍报已生成」
-          if (settled.tasks.find(item => item.id === task.id)?.status === 'succeeded') {
-            onSettledRef.current?.({ ...task, status: 'succeeded' }, undefined)
-          }
+          // 已取消的任务只丢结果、不回调——否则「取消后仍报已生成」。
+          // 回调传**结算后**的那条，让调用方能读到 `provider` / `model` / `notes`。
+          const updated = settled.tasks.find(item => item.id === task.id)
+          if (updated?.status === 'succeeded') onSettledRef.current?.(updated, undefined)
           pumpRef.current()
         },
         (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error)
           const settled = finishTask(queueRef.current, task.id, { ok: false, error: message })
           apply(settled)
-          if (settled.tasks.find(item => item.id === task.id)?.status === 'failed') {
-            onSettledRef.current?.({ ...task, status: 'failed', error: message }, message)
-          }
+          const updated = settled.tasks.find(item => item.id === task.id)
+          if (updated?.status === 'failed') onSettledRef.current?.(updated, message)
           pumpRef.current()
         },
       )

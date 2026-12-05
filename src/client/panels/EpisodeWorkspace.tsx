@@ -28,6 +28,7 @@ import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
+import { createProviderHealth, recordProviderResult } from '../../workbench/provider-health.ts'
 import { useGenerationQueue } from '../use-generation-queue.ts'
 import { planStoryboard, type StoryboardShot } from '../../workbench/storyboard.ts'
 import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
@@ -501,9 +502,29 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
    * 生成队列（`P2-1`）：单镜生成与一键生成共用一条队列，并发上限 2。
    * 单镜和批量任务同池，才能保证「点十次单镜」不会绕过并发限制把服务商打满。
    */
+  /** 本批成功回执的服务商分布（`provider -> 条数`），队列行展示用。 */
+  const providerHealthRef = useRef(createProviderHealth())
+  const [providerHealth, setProviderHealth] = useState(providerHealthRef.current)
+  /** 这一批连续失败了几条（成功清零）——失败没有 provider 回执，只能按批计数。 */
+  const failureStreakRef = useRef(0)
   const generationQueue = useGenerationQueue({
     onSettled: (task, error) => {
-      if (error !== undefined) onNotice(`${task.label} · ${t('shotGenerateFailed')}：${error}`, 'error')
+      if (error === undefined) {
+        failureStreakRef.current = 0
+        // 只记宿主**回报**了实际服务商的成功：缺失时不拿激活服务商顶替（回退后会标错人）
+        if (task.provider !== undefined && task.provider !== '') {
+          const next = recordProviderResult(providerHealthRef.current, task.provider, { ok: true })
+          providerHealthRef.current = next
+          setProviderHealth(next)
+        }
+        return
+      }
+      // 失败没有 provider 回执，别猜是谁挂的；只数「这一批连续挂了几条」
+      const streak = failureStreakRef.current + 1
+      failureStreakRef.current = streak
+      onNotice(`${task.label} · ${t('shotGenerateFailed')}：${error}`, 'error')
+      // 每满两条提示一次，不然整批失败会刷屏
+      if (streak >= 2 && streak % 2 === 0) onNotice(t('segmentQueueStalling').replace('{n}', String(streak)), 'error')
     },
   })
   /** 一键生成进行中的分段与媒体类型（两个按钮互斥）；`total` 是这批的点名总数。 */
@@ -1231,6 +1252,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         } else {
           onNotice(t('shotImageDone').replace('{n}', String(shot.order)), 'info')
         }
+        // 回执交给队列（`P2-1`）：界面据此显示「这镜其实是谁跑的」，缺失按未知处理
+        return {
+          ...result.provider === undefined ? {} : { provider: result.provider },
+          ...result.model === undefined ? {} : { model: result.model },
+          ...result.notes === undefined ? {} : { notes: result.notes },
+        }
       },
     }])
   }
@@ -1251,8 +1278,15 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       onNotice(t('segmentStoryboardNone'), 'error')
       return
     }
-    // 上一轮已结束才清表：还在跑时两个按钮都是禁用的，正常走不到这里
-    if (generationQueue.isIdle) generationQueue.reset()
+    // 上一轮已结束才清表：还在跑时两个按钮都是禁用的，正常走不到这里。
+    // 服务商统计与任务表同口径清空，否则「本批由谁跑」会把上一批的算进来。
+    if (generationQueue.isIdle) {
+      generationQueue.reset()
+      const fresh = createProviderHealth()
+      providerHealthRef.current = fresh
+      setProviderHealth(fresh)
+      failureStreakRef.current = 0
+    }
     const items = storyboard.shots.flatMap(shot => {
       const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
       if (prompt === '') return []
@@ -1265,8 +1299,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         key: taskId,
         label: t('shotName').replace('{n}', String(shot.order)),
         mode,
-        run: async (): Promise<void> => {
-          await api.generateMedia({
+        run: async () => {
+          const result = await api.generateMedia({
             mediaMode: mode,
             prompt,
             projectId,
@@ -1277,6 +1311,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             ...model === undefined || model === '' ? {} : { model },
             ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
           })
+          return {
+            ...result.provider === undefined ? {} : { provider: result.provider },
+            ...result.model === undefined ? {} : { model: result.model },
+            ...result.notes === undefined ? {} : { notes: result.notes },
+          }
         },
       }]
     })
@@ -1315,6 +1354,13 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const segmentBody = (segment: SegmentRecord) => {
     const storyboard = storyboards.find(candidate => candidate.segmentId === segment.id)
     const collapsed = collapsedIds.has(segment.id)
+    /** 本批成功回执的服务商分布，如 `threevideo ×3`；没回执时为空串（不显示）。 */
+    const providerRunSummary = Object.entries(providerHealth.entries)
+      .filter(([, entry]) => entry.attempts > 0)
+      .map(([provider, entry]) => `${provider} ×${entry.attempts}`)
+      .join(' · ')
+    /** 宿主自述的降级说明去重（如「模型自动路由回退：…」），挂在统计的 `title` 上。 */
+    const providerRunDetail = [...new Set(generationQueue.queue.tasks.flatMap(task => [...task.notes ?? []]))].join(' · ')
     const segmentOwner = `segment:${segment.id}`
     const cleanPrompt = stripSkillTokens(segment.promptText, skills)
     return (
@@ -1591,7 +1637,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               : t('segmentGenerateAllVideos')}
           </button>
         </div>
-        {!generationQueue.isIdle || generationQueue.summary.failed + generationQueue.summary.cancelled > 0
+        {/* 收尾后仍保留一行：成功场景下「本批由谁跑」是唯一的服务商信息，
+            行一收起就再也看不到（失败时还留着重试入口）。 */}
+        {!generationQueue.isIdle || generationQueue.summary.failed + generationQueue.summary.cancelled > 0 || providerRunSummary !== ''
           ? (
             <p className="iv-sb-queue" role="status" data-segment-queue={segment.id}>
               <span className="iv-meta">
@@ -1601,6 +1649,16 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                   .replace('{done}', String(generationQueue.summary.succeeded))
                   .replace('{total}', String(generationQueue.summary.total))}
               </span>
+              {/* `P2-1` provider 回执：如实写「本批是哪些服务商跑出来的」。
+                  宿主不回报的服务商不计入，避免把激活服务商当成实际执行方。 */}
+              {providerRunSummary === ''
+                ? null
+                : (
+                  <span className="iv-meta iv-sb-queue-runs" data-segment-queue-providers={segment.id}
+                    title={providerRunDetail === '' ? undefined : providerRunDetail}>
+                    {t('segmentQueueProviders').replace('{list}', providerRunSummary)}
+                  </span>
+                )}
               {generationQueue.isIdle
                 ? null
                 : (
@@ -1978,7 +2036,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                             data-shot-generate-image={shot.id}
                             data-shot-generate-state={imageTask?.status}
                             disabled={imageTask?.status === 'running'}
-                            title={imageTask?.status === 'queued' ? t('shotQueueCancelHint') : undefined}
+                            title={imageTask?.status === 'queued'
+                              ? t('shotQueueCancelHint')
+                              : imageTask?.provider === undefined
+                                ? undefined
+                                : `${t('shotRunsOn').replace('{provider}', imageTask.provider)}${imageTask.model === undefined ? '' : ` · ${imageTask.model}`}`}
                             onClick={() => { generateShot(segment, shot, 'image') }}
                           >
                             <Icon name="image" size={11} />
@@ -2025,7 +2087,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                             data-shot-generate-video={shot.id}
                             data-shot-generate-state={videoTask?.status}
                             disabled={videoTask?.status === 'running'}
-                            title={videoTask?.status === 'queued' ? t('shotQueueCancelHint') : undefined}
+                            title={videoTask?.status === 'queued'
+                              ? t('shotQueueCancelHint')
+                              : videoTask?.provider === undefined
+                                ? undefined
+                                : `${t('shotRunsOn').replace('{provider}', videoTask.provider)}${videoTask.model === undefined ? '' : ` · ${videoTask.model}`}`}
                             onClick={() => { generateShot(segment, shot, 'video') }}
                           >
                             <Icon name="video" size={11} />
