@@ -1,3 +1,5 @@
+## [未发布] - 2026-12-04
+
 ## 实施第十二轮：生成侧并发队列（P2-1 状态机 + v1，2026-12-04）
 
 - **先评审再实现**（差距分析 7.3 的要求）：新增 `docs/P2-1-生成队列状态机评审稿.md`，把 5 个状态、4 条约束、与 `busy` / 任务账本 / 渲染队列的关系、以及两个明确不做的项写清楚，代码按这份定义写。
@@ -113,7 +115,48 @@
 - **P0-2 对话式入口（代码侧）**：新领域模块 `src/workbench/pipeline-intent.ts` 只从明确表述解析比例/模式/镜数/时长，「30 秒竖屏成片」按剧本句数确定性均摊，不推断模型/参考片；`estimatePipelineBudget` 按编排规则算调用次数（不估价格）。剧本卡新增可折叠「一句话成片计划」：先调已有 `pipelines/compose`（零花费），展示识别项、备注、参数编辑与预估调用，确认后才 `runWorkflow(workflowId)`（不重复编排），并接 `workflows/runs` 与 `workflows/run-retry` 显示/重试运行记录。新增 `tests/pipeline-intent.test.ts`（8 例）、`tests/client-pipeline-plan.test.tsx`（2 例，反向证明计划阶段不调用 `media/generate`）。**时间轴铺设与导出仍未纳入编排链**；付费真机验收待授权。
 - 验证：typecheck 通过；全量 **237 文件 / 1618 通过 / 5 跳过 / 0 失败**。`check:bundle` 仍为既有 185 B 欠账，本轮未重建 `lib/`，未抬基线。
 
-## [未发布] - 2026-12-04
+## [1.1.2] - 2026-12-05
+
+本版是 1.1.1 的收口加固：1.1.1 的通道注册修复本身已经正确（`raw.register` 优先），这里把「公开入口」的读取也收进兜底分支，并清掉误入库的 agent 记忆文件。
+
+## 注册路径加固：`connection.rpc` 改为惰性读取（2026-12-05）
+
+**背景**：现场反馈「1.1.1 发布后安装仍报 405」。核对 npm 上 `dsh-image-video@1.1.1` 的 tarball，`lib/index.js` 里 raw 优先的注册逻辑齐备；出问题的安装副本 `/image-video/status` 报的是 `"version":"1.0.8"` —— 修复没进到那份安装里。本版把这条路径再收紧一层，让状态字段能一眼判定。
+
+- **`registerRpcChannel` 不再提前读 `connection.rpc`**：只有未代理 `register` 缺失或抛错时才取公开 getter。老版本 DSH 的 `get rpc()` 会把 owner 解析成 connection 插件自己的 ctx（其 `inject` 只有 `credentials`），读它虽不抛错，但没必要在 raw 路径可用时先去触发那次 owner 捕获；现在的读取顺序与 `via: 'raw' | 'public'` 的语义严格一致。
+- **失败信息不变**：raw 与公开入口都失败时，两个错误仍一并写进 `rpc.error`，`/image-video/status` 可直接读到。
+- **仓库清理**：移出误提交的 `.workbuddy/`（agent 记忆，`.gitignore` 本就忽略）与空文件 `_commit_msg.txt`。
+- **验证**：typecheck 0 错；`host-rpc-real-service` / `host-rpc-integration` 全绿；体积门禁通过（入口 29,892 B，总产物 1,857,777 B）。
+
+## 升级后仍是 405 的排查顺序
+
+1. `GET /image-video/status` 看 `version`：必须是 `1.1.2`；仍是旧版本说明安装副本没更新，关掉再打开 `include:image-video`（触发重新 import）或卸载重装。
+2. 版本正确时看 `rpc.registered` / `rpc.via`：`true` + `raw` 即通道已挂在宿主 `webServer` 上；`registered:false` 时把 `rpc.error` 原文取证。
+
+## [1.1.1] - 2026-12-04
+
+## 通道注册改为「原始 service 优先」，并让 `/image-video/status` 报出实际走通的路径（2026-12-04）
+
+1.1.0 已内置原始 service 兜底，但现场安装后仍报 405；排查发现兜底排在公开入口之后，且状态里看不出最终走了哪条路径。
+
+- **注册顺序反转**：有未代理 `register` 就直接用（现场验证可用的路径），失败或不存在才退回 `connection.rpc.handle`；两条都失败时把两个错误一起写进 `rpc.error`。
+- **状态可视化**：`WorkbenchRpcStatus` 新增 `via: 'raw' | 'public'`，`/image-video/status` 可直接看出通道是用哪条路径注册成功的；升级后如果仍是 405，先看该字段。
+- **用例**：真实 `HostConnectionService` 注册断言 `via='raw'`；新增「原始 service 没有 register 时退回公开入口且 `via='public'`」。
+
+## [1.1.0] - 2026-12-04
+
+本版修掉「装好插件后工作台全部请求 405」这一阻断性问题，并补齐提示词库的「本集 / 本剧」分层与角色卡的提示词生成链路；顺带修了时间轴音轨变速时长与全屏画布避让宿主窗控两处体验缺陷。
+
+体积基线随本轮抬一档：总产物实测 1,857,777 / 414,975，对上一条预算仅超 raw 177 B（约 0.01%），无新增依赖、入口 29,890 B 仍在预算内、增长全在懒加载 chunk，按既有口径把 `BUNDLE_TOTAL_BASELINE` 抬到 1,560,000 / 348,000（预算 1,872,000 / 417,600），理由同步记在 `scripts/bundle-budget.mjs`。
+
+## 修复「安装插件后工作台所有请求 405」：通道注册改走未代理的原始连接服务（2026-12-04）
+
+现场：Windows 用户装好插件后，工作台每个请求都返回 `HTTP 405`，`/image-video/status` 显示 `rpc.registered=false`、`error=cannot get property "webServer" without inject`。
+
+- **根因**：`connection` 是 Cordis 的 traceable 代理，公开的 `connection.rpc.handle` 在 `rpc` getter 里把 owner 解析成**提供 connection 的插件自己的 ctx**（只注入过 credentials）。`owner.effect(() => owner.webServer.register(route))` 因此必抛 `cannot get property "webServer" without inject`，被插件 catch 吞进状态——通道没建起来，页面所有接口 405。
+- **修法**：`registerWorkbenchRpc` 先走公开 `rpc.handle`；抛错时用 `Symbol.for('cordis.original')` 取回未代理的 service，直接用调用方 ctx（已注入 `webServer`）调内部 `register`。原始服务没有 `register` 时按原错误上报，不静默兜底。
+- **新增用例**：`host-rpc-real-service` 增加「公开入口把 owner 解析到 provider ctx 时改走原始服务」；原有「webServer 不可见时记录错误」继续覆盖失败路径。
+- 验证：typecheck 0 错；`host-rpc-real-service` 3 例全绿；现场 `/image-video/status` 的 `rpc.registered` 由 `false` 变 `true`。
 
 ## 提示词库分「本集 / 本剧」+ 角色卡新增「生成角色提示词」并自动入本集提示词库（2026-12-04）
 
@@ -126,6 +169,17 @@
 - **宿主**：新增 `prompts/generate`（`{subject,kind?,note?,instructions?,skillId?,provider?,model?}` → `{text}`），只生成不落库；缺主体 / 缺文本模型都如实报错。已写进 `docs/API-SURFACE.md`。
 - **新增用例**：候选加入本集提示词库、生成角色提示词自动入本集 + 同名更新不堆副本、提示词库范围筛选与本集新建（客户端），`prompts/generate` 的拒绝与正常路径（宿主 RPC）。
 - 验证：typecheck 0 错；定向 `client-role-cards` / `client-prompt-library-panel` / `client-prompt-library` / `client-script-tabs` / `rpc-new-endpoints` 全绿。
+
+## 音轨变速按 speed 折算时长 + atempo 链式分解（2026-12-04）
+
+- 之前给音频片段设了变速，成片里那一段仍按原速铺满轨，声音与时间轴对不上。现在音频片段的显示/合成时长按 `speed` 折算（`原时长 / speed`），与视频片段同口径。
+- `atempo` 单次只接受 0.5–2.0 倍，超出会直接报错。改为链式分解：把目标倍率拆成若干个落在合法区间内的因子依次串联，任意倍率（如 0.25 / 3）都能正确变速。
+- 新增 `tests/timeline-audio.test.ts` 4 例固定折算与分解行为。
+
+## 全屏画布避开宿主窗控 + 校验文案改「流程」（2026-12-04）
+
+- 全屏画布原先铺满整个宿主窗口，顶部会压住窗口的最小化 / 最大化 / 关闭按钮，点不到。现在按宿主窗控高度留出安全边（`-webkit-app-region:no-drag` 同步收口）。
+- 导出/校验相关文案里的「校验通过」等措辞统一改用「流程」，与画布上「运行流程」的用词一致。
 
 ## [1.0.9] - 2026-12-04
 

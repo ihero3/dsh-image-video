@@ -51,7 +51,7 @@ import { projectStats } from '../workbench/project-stats.ts'
 import { estimateExport, formatBytes } from '../workbench/estimate.ts'
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the host connection merge (`ctx.connection`) and the handler signature.
-import type { ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionRpcHandler, HostConnectionRpc } from '@deepseek-ai/dsh-client-connection'
 import { groupRenderSets, retryError } from '../media/render-registry.ts'
 import { PLUGIN_VERSION } from '../version.ts'
 import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
@@ -120,10 +120,12 @@ export type { WorkbenchHealth }
 export interface WorkbenchRpcStatus {
   /** Channel the workbench registers under. */
   readonly channel: string
-  /** `true` once `connection.rpc.handle` returned (the web route exists). */
+  /** `true` once the web route exists. */
   readonly registered: boolean
   /** `true` while the plugin is still waiting for the deferred injects. */
   readonly awaiting: boolean
+  /** 注册成功走的是哪条路径：`raw` = 未代理 service，`public` = `connection.rpc.handle`。 */
+  readonly via?: 'raw' | 'public'
   /** Registration failure message, when it threw. */
   readonly error?: string
 }
@@ -3142,6 +3144,63 @@ function field(payload: unknown, key: string): unknown {
  * @param ctx - host context already carrying the `connection` service.
  * @param deps - host facts the answers are built from.
  */
+/** 原始（未代理）连接服务上的通道注册入口，只在 `rpc.handle` 抛错时兜底使用。 */
+interface RawHostConnection {
+  readonly register?: (owner: Context, channel: string, handler: ConnectionRpcHandler) => () => Promise<void>
+}
+
+/** 把任意 `unknown` 转成可读的错误文本。 */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 注册工作台通道：**优先**走未代理的原始 service，公开入口兜底。
+ *
+ * 现场失败（DSH 现行版本）：`connection` 是 Cordis 的 traceable 代理，`rpc`
+ * getter 内部把 owner 解析成了**提供 connection 的插件自己的 ctx**（它只注入
+ * 过 credentials），于是 `owner.effect(() => owner.webServer.register(…))`
+ * 抛出 `cannot get property "webServer" without inject`，通道根本没建起来，
+ * 页面每个请求都 405。`/image-video/status` 的 `rpc.error` 记的就是这条。
+ *
+ * 原始 service 路径已在现场验证可用：用 `Symbol.for('cordis.original')` 取回
+ * 未代理实例，直接以**调用方 ctx**（已注入 webServer）调用它的内部 `register`。
+ * 因此有 `register` 就先走它；没有（或调用失败）再退回公开的 `rpc.handle`。
+ * 两条都失败时把两个错误一起上报，方便现场定位。
+ */
+function registerRpcChannel(
+  ctx: Context,
+  connection: object,
+  channel: string,
+  handler: ConnectionRpcHandler,
+): { readonly remove: () => Promise<void>; readonly via: 'raw' | 'public' } {
+  const raw = (connection as unknown as Record<symbol, unknown>)[Symbol.for('cordis.original')] as
+    | RawHostConnection
+    | undefined
+  let rawError: unknown
+  if (raw !== undefined && typeof raw.register === 'function') {
+    try {
+      return { remove: raw.register(ctx, channel, handler), via: 'raw' }
+    } catch (error) {
+      rawError = error
+    }
+  }
+  // 公开入口只在实际要用到时才读：老版本 DSH 的 `rpc` getter 会捕获一个指向
+  // connection 插件自身 ctx 的 owner（见上方注释），读它本身无害，但没必要在
+  // raw 路径可用时先去碰它；留给「raw 缺失/失败」的兜底分支即可。
+  const rpc = (connection as { readonly rpc?: HostConnectionRpc }).rpc
+  if (rpc !== undefined) {
+    try {
+      return { remove: rpc.handle(channel, handler), via: 'public' }
+    } catch (error) {
+      throw rawError === undefined
+        ? error
+        : new Error(`原始 service register 失败：${messageOf(rawError)}；公开 rpc.handle 也失败：${messageOf(error)}`)
+    }
+  }
+  throw rawError ?? new Error('connection.rpc is unavailable')
+}
+
 export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void {
   status = { ...status, awaiting: true }
   ctx.effect(() => {
@@ -3160,12 +3219,13 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
       const auth = createAuthRpcHandler(ctx, typeof directory === 'string' && directory !== ''
         ? { settings: createAuthSettingsStore(join(directory, 'auth-settings.json')) }
         : {})
-      const remove = connection.rpc.handle(WORKBENCH_RPC_CHANNEL, async (endpoint, payload, signal, peer) =>
-        endpoint.startsWith('auth/') ? auth(endpoint, payload) : workbench(endpoint, payload, signal, peer))
-      status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false }
+      const handler: ConnectionRpcHandler = async (endpoint, payload, signal, peer) =>
+        endpoint.startsWith('auth/') ? auth(endpoint, payload) : workbench(endpoint, payload, signal, peer)
+      const registered = registerRpcChannel(ctx, connection, WORKBENCH_RPC_CHANNEL, handler)
+      status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false, via: registered.via }
       return () => {
         status = { channel: WORKBENCH_RPC_CHANNEL, registered: false, awaiting: false }
-        void remove()
+        void registered.remove()
       }
     } catch (error) {
       // 不抛出：注册失败不该连累工具与既有路由，但必须被记录（见 WorkbenchRpcStatus）。
