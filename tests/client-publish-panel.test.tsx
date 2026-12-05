@@ -94,6 +94,49 @@ describe('publish spec panel (P2-4)', () => {
     expect(host.exportOptions()?.publish?.title).toBe(tooLong)
   })
 
+  it('queues extra aspect ratios as separate slice renders and lists them as deliverables', async () => {
+    const { host, view } = await renderTimeline()
+    fireEvent.change(platformSelect(view), { target: { value: 'douyin' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-publish]')).toBeTruthy() })
+    // 平台自己的画幅（抖音 9:16）不该出现在切片里——重复渲一遍同一个尺寸没有意义
+    expect(view.container.querySelector('[data-timeline-publish-slice="9:16"]')).toBeNull()
+
+    fireEvent.click(view.container.querySelector('[data-timeline-publish-slice="1:1"]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-timeline-publish-slice="4:3"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-publish-slice="1:1"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    // 交付清单当场多出两个切片文件（文件名带画幅后缀），不用等导出
+    const files = view.container.querySelector('[data-timeline-publish-files]')?.textContent ?? ''
+    expect(files).toContain('霓虹雨夜-成片-douyin-1x1.mp4')
+    expect(files).toContain('霓虹雨夜-成片-douyin-4x3.mp4')
+
+    fireEvent.click(view.container.querySelector('[data-timeline-export]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.calls).toContain('timelines/render-ratios') })
+    // 切片是独立渲染任务，入参只带画幅；主成片仍走 publish 那条
+    expect(host.ratioPayloads.at(-1)?.ratios).toEqual(['1:1', '4:3'])
+    expect(host.exportOptions()?.publish).toMatchObject({ platform: 'douyin' })
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.publishSlicesSubmitted.replace('{n}', '2'))
+    })
+  })
+
+  it('keeps slice picks per timeline in the draft, and only derivable ratios come back', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.change(platformSelect(view), { target: { value: 'douyin' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-publish]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-timeline-publish-slice="1:1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-publish-slice="1:1"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    // 切到剧本页再回来：切片选择跟着时间轴草稿一起回来
+    fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-publish-slice="1:1"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+  })
+
   it('keeps the platform choice per timeline after switching modes', async () => {
     const { view } = await renderTimeline()
     fireEvent.change(platformSelect(view), { target: { value: 'bilibili' } })

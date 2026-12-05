@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-04.4'
+export const MODERN_THEME_VERSION = '2026-12-05.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -386,6 +386,9 @@ font-size:13px;line-height:1.55;
 .iv .iv-publish-field{flex:1 1 200px;min-width:0}
 .iv .iv-field-note{font-style:normal;margin-left:var(--iv-sp-2);color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
 .iv .iv-publish-files{flex:1 1 100%;min-width:0}
+/* 附带切片画幅：chips 行，允许换行（四种画幅在窄屏要能落两行） */
+.iv .iv-publish-slices{flex:1 1 100%;min-width:0}
+.iv .iv-publish-slice-row{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2);margin-top:var(--iv-sp-1)}
 .iv .iv-publish-files ul{margin:var(--iv-sp-1) 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--iv-sp-1)}
 .iv .iv-publish-files li{display:flex;gap:var(--iv-sp-2);align-items:baseline;font-size:var(--iv-fs-micro);color:var(--iv-tx3);min-width:0}
 .iv .iv-publish-files li b{font-weight:600;color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

@@ -36,6 +36,8 @@ import { planSubtitleClips } from '../workbench/subtitles.ts'
 import {
   PUBLISH_PLATFORMS, buildPublishMeta, charCount, planPublishBundle, type PlatformPreset,
 } from '../workbench/publish-spec.ts'
+// 附带切片画幅：与多比例渲染共用同一份可派生表，别手写一份
+import { DERIVABLE_RATIOS } from '../workbench/derive-ratios.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { RenderJob } from '../media/render-registry.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
@@ -873,8 +875,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * `P2-4` 发布规格：平台 + 文案。按时间轴存 localStorage（不同片子发不同平台，
    * 共用一份会让第二支片子上次选的平台莫名其妙被套上）。空平台 = 不启用。
    */
-  const [publishSpec, setPublishSpec] = useState<{ platform: string; title: string; description: string; tags: string }>({
-    platform: '', title: '', description: '', tags: '',
+  const [publishSpec, setPublishSpec] = useState<{
+    platform: string; title: string; description: string; tags: string; slices: readonly string[]
+  }>({
+    platform: '', title: '', description: '', tags: '', slices: [],
   })
   useEffect(() => {
     const id = timeline?.id
@@ -887,13 +891,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         title: typeof parsed?.title === 'string' ? parsed.title : '',
         description: typeof parsed?.description === 'string' ? parsed.description : '',
         tags: typeof parsed?.tags === 'string' ? parsed.tags : '',
+        // 只留能派生的画幅：草稿里可能留着旧版本/手改的串，带着它去渲染只会失败
+        slices: Array.isArray(parsed?.slices)
+          ? parsed.slices.filter((entry): entry is string => DERIVABLE_RATIOS.includes(entry as typeof DERIVABLE_RATIOS[number]))
+          : [],
       })
     } catch {
       // 存储不可用/内容坏了就当没存过：不该因为一条草稿读不出来就炸掉时间轴
-      setPublishSpec({ platform: '', title: '', description: '', tags: '' })
+      setPublishSpec({ platform: '', title: '', description: '', tags: '', slices: [] })
     }
   }, [timeline?.id])
-  const updatePublishSpec = (patch: Partial<{ platform: string; title: string; description: string; tags: string }>): void => {
+  const updatePublishSpec = (
+    patch: Partial<{ platform: string; title: string; description: string; tags: string; slices: readonly string[] }>,
+  ): void => {
     setPublishSpec(current => {
       const next = { ...current, ...patch }
       const id = timeline?.id
@@ -947,6 +957,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const bundle = planPublishBundle({
       platform: publishPlatform, ...context,
       hasSubtitles: timeline.tracks.some(track => track.kind === 'subtitle' && track.clips.length > 0),
+      // 切片是独立渲染任务，但清单里要如实列出——用户点导出前就该知道会多出几个文件
+      slices: publishSpec.slices,
     })
     return { meta, bundle }
   })()
@@ -6575,6 +6587,33 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 disabled={renderRunning}
                                 onChange={event => updatePublishSpec({ tags: event.target.value })} />
                             </label>
+                            {/* 附带切片画幅：每个画幅是一条独立渲染任务（各自进度、各自文件），
+                                不并进主成片——混在一个任务里进度语义会糊。清单里先列出来。 */}
+                            <div className="iv-publish-slices" data-timeline-publish-slices="true">
+                              <span className="iv-field-label" title={t('publishSlicesHint')}>{t('publishSlices')}</span>
+                              <div className="iv-publish-slice-row">
+                                {DERIVABLE_RATIOS.filter(ratio => ratio !== publishPlatform.ratio).map(ratio => {
+                                  const active = publishSpec.slices.includes(ratio)
+                                  return (
+                                    <button
+                                      key={ratio}
+                                      type="button"
+                                      className={`iv-chip ${active ? 'iv-chip--ok' : ''}`}
+                                      data-timeline-publish-slice={ratio}
+                                      aria-pressed={active}
+                                      disabled={renderRunning}
+                                      onClick={() => updatePublishSpec({
+                                        slices: active
+                                          ? publishSpec.slices.filter(entry => entry !== ratio)
+                                          : [...publishSpec.slices, ratio],
+                                      })}
+                                    >
+                                      {ratio}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
                             {/* 交付清单先摆出来：点导出之前就知道会拿到哪几个文件 */}
                             <div className="iv-publish-files" data-timeline-publish-files="true">
                               <span className="iv-field-label">{t('publishFiles')}</span>
@@ -6649,7 +6688,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           } catch {
                             // 历史记账失败静默：导出照常，历史里少一条
                           }
-                          setRenderJob(await apiRef.current.renderTimeline(
+                          const mainJob = await apiRef.current.renderTimeline(
                             timeline.id, timeline.projectId,
                             {
                               resolution: exportResolution, fps: exportFps, aspect: exportAspect,
@@ -6665,7 +6704,29 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     },
                                   },
                             },
-                          ))
+                          )
+                          setRenderJob(mainJob)
+                          // 附带切片：**另起渲染任务**（不是并进主成片）。提交失败只报切片，
+                          // 主成片已经排上队，不该因为它也报错。
+                          if (publishPlatform !== undefined && publishSpec.slices.length > 0) {
+                            try {
+                              const sliced = await apiRef.current.renderRatioSlices({
+                                timelineId: timeline.id, ratios: publishSpec.slices,
+                              })
+                              if (sliced.jobs.length > 0) {
+                                setNotice({ text: t('publishSlicesSubmitted').replace('{n}', String(sliced.jobs.length)), tone: 'info' })
+                              } else {
+                                setNotice({ text: t('publishSlicesNone'), tone: 'info' })
+                              }
+                              // 某个画幅派生不出来时如实点名，不静默跳过
+                              if (sliced.warnings.length > 0) setNotice({ text: sliced.warnings.join(' · '), tone: 'error' })
+                            } catch (error) {
+                              setNotice({
+                                text: `${t('publishSlicesFailed')}：${error instanceof Error ? error.message : String(error)}`,
+                                tone: 'error',
+                              })
+                            }
+                          }
                         })
                       }}>
                       <Icon name="download" />{t('exportStart')}

@@ -492,6 +492,11 @@ export type WorkbenchLocaleKey =
   | 'publishTagsPlaceholder'
   | 'publishFiles'
   | 'publishOk'
+  | 'publishSlices'
+  | 'publishSlicesHint'
+  | 'publishSlicesSubmitted'
+  | 'publishSlicesNone'
+  | 'publishSlicesFailed'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2081,6 +2086,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   publishTagsPlaceholder: 'Separate with spaces or commas',
   publishFiles: 'Deliverables',
   publishOk: 'Title and tags fit this platform.',
+  publishSlices: 'Extra aspect ratios',
+  publishSlicesHint: 'Each ratio is a separate render task with its own progress — not packed into the main export',
+  publishSlicesSubmitted: 'Queued {n} slice renders',
+  publishSlicesNone: 'None of the selected ratios can be derived from this timeline',
+  publishSlicesFailed: 'Slice renders were not queued',
   rename: 'Rename',
   save: 'Save',
   cancel: 'Cancel',
@@ -3657,6 +3667,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   publishTagsPlaceholder: '空格或逗号分隔',
   publishFiles: '交付文件',
   publishOk: '标题与话题都在该平台上限内。',
+  publishSlices: '附带切片画幅',
+  publishSlicesHint: '每个画幅是独立渲染任务、各自进度，不并进主成片',
+  publishSlicesSubmitted: '已提交 {n} 个切片渲染',
+  publishSlicesNone: '所选画幅都没法从这条时间轴派生出来',
+  publishSlicesFailed: '切片渲染未提交',
   rename: '改名',
   save: '保存',
   cancel: '取消',

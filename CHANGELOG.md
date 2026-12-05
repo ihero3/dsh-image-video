@@ -1,3 +1,15 @@
+## 实施第十五轮：把多比例切片接进「一次导出」（P2-4 收尾，2026-12-05）
+
+- **背景**：P2-4 的验收写的是「一次导出产出成片+封面+SRT+清单+多比例切片」，而切片一直只有独立的 `timelines/render-ratios` 入口——用户得记着手动点第二次。缺口在**交互**，不在渲染。
+- **没有**把切片塞进主成片任务：第八轮判断过「切片是多次编码，混在一个任务里进度语义会糊」，这一轮继续守。做法是**一次点击、多个任务**：
+  - 发布面板新增「附带切片画幅」chips（`data-timeline-publish-slice`），候选取 `DERIVABLE_RATIOS` 并**排除平台自己那档**（抖音 9:16 再切一次 9:16 没有意义）。
+  - 选中即进交付清单（`planPublishBundle` 的 `slices` 参数本来就有），文件名带 `-1x1` / `-4x3` 后缀——点导出前就能看见会多出哪几个文件。
+  - 点导出：先提交主成片（带 `publish`），再调 `timelines/render-ratios` **另起 N 个渲染任务**。主成片照常排队；切片提交失败只报切片（主成片已经排上，不该连带报错）；某个画幅派生不出来用 `warnings` 点名。
+  - 切片选择随平台草稿一起存 localStorage（同一个 key），读回时**只认能派生的画幅**——旧版本或手改的串带着去渲染只会失败。
+- **文案**：5 个新键中英三处同步（`publishSlices` / `publishSlicesHint` / `publishSlicesSubmitted` / `publishSlicesNone` / `publishSlicesFailed`）；`.iv-publish-slices` / `.iv-publish-slice-row` 只用现成令牌，`MODERN_THEME_VERSION` → `2026-12-05.1`。
+- **仍未做**：「批量导出」（跨时间轴 / 跨集一次导出）——那是另一种交互（多选时间轴 + 批量排队），与这一轮的「单次导出带切片」不是一回事，且要多一套任务归属与失败汇总；`SRT` 目前走 `subtitles/export` 单端点，清单里列出了文件名但没随发布包一起落盘，也留着。
+- 验证：typecheck 通过；定向 `client-publish-panel` 6（含新增 2）+ `render-publish*` / `publish-spec` / 设计系统门禁 66 全绿；全量 **262 文件通过 / 3 跳过，1825 通过 / 5 跳过 / 0 失败**（较上一轮 1823：+2 例，文件数不变）；`pnpm exec tsdown` 通过；`check:bundle` 通过（入口 30,300 B 占 84%，总产物 raw 2,089,661 / gzip 477,902 占 86%）。
+
 ## 实施第十四轮：provider 回执与批内失败提示（P2-1 后半段，2026-12-05）
 
 - **背景**：第十二轮点名的「provider 健康度未做」不是宿主不给——生成工具**本来就报** `provider` / `model` / `notes`（`GenerateImageOutput` / `GenerateVideoOutput` 都有字段），是宿主 `media/generate` 没带出来、任务账本只写了装配时的激活服务商。这一轮把这条断链接上。
