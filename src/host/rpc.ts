@@ -16,7 +16,8 @@ import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.t
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
 import {
-  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, parseReviewNotes, planReviewTargets,
+  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, coerceReviewNotes, parseReviewNotes,
+  planReviewTargets,
 } from '../workbench/review-package.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
 import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media/model-catalog.ts'
@@ -81,6 +82,7 @@ import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
+import { timelineDurationMs } from '../workbench/timeline.ts'
 import { exportProjectPackage, exportResourcePackage, importProjectPackage, importResourcePackage } from '../workbench/package.ts'
 import type { GenerationRegistry } from '../workbench/cancel.ts'
 import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
@@ -2915,6 +2917,16 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const result = parseReviewNotes(parsed, manifest, existing)
       const saved = await deps.store.saveReviewNotes(timelineId, result.notes)
       return { ...result, notes: saved }
+    }
+    // 整份写回（目前只有「标记已处理 / 撤销」用）。走整份覆盖而不是补丁：评论是同一份
+    // 文档的一个字段，补丁式接口会让「删一条」另开一个端点、两处并发写入各说各话。
+    case 'review/notes-save': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      // 不校验目标是否还在时间轴上：片段被删后评论仍是「孤儿」要留着，不是脏数据
+      const notes = coerceReviewNotes(field(payload, 'notes'), timelineDurationMs(timeline.tracks))
+      return { notes: await deps.store.saveReviewNotes(timelineId, notes) }
     }
     case 'timelines/renders':
       // `A56`：成片集归组（按项目+时间轴；只读聚合、纯加法字段，老客户端不受影响）

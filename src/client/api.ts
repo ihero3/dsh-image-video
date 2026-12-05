@@ -1127,6 +1127,13 @@ export interface WorkbenchApi {
     path?: string
     base64?: string
   }) => Promise<ReviewNoteImport>
+  /**
+   * 整份写回这条时间轴的评论（本地「标记已处理 / 撤销」用）。
+   *
+   * 宿主按当前时间轴时长校验时间码与形状，形状不对就**报错**而不是静默丢：
+   * 整份覆盖时悄悄少几条，等于替用户删了评审意见。
+   */
+  saveReviewNotes: (timelineId: string, notes: readonly ReviewNote[]) => Promise<readonly ReviewNote[]>
   /** Export jobs, newest first. */
   listRenders: (projectId?: string) => Promise<RenderJob[]>
   /** Cancel a running export. */
@@ -1417,6 +1424,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     listReviewNotes: async timelineId =>
       (await call<{ notes: ReviewNote[] }>('review/notes', { timelineId })).notes,
     importReviewNotes: async input => call<ReviewNoteImport>('review/notes-import', input),
+    saveReviewNotes: async (timelineId, notes) =>
+      (await call<{ notes: ReviewNote[] }>('review/notes-save', { timelineId, notes })).notes,
     listRenders: async projectId =>
       (await call<{ renders: RenderJob[] }>('timelines/renders', projectId === undefined ? {} : { projectId })).renders,
     cancelRender: async renderId => (await call<{ cancelled: boolean }>('timelines/render-cancel', { renderId })).cancelled,

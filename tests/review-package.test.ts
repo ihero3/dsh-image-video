@@ -7,9 +7,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_REVIEW_BODY, MAX_REVIEW_NOTES, REVIEW_PROXY_BITRATE_KBPS,
-  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, notesAt,
-  parseReviewNotes, planReviewTargets,
-  type ReviewManifest,
+  buildReviewFileName, buildReviewManifest, buildReviewProxyFormat, buildReviewRows, coerceReviewNotes, notesAt,
+  parseReviewNotes, planReviewTargets, reviewNoteStats, setNoteResolved,
+  type ReviewManifest, type ReviewNote,
 } from '../src/workbench/review-package.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
@@ -206,5 +206,110 @@ describe('按播放位置取评论（notesAt）', () => {
     ]
     expect(notesAt(notes, 1050).map(note => note.id)).toEqual(['n1'])
     expect(notesAt(notes, 3000)).toEqual([])
+  })
+})
+
+describe('审片意见列表（buildReviewRows / reviewNoteStats）', () => {
+  const targets = planReviewTargets(timeline())
+  const note = (patch: Partial<ReviewNote> & Pick<ReviewNote, 'id'>): ReviewNote => ({
+    targetKind: 'shot', targetId: 's1', author: '导演', body: patch.id, ...patch,
+  })
+
+  it('按时间轴位置排序，不看导入顺序；同一镜内按评论自己的时间码', () => {
+    const rows = buildReviewRows([
+      note({ id: 'late', targetKind: 'shot', targetId: 's2', atMs: 3500 }),
+      // s2 起点 3000，s1 起点 0：导入顺序反了也要按画面位置排
+      note({ id: 'early', targetKind: 'shot', targetId: 's1', atMs: 2000 }),
+      note({ id: 's1-start', targetKind: 'shot', targetId: 's1' }),
+    ], targets)
+    expect(rows.map(row => row.note.id)).toEqual(['s1-start', 'early', 'late'])
+    // 没有 atMs 的用锚点起点：面板上要有时间码可点
+    expect(rows[0]?.atMs).toBe(0)
+    expect(rows[2]?.atMs).toBe(3500)
+  })
+
+  it('目标已删的评论留着并标孤儿，排在最后；整片意见不算孤儿', () => {
+    const rows = buildReviewRows([
+      note({ id: 'whole', targetKind: 'timeline', targetId: 'timeline' }),
+      note({ id: 'gone', targetKind: 'clip', targetId: 'c-deleted', atMs: 900 }),
+      note({ id: 'live', targetKind: 'shot', targetId: 's2' }),
+    ], targets)
+    expect(rows.map(row => row.note.id)).toEqual(['whole', 'live', 'gone'])
+    expect(rows.map(row => row.orphan)).toEqual([false, false, true])
+    // 孤儿的 target 不能凭空造一个（面板据此禁用「定位」）
+    expect(rows[2]?.target).toBeUndefined()
+  })
+
+  it('统计把孤儿单列，不与「已处理」混算', () => {
+    const stats = reviewNoteStats(buildReviewRows([
+      note({ id: 'a', targetKind: 'shot', targetId: 's1' }),
+      note({ id: 'b', targetKind: 'shot', targetId: 's1', resolved: true }),
+      note({ id: 'c', targetKind: 'clip', targetId: 'c-gone' }),
+    ], targets))
+    expect(stats).toEqual({ total: 3, pending: 1, resolved: 1, orphan: 1 })
+  })
+})
+
+describe('setNoteResolved', () => {
+  it('只改目标那条，原数组不动；撤销写回 false（与缺省等价）', () => {
+    const before: readonly ReviewNote[] = [
+      { id: 'a', targetKind: 'shot', targetId: 's1', author: '导演', body: '一' },
+      { id: 'b', targetKind: 'shot', targetId: 's1', author: '导演', body: '二' },
+    ]
+    const marked = setNoteResolved(before, 'a', true)
+    expect(marked[0]?.resolved).toBe(true)
+    expect(marked[1]?.resolved).toBeUndefined()
+    // 原数组不能被动过（客户端拿旧快照回滚时要还回原样）
+    expect(before[0]?.resolved).toBeUndefined()
+
+    const reopened = setNoteResolved(marked, 'a', false)
+    expect(reopened[0]?.resolved).toBe(false)
+  })
+
+  it('id 不存在时原样返回，不造一条新评论', () => {
+    const before: readonly ReviewNote[] = [
+      { id: 'a', targetKind: 'shot', targetId: 's1', author: '导演', body: '一' },
+    ]
+    expect(setNoteResolved(before, 'nope', true)).toEqual(before)
+  })
+})
+
+describe('coerceReviewNotes（端点写回前的校验）', () => {
+  it('接受孤儿锚点：目标删了评论还在是正常状态，不是脏数据', () => {
+    const notes = coerceReviewNotes([{
+      id: 'n1', targetKind: 'clip', targetId: 'c-deleted', body: '这段删掉了',
+    }], 5000)
+    expect(notes[0]?.targetId).toBe('c-deleted')
+  })
+
+  it('规整字段：匿名作者、整片锚点强制 targetId、非法 createdAt 丢掉', () => {
+    const notes = coerceReviewNotes([{
+      id: ' n1 ', targetKind: 'timeline', targetId: 'whatever', body: ' 整体偏慢 ',
+      author: '   ', createdAt: 'not-a-date', resolved: true,
+    }], 5000)
+    expect(notes[0]).toEqual({
+      id: 'n1', targetKind: 'timeline', targetId: 'timeline', author: '匿名', body: '整体偏慢', resolved: true,
+    })
+  })
+
+  it('形状不对一律抛错并指出第几条（整份覆盖时静默丢就是删数据）', () => {
+    const bad: Array<{ why: string; raw: unknown }> = [
+      { why: '必须是评论数组', raw: { notes: [] } },
+      { why: '第 2 条评论缺少 id', raw: [{ id: 'a', targetKind: 'clip', targetId: 'c1', body: 'x' }, { targetKind: 'clip', targetId: 'c1', body: 'y' }] },
+      { why: '正文是空的', raw: [{ id: 'a', targetKind: 'clip', targetId: 'c1', body: '  ' }] },
+      { why: '不认识', raw: [{ id: 'a', targetKind: 'segment', targetId: 'seg1', body: 'x' }] },
+      { why: '超出 0–5000ms', raw: [{ id: 'a', targetKind: 'clip', targetId: 'c1', body: 'x', atMs: 5001 }] },
+      { why: 'id a 与前面重复', raw: [{ id: 'a', targetKind: 'clip', targetId: 'c1', body: 'x' }, { id: 'a', targetKind: 'clip', targetId: 'c2', body: 'y' }] },
+    ]
+    for (const item of bad) {
+      expect(() => coerceReviewNotes(item.raw, 5000), item.why).toThrow(item.why)
+    }
+  })
+
+  it('超过条数上限直接拒整份，不是截断', () => {
+    const many = Array.from({ length: MAX_REVIEW_NOTES + 1 }, (_, index) => ({
+      id: `n${index}`, targetKind: 'timeline', body: 'x',
+    }))
+    expect(() => coerceReviewNotes(many, 5000)).toThrow(`最多 ${MAX_REVIEW_NOTES}`)
   })
 })

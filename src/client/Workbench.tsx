@@ -41,7 +41,10 @@ import { DERIVABLE_RATIOS } from '../workbench/derive-ratios.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { RenderJob } from '../media/render-registry.ts'
 // 审片清单（`P2-3` L1）：只借类型算「几镜 / 几条评论 / 有没有字幕」，不在这儿重新推导
-import { notesForClip, type ReviewManifest, type ReviewNote } from '../workbench/review-package.ts'
+import {
+  buildReviewRows, notesForClip, planReviewTargets, reviewNoteStats, setNoteResolved,
+  type ReviewManifest, type ReviewNote,
+} from '../workbench/review-package.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
 import { VirtualList } from './VirtualList.tsx'
 import { PaneBoundary } from './PaneBoundary.tsx'
@@ -935,6 +938,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [reviewImportDraft, setReviewImportDraft] = useState('')
   /** 导入结果（成功条数 + 被拒条目），空串表示这次还没导过。 */
   const [reviewImportSummary, setReviewImportSummary] = useState<string | undefined>(undefined)
+  /**
+   * 审片意见面板：默认收起。
+   * 角标只能一格一格看，评审人提了十几条时要有个地方逐条过（按时间轴位置排、能跳、能标已处理）。
+   */
+  const [reviewBoardOpen, setReviewBoardOpen] = useState(false)
+  /** 只看待处理：审片过程常用（改完一条划掉一条，别让已处理的占着屏）。 */
+  const [reviewPendingOnly, setReviewPendingOnly] = useState(false)
   const [health, setHealth] = useState<HealthState>({ status: 'checking' })
   // B6 导出面板：分辨率 / 帧率 / 宽高比选择（默认 = 跟随模型 / 30fps / 16:9）。
   const [exportResolution, setExportResolution] = useState('default')
@@ -969,6 +979,41 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       .catch(() => { if (!cancelled) setReviewNotes([]) })
     return () => { cancelled = true }
   }, [timeline?.id])
+  /**
+   * 审片意见列表的派生数据。依赖 `timeline` 对象本身（不只 id）：片段被删/挪动后
+   * 锚点与时间码要跟着重算，否则面板还按旧位置排、点「定位」跳到错的时刻。
+   * 评论量级是几十条，重算代价可以忽略。
+   */
+  const reviewRows = useMemo(
+    () => timeline === undefined ? [] : buildReviewRows(reviewNotes, planReviewTargets(timeline)),
+    [reviewNotes, timeline],
+  )
+  const reviewStats = useMemo(() => reviewNoteStats(reviewRows), [reviewRows])
+  // 「只看待处理」保留孤儿：目标失效的评论同样没被处理，藏起来就是掩盖问题
+  const reviewVisibleRows = reviewPendingOnly
+    ? reviewRows.filter(row => row.orphan || row.note.resolved !== true)
+    : reviewRows
+  /** 改一条评论的「已处理」状态：先落本地状态（界面立即有反馈），再整份写回宿主。 */
+  const toggleReviewResolved = (note: ReviewNote): void => {
+    const id = timeline?.id
+    if (id === undefined) return
+    const next = setNoteResolved(reviewNotes, note.id, note.resolved !== true)
+    setReviewNotes(next)
+    void run(async () => {
+      try {
+        // 用宿主返回的列表覆盖：它才是唯一真源（并发写/校验口径都以它为准）
+        const saved = await apiRef.current.saveReviewNotes(id, next)
+        setReviewNotes(saved)
+      } catch (error) {
+        // 写失败要把界面退回原样：显示出「已处理」而盘上没有，下次打开会莫名其妙变回待处理
+        setReviewNotes(reviewNotes)
+        setNotice({
+          text: t('reviewBoardSaveFailed').replace('{detail}', error instanceof Error ? error.message : String(error)),
+          tone: 'error',
+        })
+      }
+    })
+  }
   const updatePublishSpec = (
     patch: Partial<{ platform: string; title: string; description: string; tags: string; slices: readonly string[] }>,
   ): void => {
@@ -7119,6 +7164,104 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         timelineId={timeline?.id}
                         onNotice={(text, tone) => { setNotice({ text, tone }) }} />
                       <RatioSlicesPanel api={apiRef.current} t={t} timelineId={timeline?.id} projectId={activeId} />
+                    </div>
+                  </details>
+                  {/* `P2-3` L1 审片意见列表：片段角标只能一格一格点开看，评审人一次
+                      提十几条时得有个地方逐条过——按时间轴位置排、能跳过去、能划掉。
+                      数据与角标同源（同一个 `reviewNotes`），不另存一份。 */}
+                  <details className="iv-review-board" data-timeline-review-board={String(reviewStats.pending)}
+                    open={reviewBoardOpen}
+                    onToggle={event => { setReviewBoardOpen(event.currentTarget.open) }}>
+                    <summary className="iv-disclosure-head">
+                      <Icon name="clipboard" size={12} />{t('reviewBoardTitle')}
+                      <span
+                        className={`iv-chip${reviewStats.pending === 0 ? ' iv-chip--ok' : ' iv-chip--run'}`}
+                        data-timeline-review-board-pending={String(reviewStats.pending)}
+                      >
+                        {t('reviewBoardPending').replace('{n}', String(reviewStats.pending))}
+                        {` · ${t('reviewBoardResolvedCount').replace('{n}', String(reviewStats.resolved))}`}
+                      </span>
+                      <Icon name="chevron" size={11} className="iv-caret" />
+                    </summary>
+                    <div className="iv-review-board-body" data-timeline-review-board-body="true">
+                      {reviewNotes.length === 0
+                        ? <p className="iv-meta" data-timeline-review-board-empty="true">{t('reviewBoardEmpty')}</p>
+                        : (
+                          <>
+                            <div className="iv-review-board-head">
+                              {reviewStats.orphan === 0
+                                ? null
+                                : (
+                                  <span className="iv-chip iv-chip--warn" data-timeline-review-orphans={String(reviewStats.orphan)}>
+                                    {t('reviewBoardOrphanCount').replace('{n}', String(reviewStats.orphan))}
+                                  </span>
+                                )}
+                              <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                data-timeline-review-filter={reviewPendingOnly ? 'all' : 'pending'}
+                                aria-pressed={reviewPendingOnly ? 'true' : 'false'}
+                                onClick={() => { setReviewPendingOnly(current => !current) }}>
+                                {reviewPendingOnly ? t('reviewBoardShowAll') : t('reviewBoardPendingOnly')}
+                              </button>
+                            </div>
+                            {reviewVisibleRows.length === 0
+                              ? <p className="iv-meta" data-timeline-review-board-clear="true">{t('reviewBoardAllResolved')}</p>
+                              : null}
+                            <ul className="iv-review-list">
+                              {reviewVisibleRows.map(row => {
+                                const target = row.target
+                                // 锚点 → 片段：`shot` 按 `shotId` 找，`clip` 直接就是片段 id。
+                                // 找不到片段就只 seek，不硬选中一个别的片段。
+                                const clipId = target === undefined
+                                  ? undefined
+                                  : target.targetKind === 'shot'
+                                    ? timeline.tracks.find(candidate => candidate.kind === 'video')
+                                      ?.clips.find(clip => clip.shotId === target.targetId)?.id
+                                    : target.targetId
+                                const done = row.note.resolved === true
+                                return (
+                                  <li
+                                    key={row.note.id}
+                                    className={`iv-review-row${done ? ' iv-review-row--done' : ''}${row.orphan ? ' iv-review-row--orphan' : ''}`}
+                                    data-timeline-review-row={row.note.id}
+                                    data-timeline-review-row-state={row.orphan ? 'orphan' : done ? 'resolved' : 'pending'}
+                                  >
+                                    <div className="iv-review-meta">
+                                      <span className="iv-review-tc">{timecode(row.atMs)}</span>
+                                      <span className="iv-review-anchor">
+                                        {row.orphan
+                                          ? t('reviewBoardOrphan')
+                                          : target === undefined
+                                            ? t('reviewBoardWhole')
+                                            : t('reviewBoardShot').replace('{n}', String(target.index))}
+                                      </span>
+                                      <span className="iv-review-author">{row.note.author}</span>
+                                    </div>
+                                    <p className="iv-review-text">{row.note.body}</p>
+                                    <div className="iv-review-actions">
+                                      <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                        data-timeline-review-goto={row.note.id}
+                                        disabled={row.orphan}
+                                        title={row.orphan ? t('reviewBoardOrphan') : t('reviewBoardGoTo')}
+                                        onClick={() => {
+                                          setPreviewMs(row.atMs)
+                                          if (clipId !== undefined) setSelectedClipId(clipId)
+                                        }}>
+                                        {t('reviewBoardGoTo')}
+                                      </button>
+                                      <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                        data-timeline-review-resolve={row.note.id}
+                                        aria-pressed={done ? 'true' : 'false'}
+                                        onClick={() => { toggleReviewResolved(row.note) }}>
+                                        <Icon name={done ? 'chevron' : 'check'} size={11} />
+                                        {done ? t('reviewBoardReopen') : t('reviewBoardResolve')}
+                                      </button>
+                                    </div>
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          </>
+                        )}
                     </div>
                   </details>
                   <p className="iv-meta">{t('previewNote')}</p>

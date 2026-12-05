@@ -516,6 +516,22 @@ export type WorkbenchLocaleKey =
   | 'reviewNotesImported'
   | 'reviewNotesRejected'
   | 'reviewNotesBadge'
+  | 'reviewBoardTitle'
+  | 'reviewBoardPending'
+  | 'reviewBoardResolvedCount'
+  | 'reviewBoardOrphanCount'
+  | 'reviewBoardPendingOnly'
+  | 'reviewBoardShowAll'
+  | 'reviewBoardEmpty'
+  | 'reviewBoardOrphan'
+  | 'reviewBoardShot'
+  | 'reviewBoardWhole'
+  | 'reviewBoardGoTo'
+  | 'reviewBoardResolve'
+  | 'reviewBoardReopen'
+  | 'reviewBoardSaveFailed'
+  | 'reviewBoardAllResolved'
+  | 'reviewBoardResolvedNote'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2127,6 +2143,22 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   reviewNotesImported: 'Imported {added} comments ({duplicates} duplicates skipped)',
   reviewNotesRejected: '{n} not taken: {detail}',
   reviewNotesBadge: '{n} comments',
+  reviewBoardTitle: 'Review comments',
+  reviewBoardPending: 'Pending {n}',
+  reviewBoardResolvedCount: 'Resolved {n}',
+  reviewBoardOrphanCount: 'Target gone {n}',
+  reviewBoardPendingOnly: 'Pending only',
+  reviewBoardShowAll: 'Show all',
+  reviewBoardEmpty: 'No comments yet. Export a review copy, then bring back what the reviewer sends with "Import comments".',
+  reviewBoardOrphan: 'Shot no longer in the timeline',
+  reviewBoardShot: 'Shot {n}',
+  reviewBoardWhole: 'Whole timeline',
+  reviewBoardGoTo: 'Jump to this moment',
+  reviewBoardResolve: 'Mark resolved',
+  reviewBoardReopen: 'Reopen',
+  reviewBoardSaveFailed: 'Could not save comments: {detail}',
+  reviewBoardAllResolved: 'Nothing pending — switch to "Show all" to review the resolved ones.',
+  reviewBoardResolvedNote: 'Comment marked resolved',
   exportAllFailed: '{n} timelines could not be queued',
   exportAllNone: 'No timeline in this project has video content yet',
   rename: 'Rename',
@@ -3727,6 +3759,22 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   reviewNotesImported: '已导入 {added} 条评论（{duplicates} 条重复已跳过）',
   reviewNotesRejected: '{n} 条未收下：{detail}',
   reviewNotesBadge: '{n} 条评论',
+  reviewBoardTitle: '审片意见',
+  reviewBoardPending: '待处理 {n}',
+  reviewBoardResolvedCount: '已处理 {n}',
+  reviewBoardOrphanCount: '目标已失效 {n}',
+  reviewBoardPendingOnly: '只看待处理',
+  reviewBoardShowAll: '显示全部',
+  reviewBoardEmpty: '还没有审片意见。先导出审片包，评审人回传后用「导入评论」带回来。',
+  reviewBoardOrphan: '所属镜头已不在时间轴上',
+  reviewBoardShot: '镜头 {n}',
+  reviewBoardWhole: '整片',
+  reviewBoardGoTo: '定位到这个时刻',
+  reviewBoardResolve: '标记已处理',
+  reviewBoardReopen: '撤销已处理',
+  reviewBoardSaveFailed: '评论保存失败：{detail}',
+  reviewBoardAllResolved: '待处理已清空——切回「显示全部」可以回看已处理的。',
+  reviewBoardResolvedNote: '已标记为处理',
   exportAllFailed: '{n} 条时间轴没能排入',
   exportAllNone: '本项目还没有任何时间轴带视频内容',
   rename: '改名',

@@ -362,6 +362,159 @@ export function parseReviewNotes(
   return { notes: [...existing, ...notes], added, duplicates, rejected }
 }
 
+/** 审片意见列表里的一行。 */
+export interface ReviewNoteRow {
+  readonly note: ReviewNote
+  /** 命中的锚点；`undefined` = 这段画面已不在时间轴上（整片意见除外）。 */
+  readonly target?: ReviewTarget
+  /** 在时间轴上的位置（毫秒）：优先评论自己的 `atMs`，否则用锚点起点。 */
+  readonly atMs: number
+  /**
+   * 目标已不在时间轴上（片段被删 / 换了片子再导回来）。
+   * 这类评论**照样列出来**——评审人写的意见不能因为本地改了剪辑就静默消失。
+   */
+  readonly orphan: boolean
+}
+
+/** 审片意见的统计（面板头部 / 导出条按钮都读它）。 */
+export interface ReviewNoteStats {
+  readonly total: number
+  readonly pending: number
+  readonly resolved: number
+  readonly orphan: number
+}
+
+/**
+ * 把评论挂到锚点上并按时间轴位置排序（审片意见列表面板用）。
+ *
+ * 排序口径与 `planReviewTargets` 一致：先按画面在时间轴上的位置，
+ * 同一位置再按评论自己的时间码。目标已删的排最后——它们没有位置，
+ * 插进时间序列里会让人以为还挂在某一镜上。
+ *
+ * @param notes - 全部评论。
+ * @param targets - 当前时间轴的锚点（`planReviewTargets(timeline)`）。
+ * @returns 排好序的行。
+ */
+export function buildReviewRows(notes: readonly ReviewNote[], targets: readonly ReviewTarget[]): ReviewNoteRow[] {
+  const byKey = new Map(targets.map(target => [`${target.targetKind}:${target.targetId}`, target]))
+  const rows: ReviewNoteRow[] = notes.map(note => {
+    const target = byKey.get(`${note.targetKind}:${note.targetId}`)
+    // 整片意见（`targetKind: 'timeline'`）没有对应片段，但不属于「孤儿」
+    const orphan = target === undefined && note.targetKind !== 'timeline'
+    return {
+      note,
+      ...target === undefined ? {} : { target },
+      atMs: note.atMs ?? target?.startMs ?? 0,
+      orphan,
+    }
+  })
+  // 有锚点的在前（按位置），孤儿在后；`Array.prototype.sort` 稳定，同位置保持导入顺序
+  return rows.sort((left, right) => Number(left.orphan) - Number(right.orphan) || left.atMs - right.atMs)
+}
+
+/**
+ * 统计待处理 / 已处理 / 孤儿条数（「已处理」不把孤儿算进去，两者是不同的问题）。
+ * @param rows - `buildReviewRows` 的结果。
+ * @returns 计数。
+ */
+export function reviewNoteStats(rows: readonly ReviewNoteRow[]): ReviewNoteStats {
+  let pending = 0
+  let resolved = 0
+  let orphan = 0
+  for (const row of rows) {
+    if (row.orphan) { orphan += 1; continue }
+    if (row.note.resolved === true) resolved += 1
+    else pending += 1
+  }
+  return { total: rows.length, pending, resolved, orphan }
+}
+
+/**
+ * 改一条评论的「已处理」状态（本地唯一的写入口，端点 `review/notes-save` 存整份）。
+ *
+ * 撤销时写 `resolved: false` 而不是删字段：宿主与解析只认 `true`，
+ * `false` 与缺省等价，但保留字段让写入前后的对象形状一致，便于对账。
+ *
+ * @param notes - 全部评论。
+ * @param id - 要改的评论 id（不存在时原样返回，不凭空造一条）。
+ * @param resolved - 是否已处理。
+ * @returns 新数组（原数组不动）。
+ */
+export function setNoteResolved(
+  notes: readonly ReviewNote[],
+  id: string,
+  resolved: boolean,
+): ReviewNote[] {
+  return notes.map(note => note.id === id ? { ...note, resolved } : note)
+}
+
+/**
+ * 校验客户端要写回的整份评论（端点 `review/notes-save`）。
+ *
+ * 与 `parseReviewNotes` 的差别：**不校验目标是否还在时间轴上**——评论可能指向
+ * 已被删掉的片段，那正是「孤儿」状态，要能存下来并在面板里点名。
+ * 但形状必须干净：空正文、未知锚点类型、越界时间码一律抛错，
+ * 不静默丢弃（整份覆盖时静默丢弃等于删数据）。
+ *
+ * @param raw - 客户端送来的数组。
+ * @param durationMs - 当前时间轴时长（`atMs` 的上界）。
+ * @returns 规整后的评论。
+ * @throws {Error} 形状不对 / 超上限 / 时间码越界 / id 重复时（消息里指出第几条）。
+ */
+export function coerceReviewNotes(raw: unknown, durationMs: number): ReviewNote[] {
+  if (!Array.isArray(raw)) throw new Error('notes 必须是评论数组（整份列表）')
+  if (raw.length > MAX_REVIEW_NOTES) {
+    throw new Error(`一条时间轴最多 ${MAX_REVIEW_NOTES} 条评论，收到 ${raw.length} 条`)
+  }
+  const seen = new Set<string>()
+  const notes: ReviewNote[] = []
+  for (const [index, entry] of raw.entries()) {
+    const record = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : undefined
+    const label = `第 ${index + 1} 条评论`
+    const id = typeof record?.id === 'string' ? record.id.trim() : ''
+    const body = typeof record?.body === 'string' ? record.body.trim() : ''
+    if (id === '') throw new Error(`${label}缺少 id`)
+    if (seen.has(id)) throw new Error(`${label}的 id ${id} 与前面重复`)
+    if (body === '') throw new Error(`${label}（${id}）正文是空的`)
+    if (body.length > MAX_REVIEW_BODY) throw new Error(`${label}（${id}）正文超过 ${MAX_REVIEW_BODY} 字`)
+    const rawKind = record?.targetKind
+    if (rawKind !== 'shot' && rawKind !== 'clip' && rawKind !== 'timeline') {
+      throw new Error(`${label}（${id}）锚点类型 ${String(rawKind)} 不认识（只认 shot / clip / timeline）`)
+    }
+    const targetId = rawKind === 'timeline' ? 'timeline' : (typeof record?.targetId === 'string' ? record.targetId.trim() : '')
+    if (targetId === '') throw new Error(`${label}（${id}）缺少 targetId`)
+    let atMs: number | undefined
+    if (record?.atMs !== undefined) {
+      const value = record.atMs
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > durationMs) {
+        throw new Error(`${label}（${id}）时间码 ${String(value)} 超出 0–${durationMs}ms`)
+      }
+      atMs = Math.round(value)
+    }
+    if (record?.resolved !== undefined && typeof record.resolved !== 'boolean') {
+      throw new Error(`${label}（${id}）的 resolved 必须是 true / false`)
+    }
+    const author = typeof record?.author === 'string' && record.author.trim() !== ''
+      ? record.author.trim().slice(0, MAX_REVIEW_AUTHOR)
+      : '匿名'
+    const createdAt = typeof record?.createdAt === 'string' && !Number.isNaN(Date.parse(record.createdAt))
+      ? record.createdAt
+      : undefined
+    seen.add(id)
+    notes.push({
+      id,
+      targetKind: rawKind,
+      targetId,
+      ...atMs === undefined ? {} : { atMs },
+      author,
+      body,
+      ...createdAt === undefined ? {} : { createdAt },
+      ...record?.resolved === true ? { resolved: true } : {},
+    })
+  }
+  return notes
+}
+
 /**
  * 从评论里挑出要显示在某个时刻的那些（时间轴面板用）。
  * @param notes - 全部评论。

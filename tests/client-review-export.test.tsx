@@ -232,3 +232,117 @@ describe('review copy export (P2-3 L1)', () => {
     expect(reviewButton(view).disabled).toBe(true)
   })
 })
+
+describe('审片意见列表（P2-3 L1 本地侧）', () => {
+  const note = (id: string, targetId: string, body: string, patch: Partial<ReviewNote> = {}): ReviewNote => ({
+    id, targetKind: 'clip', targetId, author: '导演', body, ...patch,
+  })
+  const rows = (view: ReturnType<typeof render>): Element[] =>
+    [...view.container.querySelectorAll('[data-timeline-review-row]')]
+
+  it('按时间轴位置排（不看导入顺序），点「定位」把播放头挪到该时刻并选中片段', async () => {
+    const { view } = await renderWith(timelineRow(), {
+      reviewNotes: {
+        'tml-a': [
+          // 后一镜的意见排在前面：面板顺序必须按画面位置，否则逐条过片会被带着来回跳
+          note('n2', 'tml-a-c2', '这镜留着', { atMs: 2500 }),
+          note('n1', 'tml-a-c1', '这里太快'),
+        ],
+      },
+    })
+    await waitFor(() => { expect(rows(view)).toHaveLength(2) })
+    expect(rows(view).map(row => row.getAttribute('data-timeline-review-row'))).toEqual(['n1', 'n2'])
+    // 没有 atMs 的评论用锚点起点（第一个片段 0ms），面板上一定有可点的时间码
+    expect(rows(view)[0]?.textContent).toContain('0:00.0')
+
+    fireEvent.click(view.container.querySelector('[data-timeline-review-goto="n2"]') as HTMLElement)
+    const playhead = view.container.querySelector('[data-timeline-playhead]') as HTMLInputElement
+    expect(playhead.value).toBe('2500')
+    // 选中那一镜，右侧检查器跟着换——否则「定位」只挪播放头，用户还得自己找片段
+    expect(view.container.querySelector('[data-timeline-clip="tml-a-c2"]')?.getAttribute('data-timeline-clip-selected'))
+      .toBe('true')
+  })
+
+  it('标记已处理走整份写回（review/notes-save），行状态与待处理数一起变', async () => {
+    const { host, view } = await renderWith(timelineRow(), {
+      reviewNotes: { 'tml-a': [note('n1', 'tml-a-c1', '这里太快'), note('n2', 'tml-a-c2', '这镜留着')] },
+    })
+    await waitFor(() => { expect(rows(view)).toHaveLength(2) })
+    expect(view.container.querySelector('[data-timeline-review-board-pending]')?.getAttribute('data-timeline-review-board-pending')).toBe('2')
+
+    fireEvent.click(view.container.querySelector('[data-timeline-review-resolve="n1"]') as HTMLElement)
+    await waitFor(() => { expect(host.calls).toContain('review/notes-save') })
+
+    // 传的是**整份**列表（宿主整份覆盖），不是只传被改的那条
+    const sent = host.reviewSaveRequests[0]
+    expect(sent?.timelineId).toBe('tml-a')
+    expect(sent?.notes.map(item => item.id)).toEqual(['n1', 'n2'])
+    expect(sent?.notes[0]?.resolved).toBe(true)
+    expect(sent?.notes[1]?.resolved).toBeUndefined()
+    // 替身写完就成真源：再点一次「撤销」应该从已处理的列表出发
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-review-row="n1"]')?.getAttribute('data-timeline-review-row-state'))
+        .toBe('resolved')
+    })
+    expect(view.container.querySelector('[data-timeline-review-board-pending]')?.getAttribute('data-timeline-review-board-pending')).toBe('1')
+  })
+
+  it('「只看待处理」把已处理的收起来，孤儿照样留着（那也是没处理的）', async () => {
+    const { view } = await renderWith(timelineRow(), {
+      reviewNotes: {
+        'tml-a': [
+          note('done', 'tml-a-c1', '改好了', { resolved: true }),
+          note('todo', 'tml-a-c2', '这镜留着'),
+          note('gone', 'c-deleted', '镜头没了', { atMs: 900 }),
+        ],
+      },
+    })
+    await waitFor(() => { expect(rows(view)).toHaveLength(3) })
+    fireEvent.click(view.container.querySelector('[data-timeline-review-filter]') as HTMLElement)
+    await waitFor(() => {
+      expect(rows(view).map(row => row.getAttribute('data-timeline-review-row'))).toEqual(['todo', 'gone'])
+    })
+    // 孤儿不能定位（目标片段已不在时间轴上），但可以标已处理
+    const goto = view.container.querySelector('[data-timeline-review-goto="gone"]') as HTMLButtonElement
+    expect(goto.disabled).toBe(true)
+    expect(goto.getAttribute('title')).toBe(en.reviewBoardOrphan)
+    expect(view.container.querySelector('[data-timeline-review-row="gone"]')?.getAttribute('data-timeline-review-row-state'))
+      .toBe('orphan')
+    // 面板头上如实报「几条目标已失效」，不把它们当普通待处理混过去
+    expect(view.container.querySelector('[data-timeline-review-orphans]')?.getAttribute('data-timeline-review-orphans')).toBe('1')
+
+    fireEvent.click(view.container.querySelector('[data-timeline-review-filter]') as HTMLElement)
+    await waitFor(() => { expect(rows(view)).toHaveLength(3) })
+  })
+
+  it('写回失败时把界面退回原样（不能显示已处理而盘上没有）', async () => {
+    const { host, view } = await renderWith(timelineRow(), {
+      reviewNotes: { 'tml-a': [note('n1', 'tml-a-c1', '这里太快')] },
+    })
+    await waitFor(() => { expect(rows(view)).toHaveLength(1) })
+    // 让保存失败：真实场景是时间轴被删 / 形状校验不过
+    host.api.saveReviewNotes = async () => { throw new Error('磁盘满了') }
+
+    fireEvent.click(view.container.querySelector('[data-timeline-review-resolve="n1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-review-row="n1"]')?.getAttribute('data-timeline-review-row-state'))
+        .toBe('pending')
+    })
+    expect(view.container.querySelector('[data-timeline-review-board-pending]')?.getAttribute('data-timeline-review-board-pending')).toBe('1')
+  })
+
+  it('binds saveReviewNotes to review/notes-save at the transport level', async () => {
+    const endpoints: Array<{ endpoint: string, payload: unknown }> = []
+    const api = createWorkbenchApi({
+      rpc: {
+        call: async (_channel: string, endpoint: string, payload: unknown) => {
+          endpoints.push({ endpoint, payload })
+          return { ok: true, value: { notes: [] } }
+        },
+      },
+    } as never)
+    const notes: ReviewNote[] = [{ id: 'n1', targetKind: 'timeline', targetId: 'timeline', author: '导演', body: '整体偏慢' }]
+    expect(await api.saveReviewNotes('tml-1', notes)).toEqual([])
+    expect(endpoints).toEqual([{ endpoint: 'review/notes-save', payload: { timelineId: 'tml-1', notes } }])
+  })
+})

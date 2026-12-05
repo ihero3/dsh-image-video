@@ -26,7 +26,9 @@ import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
 // 审片包替身用**真实域函数**算清单（替身应该仿真宿主，不能自己编锚点/规格）
-import { buildReviewFileName, buildReviewManifest, parseReviewNotes, type ReviewManifest, type ReviewNote } from '../src/workbench/review-package.ts'
+import {
+  buildReviewFileName, buildReviewManifest, coerceReviewNotes, parseReviewNotes, type ReviewManifest, type ReviewNote,
+} from '../src/workbench/review-package.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
 export const OPTIONS = {
@@ -175,6 +177,8 @@ export function fakeApi(options: {
   const reviewRequests: string[] = []
   /** `P2-3` L1：`importReviewNotes` 收到的载荷（路径 / base64 分支断言用）。 */
   const reviewImportRequests: Array<{ timelineId: string; path?: string; base64?: string }> = []
+  /** `P2-3` L1：`saveReviewNotes` 收到的整份写回（标记已处理断言用）。 */
+  const reviewSaveRequests: Array<{ timelineId: string; notes: readonly ReviewNote[] }> = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
@@ -1224,6 +1228,21 @@ export function fakeApi(options: {
       noteStores.set(input.timelineId, [...result.notes])
       return result
     },
+    // `P2-3` L1：标记已处理 = 整份写回。替身跑**真** `coerceReviewNotes`（与宿主同一道校验），
+    // 形状不对照样抛错——界面那句「保存失败要退回原样」才有得测。
+    saveReviewNotes: async (timelineId, notes) => {
+      calls.push('review/notes-save')
+      reviewSaveRequests.push({ timelineId, notes: [...notes] })
+      const timeline = timelines.find(row => row.id === timelineId)
+      const durationMs = timeline === undefined
+        ? 0
+        : buildReviewManifest({
+            timeline, project: { id: timeline.projectId, name: '项目' }, fileName: 'probe.mp4',
+          }).timeline.durationMs
+      const saved = coerceReviewNotes(notes, durationMs)
+      noteStores.set(timelineId, saved)
+      return saved
+    },
     listRenders: async () => {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
@@ -1444,7 +1463,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewNotes: noteStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewNotes: noteStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

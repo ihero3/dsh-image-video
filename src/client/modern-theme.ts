@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-05.1'
+export const MODERN_THEME_VERSION = '2026-12-05.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -440,6 +440,25 @@ font-size:13px;line-height:1.55;
 .iv .iv-tl-aux[open]>summary .iv-caret{transform:rotate(90deg)}
 .iv .iv-tl-aux-body{display:flex;flex-direction:column;gap:var(--iv-sp-3);padding:var(--iv-sp-3) var(--iv-sp-4);border-top:1px solid var(--iv-line)}
 .iv .iv-tl-aux-role{color:var(--iv-tx2);font-size:var(--iv-fs-micro)}
+/* 审片意见列表（P2-3 L1）：与辅助区同一套折叠头，行内是「时间码 + 镜号 + 作者 / 正文 / 动作」三行，
+   窄栏也读得下去；孤儿行用虚线边区分「位置还在」与「目标已删」 */
+.iv .iv-review-board{border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-surface);overflow:hidden}
+.iv .iv-review-board>summary{display:flex;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-3) var(--iv-sp-4);cursor:pointer;list-style:none;font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
+.iv .iv-review-board>summary::-webkit-details-marker{display:none}
+.iv .iv-review-board>summary .iv-caret{margin-left:auto;transition:transform var(--iv-dur-2) ease}
+.iv .iv-review-board[open]>summary .iv-caret{transform:rotate(90deg)}
+.iv .iv-review-board-body{display:flex;flex-direction:column;gap:var(--iv-sp-3);padding:var(--iv-sp-3) var(--iv-sp-4);border-top:1px solid var(--iv-line)}
+.iv .iv-review-board-head{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+.iv .iv-review-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:0;max-height:min(46vh,420px);overflow:auto;scrollbar-gutter:stable}
+.iv .iv-review-row{display:flex;flex-direction:column;gap:var(--iv-sp-1);padding:var(--iv-sp-3);border:1px solid var(--iv-line-2);border-radius:var(--iv-r-sm);background:var(--iv-panel-2)}
+.iv .iv-review-row--done{opacity:.62}
+.iv .iv-review-row--orphan{border-style:dashed;border-color:color-mix(in srgb,var(--iv-warn) 45%,transparent)}
+.iv .iv-review-meta{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
+.iv .iv-review-tc{font-family:var(--iv-mono);font-variant-numeric:tabular-nums;color:var(--iv-tx)}
+.iv .iv-review-anchor{padding:0 var(--iv-sp-2);border-radius:var(--iv-r-pill);background:var(--iv-panel-3);color:var(--iv-tx2)}
+.iv .iv-review-author{color:var(--iv-tx3)}
+.iv .iv-review-text{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.iv .iv-review-actions{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
 .iv .iv-seg-preview{background:var(--iv-panel-2)}
 .iv .iv-clip-ins-more{border:0;border-top:1px solid var(--iv-line);border-radius:0;background:transparent;margin-top:var(--iv-sp-2)}
 .iv .iv-clip-ins-more>summary{padding:var(--iv-sp-2) 0;font-size:var(--iv-fs-micro)}

@@ -231,3 +231,58 @@ describe('review/export 带上已有评论', () => {
     expect(options?.sidecar?.content.targets).toHaveLength(2)
   })
 })
+
+describe('review/notes-save：本地标记已处理', () => {
+  it('writes the whole list back and keeps the resolved flag on disk', async () => {
+    const { handler, store, timelineId } = await makeHost()
+    await store.saveReviewNotes(timelineId, [{
+      id: 'n1', targetKind: 'clip', targetId: 'c1', atMs: 500, author: '导演', body: '这里太快',
+    }])
+
+    const saved = await call<{ notes: ReviewNote[] }>(handler, 'review/notes-save', {
+      timelineId,
+      notes: [{
+        id: 'n1', targetKind: 'clip', targetId: 'c1', atMs: 500, author: '导演', body: '这里太快', resolved: true,
+      }],
+    })
+    expect(saved.notes[0]?.resolved).toBe(true)
+    // 换一个 store 实例读：证明真的落到磁盘（标记只活在界面里下次打开就白干了）
+    const reopened = new WorkbenchStore({ directory: store.directory })
+    expect((await reopened.listReviewNotes(timelineId))[0]?.resolved).toBe(true)
+  })
+
+  it('keeps orphan notes but refuses shapes it cannot trust, without touching what is on disk', async () => {
+    const { handler, timelineId } = await makeHost()
+    // 目标片段已经删了：评论还在是**正常状态**，不是脏数据（面板会点名「目标已失效」）
+    const orphan = await call<{ notes: ReviewNote[] }>(handler, 'review/notes-save', {
+      timelineId,
+      notes: [{ id: 'n2', targetKind: 'clip', targetId: 'c-gone', body: '这条镜头已经删了' }],
+    })
+    expect(orphan.notes).toHaveLength(1)
+
+    const cases: Array<{ why: string; notes: unknown }> = [
+      { why: '必须是评论数组', notes: 'not-an-array' },
+      { why: '缺少 id', notes: [{ id: '', targetKind: 'clip', targetId: 'c1', body: '空 id' }] },
+      { why: '正文是空的', notes: [{ id: 'n1', targetKind: 'clip', targetId: 'c1', body: '   ' }] },
+      { why: '超出', notes: [{ id: 'n1', targetKind: 'clip', targetId: 'c1', body: '跑偏', atMs: 99_999 }] },
+      { why: 'resolved', notes: [{ id: 'n1', targetKind: 'clip', targetId: 'c1', body: '一', resolved: 'yes' }] },
+      {
+        why: '重复',
+        notes: [
+          { id: 'dup', targetKind: 'clip', targetId: 'c1', body: '一' },
+          { id: 'dup', targetKind: 'clip', targetId: 'c1', body: '二' },
+        ],
+      },
+    ]
+    for (const item of cases) {
+      const result = await handler(
+        'review/notes-save', { timelineId, notes: item.notes }, new AbortController().signal, {} as never,
+      )
+      expect(result.ok, item.why).toBe(false)
+      if (result.ok) continue
+      expect(result.error.message).toContain(item.why)
+    }
+    // 被拒的几次没有覆盖盘上的数据：整份覆盖时「静默少几条」就是替用户删意见
+    expect((await call<{ notes: ReviewNote[] }>(handler, 'review/notes', { timelineId })).notes).toHaveLength(1)
+  })
+})
