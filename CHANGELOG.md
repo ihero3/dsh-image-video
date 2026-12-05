@@ -1,3 +1,16 @@
+## 实施第十九轮：审片包客户端入口（P2-3 L1，2026-12-05）
+
+- **做了什么**：把第十八轮的宿主端点接到界面上——`api.ts` 新增 `reviewExport(timelineId)`（端点 `review/export`，返回 `{render, review}`），导出条新增「审片包」按钮（`data-timeline-review-export`），与「导出」「批量导出」并存。**产物仍在本地 outputs**：`proxy.mp4` + 同名 `.srt` + `<基名>.review.json`；上传与评论回传等后端（D2/B 方案需求见 `docs/P2-3-后端需求.md`）。
+- **界面口径**：
+  1. 完成后 chip 显示「审片包就绪 · N 镜 · M 条评论」（锚点数与已有评论数直接读清单，不在前端另算）；时间轴没有字幕片段时补一句「包里不含 srt」——清单里 `subtitle` 是 `null`，界面不许假装有；
+  2. **不出现「登记为素材」**：proxy 是长边 640 的代理画质，混进素材库会污染后续生成与剪辑的候选（成片导出才有这个按钮）；
+  3. 没有画面片段时按钮禁用（宿主本来也会拒，不渲 0 秒黑屏）；
+  4. 按钮 `title` 明说「只写本地 outputs，不上传」，避免被当成「已发链接」。
+- **它不传任何规格/发布参数**：代理档位（长边 640 / 800k / 帧率沿用时间轴）由宿主按时间轴算。客户端传一份等于两处口径，早晚不一致。
+- **测试** `tests/client-review-export.test.tsx`（6 例）：点按钮走 `review/export` 且**一次都不碰** `timelines/render`；完成态 chip 文案精确匹配；无字幕才提示（有字幕时不提示，防止写成常驻横幅）；无画面时禁用；「登记为素材」不出现。
+- **反向证明与一处补钉**：替身测试只能证明「调了 `api.reviewExport`」，**证明不了它打到哪个端点**（把 `api.ts` 里换成 `timelines/render` 时界面用例全绿）。因此补了一条 `createWorkbenchApi` + 假 rpc 的传输层用例，直接断言 `endpoint === 'review/export'`、`payload === {timelineId}`；再改回 `timelines/render` 时该条立刻红。
+- 验证：typecheck 通过；新用例 6/6；相关客户端既有用例 59/59（导出面板、发布面板、`workbench.client`、字幕转写）；全量 **266 文件 / 1854 通过 / 5 跳过 / 3 文件跳过（live）**（上轮 265/1848，+1 文件 +6 例）；`tsdown` 通过；`check:bundle` 通过——入口 raw 30,379 B（84%）/ gzip 10,178 B，总 raw 2,098,588 / gzip 480,335（86%，较上轮 +4,167 raw / +935 gzip，就是这次新增的界面与文案）。**本轮没动样式**（只复用 `.iv-btn` / `.iv-chip`），不 bump 样式版本号。
+
 ## 实施第十八轮：审片包本地侧（P2-3 L1，2026-12-05）
 
 - **做什么**：新增 `src/workbench/review-package.ts`（纯计算）+ 宿主端点 `review/export`——把一支时间轴导出成**审片三件套**：`proxy.mp4` + 同名 `.srt` + `<基名>.review.json`，全部落在 outputs 里。**本地产物，不上传、不需要账号**；后端那一半（审片链接与评论表单）仍等 D2 后端形态。

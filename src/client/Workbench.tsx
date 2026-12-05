@@ -40,6 +40,8 @@ import {
 import { DERIVABLE_RATIOS } from '../workbench/derive-ratios.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { RenderJob } from '../media/render-registry.ts'
+// 审片清单（`P2-3` L1）：只借类型算「几镜 / 几条评论 / 有没有字幕」，不在这儿重新推导
+import type { ReviewManifest } from '../workbench/review-package.ts'
 import { WorkflowCanvas } from './WorkflowCanvas.tsx'
 import { VirtualList } from './VirtualList.tsx'
 import { PaneBoundary } from './PaneBoundary.tsx'
@@ -904,6 +906,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const [modelDetailsOpen, setModelDetailsOpen] = useState(false)
   const [renderJob, setRenderJob] = useState<RenderJob | undefined>(undefined)
+  /**
+   * `P2-3` L1 审片包：记住「这次渲染是审片包」的清单，用来显示锚点数与已有评论数。
+   *
+   * 不另起一份任务状态——审片包就是一条普通渲染任务（进度走同一个轮询），
+   * 用 `renderId` 把它和 `renderJob` 对上，别让两套进度各说各话。
+   */
+  const [reviewPackage, setReviewPackage] = useState<{ readonly renderId: string; readonly review: ReviewManifest } | undefined>(undefined)
   const [health, setHealth] = useState<HealthState>({ status: 'checking' })
   // B6 导出面板：分辨率 / 帧率 / 宽高比选择（默认 = 跟随模型 / 30fps / 16:9）。
   const [exportResolution, setExportResolution] = useState('default')
@@ -6825,6 +6834,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       }}>
                       <Icon name="download" />{t('exportStart')}
                     </button>
+                    {/* `P2-3` L1 审片包：本地生成代理版（长边 640）+ 同名字幕 + 审片清单，
+                        用来发给别人看片。不上传、不需要账号——怎么传由用户自己决定。 */}
+                    <button type="button" className="iv-btn iv-btn--sm" data-timeline-review-export="true"
+                      disabled={renderRunning || bulkExporting || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
+                      title={t('reviewExportHint')}
+                      onClick={() => {
+                        setReviewPackage(undefined)
+                        void run(async () => {
+                          const exported = await apiRef.current.reviewExport(timeline.id)
+                          setRenderJob(exported.render)
+                          setReviewPackage({ renderId: exported.render.id, review: exported.review })
+                          setNotice({
+                            text: t('reviewExportQueued').replace('{name}', exported.review.proxy.fileName),
+                            tone: 'info',
+                          })
+                        })
+                      }}>
+                      <Icon name="eye" size={11} />{t('reviewExport')}
+                    </button>
                     <button type="button" className="iv-btn iv-btn--sm" disabled={!renderRunning} data-timeline-export-cancel="true"
                       onClick={() => {
                         void run(async () => {
@@ -6866,7 +6894,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           {renderJob.status === 'running'
                             ? <span className="iv-progress"><i style={{ width: `${Math.max(2, renderJob.percent)}%` }} /></span>
                             : null}
-                          {renderJob.status === 'succeeded' && renderJob.outputPath !== undefined
+                          {/* 审片包那条不提供「登记为素材」：proxy 是代理画质（长边 640），
+                              混进素材库会污染后续生成与剪辑的候选。 */}
+                          {renderJob.status === 'succeeded' && renderJob.outputPath !== undefined && reviewPackage?.renderId !== renderJob.id
                             ? (
                               <button type="button" className="iv-btn iv-btn--sm" data-timeline-register="true"
                                 disabled={assetRegistered}
@@ -6883,6 +6913,32 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               </button>
                             )
                             : null}
+                          {/* 审片包就绪时补一句「几镜 / 几条评论 / 有没有字幕」——
+                              清单里有什么要能当场看到，别让人去翻 review.json。 */}
+                          {reviewPackage === undefined || renderJob.id !== reviewPackage.renderId
+                            ? null
+                            : (
+                              <span
+                                className={`iv-chip${renderJob.status === 'succeeded' ? ' iv-chip--ok' : renderJob.status === 'failed' ? ' iv-chip--err' : ' iv-chip--run'}`}
+                                data-timeline-review-package={renderJob.status}
+                                title={[
+                                  reviewPackage.review.proxy.fileName,
+                                  reviewPackage.review.subtitle === null ? '' : reviewPackage.review.subtitle.fileName,
+                                  renderJob.sidecarPath === undefined ? '' : baseName(renderJob.sidecarPath),
+                                ].filter(entry => entry !== '').join('\n')}
+                              >
+                                <i className="iv-dot" aria-hidden="true" />
+                                {renderJob.status === 'succeeded'
+                                  ? t('reviewPackageReady')
+                                      .replace('{targets}', String(reviewPackage.review.targets.length))
+                                      .replace('{notes}', String(reviewPackage.review.notes.length))
+                                  : t(renderJob.status === 'running' ? 'exportRunning' : 'exportFailed')}
+                                {renderJob.status === 'running' ? ` ${renderJob.percent}%` : ''}
+                                {renderJob.status === 'succeeded' && reviewPackage.review.subtitle === null
+                                  ? ` · ${t('reviewPackageNoSubtitle')}`
+                                  : ''}
+                              </span>
+                            )}
                         </>
                       )}
                   </div>

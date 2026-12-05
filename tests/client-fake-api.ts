@@ -25,6 +25,8 @@ import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/work
 import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
+// 审片包替身用**真实域函数**算清单（替身应该仿真宿主，不能自己编锚点/规格）
+import { buildReviewFileName, buildReviewManifest } from '../src/workbench/review-package.ts'
 
 /** Host-supplied dropdown values (the browser bundle carries none of these). */
 export const OPTIONS = {
@@ -83,6 +85,8 @@ export function fakeApi(options: {
   revealResult?: { ok: boolean; path: string; reason?: string }
   duplicates?: AssetDuplicatesReport
   projectStats?: AssetProjectStats
+  /** `P2-3`：`reviewExport` 直接返回完成态（省掉轮询；用来断言完成后的界面）。 */
+  reviewImmediate?: boolean
   /** `update/check` 的答案（测试替身）：缺省「已是最新」；传 Error 模拟查询失败。 */
   update?: PluginUpdateStatus | Error
   /** 语音可用性（测试替身）：不给时返回「未配置凭证」的可用性；可传函数以模拟克隆后音色变多。 */
@@ -115,7 +119,7 @@ export function fakeApi(options: {
   const runs: WorkflowRunRecord[] = [...(options.runs ?? [])]
   const timelines: TimelineRecord[] = [...(options.timelines ?? [])]
   let runSequence = 0
-  let renderJobs: Array<{ id: string; timelineId: string; projectId: string; status: 'running' | 'succeeded' | 'cancelled' | 'failed'; percent: number; startedAt: string; outputPath?: string; bytes?: number; durationMs?: number; error?: string }> = []
+  let renderJobs: Array<{ id: string; timelineId: string; projectId: string; status: 'running' | 'succeeded' | 'cancelled' | 'failed'; percent: number; startedAt: string; outputPath?: string; bytes?: number; durationMs?: number; error?: string; sidecarPath?: string }> = []
   let renderPolls = 0
   /** `renderTimeline` 最近一次收到的导出选项（B6 测试断言用）。 */
   let lastExportOptions: import('../src/client/api.ts').TimelineExportOptions | undefined
@@ -161,6 +165,8 @@ export function fakeApi(options: {
   ]
   /** `B-5`：`renderRatioSlices` 收到的入参（测试断言用）。 */
   const ratioPayloads: Array<{ timelineId: string; ratios: readonly string[] }> = []
+  /** `P2-3`：`reviewExport` 收到的 timelineId（审片包断言用）。 */
+  const reviewRequests: string[] = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
@@ -1154,6 +1160,32 @@ export function fakeApi(options: {
       renderJobs = [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
       return renderJobs[0]!
     },
+    // `P2-3` L1：审片包替身。清单用**真实域函数**算（替身要仿真宿主，不能自己编锚点），
+    // 任务照普通渲染排队——审片包就是一条渲染任务。
+    reviewExport: async timelineId => {
+      calls.push('review/export')
+      reviewRequests.push(timelineId)
+      const timeline = timelines.find(row => row.id === timelineId)
+        ?? { schemaVersion: 1 as const, id: timelineId, projectId: 'prj-1', name: '时间轴', frameRate: 30, tracks: [], burnSubtitles: true, createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z' }
+      const project = projects.find(row => row.id === timeline.projectId)
+      const fileName = buildReviewFileName({ projectName: project?.name ?? '项目', timelineName: timeline.name })
+      const review = buildReviewManifest({ timeline, project: { id: timeline.projectId, name: project?.name ?? '项目' }, fileName })
+      // 真实路径是排队 → 轮询出进度；`reviewImmediate` 只给"完成后界面"用例省掉等待
+      const done = options.reviewImmediate === true
+      renderJobs = [{
+        id: 'review-1', timelineId, projectId: timeline.projectId,
+        status: done ? 'succeeded' : 'running', percent: done ? 100 : 0,
+        startedAt: '2026-10-16T00:00:00.000Z',
+        ...done
+          ? {
+              outputPath: `/tmp/outputs/${fileName}`, bytes: 4096, durationMs: 1000,
+              sidecarPath: `/tmp/outputs/${fileName.replace(/\.[^.]+$/, '')}.review.json`,
+            }
+          : {},
+      }]
+      renderPolls = 0
+      return { render: renderJobs[0]!, review }
+    },
     listRenders: async () => {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
@@ -1374,7 +1406,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

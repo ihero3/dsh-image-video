@@ -503,6 +503,11 @@ export type WorkbenchLocaleKey =
   | 'exportAllQueued'
   | 'exportAllFailed'
   | 'exportAllNone'
+  | 'reviewExport'
+  | 'reviewExportHint'
+  | 'reviewExportQueued'
+  | 'reviewPackageReady'
+  | 'reviewPackageNoSubtitle'
   | 'resolutionDefault'
   | 'rename'
   | 'save'
@@ -2101,6 +2106,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   exportAllRunning: 'Queueing…',
   exportAllHint: 'Queue one render per timeline in this project (each uses its own publish preset)',
   exportAllQueued: 'Queued {n} renders',
+  reviewExport: 'Review copy',
+  reviewExportHint: 'Export a review copy — proxy video (long edge 640, ~800k), same-name subtitles and <name>.review.json — so someone else can watch it. Local outputs only; nothing is uploaded.',
+  reviewExportQueued: 'Review copy queued: {name} (subtitles and review.json land next to it)',
+  reviewPackageReady: 'Review copy ready · {targets} shots · {notes} comments',
+  reviewPackageNoSubtitle: 'This timeline has no subtitle clips, so no .srt is included',
   exportAllFailed: '{n} timelines could not be queued',
   exportAllNone: 'No timeline in this project has video content yet',
   rename: 'Rename',
@@ -3688,6 +3698,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exportAllRunning: '提交中…',
   exportAllHint: '本项目每条时间轴各排一个渲染任务（各自按自己的发布预设）',
   exportAllQueued: '已排入 {n} 个渲染任务',
+  reviewExport: '审片包',
+  reviewExportHint: '导出一份审片包：代理视频（长边 640、约 800k）+ 同名字幕 + <基名>.review.json，用来发给别人看片。只写本地 outputs，不上传',
+  reviewExportQueued: '审片包已排队：{name}（完成后同目录另有字幕与 review.json）',
+  reviewPackageReady: '审片包就绪 · {targets} 镜 · {notes} 条评论',
+  reviewPackageNoSubtitle: '这条时间轴没有字幕片段，包里不含 srt',
   exportAllFailed: '{n} 条时间轴没能排入',
   exportAllNone: '本项目还没有任何时间轴带视频内容',
   rename: '改名',

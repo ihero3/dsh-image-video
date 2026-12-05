@@ -25,6 +25,7 @@ import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
 import type { ResourceUsageRecord } from '../workbench/records.ts'
 import type { RenderJob } from '../media/render-registry.ts'
+import type { ReviewManifest } from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
 // Type-only: the host half owns the auth value shapes; importing them keeps the client
 // face and the dispatcher from drifting (the names never reach the bundle).
@@ -1100,6 +1101,14 @@ export interface WorkbenchApi {
   listResourceUsage: (options?: { resourceId?: string; projectId?: string }) => Promise<ResourceUsageRecord[]>
   /** Start rendering a timeline into an mp4 (returns the job to poll). */
   renderTimeline: (timelineId: string, projectId?: string, options?: TimelineExportOptions) => Promise<RenderJob>
+  /**
+   * 审片包（`P2-3` L1 本地侧）：起一个**代理档位**渲染任务（长边 640 / 800k / 帧率沿用），
+   * 并在成片旁落同名 `.srt` 与 `<基名>.review.json`。
+   *
+   * 只写本地 outputs，**不上传、不需要账号**——`review` 是清单内容（锚点 + 已有评论），
+   * 客户端拿它算角标，别指望它带网络信息。返回的任务按 `listRenders` 轮询。
+   */
+  reviewExport: (timelineId: string) => Promise<{ readonly render: RenderJob; readonly review: ReviewManifest }>
   /** Export jobs, newest first. */
   listRenders: (projectId?: string) => Promise<RenderJob[]>
   /** Cancel a running export. */
@@ -1386,6 +1395,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         ...(options !== undefined ? { resolution: options.resolution, fps: options.fps, aspect: options.aspect } : {}),
         ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
+    reviewExport: async timelineId => call<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),
     listRenders: async projectId =>
       (await call<{ renders: RenderJob[] }>('timelines/renders', projectId === undefined ? {} : { projectId })).renders,
     cancelRender: async renderId => (await call<{ cancelled: boolean }>('timelines/render-cancel', { renderId })).cancelled,
