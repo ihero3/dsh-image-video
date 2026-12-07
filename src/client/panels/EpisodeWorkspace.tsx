@@ -26,6 +26,7 @@ import {
 import type { FinalPromptLabels } from '../../workbench/episodes.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
+import { composeShotPrompt } from '../../workbench/shot-prompt.ts'
 import { checkMultiRole } from '../../workbench/role-consistency.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
@@ -1225,6 +1226,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     // 引用 → 参考图（`P1-4` 补全）：只有图片模式带，视频模式由 `generateRefArgs` 挡掉
     const refImages = resolveRefImages({ refs: shot.refs, resources, assets })
     const refArgs = generateRefArgs(mode, refImages.images)
+    // 引用 → 资源描述拼词（`P1-4` 补全）：同样只用于图片提示词，视频保持用户原文
+    const composed = mode === 'image'
+      ? composeShotPrompt({ prompt, refs: shot.refs, resources })
+      : undefined
     if (mode === 'image' && refImages.skipped.length > 0) {
       onNotice(t('shotRefSkipped').replace('{n}', String(refImages.skipped.length)), 'info')
     }
@@ -1236,7 +1241,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       run: async () => {
         const result = await api.generateMedia({
           mediaMode: mode,
-          prompt,
+          prompt: composed?.prompt ?? prompt,
           projectId,
           episodeId: episode.id,
           segmentId: segment.id,
@@ -1301,9 +1306,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         label: t('shotName').replace('{n}', String(shot.order)),
         mode,
         run: async () => {
+          const composed = mode === 'image'
+            ? composeShotPrompt({ prompt, refs: shot.refs, resources })
+            : undefined
           const result = await api.generateMedia({
             mediaMode: mode,
-            prompt,
+            prompt: composed?.prompt ?? prompt,
             projectId,
             episodeId: episode.id,
             segmentId: segment.id,
@@ -1880,6 +1888,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
                 // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
                 const shotRefImages = resolveRefImages({ refs: shot.refs, resources, assets })
+                // 引用 → 资源描述拼词（`P1-4`）：界面如实说明这次会拼进几条资源描述
+                const shotPromptSubjects = composeShotPrompt({ prompt: shot.imagePrompt, refs: shot.refs, resources })
                 // 同镜多角色（`P1-1`）：多个角色的定妆图会互相竞争，只提示不阻断
                 const multiRole = checkMultiRole(shot.refs, resources)
                 // 队列态（`P2-1`）：排队中显示位次、点击取消；在跑时禁用
@@ -2174,6 +2184,15 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 ? ''
                                 : ` · ${t('shotRefSkipped').replace('{n}', String(shotRefImages.skipped.length))}`}
                             </span>
+                            {shotPromptSubjects.subjects.length === 0 ? null : (
+                              <span
+                                className="iv-meta"
+                                data-shot-prompt-subjects={shot.id}
+                                title={t('shotPromptSubjectsTitle')}
+                              >
+                                {t('shotPromptSubjectsHint').replace('{n}', String(shotPromptSubjects.subjects.length))}
+                              </span>
+                            )}
                             {multiRole.length === 0 ? null : (
                               <span
                                 className="iv-meta iv-shot-ref-images--warn"

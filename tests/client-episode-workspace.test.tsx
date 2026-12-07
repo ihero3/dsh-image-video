@@ -818,6 +818,34 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.generatePayloads.find(payload => payload.mediaMode === 'video')?.images).toBeUndefined()
   })
 
+  it('把引用资源的名称与备注拼进图片提示词，视频提示词保持原样', async () => {
+    const { host, view } = await renderWorkspace({
+      resources: [
+        resource('res-role', '林夏', { note: '红衣长发' }),
+        resource('res-scene', '雨夜街道', { kind: 'scene', note: '霓虹灯' }),
+      ],
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1, {
+        imagePrompt: '林夏走进雨夜街道', videoPrompt: '林夏缓缓抬头',
+        refs: [
+          { kind: 'resource', id: 'res-role', order: 1 },
+          { kind: 'resource', id: 'res-scene', order: 2 },
+        ],
+      })])],
+    })
+    // 界面如实披露拼了几条，标题说明只作用于图片
+    expect(view.container.querySelector('[data-shot-prompt-subjects="shot-1"]')?.textContent)
+      .toContain(en.shotPromptSubjectsHint.replace('{n}', '2'))
+
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]?.prompt)
+      .toBe('林夏走进雨夜街道\nrole「林夏」：红衣长发\nscene「雨夜街道」：霓虹灯')
+
+    fireEvent.click(view.container.querySelector('[data-shot-generate-video="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video')).toHaveLength(1) })
+    expect(host.generatePayloads.find(payload => payload.mediaMode === 'video')?.prompt).toBe('林夏缓缓抬头')
+  })
+
   it('引用全都拿不到参考图时只提示、不发参考图', async () => {
     const { host, view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1, {

@@ -769,6 +769,8 @@ export type WorkbenchLocaleKey =
   | 'shotRefImagesNone'
   | 'shotRefImagesTitle'
   | 'shotRefSkipped'
+  | 'shotPromptSubjectsHint'
+  | 'shotPromptSubjectsTitle'
   | 'shotMultiRoleRoles'
   | 'shotMultiRoleHint'
   | 'segmentRefsLabel'
@@ -2457,6 +2459,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: 'No usable reference image in these refs',
   shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
   shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
+  shotPromptSubjectsHint: 'Image prompt will include {n} linked resource description(s)',
+  shotPromptSubjectsTitle: 'Linked resource names and notes are appended to the image prompt; video stays on your video prompt',
   shotMultiRoleRoles: 'Multiple characters in this shot: {names}',
   shotMultiRoleHint: 'Several characters\' reference images compete here. Generation still runs; consider keeping one lead per shot and letting the others appear without a reference.',
   episodeSyncWorkflow: 'Sync to workflow',
@@ -4111,6 +4115,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: '这些引用里没有可用的参考图',
   shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
   shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
+  shotPromptSubjectsHint: '图片提示词将拼入 {n} 条引用资源描述',
+  shotPromptSubjectsTitle: '引用资源的名称与备注会拼进图片提示词；视频仍按视频提示词生成',
   shotMultiRoleRoles: '同镜有多个角色：{names}',
   shotMultiRoleHint: '多个角色的参考图会互相竞争。生成照常执行；建议每镜只留一个主角带参考图，其他角色靠提示词出现。',
   episodeSyncWorkflow: '同步到工作流',

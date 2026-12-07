@@ -170,6 +170,24 @@ describe('P1-2 宫格故事板', () => {
     expect(host.generatePayloads[0]?.images).toEqual(['/outputs/lin.png'])
   })
 
+  it('单格重拍也拼入资源描述（与分镜卡按钮同口径）', async () => {
+    const host = fakeApi({
+      episodes: [episode([shot('s1', 1, {
+        imagePrompt: '林夏登场',
+        refs: [{ kind: 'resource', id: 'res-role', order: 1 }],
+      })])],
+      timelines: [timeline()],
+    })
+    host.resources.push({
+      schemaVersion: 5, id: 'res-role', projectId: 'prj-1', kind: 'role', name: '林夏', scope: 'project',
+      note: '红衣长发', createdAt: STAMP, updatedAt: STAMP,
+    } as never)
+    const { view } = await openGrid(host)
+    fireEvent.click(view.container.querySelector('[data-grid-regenerate="s1"][data-grid-regenerate-mode="image"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]?.prompt).toBe('林夏登场\nrole「林夏」：红衣长发')
+  })
+
   it('整表入轨按镜号补齐视频轨，重复点击不堆副本', async () => {
     const host = fakeApi({
       episodes: [episode([

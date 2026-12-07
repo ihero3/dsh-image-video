@@ -63,6 +63,7 @@ import type { EpisodeRecord, EpisodeRefCategory, ShotRecord, StoryboardRecord } 
 // `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
 import { addShotTake, createShotTake, replaceShotTimelineAsset, selectShotTake } from '../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../workbench/shot-refs.ts'
+import { composeShotPrompt } from '../workbench/shot-prompt.ts'
 // `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
 import {
   applyClipUpdates, findCanvasNodeForShot, findUpdatableClips, latestOutputsByShot,
@@ -2336,12 +2337,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     // 宫格重拍与分镜卡的按钮必须同口径：引用要变成参考图，否则「重拍」出来的画面
     // 会丢掉角色一致性（`P1-4` 补全）
     const refImages = resolveRefImages({ refs: shot.refs, resources, assets })
+    // 宫格重拍与分镜卡同口径：图片模式把引用资源的描述拼进提示词
+    const composed = mode === 'image'
+      ? composeShotPrompt({ prompt, refs: shot.refs, resources })
+      : undefined
     setGridBusyShotId(shot.id)
     void run(async () => {
       try {
         const result = await apiRef.current.generateMedia({
           mediaMode: mode,
-          prompt,
+          prompt: composed?.prompt ?? prompt,
           projectId: project.id,
           episodeId: episode.id,
           segmentId,
