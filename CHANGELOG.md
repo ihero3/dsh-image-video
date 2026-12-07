@@ -1,3 +1,17 @@
+## 实施第二十八轮：补非付费验收缺口（P1-6 文本后处理 / P1-3 字体族 LUT 波形 / P0-2 对话入口 / P1-2 分段渲染，2026-12-07）
+
+- **做了什么**：按 owner 要求「除付费验收外都继续完成」，补掉四项代码侧缺口。
+  1. **P1-6 字幕文本后处理**：新增纯模块 `subtitle-text.ts`（标点、中英混排空格、常见繁体转简、可选断句），接到 `media/transcribe` 的 `textClean` 开关。原文与原始时间码通过 `rawText`/`rawCues` 带出；断句默认关，只在显式开启时按字数在真实时间窗内细分并写进 notes「时间是估算的」。全文只做繁简，不补标点，避免改服务端原文。
+  2. **P1-3 字体族 / 自定义 LUT / 视频音轨波形**：`SubtitleStyle.fontFile` 收本机绝对路径（ttf/otf/ttc），校验绝对路径+扩展名；渲染时逐片段验存在，缺失退回内置字体并给 warning，不拒导出。`ClipColorGrade.lutFile` 只收 outputs 目录下的 `.cube` 文件名（不含路径分隔符/`..`），渲染时拼绝对路径验存在，缺失跳过并给 warning；`lut3d` 放在预设调色之后。字幕预设切换保留用户选的字体。视频片段也画内嵌音轨波形（浏览器解码失败就静默不画）。
+  3. **P0-2 对话入口扩展**：`parsePipelineIntent` 支持中文数字（六/二十三/三十）与口语比例说法（竖着的/横着的/方形的），仍**不推断模型、尺寸、参考视频**——`PipelineOptions` 没有这些字段，解析出来就是编造。
+  4. **P1-2 宫格分段渲染**：`buildStoryboardGrid` 加可选 `visibleRows`，界面先画一个方阵（3 列 3 行 / 5 列 5 行），点「显示更多」按列数展开下一批；仍受 120 格上限约束，hiddenShots 如实报数。
+- **落到哪**：`media/transcribe` 新增可选 `textClean` 输入与 `rawText`/`rawCues`/`textClean` 输出（`docs/API-SURFACE.md` 已同步）；其余三项走既有端点与白名单，不新增端点。字体/LUT 是本机文件路径，不做上传端点——路径安全靠「字体绝对路径+扩展名白名单」「LUT 只收 outputs 内文件名」两条规则守住。
+- **明确未做**：P1-2 两段式低清预览需要真实低清生成调用（低清也计费、且要有「预览不登记 take」的账本语义），属付费链路，留待真机授权；P2-3 L2 元数据镜像与审片域名 DNS/证书公网最后一跳照旧。
+- **测试**：新增 `subtitle-text`（10）、`host-transcribe-text-clean`（3，mock ffmpeg/ASR 只钉接线契约）、`render-font-lut`（6）；`clip-effects` +4、`pipeline-intent` +4、`client-timeline-transcribe` +2、`client-clip-effects` +2、`storyboard-grid` +1、`client-storyboard-grid` +1。
+- **前端契约**：新增 9 个文案键（中英与联合类型三处同步）；全部复用既有 `.iv-inline-check`/`.iv-input`/`.iv-btn`，未改样式表，不 bump 样式版本；无新增浏览器存储型状态。
+- **验证**：typecheck 通过；全量 **273 文件通过 / 4 跳过（277 文件）/ 1948 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过——入口 raw 30,847 B（86%）/ gzip 10,271 B（85%），总 raw 2,157,448 B（89%）/ gzip 494,591 B（89%）。
+- **仍未做**：真机付费验收（TTS 绕行、3 家 provider、克隆音色、三视图计费、预算上限扣费）、P1-2 低清两段式、P1-4 素材建议与 `composeMedia` 拼词、P1-6 上游 ASR 502、P2-3 L2、审片域名公网最后一跳。
+
 ## 实施第二十七轮：P1-1 收口三视图批量出图与同镜多角色提示（2026-12-05）
 
 - **做了什么**：把 P1-1 剩下两条代码侧缺口补完。①角色卡新增「生成三视图」（`data-role-card-generate-views`）：按正面/侧面/背面**顺序**各出 1 张，成功一张记一张，部分失败不推翻已成功的视图；主参考图自动取正面（用户已手填则不覆盖），同名角色只更新资源图、不重复建条目。②第三轮就写好的 `checkMultiRole` 纯函数接进分镜卡引用区：同镜引用多个角色时显示「同镜有多个角色：…」并说明参考图会竞争，**只提示不阻断**，单角色不出现。

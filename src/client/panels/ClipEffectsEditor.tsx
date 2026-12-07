@@ -174,8 +174,11 @@ export function ClipColorEditor({ color, onChange, t }: ClipColorEditorProps) {
       contrast?: number
       saturation?: number
       hue?: number
+      lutFile?: string
     } = {}
     if (merged.preset !== undefined && merged.preset !== 'none') next.preset = merged.preset
+    const lut = merged.lutFile?.trim() ?? ''
+    if (lut !== '') next.lutFile = lut
     // 恒等值不落库：否则「拖回来又拖走」会在文档里留下一个没意义的字段
     for (const key of ['brightness', 'contrast', 'saturation', 'hue'] as const) {
       const value = merged[key]
@@ -217,6 +220,13 @@ export function ClipColorEditor({ color, onChange, t }: ClipColorEditorProps) {
       {field('contrast', 'colorContrast')}
       {field('saturation', 'colorSaturation')}
       {field('hue', 'colorHue')}
+      <label className="iv-clip-ins-field iv-clip-ins-field--tight">
+        <span>{t('colorLut')}</span>
+        <input type="text" className="iv-input" placeholder="look.cube"
+          value={color?.lutFile ?? ''} aria-label={t('colorLut')} title={t('colorLutHint')}
+          data-timeline-color-lut="true"
+          onChange={event => { write({ lutFile: event.target.value.trim() === '' ? undefined : event.target.value.trim() }) }} />
+      </label>
     </>
   )
 }
@@ -295,6 +305,16 @@ export function SubtitleStylePresets({ style, onChange, t }: SubtitleStylePreset
             const opacity = clamp(event.target.value, 0, 1, 0.01)
             if (opacity === undefined) return
             onChange({ ...style, backgroundOpacity: opacity })
+          }} />
+      </label>
+      <label className="iv-clip-ins-field iv-clip-ins-field--tight">
+        <span>{t('subtitleFontFile')}</span>
+        <input type="text" className="iv-input" placeholder="C:\\Windows\\Fonts\\msyh.ttc"
+          value={style?.fontFile ?? ''} aria-label={t('subtitleFontFile')} title={t('subtitleFontFileHint')}
+          data-timeline-subtitle-font-file="true"
+          onChange={event => {
+            const next = event.target.value.trim()
+            onChange({ ...style, ...next === '' ? { fontFile: undefined } : { fontFile: next } })
           }} />
       </label>
     </>

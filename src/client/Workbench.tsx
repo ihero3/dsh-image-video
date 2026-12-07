@@ -876,6 +876,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 转写（`P1-6`）：选中的音视频片段 id 与进行中标记。 */
   const [transcribeSourceId, setTranscribeSourceId] = useState('')
   const [transcribing, setTranscribing] = useState(false)
+  /** 转写文本后处理（`P1-6`）：断长句默认关（会按字数估算时间码）。 */
+  const [transcribeClean, setTranscribeClean] = useState(true)
+  const [transcribeSplit, setTranscribeSplit] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   /** 一键导入本集工作流进行中（避免重复点、同步失败后能重试）。 */
   const [workflowImportBusy, setWorkflowImportBusy] = useState(false)
@@ -2472,7 +2475,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (source === undefined || assetPath === undefined || assetPath === '') return
     setTranscribing(true)
     try {
-      const result = await apiRef.current.transcribeMedia({ path: assetPath })
+      const result = await apiRef.current.transcribeMedia({
+        path: assetPath,
+        ...transcribeClean || transcribeSplit
+          ? {
+            textClean: {
+              punctuation: transcribeClean,
+              mixedSpacing: transcribeClean,
+              sentenceSplit: transcribeSplit,
+            },
+          }
+          : {},
+      })
+      // 断句的时间码是估算的，不能静默塞进字幕轨——把服务端与清理模块的说明带出来
+      if (result.notes !== undefined && result.notes.length > 0) {
+        setNotice({ text: result.notes.join(' '), tone: 'info' })
+      }
       if (result.cues.length === 0) {
         // 只有全文、没有分段时间码：如实说，不拿全文硬凑一条盖住整段（那样「删这句」会删掉全部）
         setNotice({
@@ -6271,10 +6289,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         </div>
                                         {track.kind === 'subtitle'
                                           ? null
-                                          /* 图片片段给缩略底；音频片段给波形（P1-3），视频仍只显示文件名 */
+                                          /* 图片片段给缩略底；音频/视频片段给波形（P1-3：视频取内嵌音轨，解码失败就静默不画） */
                                           : clip.assetPath !== undefined && /\.(png|jpe?g|webp|gif)$/i.test(clip.assetPath)
                                             ? <span className="iv-clip-thumb-wrap"><img className="iv-clip-thumb" alt="" src={`/outputs/${encodeURIComponent(baseName(clip.assetPath))}`} /></span>
-                                            : track.kind === 'audio' && clip.assetPath !== undefined
+                                            : (track.kind === 'audio' || track.kind === 'video') && clip.assetPath !== undefined
                                               ? <ClipWaveform assetPath={clip.assetPath} inMs={clip.inMs} durationMs={clip.durationMs} />
                                               : null}
                                         <button type="button" className="iv-clip-split"
@@ -6337,6 +6355,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       onClick={() => { void transcribeIntoSubtitles(track.id) }}>
                                       <Icon name="subtitle" />{transcribing ? t('transcribing') : t('transcribeRun')}
                                     </button>
+                                  </div>
+                                  <div className="iv-add-row" data-timeline-transcribe-clean="true">
+                                    <label className="iv-inline-check" title={t('transcribeCleanHint')}>
+                                      <input type="checkbox" data-timeline-transcribe-clean-toggle="true"
+                                        checked={transcribeClean}
+                                        onChange={event => { setTranscribeClean(event.target.checked) }} />
+                                      {t('transcribeClean')}
+                                    </label>
+                                    <label className="iv-inline-check" title={t('transcribeSplitHint')}>
+                                      <input type="checkbox" data-timeline-transcribe-split-toggle="true"
+                                        checked={transcribeSplit}
+                                        onChange={event => { setTranscribeSplit(event.target.checked) }} />
+                                      {t('transcribeSplit')}
+                                    </label>
                                   </div>
                                 </>
                               )

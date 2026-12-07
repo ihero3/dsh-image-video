@@ -3,7 +3,7 @@
  * 预算按编排规则算调用次数，不估价格。
  */
 import { describe, expect, it } from 'vitest'
-import { estimatePipelineBudget, estimateShotCount, parsePipelineIntent } from '../src/workbench/pipeline-intent.ts'
+import { estimatePipelineBudget, estimateShotCount, parseChineseNumber, parsePipelineIntent } from '../src/workbench/pipeline-intent.ts'
 
 const script = '雨夜。男人撑伞走过巷口。车灯亮起。'
 
@@ -57,5 +57,39 @@ describe('estimateShotCount / estimatePipelineBudget', () => {
     expect(estimatePipelineBudget('image-to-video', 4)).toEqual({ imageCalls: 4, videoCalls: 4, totalCalls: 8 })
     expect(estimatePipelineBudget('text-to-video', 4)).toEqual({ imageCalls: 0, videoCalls: 4, totalCalls: 4 })
     expect(estimatePipelineBudget(undefined, 0)).toEqual({ imageCalls: 0, videoCalls: 0, totalCalls: 0 })
+  })
+})
+
+describe('对话入口扩展：中文数字与口语说法（P0-2）', () => {
+  it('中文数字只认 1–99 的常见写法，不认识的原样退回 undefined', () => {
+    expect(parseChineseNumber('六')).toBe(6)
+    expect(parseChineseNumber('二十三')).toBe(23)
+    expect(parseChineseNumber('十')).toBe(10)
+    expect(parseChineseNumber('两')).toBe(2)
+    expect(parseChineseNumber('三十')).toBe(30)
+    expect(parseChineseNumber('一百二十')).toBeUndefined()
+    expect(parseChineseNumber('abc')).toBeUndefined()
+  })
+
+  it('「六个镜头，每镜五秒，做成横着的」解析出与阿拉伯写法一致的选项', () => {
+    const cn = parsePipelineIntent('六个镜头，每镜五秒，做成横着的', script)
+    const ar = parsePipelineIntent('6 个镜头，每镜 5 秒，做成横屏', script)
+    expect(cn.options).toEqual(ar.options)
+    // mode 不写 = 用宿主默认（image-to-video），解析器不擅自填值
+    expect(cn.options).toEqual({ ratio: '16:9', shots: 6, duration: 5 })
+  })
+
+  it('「三十秒成片」按剧本句数均摊，不编造模型/尺寸', () => {
+    const intent = parsePipelineIntent('把剧本做成三十秒成片', script)
+    expect(intent.options.duration).toBe(10)
+    expect(intent.recognized.some(item => item.includes('30'))).toBe(true)
+    expect(intent.options.imageModel).toBeUndefined()
+    expect(intent.notes.some(note => note.includes('模型'))).toBe(true)
+  })
+
+  it('口语「方形的」识别为 1:1，仍然不猜模型', () => {
+    const intent = parsePipelineIntent('做一段方形的短片', script)
+    expect(intent.options.ratio).toBe('1:1')
+    expect(intent.options.videoModel).toBeUndefined()
   })
 })

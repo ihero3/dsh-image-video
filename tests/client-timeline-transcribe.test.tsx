@@ -80,6 +80,26 @@ describe('P1-6 转写字幕', () => {
     expect(view.container.querySelector(`[data-timeline-clip-inspector="${clips[0]!.id}"]`)).toBeTruthy()
   })
 
+  it('默认带文本整理开关，但不带断句（断句会估算时间码，必须显式开）', async () => {
+    const host = fakeApi({ timelines: [timeline()] })
+    const view = await openTimeline(host)
+    fireEvent.change(view.container.querySelector('[data-timeline-transcribe-pick="true"]') as HTMLSelectElement, { target: { value: 'a1' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-transcribe-run="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.transcribePayloads).toHaveLength(1) })
+    expect(host.transcribePayloads[0]?.textClean).toMatchObject({ punctuation: true, mixedSpacing: true })
+    expect(host.transcribePayloads[0]?.textClean?.sentenceSplit).toBe(false)
+  })
+
+  it('勾选断句后把 sentenceSplit 传给宿主，不由界面自己估算时间码', async () => {
+    const host = fakeApi({ timelines: [timeline()] })
+    const view = await openTimeline(host)
+    fireEvent.change(view.container.querySelector('[data-timeline-transcribe-pick="true"]') as HTMLSelectElement, { target: { value: 'a1' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-transcribe-split-toggle="true"]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-timeline-transcribe-run="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.transcribePayloads).toHaveLength(1) })
+    expect(host.transcribePayloads[0]?.textClean?.sentenceSplit).toBe(true)
+  })
+
   it('服务端只回全文没有分段：如实报错，字幕轨一条都不加', async () => {
     const host = fakeApi({ timelines: [timeline()] })
     host.api.transcribeMedia = async input => ({

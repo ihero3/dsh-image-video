@@ -42,6 +42,7 @@ import { extractOutcome } from '../workbench/ledger.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
 import { makeSubtitleIds } from '../workbench/subtitles.ts'
 import { parseSrt, serializeSrt } from '../workbench/srt.ts'
+import { cleanSubtitleText } from '../workbench/subtitle-text.ts'
 import { parseVtt, serializeVtt } from '../workbench/vtt.ts'
 import { findDuplicateAssets } from '../workbench/duplicates.ts'
 import { sha256File } from '../workbench/package.ts'
@@ -2744,6 +2745,10 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const language = optionalText(payload, 'language')
       const model = optionalText(payload, 'model')
       const prompt = optionalText(payload, 'prompt')
+      // `P1-6` 文本后处理：显式开关才动文本，默认原样返回，老调用方零影响。
+      // 原文与原始时间码一并带出，界面可对照，改坏了能退回。
+      const rawClean = field(payload, 'textClean')
+      const textClean = typeof rawClean === 'object' && rawClean !== null ? rawClean as Record<string, unknown> : undefined
       const extracted = await extractAudioForAsr({ ffmpegPath: probe.path ?? 'ffmpeg', sourcePath: absolute })
       try {
         const result = await deps.asr.transcribe({
@@ -2752,7 +2757,25 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           ...model === undefined ? {} : { model },
           ...prompt === undefined ? {} : { prompt },
         })
-        return { ...result, path: relative }
+        if (textClean === undefined) return { ...result, path: relative }
+        const picked = {
+          ...typeof textClean.punctuation === 'boolean' ? { punctuation: textClean.punctuation } : {},
+          ...typeof textClean.sentenceSplit === 'boolean' ? { sentenceSplit: textClean.sentenceSplit } : {},
+          ...typeof textClean.mixedSpacing === 'boolean' ? { mixedSpacing: textClean.mixedSpacing } : {},
+          ...typeof textClean.toSimplified === 'boolean' ? { toSimplified: textClean.toSimplified } : {},
+        }
+        const cleaned = cleanSubtitleText(result.cues, result.text, picked)
+        return {
+          ...result,
+          path: relative,
+          text: cleaned.text,
+          cues: cleaned.cues,
+          srt: cleaned.cues.length === 0 ? '' : serializeSrt(cleaned.cues),
+          notes: [...result.notes ?? [], ...cleaned.notes],
+          rawText: result.text,
+          rawCues: result.cues,
+          textClean: picked,
+        }
       } finally {
         // 临时 wav 只在这次调用里有意义，不清理会在临时目录里攒下整部片子的音轨
         await extracted.cleanup()

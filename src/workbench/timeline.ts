@@ -6,7 +6,7 @@
  * 也能直接进阶段 8 的项目包。
  */
 import {
-  normalizeColorGrade, normalizeKeyframes, type ClipColorGrade, type ClipKeyframe,
+  normalizeColorGrade, normalizeFontFile, normalizeKeyframes, type ClipColorGrade, type ClipKeyframe,
 } from './clip-effects.ts'
 
 /** 轨道种类。 */
@@ -27,6 +27,11 @@ export interface SubtitleStyle {
   readonly backgroundOpacity?: number
   /** 色块内边距（像素，0–40，缺省 8）。 */
   readonly boxPadding?: number
+  /**
+   * 自定义字体文件路径（`P1-3` 字体族）：本机绝对路径，扩展名限 ttf/otf/ttc。
+   * 渲染时该文件存在就走 `fontfile=`，不存在退回全局字体并给 warnings。
+   */
+  readonly fontFile?: string
 }
 
 /** 画面裁剪（像素，相对源；宽高必须是偶数且 ≥2）。 */
@@ -472,6 +477,7 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
     backgroundColor?: string
     backgroundOpacity?: number
     boxPadding?: number
+    fontFile?: string
   } = {}
   if (style.fontSize !== undefined) {
     if (typeof style.fontSize !== 'number' || !Number.isFinite(style.fontSize)) {
@@ -537,6 +543,8 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
     normalized.backgroundOpacity = normalized.backgroundOpacity ?? 0.6
     normalized.boxPadding = normalized.boxPadding ?? 8
   }
+  const fontFile = normalizeFontFile(style.fontFile, clipId)
+  if (fontFile !== undefined) normalized.fontFile = fontFile
   return normalized
 }
 

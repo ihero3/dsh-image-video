@@ -20,13 +20,36 @@ export interface PipelineIntent {
   readonly notes: readonly string[]
 }
 
+/**
+ * 中文数字 → 阿拉伯数字（P0-2 对话入口扩展）。
+ * 只覆盖 1–99 的常见写法（口语里「三十」「六」「十五」够了），更大的数交给阿拉伯数字。
+ * 不认识的原样返回，交给后续正则判失败——不猜。
+ */
+const CN_DIGITS: Readonly<Record<string, number>> = {
+  零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5,
+  六: 6, 七: 7, 八: 8, 九: 9,
+}
+
+export function parseChineseNumber(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw === '') return undefined
+  if (/^\d+$/u.test(raw)) return Number(raw)
+  const single = CN_DIGITS[raw]
+  if (single !== undefined) return single
+  // 「十」「十二」「二十」「二十三」「九十九」
+  const match = /^([二三四五六七八九])?十([一二三四五六七八九])?$/u.exec(raw)
+  if (match === null) return undefined
+  const tens = match[1] === undefined ? 1 : CN_DIGITS[match[1]] ?? 0
+  const ones = match[2] === undefined ? 0 : CN_DIGITS[match[2]] ?? 0
+  return tens * 10 + ones
+}
+
 /** 比例识别表：先长后短，避免 `9:16` 被 `1:1` 抢走。 */
 const RATIO_PATTERNS: readonly (readonly [RegExp, string])[] = [
-  [/(9\s*[:：]\s*16|竖屏|竖版)/i, '9:16'],
-  [/(16\s*[:：]\s*9|横屏|横版)/i, '16:9'],
+  [/(9\s*[:：]\s*16|竖屏|竖版|竖着的|竖着)/i, '9:16'],
+  [/(16\s*[:：]\s*9|横屏|横版|横着的|横着)/i, '16:9'],
   [/(3\s*[:：]\s*4)/i, '3:4'],
   [/(4\s*[:：]\s*3)/i, '4:3'],
-  [/(1\s*[:：]\s*1|方形|正方)/i, '1:1'],
+  [/(1\s*[:：]\s*1|方形|正方|方形的)/i, '1:1'],
 ]
 
 /** 模式识别表：显式说法优先，`复刻` 归到视频生视频。 */
@@ -69,26 +92,31 @@ export function parsePipelineIntent(request: string, script = ''): PipelineInten
     break
   }
 
-  // 「每镜/单镜 N 秒」优先于「N 秒成片」：前者已经是每镜时长，不再均摊
-  const perShot = text.match(/(?:每镜|每个镜头|单镜|每镜头)\s*(\d{1,2})\s*(?:秒|s\b)/i)
-    ?? text.match(/(\d{1,2})\s*(?:秒|s\b)\s*(?:每镜|每个镜头|单镜)/i)
-  const whole = text.match(/(\d{1,3})\s*(?:秒|s\b)\s*(?:的)?\s*(?:成片|视频|片长|短片|片子|时长)?/i)
-  const shotCount = text.match(/(\d{1,2})\s*(?:个镜|个镜头|镜|分镜|shots?\b)/i)
+  // 「每镜/单镜 N 秒」优先于「N 秒成片」：前者已经是每镜时长，不再均摊。
+  // 数字同时接受阿拉伯与中文（「每镜五秒」「三十秒成片」「六个镜头」）。
+  const CN_NUM = '[0-9零〇一二两三四五六七八九十]+'
+  const perShotRaw = text.match(new RegExp(`(?:每镜|每个镜头|单镜|每镜头)\\s*(${CN_NUM})\\s*(?:秒|s\\b)`, 'i'))
+    ?? text.match(new RegExp(`(${CN_NUM})\\s*(?:秒|s\\b)\\s*(?:每镜|每个镜头|单镜)`, 'i'))
+  const wholeRaw = text.match(new RegExp(`(${CN_NUM})\\s*(?:秒|s\\b)\\s*(?:的)?\\s*(?:成片|视频|片长|短片|片子|时长)?`, 'i'))
+  const shotCountRaw = text.match(new RegExp(`(${CN_NUM})\\s*(?:个镜|个镜头|镜|分镜|shots?\\b)`, 'i'))
+  const perShotNumber = perShotRaw === null ? undefined : parseChineseNumber(perShotRaw[1])
+  const wholeNumber = wholeRaw === null ? undefined : parseChineseNumber(wholeRaw[1])
+  const shotCountNumber = shotCountRaw === null ? undefined : parseChineseNumber(shotCountRaw[1])
   let shots: number | undefined
-  if (shotCount !== null) {
-    shots = Math.max(1, Math.min(60, Number(shotCount[1])))
+  if (shotCountNumber !== undefined) {
+    shots = Math.max(1, Math.min(60, shotCountNumber))
     options.shots = shots
     recognized.push(`${shots} 个镜头`)
   }
 
-  if (perShot !== null) {
-    const requested = Number(perShot[1])
+  if (perShotNumber !== undefined) {
+    const requested = perShotNumber
     const duration = clampDuration(requested)
     options.duration = duration
     recognized.push(`每镜 ${duration} 秒`)
     if (duration !== requested) notes.push(`每镜 ${requested} 秒超出 1–30 秒，已收敛为 ${duration} 秒`)
-  } else if (whole !== null && /成片|视频|片长|短片|片子|时长/.test(text)) {
-    const total = Number(whole[1])
+  } else if (wholeNumber !== undefined && /成片|视频|片长|短片|片子|时长/.test(text)) {
+    const total = wholeNumber
     const count = shots ?? (script === '' ? undefined : estimateShotCount(script))
     if (count !== undefined && count > 0) {
       const averaged = clampDuration(total / count)

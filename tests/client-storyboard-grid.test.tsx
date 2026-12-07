@@ -117,6 +117,21 @@ describe('P1-2 宫格故事板', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-grid-cell="s1"]')?.getAttribute('data-grid-review')).toBeNull() })
   })
 
+  it('分段渲染：先画一个方阵，点「显示更多」再展开余下的镜', async () => {
+    const shots = Array.from({ length: 13 }, (_, index) => shot(`s${index + 1}`, index + 1))
+    const host = fakeApi({ episodes: [episode(shots)], timelines: [timeline()] })
+    const { view } = await openGrid(host)
+    expect(view.container.querySelectorAll('[data-grid-cell]')).toHaveLength(9)
+    expect(view.container.querySelector('[data-grid-show-more]')).toBeTruthy()
+    expect(view.container.querySelector('[data-grid-truncated]')?.getAttribute('data-grid-truncated')).toBe('4')
+
+    fireEvent.click(view.container.querySelector('[data-grid-show-more]') as HTMLElement)
+    // 5 行 × 3 列 = 15 格，其中 13 格有镜、2 格留白
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-grid-cell]')).toHaveLength(13) })
+    expect(view.container.querySelectorAll('[data-grid-cell-empty]')).toHaveLength(2)
+    expect(view.container.querySelector('[data-grid-show-more]')).toBeNull()
+  })
+
   it('单格重生成只提交这一镜，其他格不动', async () => {
     const host = fakeApi({
       episodes: [episode([shot('s1', 1), shot('s2', 2), shot('s3', 3)])],

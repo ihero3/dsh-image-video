@@ -144,6 +144,20 @@ export interface TranscriptionView {
   readonly notes?: readonly string[]
   /** 相对 outputs 的源文件路径。 */
   readonly path: string
+  /** `P1-6`：文本后处理前的原文；未开启 `textClean` 时不存在。 */
+  readonly rawText?: string
+  /** `P1-6`：文本后处理前的原始字幕；未开启 `textClean` 时不存在。 */
+  readonly rawCues?: readonly { readonly index: number, readonly startMs: number, readonly endMs: number, readonly text: string }[]
+  /** `P1-6`：实际生效的清理开关。 */
+  readonly textClean?: SubtitleTextCleanOptions
+}
+
+/** `P1-6` 转写文本后处理开关。断句默认关（会按字数估算时间码）。 */
+export interface SubtitleTextCleanOptions {
+  readonly punctuation?: boolean
+  readonly sentenceSplit?: boolean
+  readonly mixedSpacing?: boolean
+  readonly toSimplified?: boolean
 }
 
 /**
@@ -1212,6 +1226,8 @@ export interface WorkbenchApi {
     readonly model?: string
     /** 专有名词纠错提示词。 */
     readonly prompt?: string
+    /** `P1-6` 文本后处理；不传则原样返回（向后兼容）。 */
+    readonly textClean?: SubtitleTextCleanOptions
   }) => Promise<TranscriptionView>
   /** 语音可用性：未配置凭证时 `available: false` + 可读原因。 */
   voiceStatus: () => Promise<VoiceStatus>

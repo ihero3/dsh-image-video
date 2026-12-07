@@ -17,7 +17,7 @@ import { FFMPEG_PATH_ENV, probeFfmpeg, type FfmpegProbe } from './ffmpeg.ts'
 import { safeOutputFileName } from '../media-route.ts'
 import { estimateMaxCharsForWidth, wrapSubtitleLines } from '../workbench/subtitles.ts'
 import {
-  colorGradeFilters, hasTransform, keyframeExpression, maxTransformScale,
+  colorGradeFilters, hasTransform, keyframeExpression, lut3dFilter, maxTransformScale,
   type ClipColorGrade, type ClipKeyframe,
 } from '../workbench/clip-effects.ts'
 import type { TimelineRecord, TimelineTrack } from '../workbench/timeline.ts'
@@ -292,6 +292,10 @@ export const SUBTITLE_FONT_CANDIDATES: readonly string[] = [
 export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
   outputPath: string
   fontFile?: string
+  /** 字幕片段自定义字体 → 存在性检查后的真实路径；不存在的不放进这张表。 */
+  clipFontFiles?: Readonly<Record<string, string>>
+  /** 片段自定义 LUT → outputs 下的绝对路径；不存在的不放进这张表。 */
+  clipLutFiles?: Readonly<Record<string, string>>
   width?: number
   height?: number
   frameRate?: number
@@ -361,6 +365,10 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
       }
       // 调色放在缩放之前：按源分辨率算，比放大到画布后再算便宜
       pre.push(...colorGradeFilters(segment.color))
+      // 自定义 LUT（`P1-3`）：放在调色参数之后；存在性在 start 里验过，这里只查表
+      if (segment.color?.lutFile !== undefined) {
+        pre.push(...lut3dFilter(options.clipLutFiles?.[segment.clipId]))
+      }
       if (segment.speed !== undefined && segment.speed !== 1) {
         pre.push(`setpts=${(1 / segment.speed).toFixed(4)}*PTS`)
       }
@@ -447,7 +455,10 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
       const y = clip.style?.position === 'top'
         ? 'h*0.08'
         : clip.style?.position === 'middle' ? '(h-text_h)/2' : 'h*0.85'
-      const fontPart = options.fontFile === undefined ? '' : `fontfile='${escapeDrawtext(options.fontFile)}':`
+      // 字体族（`P1-3`）：片段指定了自己的字体且文件存在就用它，否则退回全局探测到的字体。
+      // 存在性在 start 里验过，这里只查表；浏览器预览不需要字体文件（drawtext 只在导出时生效）。
+      const chosenFont = clip.id === undefined ? undefined : options.clipFontFiles?.[clip.id] ?? options.fontFile
+      const fontPart = chosenFont === undefined ? '' : `fontfile='${escapeDrawtext(chosenFont)}':`
       // 描边 / 底色（`P1-3`）：描边只在宽度 > 0 时输出；底色缺省 60% 不透明 + 8px 内边距
       const outlineWidth = clip.style?.outlineWidth ?? 0
       const border = outlineWidth > 0
@@ -822,9 +833,40 @@ export class RenderService {
     }
 
     await mkdir(dirname(outputPath), { recursive: true })
-    const fontFile = snapshot.burnSubtitles && (snapshot.tracks.find(track => track.kind === 'subtitle')?.clips.length ?? 0) > 0
+    const burnSubtitleClips = snapshot.burnSubtitles
+      ? snapshot.tracks.filter(track => track.kind === 'subtitle').flatMap(track => track.clips)
+      : []
+    const fontFile = burnSubtitleClips.length > 0
       ? await firstExisting([...(process.env.DSH_SUBTITLE_FONT === undefined ? [] : [process.env.DSH_SUBTITLE_FONT]), ...SUBTITLE_FONT_CANDIDATES])
       : undefined
+    const tolerance = frameToleranceMs(snapshot.frameRate)
+    const warnings: string[] = []
+    // 自定义字体（`P1-3`）：逐片段验存在性。缺失只退回内置字体并给 warnings，不拒导出——
+    // 用户可能还没把字体拷到本机，硬拒会把整条时间轴卡死在「明明画面没问题」的报错上。
+    const clipFontFiles: Record<string, string> = {}
+    for (const clip of burnSubtitleClips) {
+      const requested = clip.style?.fontFile
+      if (requested === undefined || clip.id === undefined) continue
+      if (await stat(requested).then(() => true).catch(() => false)) {
+        clipFontFiles[clip.id] = requested
+      } else {
+        warnings.push(`字幕片段 ${clip.id} 指定的字体找不到：${requested}（本次用内置字体导出）`)
+      }
+    }
+    // 自定义 LUT（`P1-3`）：文件名拼到 outputs 目录。缺失/非法只退回无 LUT 并给 warnings，
+    // 不拒导出（LUT 是锦上添花，丢了自己那档调色仍在）。
+    const clipLutFiles: Record<string, string> = {}
+    for (const segment of segments) {
+      if (segment.kind !== 'clip') continue
+      const requested = segment.color?.lutFile
+      if (requested === undefined) continue
+      const absolute = join(this.outputsDir, requested)
+      if (await stat(absolute).then(() => true).catch(() => false)) {
+        clipLutFiles[segment.clipId] = absolute
+      } else {
+        warnings.push(`片段 ${segment.clipId} 的 LUT 文件找不到：${requested}（本次跳过该 LUT）`)
+      }
+    }
     // 素材比片段短：ffmpeg 只会按素材实际长度出片（成片就短了，早先表现为"导出时长与时间轴
     // 相差超过 1 帧"这种看不出症结的报错）。渲染时会用末帧定格补齐，这里同时把它说清楚。
     const probePath = probe.path ?? 'ffmpeg'
@@ -834,8 +876,6 @@ export class RenderService {
       .map(segment => segment.assetPath))].map(async assetPath => {
       assetMs.set(assetPath, (await probeMediaSpec(probePath, assetPath).catch(() => undefined))?.durationMs)
     }))
-    const tolerance = frameToleranceMs(snapshot.frameRate)
-    const warnings: string[] = []
     for (const segment of segments) {
       if (segment.kind !== 'clip') continue
       const total = assetMs.get(segment.assetPath)
@@ -846,7 +886,12 @@ export class RenderService {
       }
     }
     const format = snapshot.exportFormat ?? DEFAULT_EXPORT_FORMAT
-    const args = buildRenderArgs(snapshot, { outputPath, format, ...fontFile === undefined ? {} : { fontFile } })
+    const args = buildRenderArgs(snapshot, {
+      outputPath, format,
+      ...fontFile === undefined ? {} : { fontFile },
+      clipFontFiles,
+      clipLutFiles,
+    })
     const run = this.deps.run ?? defaultRenderRunner
 
     try {

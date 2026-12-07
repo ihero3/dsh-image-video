@@ -54,6 +54,19 @@ describe('storyboard grid', () => {
     expect(grid.hiddenShots).toBe(shots.length - MAX_GRID_CELLS)
   })
 
+  it('visibleRows 先画一头方阵，剩余镜头如实计入 hiddenShots', () => {
+    const shots = Array.from({ length: 13 }, (_, index) => entry(`s${index + 1}`, index + 1))
+    const first = buildStoryboardGrid(shots, 3, 3)
+    expect(first.cells).toHaveLength(9)
+    expect(first.cells.filter(cell => cell.shot !== undefined)).toHaveLength(9)
+    expect(first.hiddenShots).toBe(4)
+    const all = buildStoryboardGrid(shots, 3, 5)
+    expect(all.cells).toHaveLength(15)
+    expect(all.hiddenShots).toBe(0)
+    // 不传行数时仍是老行为（整表全画）
+    expect(buildStoryboardGrid(shots, 3).cells).toHaveLength(15)
+  })
+
   it('镜号排序稳定：同号按 id 兜底，不改原数组', () => {
     const input = [entry('b', 2), entry('a', 1), entry('c', 2)]
     const sorted = sortGridShots(input)

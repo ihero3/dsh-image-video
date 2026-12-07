@@ -65,6 +65,7 @@ export type WorkbenchLocaleKey =
   | 'gridSyncTooMany'
   | 'gridSyncNoShots'
   | 'gridTruncated'
+  | 'gridShowMore'
   | 'extractKindLabel'
   | 'extractCostumeTitle'
   | 'extractCostumeDesc'
@@ -871,6 +872,10 @@ export type WorkbenchLocaleKey =
   | 'timelineZoom'
   | 'trackVideoId'
   | 'transcribePick'
+  | 'transcribeClean'
+  | 'transcribeCleanHint'
+  | 'transcribeSplit'
+  | 'transcribeSplitHint'
   | 'transcribeRun'
   | 'transcribing'
   | 'transcribeDone'
@@ -931,7 +936,11 @@ export type WorkbenchLocaleKey =
   | 'colorContrast'
   | 'colorSaturation'
   | 'colorHue'
+  | 'colorLut'
+  | 'colorLutHint'
   | 'subtitlePreset'
+  | 'subtitleFontFile'
+  | 'subtitleFontFileHint'
   | 'subtitlePreset_plain'
   | 'subtitlePreset_outline'
   | 'subtitlePreset_box'
@@ -1657,6 +1666,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   gridSyncTooMany: '{n} shots ≈ {nodes} canvas nodes at 3 per shot, over the {limit}-node limit. Sync segment by segment, or send individual canvas nodes to the timeline.',
   gridSyncNoShots: 'Nothing to send — this episode has no shots.',
   gridTruncated: 'Showing the first {shown} cells ({n} shots total).',
+  gridShowMore: 'Show {n} more rows',
   extractKindLabel: 'What to extract',
   extractCostumeTitle: 'Costume extraction',
   extractCostumeDesc: 'Pull costumes and outfits out of the script; each records its style, wearer and pieces for a costume sheet.',
@@ -2550,6 +2560,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineZoom: 'Zoom',
   trackVideoId: 'V1',
   transcribePick: 'Pick an audio/video clip to transcribe',
+  transcribeClean: 'Clean up text',
+  transcribeCleanHint: 'Add sentence punctuation and spaces between Chinese and English/numbers',
+  transcribeSplit: 'Split long sentences',
+  transcribeSplitHint: 'Split long cues at punctuation; split timings are estimated by character count',
   transcribeRun: 'Transcribe',
   transcribing: 'Transcribing…',
   transcribeDone: 'Added {n} subtitle lines',
@@ -2610,7 +2624,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   colorContrast: 'Contrast',
   colorSaturation: 'Saturation',
   colorHue: 'Hue',
+  colorLut: 'LUT (.cube)',
+  colorLutHint: 'File name in the outputs folder; applied after the look. Missing file is skipped with a warning',
   subtitlePreset: 'Preset',
+  subtitleFontFile: 'Font file',
+  subtitleFontFileHint: 'Absolute path to a local .ttf/.otf/.ttc; falls back to the built-in font if missing',
   subtitlePreset_plain: 'Plain',
   subtitlePreset_outline: 'Outline',
   subtitlePreset_box: 'Box',
@@ -3302,6 +3320,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   gridSyncTooMany: '共 {n} 镜，按每镜 3 节点约 {nodes} 个，超过画布上限 {limit}。请按分段分批同步，或用画布节点逐个送入时间轴。',
   gridSyncNoShots: '没有可入轨的镜头：这一集还没有分镜。',
   gridTruncated: '只显示前 {shown} 格（共 {n} 镜）。',
+  gridShowMore: '再显示 {n} 行',
   extractKindLabel: '提取什么',
   extractCostumeTitle: '服装提取',
   extractCostumeDesc: '从当前剧本提取所有服装服饰，每条记录款式、颜色、穿着者与配件，可直接用作服装设定图输入。',
@@ -4195,6 +4214,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineZoom: '缩放',
   trackVideoId: 'V1',
   transcribePick: '选一段音视频转写',
+  transcribeClean: '整理文本',
+  transcribeCleanHint: '补句末标点，并在中英文/数字之间加空格',
+  transcribeSplit: '断长句',
+  transcribeSplitHint: '按标点拆开长字幕；拆出的时间码按字数估算，不是服务端原始时间码',
   transcribeRun: '转写字幕',
   transcribing: '转写中…',
   transcribeDone: '已追加 {n} 条字幕',
@@ -4255,7 +4278,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   colorContrast: '对比度',
   colorSaturation: '饱和度',
   colorHue: '色相',
+  colorLut: 'LUT（.cube）',
+  colorLutHint: 'outputs 目录里的文件名，在预设调色之后应用；文件缺失会跳过并提示',
   subtitlePreset: '样式预设',
+  subtitleFontFile: '字体文件',
+  subtitleFontFileHint: '本机 .ttf/.otf/.ttc 的绝对路径；找不到时退回内置字体',
   subtitlePreset_plain: '纯白',
   subtitlePreset_outline: '描边',
   subtitlePreset_box: '底色块',

@@ -172,7 +172,10 @@ export function fakeApi(options: {
     images?: readonly string[]
   }> = []
   /** `P1-6`：`transcribeMedia` 收到的入参（测试断言用）。 */
-  const transcribePayloads: Array<{ path: string; language?: string; model?: string; prompt?: string }> = []
+  const transcribePayloads: Array<{
+    path: string; language?: string; model?: string; prompt?: string
+    textClean?: { punctuation?: boolean; sentenceSplit?: boolean; mixedSpacing?: boolean; toSimplified?: boolean }
+  }> = []
   /** `entities/extract` 收到的入参（角色提取提示词测试断言用）。 */
   const entityExtractInputs: Array<{ category: string; provider: string; model: string; instructions?: string; skillId?: string }> = []
   /** `B-6`：`modelsCatalog` 返回的卡片（测试替身，固定两份）。 */
@@ -229,7 +232,10 @@ export function fakeApi(options: {
   // `P1-6`：语音转写（测试替身）。默认回两段带时间码的字幕；测试可覆写本方法模拟
   // 「只回全文没有分段」或「端点 502」。
   transcribeMedia: async input => {
-    transcribePayloads.push({ path: input.path })
+    transcribePayloads.push({
+      path: input.path,
+      ...input.textClean === undefined ? {} : { textClean: input.textClean },
+    })
     return {
       text: '转写第一句 转写第二句',
       cues: [

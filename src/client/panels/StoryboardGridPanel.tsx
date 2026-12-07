@@ -11,6 +11,7 @@
  * - 空格留白不画占位图标：联络表的作用是「一眼看出还差几镜」；
  * - 「通过 / 打回」是内存态（按集快照，不入库），所以文案不承诺持久化。
  */
+import { useState } from 'react'
 import { Icon } from '../icons.tsx'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import {
@@ -48,8 +49,14 @@ export function StoryboardGridPanel(props: StoryboardGridPanelProps) {
     t, shots, mediaByShot, columns, onColumns, reviews, onReview,
     onPreview, onRegenerate, onTake, onSyncTimeline, busyShotId, busy,
   } = props
-  const grid = buildStoryboardGrid(shots, columns)
+  // 分段渲染（P1-2）：先铺满一个方阵（3 列 3 行 / 5 列 5 行），点「显示更多」再展开，
+  // 避免 120 格一次全塞进 DOM。列数变了重新从首段开始。
+  const [page, setPage] = useState(1)
+  const totalRows = Math.max(columns, Math.ceil(shots.length / columns))
+  const shownRows = Math.min(page * columns, totalRows)
+  const grid = buildStoryboardGrid(shots, columns, shownRows)
   const summary = gridReviewSummary(shots, reviews)
+  const hasMore = shownRows < totalRows && grid.cells.length < shots.length
 
   if (shots.length === 0) {
     return (
@@ -73,7 +80,7 @@ export function StoryboardGridPanel(props: StoryboardGridPanelProps) {
               aria-pressed={columns === option}
               className={`iv-btn${columns === option ? ' is-active' : ''}`}
               data-grid-column={option}
-              onClick={() => { onColumns(option) }}
+              onClick={() => { setPage(1); onColumns(option) }}
             >
               {option}×{option}
             </button>
@@ -217,6 +224,15 @@ export function StoryboardGridPanel(props: StoryboardGridPanelProps) {
             .replace('{n}', String(shots.length))}
         </div>
       )}
+      {hasMore ? (
+        <div className="iv-grid-more">
+          <button type="button" className="iv-btn iv-btn--sm"
+            data-grid-show-more="true"
+            onClick={() => { setPage(current => current + 1) }}>
+            {t('gridShowMore').replace('{n}', String(Math.min(columns, totalRows - shownRows)))}
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

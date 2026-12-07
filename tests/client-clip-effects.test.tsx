@@ -105,6 +105,19 @@ describe('clip keyframes in the inspector (P1-3)', () => {
   })
 })
 
+describe('custom LUT in the inspector (P1-3)', () => {
+  it('writes a .cube file name into the clip color and clears it back', async () => {
+    const { host, view } = await renderTimelineWithVideoClip()
+    const input = view.container.querySelector('[data-timeline-color-lut="true"]') as HTMLInputElement
+    expect(input).toBeTruthy()
+    fireEvent.change(input, { target: { value: 'film.cube' } })
+    const color = () => host.timelines[0]?.tracks.find(track => track.kind === 'video')?.clips[0]?.color
+    await waitFor(() => { expect(color()?.lutFile).toBe('film.cube') })
+    fireEvent.change(view.container.querySelector('[data-timeline-color-lut="true"]') as HTMLInputElement, { target: { value: '' } })
+    await waitFor(() => { expect(color()?.lutFile).toBeUndefined() })
+  })
+})
+
 describe('subtitle presets (P1-3)', () => {
   it('applies outline / box presets to the subtitle clip and keeps the font size', async () => {
     const { host, view } = await renderTimelineWithVideoClip()
@@ -125,5 +138,24 @@ describe('subtitle presets (P1-3)', () => {
       // 换预设要清掉上一个预设带的描边，不能叠加残留
       expect(style?.outlineWidth).toBeUndefined()
     })
+  })
+
+  it('keeps the chosen font file when switching presets', async () => {
+    const { host, view } = await renderTimelineWithVideoClip()
+    const subtitleInput = view.container.querySelector('[data-timeline-track="subtitle"] input.iv-input') as HTMLInputElement
+    fireEvent.change(subtitleInput, { target: { value: '带字体的字幕' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-track="subtitle"] button[aria-label^="Add subtitle"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-subtitle-font-file="true"]')).toBeTruthy() })
+
+    fireEvent.change(view.container.querySelector('[data-timeline-subtitle-font-file="true"]') as HTMLInputElement, {
+      target: { value: 'C:\\Windows\\Fonts\\msyh.ttc' },
+    })
+    const style = () => host.timelines[0]?.tracks.find(track => track.kind === 'subtitle')?.clips[0]?.style
+    await waitFor(() => { expect(style()?.fontFile).toBe('C:\\Windows\\Fonts\\msyh.ttc') })
+
+    fireEvent.click(view.container.querySelector('[data-timeline-subtitle-preset="box"]') as HTMLElement)
+    await waitFor(() => { expect(style()?.backgroundColor).toBe('#000000') })
+    // 换预设不该把用户选的字体清掉
+    expect(style()?.fontFile).toBe('C:\\Windows\\Fonts\\msyh.ttc')
   })
 })

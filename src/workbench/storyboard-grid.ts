@@ -81,10 +81,16 @@ export function sortGridShots(shots: readonly GridShot[]): GridShot[] {
  * @param columns - 列数（3 或 5）。
  * @returns 排好的宫格（含被上限隐藏的镜头数）。
  */
-export function buildStoryboardGrid(shots: readonly GridShot[], columns: GridColumns): StoryboardGrid {
+export function buildStoryboardGrid(
+  shots: readonly GridShot[],
+  columns: GridColumns,
+  /** 只显示前 N 行（P1-2 分段渲染）；缺省显示全部。行数按镜头算，空格留白仍占格。 */
+  visibleRows?: number,
+): StoryboardGrid {
   const rows = Math.max(columns, Math.ceil(shots.length / columns))
   const total = rows * columns
-  const visible = Math.min(total, MAX_GRID_CELLS)
+  const rowLimit = visibleRows === undefined ? MAX_GRID_CELLS : Math.max(1, Math.floor(visibleRows)) * columns
+  const visible = Math.min(total, MAX_GRID_CELLS, rowLimit)
   const cells: GridCell[] = []
   for (let index = 0; index < visible; index += 1) {
     const entry = shots[index]

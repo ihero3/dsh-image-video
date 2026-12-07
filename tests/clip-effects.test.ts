@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   COLOR_PRESETS, KEYFRAME_LIMITS, SUBTITLE_PRESETS, applySubtitlePreset, colorGradeFilters,
-  fitKeyframesToClip, hasTransform, interpolateKeyframes, keyframeExpression, maxTransformScale, normalizeColorGrade, normalizeKeyframes,
+  fitKeyframesToClip, hasTransform, interpolateKeyframes, keyframeExpression, lut3dFilter, maxTransformScale,
+  normalizeColorGrade, normalizeFontFile, normalizeKeyframes, normalizeLutFile,
   type ClipKeyframe,
 } from '../src/workbench/clip-effects.ts'
 import { normalizeTimelineTracks, normalizeSubtitleStyle } from '../src/workbench/timeline.ts'
@@ -131,5 +132,39 @@ describe('subtitle presets (P1-3)', () => {
         keyframes: [{ atMs: 1500, opacity: 0.5 }],
       }],
     }])).toThrow(/outside the clip/)
+  })
+})
+
+describe('font family and custom LUT (P1-3)', () => {
+  it('font file accepts absolute ttf/otf/ttc, rejects relative and other extensions', () => {
+    expect(normalizeFontFile('C:\\Windows\\Fonts\\msyh.ttc', 'c1')).toBe('C:\\Windows\\Fonts\\msyh.ttc')
+    expect(normalizeFontFile('/usr/share/fonts/NotoSansCJK.otf', 'c1')).toBe('/usr/share/fonts/NotoSansCJK.otf')
+    expect(() => normalizeFontFile('fonts/a.ttf', 'c1')).toThrow(/absolute/)
+    expect(() => normalizeFontFile('/tmp/a.png', 'c1')).toThrow(/\.ttf/)
+    expect(() => normalizeFontFile('/tmp/a.ttf\0x', 'c1')).toThrow(/NUL/)
+    expect(normalizeFontFile(undefined, 'c1')).toBeUndefined()
+  })
+
+  it('font file survives timeline normalization and subtitle preset switches', () => {
+    const style = normalizeSubtitleStyle({ fontFile: 'C:\\Windows\\Fonts\\msyh.ttc', outlineWidth: 3 }, 'c1')
+    expect(style.fontFile).toBe('C:\\Windows\\Fonts\\msyh.ttc')
+    const next = applySubtitlePreset(style, 'box')
+    expect(next.fontFile).toBe('C:\\Windows\\Fonts\\msyh.ttc')
+    expect(next.outlineWidth).toBeUndefined()
+  })
+
+  it('LUT file accepts bare .cube name inside outputs, rejects paths and traversal', () => {
+    expect(normalizeLutFile('film.cube', 'c1')).toBe('film.cube')
+    expect(() => normalizeLutFile('../secret.cube', 'c1')).toThrow(/not a path/)
+    expect(() => normalizeLutFile('C:\\x\\film.cube', 'c1')).toThrow(/not a path/)
+    expect(() => normalizeLutFile('film.3dl', 'c1')).toThrow(/\.cube/)
+    expect(normalizeColorGrade({ lutFile: 'film.cube', preset: 'warm' }, 'c1'))
+      .toEqual({ preset: 'warm', lutFile: 'film.cube' })
+  })
+
+  it('lut3d filter escapes single quotes and is absent when file is missing', () => {
+    expect(lut3dFilter(undefined)).toEqual([])
+    expect(lut3dFilter('/outputs/film.cube')).toEqual(["lut3d=file='/outputs/film.cube'"])
+    expect(lut3dFilter("/outputs/it's.cube")).toEqual(["lut3d=file='/outputs/it\\'s.cube'"])
   })
 })

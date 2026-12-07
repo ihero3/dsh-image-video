@@ -271,6 +271,11 @@ export interface ClipColorGrade {
   readonly saturation?: number
   /** 色相旋转（-180–180 度，缺省 0）。 */
   readonly hue?: number
+  /**
+   * 自定义 3D LUT 文件名（`P1-3`）：只接受 outputs 目录下的文件名（不含路径分隔符），
+   * 扩展名 `.cube`。渲染时拼到 outputs 目录、验存在性；缺失只报 warning 并跳过，不拒导出。
+   */
+  readonly lutFile?: string
 }
 
 /** 调色取值上限。 */
@@ -285,6 +290,30 @@ export const COLOR_GRADE_RANGES = {
 export const COLOR_GRADE_DEFAULTS = { brightness: 0, contrast: 1, saturation: 1, hue: 0 } as const
 
 /**
+ * 校验自定义 LUT 文件名：只收文件名（不含路径分隔符/`..`/NUL）+ `.cube` 扩展名。
+ *
+ * 为什么只收文件名：渲染器会把它拼到 outputs 目录下。允许路径分隔符就等于给了
+ * 一个「导出时读任意本机文件」的口子，与 sidecar 后缀同一类安全边界。
+ */
+export function normalizeLutFile(raw: unknown, clipId: string): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'string') throw new Error(`clip ${clipId} color.lutFile must be a string`)
+  if (/[\\/\0]/.test(raw) || raw === '..' || raw.includes('..')) {
+    throw new Error(`clip ${clipId} color.lutFile must be a file name inside outputs, not a path`)
+  }
+  if (!/\.cube$/iu.test(raw)) throw new Error(`clip ${clipId} color.lutFile must end with .cube`)
+  return raw
+}
+
+/**
+ * LUT 文件名 → ffmpeg `lut3d` 滤镜（路径用单引号包好，由调用方拼到绝对路径）。
+ * 返回空数组表示没有 LUT。
+ */
+export function lut3dFilter(lutAbsolutePath: string | undefined): string[] {
+  return lutAbsolutePath === undefined ? [] : [`lut3d=file='${lutAbsolutePath.replace(/'/gu, "\\'")}'`]
+}
+
+/**
  * 校验并归一化调色参数；全部为缺省值时返回 `undefined`（不写进文档，旧时间轴字节不变）。
  * @param raw - 原始取值。
  * @param clipId - 出错定位用。
@@ -295,7 +324,9 @@ export function normalizeColorGrade(raw: unknown, clipId: string): ClipColorGrad
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object') throw new Error(`clip ${clipId} color must be an object`)
   const value = raw as Record<string, unknown>
-  const normalized: { preset?: ColorPreset; brightness?: number; contrast?: number; saturation?: number; hue?: number } = {}
+  const normalized: { preset?: ColorPreset; brightness?: number; contrast?: number; saturation?: number; hue?: number; lutFile?: string } = {}
+  const lutFile = normalizeLutFile(value.lutFile, clipId)
+  if (lutFile !== undefined) normalized.lutFile = lutFile
   if (value.preset !== undefined) {
     if (typeof value.preset !== 'string' || !COLOR_PRESETS.includes(value.preset as ColorPreset)) {
       throw new Error(`clip ${clipId} color.preset must be one of ${COLOR_PRESETS.join('/')}`)
@@ -358,6 +389,31 @@ export function colorGradeFilters(grade: ClipColorGrade | undefined): string[] {
   return filters
 }
 
+/* -------------------------------------------------------------- 字体族 */
+
+/** 允许的字幕字体文件扩展名（drawtext 的 fontfile 只认这些真实字体文件）。 */
+export const SUBTITLE_FONT_EXTENSIONS: readonly string[] = ['.ttf', '.otf', '.ttc']
+
+/**
+ * 校验自定义字体路径：本机绝对路径 + 字体扩展名 + 不含 NUL。
+ *
+ * 只做**形状**校验，不检查文件是否存在——那是渲染器的事（缺失要退回内置字体并给 warnings，
+ * 而不是在保存时间轴时就拒收，否则用户还没把字体拷过来就没法编辑）。
+ * Windows 路径（`C:\...`）与 POSIX 路径（`/...`）都收，UNC 也收。
+ */
+export function normalizeFontFile(raw: unknown, clipId: string): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'string') throw new Error(`subtitle clip ${clipId} fontFile must be a string`)
+  if (raw.includes('\0')) throw new Error(`subtitle clip ${clipId} fontFile contains NUL`)
+  const isAbsolute = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/u.test(raw)
+  if (!isAbsolute) throw new Error(`subtitle clip ${clipId} fontFile must be an absolute path`)
+  const ext = raw.slice(Math.max(raw.lastIndexOf('.'), raw.lastIndexOf('\\'), raw.lastIndexOf('/'))).toLowerCase()
+  if (!SUBTITLE_FONT_EXTENSIONS.includes(ext)) {
+    throw new Error(`subtitle clip ${clipId} fontFile must end with ${SUBTITLE_FONT_EXTENSIONS.join('/')}`)
+  }
+  return raw
+}
+
 /* -------------------------------------------------------------- 字幕预设 */
 
 /** 字幕预设 id。 */
@@ -391,6 +447,8 @@ export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId
   const base: SubtitleStyle = {
     ...current?.fontSize === undefined ? {} : { fontSize: current.fontSize },
     ...current?.position === undefined ? {} : { position: current.position },
+    // 字体是独立于预设的选择（换描边/底色不该把用户选的字体清掉）
+    ...current?.fontFile === undefined ? {} : { fontFile: current.fontFile },
   }
   return { ...base, ...preset?.style }
 }
