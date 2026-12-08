@@ -7,7 +7,7 @@
  * 证书链、`PUBLIC_BASE` 与实际地址不一致。这些只有打真服务器才暴露得出来。
  *
  * 运行（不扣费，只传一支 1 秒测试片）：
- *   DSH_REVIEW_LIVE_URL=http://review.123.56.241.127.nip.io \
+ *   DSH_REVIEW_LIVE_URL=https://www.threevideo.com/api \
  *     npx vitest run tests/live-review-upload.test.ts
  *
  * 可选环境变量：
@@ -117,21 +117,38 @@ describe.skipIf(!LIVE)('线上：真实上传模块 → 已部署的审片服务
     expect(range.status).toBe(206)
     expect(range.headers.get('content-range')).toBe(`bytes 0-1023/${info.size}`)
 
-    // 播放页能开，且带上了 VTT（服务端 finalize 转的）
+    // 播放页要能开。www 上是 Vue SPA（index.html 只有挂载点），旧 Node 服务才是内联
+    // <video> 页；两种形态都认，但评论正文里的 `<b>` 都不能以字面形式落进脚本块。
     const page = await fetch(result.reviewUrl)
     expect(page.status).toBe(200)
     const html = await page.text()
-    expect(html).toContain('<video')
-    expect(html).toContain('subtitle.vtt')
-    // 评论正文里的 `<b>` 不能以字面形式落进脚本块
     expect(html).not.toContain('<b>硬切')
+    if (html.includes('<video')) {
+      expect(html).toContain('subtitle.vtt')
+    } else {
+      expect(html).toContain('id="app"')
+    }
 
-    // 清单与客户端锚点口径一致（锚点数量 = 画面片段数）
-    const manifestResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}/manifest`)
-    expect(manifestResponse.status).toBe(200)
-    const served = await manifestResponse.json() as { timeline?: { durationMs?: number }, targets?: unknown[] }
+    // 锚点与时长从详情 API 取（www），旧 Node 服务没有这个 JSON 端点，回落 manifest。
+    // 两处都来自服务端同一份清单，口径与渲染时一致。
+    const detailResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}`)
+    const detailIsJson =
+      detailResponse.ok &&
+      (detailResponse.headers.get('content-type') ?? '').includes('json')
+    let served: { durationMs?: number, targets?: unknown[], media?: { vttUrl?: string } }
+    if (detailIsJson) {
+      served = await detailResponse.json() as typeof served
+      expect(served.media?.vttUrl).toContain('/subtitle.vtt')
+    } else {
+      const manifestResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}/manifest`)
+      expect(manifestResponse.status).toBe(200)
+      const manifest = await manifestResponse.json() as {
+        timeline?: { durationMs?: number }, targets?: unknown[]
+      }
+      served = { durationMs: manifest.timeline?.durationMs, targets: manifest.targets }
+    }
     expect(served.targets).toHaveLength(2)
-    expect(served.timeline?.durationMs).toBe(4000)
+    expect(served.durationMs).toBe(4000)
 
     if (process.env.DSH_REVIEW_LIVE_KEEP !== '1') {
       // 没有 manageToken 就删不掉（模块故意不回传，避免令牌落盘）。
