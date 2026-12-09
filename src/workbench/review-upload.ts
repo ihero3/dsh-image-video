@@ -25,8 +25,14 @@ import { request as httpsRequest } from 'node:https'
 import { pipeline } from 'node:stream/promises'
 import type { ReviewManifest, ReviewNote, ReviewUploadResult } from './review-package.ts'
 
-/** 默认审片服务地址（`deploy/p2-3-server` 部署在哪个域名就写哪个；可用环境变量覆盖）。 */
-export const DEFAULT_REVIEW_BASE_URL = 'https://review.threevideo.com'
+/**
+ * 默认审片服务地址（可用环境变量 `DSH_REVIEW_BASE_URL` 覆盖）。
+ *
+ * 审片已并入主站后端，路由在**根** `/v1/reviews`（与网关 `/v1/*` 同级，
+ * nginx 把 `/api|v1|...` 一起反代到 Go）；团队面板的 `/api/v1/team/reviews`
+ * 是网页那一侧的事，插件不走它。不再是独立部署的 `review.threevideo.com`。
+ */
+export const DEFAULT_REVIEW_BASE_URL = 'https://www.threevideo.com'
 
 /** 单个代理视频上限，与后端 `MAX_PROXY_BYTES` 同源（300 MB）。 */
 export const MAX_REVIEW_UPLOAD_BYTES = 300 * 1024 * 1024
@@ -248,6 +254,8 @@ async function putText(
  */
 export async function uploadReviewPackage(input: {
   baseUrl: string
+  /** www 登录态 access token：建包端点走 `jwtAuth`，缺了就是 401。 */
+  bearer?: string
   manifest: ReviewManifest
   proxyPath: string
   subtitlePath?: string
@@ -264,7 +272,7 @@ export async function uploadReviewPackage(input: {
   }
 
   const created = await postJson('建包', `${base}/v1/reviews`,
-    buildReviewCreatePayload(input.manifest, input.notes ?? []))
+    buildReviewCreatePayload(input.manifest, input.notes ?? []), input.bearer)
   const reviewId = typeof created.reviewId === 'string' ? created.reviewId : ''
   const uploadUrl = typeof created.uploadUrl === 'string' ? created.uploadUrl : ''
   const manageToken = typeof created.manageToken === 'string' ? created.manageToken : ''

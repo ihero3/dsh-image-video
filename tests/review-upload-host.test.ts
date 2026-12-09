@@ -49,8 +49,13 @@ function timelineRow(id: string, projectId: string, clipCount = 2): TimelineReco
 }
 
 /** 假审片服务：只收请求、全部成功，并记下收到的 JSON 体。 */
-async function fakeServer(): Promise<{ base: string; created: Array<Record<string, unknown>> }> {
+async function fakeServer(): Promise<{
+  base: string
+  created: Array<Record<string, unknown>>
+  authHeaders: Array<string | undefined>
+}> {
   const created: Array<Record<string, unknown>> = []
+  const authHeaders: Array<string | undefined> = []
   let base = ''
   const server = createServer((request, response) => {
     const chunks: Buffer[] = []
@@ -63,6 +68,7 @@ async function fakeServer(): Promise<{ base: string; created: Array<Record<strin
       }
       if (request.method === 'POST' && path === '/v1/reviews') {
         created.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+        authHeaders.push(request.headers.authorization)
         json(201, {
           reviewId: 'rv_abcdefghijklmnopqrstuvwxyz',
           reviewUrl: `${base}/r/rv_abcdefghijklmnopqrstuvwxyz`,
@@ -84,7 +90,7 @@ async function fakeServer(): Promise<{ base: string; created: Array<Record<strin
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('假服务没拿到端口')
   base = `http://127.0.0.1:${address.port}`
-  return { base, created }
+  return { base, created, authHeaders }
 }
 
 /** 一套宿主：一个真 store + 一份可控的渲染任务表（`jobs` 由用例改）。 */
@@ -93,6 +99,8 @@ async function makeHost(input: {
   /** 写了边车再删掉：模拟「换机 / 清了 outputs 目录」，任务里仍记着 sidecarPath。 */
   deleteSidecar?: boolean
   jobStatus?: RenderJob['status']
+  /** 模拟「没登录 www」：不给读 token 的能力。 */
+  withoutAuth?: boolean
 } = {}) {
   const directory = await temp()
   const outputsDir = await temp('dsh-review-share-out-')
@@ -125,6 +133,8 @@ async function makeHost(input: {
       start: () => job,
       list: () => [job],
     },
+    // 建包现在是 jwtAuth：宿主把「登录 www」的 token 借给这条链路
+    ...input.withoutAuth === true ? {} : { reviewAuth: async () => 'jwt_test' },
   } as unknown as WorkbenchRpcDeps
   return {
     store, handler: createWorkbenchHandler(deps), timelineId: saved.id, projectId: project.id,
@@ -152,6 +162,8 @@ describe('review/upload：把审片包换成一条链接', () => {
     })
 
     // 关键：发给服务端的是**渲染那版**的清单（2 个锚点 / 4 秒），不是当前时间轴的 1 个 / 2 秒
+    // 建包是 jwtAuth：token 缺了服务端就 401，所以这一步必须真的带上
+    expect(server.authHeaders[0]).toBe('Bearer jwt_test')
     const created = server.created[0]!
     expect((created.targets as unknown[]).length).toBe(2)
     expect(created.durationMs).toBe(4000)
@@ -204,6 +216,13 @@ describe('review/upload：把审片包换成一条链接', () => {
     // 点名那一条时说得更具体：它不是审片包
     await expect(call(plain.handler, 'review/upload', { timelineId: plain.timelineId, renderId: 'render-1' }))
       .rejects.toThrow(/不是审片包/)
+  })
+
+  it('says to sign in instead of uploading without a token', async () => {
+    // 建包走主站 jwtAuth：没有登录态就别发请求，否则用户只会看到一个 401
+    const anonymous = await makeHost({ withoutAuth: true })
+    await expect(call(anonymous.handler, 'review/upload', { timelineId: anonymous.timelineId }))
+      .rejects.toThrow(/还没登录 www 账号/)
   })
 })
 

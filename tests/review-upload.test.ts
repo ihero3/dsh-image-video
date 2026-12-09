@@ -130,7 +130,7 @@ describe('审片包上传：按契约走完四步', () => {
     await writeFile(subtitlePath, '1\n00:00:00,000 --> 00:00:02,000\n第一句\n')
 
     const result = await uploadReviewPackage({
-      baseUrl: `${server.base}/`, manifest: manifest(), proxyPath, subtitlePath,
+      baseUrl: `${server.base}/`, bearer: 'jwt_test', manifest: manifest(), proxyPath, subtitlePath,
     })
 
     expect(server.requests.map(request => `${request.method} ${request.path}`)).toEqual([
@@ -139,6 +139,8 @@ describe('审片包上传：按契约走完四步', () => {
       'PUT /v1/reviews/rv_abcdefghijklmnopqrstuvwxyz/subtitle',
       'POST /v1/reviews/rv_abcdefghijklmnopqrstuvwxyz/finalize',
     ])
+    // 建包走主站 jwtAuth：这一步没带上 token 就会被 401 挡在门外
+    expect(server.requests[0]!.headers.authorization).toBe('Bearer jwt_test')
     // 媒体那一步：字节数与文件一致、类型对、显式带长度（服务端靠它拦 413）
     const upload = server.requests[1]!
     expect(upload.bytes).toBe(proxy.byteLength)

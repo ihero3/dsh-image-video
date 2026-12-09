@@ -18,17 +18,20 @@ import { WorkflowRunner } from '../src/workbench/runner.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { RenderService } from '../src/media/render.ts'
 
-/** 结构草案：一集一段一镜，正文与画面提示词都点名「林夏 / 天台」，好让引用能命中。 */
-const PLAN = JSON.stringify({
-  episodes: [{
-    title: '雨夜',
-    script: '林夏在天台撑伞。',
-    segments: [{
-      promptText: '林夏站在天台',
-      shots: [{ shot: '撑伞', imagePrompt: '林夏在天台撑伞', videoPrompt: '林夏撑伞走来' }],
-    }],
-  }],
-})
+/** 结构草案：正文与画面提示词都点名「林夏 / 天台」，好让引用能命中。 */
+function planOf(count: number): string {
+  return JSON.stringify({
+    episodes: Array.from({ length: count }, (_, index) => ({
+      title: `雨夜${index + 1}`,
+      script: '林夏在天台撑伞。',
+      segments: [{
+        promptText: '林夏站在天台',
+        shots: [{ shot: '撑伞', imagePrompt: '林夏在天台撑伞', videoPrompt: '林夏撑伞走来' }],
+      }],
+    })),
+  })
+}
+const PLAN = planOf(1)
 
 /**
  * 文本模型替身：按请求文案分支。
@@ -54,7 +57,11 @@ function fakeLlm(): { llm: unknown; prompts: string[] } {
           const prompt = messages[0]?.content?.[0]?.text ?? ''
           prompts.push(prompt)
           let reply: string
-          if (prompt.includes('编剧兼分镜师')) reply = PLAN
+          if (prompt.includes('编剧兼分镜师')) {
+            // 按提示里的「共 N 集」返回对应集数，验证多集生成
+            const requested = Number(/共 (\d+) 集/.exec(prompt)?.[1] ?? '1')
+            reply = planOf(requested)
+          }
           else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
           else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
           yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -146,6 +153,29 @@ describe('episodes/generate · 先富化再落分镜', () => {
     const episode = await store.getEpisode(result.episodes[0]!.id)
     expect(episode.storyboards[0]!.shots[0]!.refs).toEqual([])
     expect(result.warnings.some(item => item.includes('未选择文本模型'))).toBe(true)
+  })
+
+  it('多集生成：每集都落分镜，每集都能各自同步工作流（不再只有第 0 集有图）', async () => {
+    const fake = fakeLlm()
+    const { ok, store, project } = await harness({ llm: fake.llm })
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 3, segments: 1, shots: 1,
+    })
+    expect(result.episodes).toHaveLength(3)
+    // 每一集都有分镜，因此每一集的 syncEpisodeWorkflow 都能成功（旧数据里后续集是空集会抛错）
+    for (const episode of result.episodes) {
+      const full = await store.getEpisode(episode.id)
+      expect(full.storyboards[0]!.shots.length).toBeGreaterThan(0)
+      const workflow = await store.syncEpisodeWorkflow(episode.id)
+      expect(workflow.id).toBe(`wfl-ep-${episode.id}`)
+      expect(workflow.nodes.some(node => node.kind === 'storyboard')).toBe(true)
+    }
+    // 三张工作流 id 互不相同，一集一图不互相覆盖
+    const ids = result.episodes.map(episode => `wfl-ep-${episode.id}`)
+    expect(new Set(ids).size).toBe(3)
   })
 
   it('富化失败不阻断剧本落库：分镜照常生成，错误进 warnings', async () => {

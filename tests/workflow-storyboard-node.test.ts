@@ -100,6 +100,40 @@ describe('episode → storyboard graph', () => {
     expect(validateWorkflow(flow.nodes, flow.edges).ok).toBe(true)
   })
 
+  it('maps each resource ref to a resource-reference node feeding this shot\'s image and video', () => {
+    const episode = makeEpisode()
+    const shot = episode.storyboards[0]!.shots[0]!
+    // 一镜三条引用：两条资源 + 一条素材（asset 不该生成资源节点）
+    const withRefs: EpisodeRecord = {
+      ...episode,
+      storyboards: [{
+        ...episode.storyboards[0]!,
+        shots: [{
+          ...shot,
+          refs: [
+            { kind: 'resource', id: 'res-lin' },
+            { kind: 'resource', id: 'res-tiantai' },
+            { kind: 'asset', id: 'ast-1' },
+          ],
+        }],
+      }],
+    }
+    const flow = buildEpisodeWorkflow(withRefs)
+    const refNodes = flow.nodes.filter(node => node.kind === 'resource-reference')
+    expect(refNodes.map(node => node.params.resourceId).sort()).toEqual(['res-lin', 'res-tiantai'])
+    // 定位键：回写时按 shotId 找到镜头，resourceId 找到资源
+    expect(refNodes.every(node => node.params.shotId === 'shot-1')).toBe(true)
+    const pairs = flow.edges.map(edge => `${edge.source}->${edge.target}`)
+    expect(pairs).toContain('ref-shot-1-res-lin->img-shot-1')
+    expect(pairs).toContain('ref-shot-1-res-lin->vid-shot-1')
+    expect(pairs).toContain('ref-shot-1-res-tiantai->img-shot-1')
+    expect(pairs).toContain('ref-shot-1-res-tiantai->vid-shot-1')
+    // asset 引用不生成 resource-reference 节点
+    expect(flow.nodes.some(node => node.id === 'ref-shot-1-ast-1')).toBe(false)
+    // 加了引用节点后整图依然通过校验：asset 端口与 image/media 都兼容
+    expect(validateWorkflow(flow.nodes, flow.edges).ok).toBe(true)
+  })
+
   it('signature reacts to storyboard input edits', () => {
     const flow = buildEpisodeWorkflow(makeEpisode())
     const before = shotFieldsSignature(flow.nodes)

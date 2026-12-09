@@ -1,3 +1,13 @@
+## 先富化再拆镜 + 工作流引用节点 + 删整集入轨（2026-12-10）
+
+用户带截图反馈三件事：「同步到工作流只能第 0 集导入，第 1/2/3 集都导入不到」「整集入轨删掉不要了」「生成剧集时先跑角色服化道再拆分镜，让分镜有可引用的资产，引用也要作为节点导入工作流丰富视频节点上游」。用户选项确认：选模型才富化+提示、每镜每资源生成节点并连线、整集入轨只删按钮可逆。
+
+- **生成顺序（F-23）**：`episodes/generate` 不再先落分镜后富化。抽出 `createEpisodeAssetsFromScript`（提取+建资源+写提示词，抽自原 `enrichEpisodeAssets`，两条路径共用一份逻辑），新增 `generateEpisodesWithAssets`：出结构草案 → 选了模型就用剧本文本先富化 → 再落分镜，因此 `materializeEpisodePlan` 的 `listResources` 读到新资产，分镜一落库就带无歧义引用。没选模型跳过富化并在 warnings 里如实提示；富化失败只进 warnings 不阻断剧本。`GenerateEpisodesResult` 加可选 `warnings`，`PipelineCard` 删掉生成后单独调 `enrichEpisodeAssets` 的逻辑，改为显示结果里的警告（`episodes/enrich-assets` 端点/字典保留可逆）。
+- **「只有第 0 集能同步」根因**：后续集没有分镜时 `buildEpisodeWorkflow` 会抛「本集还没有分镜镜头」。生成顺序修好后多集生成每集都落分镜，每集都能各自同步成 `wfl-ep-<集id>`；`tests/rpc-episode-generate-order.test.ts` 钉住 3 集各自落分镜并同步。剧本页「同步到工作流」成功后新增 `onWorkflowSynced` 回调把当集图当场推给画布，不必等取图 effect 重读。
+- **工作流引用节点（F-24）**：`buildEpisodeWorkflow` 为每镜每条 `refs` 资源引用生成一个 `resource-reference` 节点（`resourceId` 执行定位 + `shotId` 回写定位），连到该镜 `image-generate` 与 `video-generate` 作上游输入；`asset` 端口与 image/media 都兼容，整图校验通过。只引 `refs` 里已有的 id，不凭空造；`asset` 类引用不生成资源节点。
+- **删整集入轨（F-25）**：本集工作区头部只删按钮与解构，`onAddEpisodeToTimeline` prop、宿主端点、中英字典与画布节点入轨都保留，可逆。
+- **验证**：typecheck 0 错；定向 `rpc-episode-generate-order` 4 / `client-pipeline-card` 13 / `rpc-enrich-assets` 10 / `rpc-new-endpoints` 26 / `workflow-storyboard-node` 10 / `client-episode-workspace` 57 / `client-canvas-timeline-link` 5 全通过；全量 **282 文件通过 / 4 跳过，2035 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 gzip 86%、总产物 gzip 89%）。
+- **刻意未做**：没选文本模型时不脑造引用（只提示跳过）；`asset` 类引用不转资源节点；逐秒帧自动出图仍 N-08。
 ## 剧本改为本剧一份：切集不变（2026-12-09）
 
 用户带两张截图纠正上一版口径：「不是本集剧本，是本剧剧本；每次切换集，应该本剧整体剧本不变的」。截图里第 0 集是 5877 字的整本创意，切到第 1 集变成 1617 字的分集正文——正是我上一轮把「该集已落库剧本」当兜底填进剧本框造成的。
@@ -109,6 +119,34 @@
 - **测试**：`workflow-node-semantics` 改断言 `params.prompt` 并新增「归一化后没有 `finalPrompt` 属性」；`client-workflow-storyboard` 新增「用户补的词不被合成结果覆盖」与检视器无 `finalPrompt`、有 hint 的用例；`workbench-episode-sync-export` 改断言 `params.prompt` + `finalPrompt === undefined`。
 - 验证：typecheck 0 错；全量 **274 文件通过 / 4 跳过 / 1959 通过 / 6 跳过 / 0 失败**；`tsdown` 构建通过。**未做**：把「合成结果」也显示成画布预览产物（现在只在检视器旁看得到影响）。
 - 文档回写：`docs/API-SURFACE.md` 的 `sync-episode` / `sync-shot-fields` 两行、`docs/快速创作-功能清单.md` 分镜六字段那条改成新口径。
+
+## 实施第三十二轮：云端技能库 B4 订阅与同步（2026-12-09）
+
+- **服务端（www 仓）**：新增订阅表 `skill_subscriptions`（迁移 281 + ent schema），业务键 `(user_id, pack_slug)` 唯一——订阅对象是**包**而不是单条目：包有版本，升级时比对包版本，slug 跨版本稳定，包换行 id 订阅也不该断。`pack_id` 只记录订阅当时指向哪一行，`version` 为空表示「跟随最新」。
+- **两个端点**（都要求登录）：`POST /api/v1/skills/subscribe`（`{packSlug,version?,subscribed?}`，`subscribed:false` 即取消）与 `GET /api/v1/skills/sync`。订阅前必须能读该包，跨团队知道 slug 也一律 **404**；重复订阅同一版本不新增行、不产生 UPDATE（否则「清单是否变化」失去判断依据）；取消未订阅的包幂等成功；单用户上限 200 个包。
+- **同步只回清单**：每个订阅给「云端当前版本 + 锁定版本 + 内容指纹 + 三类条目数」，**不下发包内容**——907 条官方技能全量下发会让面板每次打开拉十几 MB。指纹覆盖「我实际能导入的成员」（已按可见性过滤），排序后哈希，所以换团队、改可见性、改正文都会变；版本升了但正文没动则不变（重新导入没有意义）。包被删或变得不可见时清单留一条 `available:false`，不静默删记录。
+- **插件侧**：`skill-cloud.ts` 新增 `listCloudSubscriptions` / `subscribeCloudPack`（`/sync` 404 降级为空清单，老服务端不会让面板整块挂掉）；`skills/cloud-sync` 在导入成功后 `POST /skills/subscribe` 记下锁定版本，**订阅失败不推翻导入结果**（技能已落地，只回 `subscribed:false` + 原因）；新增 `skills/cloud-subscriptions`；云端库页签对已导入的包打「已订阅 / 有更新」标记，新增 3 个中英文案键三处同步。
+- **门禁**：补上 280/281 的「迁移 ↔ ent schema 逐列一致」测试（B1 落地时漏了这条，顺带把 CRLF 检查也钉进去）。
+- **验证**：www `go build ./...` + `-tags embed` 通过；`go test ./... -p 2` EXIT=0；新增 6 个 B4 用例（401 / 订阅+同步幂等 / 跨团队 404 / outdated 与指纹变化 / 不可见订阅 / 数量上限）全过。插件 `typecheck` 通过；定向 17/17（`skill-cloud` 9 / `host-skill-cloud` 5 / `client-skill-cloud` 3）。
+- **仍未做**：B5 投稿与审核（建包 → 团队待审 → 成员审核 → 管理员 promote）；liblib.tv 871 条无正文条目另行整理。
+- **上线（123 主站，用户确认后执行）**：备份 `/opt/backups/b4-subscriptions-20261209_163723/`（旧二进制 + config + 351M dump + schema.sql）；新二进制 sha256 `9e868152…`，一次性 ed25519 + `scp -O` 上传后即删；重启迁移 380→**381**，`skill_subscriptions` 建表 + 3 索引；`subscribe`/`sync` 本机与公网均 **401**（挂载正常非 404），首页 200，订阅表 0 行。带登录态的订阅/同步未在线上实跑（需真实用户 JWT）。
+
+## 实施第三十一轮：云端技能库 B3 本地接入（2026-12-09）
+
+- **做了什么**：本地插件接上已上线的 www 云端技能库。新增纯模块 `src/workbench/skill-cloud.ts`：列包（`GET /api/v1/skills/packs`）、取包原料（`GET /api/v1/skills/packs/:id`）、把原料拼成 `skill-pack`；服务端只返回条目，checksum 与排序依旧由插件 `buildSkillPack` 现算，Go 侧不复刻 `stableStringify`。宿主新增 `skills/cloud-list` 与 `skills/cloud-sync`，登录态复用审片那条 www token（`reviewAuth`），没登录直接说清楚；`cloud-sync` 取回原料拼包后**递归复用 `skills/import-pack`**，所以同 id 生成副本、坏条目逐条拒收、没有项目时工作流进 rejected 的纪律一条没少。
+- **界面**：技能库面板加第三个「云端库」页签，列可见包并显示可见性、名称与版本，点「导入此包」后本地列表出现新条目；失败保留旧列表并在页内给出原因。新增 6 个中英文案键（联合类型同步），复用既有 `iv-*` 类，未改样式表、未 bump 样式版本。云端订阅 / 版本清单是 B4，这轮不写云端状态、不新增本地存储字段。
+- **测试契约**：`tests/skill-cloud.test.ts` 钉住 endpoint / bearer / 原料映射与拼包校验和；`tests/host-skill-cloud.test.ts` 用注入的 fetch 断言两个宿主端点的 URL、Authorization 与导入结果；`tests/client-skill-cloud.test.tsx` 走完整界面流程。「替身证不了端点映射」的纪律照旧：客户端替身只验界面，宿主用例验真实请求形状。
+- **仍未做**：B4 订阅关系与 `/sync` 版本清单、B5 投稿审核；liblib.tv 871 条无正文条目的另行整理。
+
+## 实施第三十轮：审片并入 www 落地生产（A3 改址 + 部署 + A5 实跑，2026-12-09）
+
+- **做了什么**：把「审片并入 www」这条线从代码做到线上可用，三步都收口。① **A3 改址**：审片上传的 base URL 从 `https://www.threevideo.com/api` 改成**根地址** `https://www.threevideo.com`——线上 `/api/v1/reviews` 是 Gin 默认 404，真实路由挂在根 `/v1/reviews`（`/review/:id` 页面同源）。② **A3 鉴权补齐**：`uploadReviewPackage` 新增 `bearer` 入参（建包端点走 `jwtAuth`，缺了就是 401）；`src/host/auth.ts` 新增只读导出 `readThreevideoAccessToken`，`rpc.ts` 注入 `reviewAuth` 复用 www 登录态，并在 `review/upload` 分支开头取 token——没登录直接回「还没登录 www 账号…」，不再把 401 抛给用户猜。③ **生产部署**（`114.55.105.55` / `www.threevideo.com`）：交叉编译 `-tags embed` → gzip（163MB→64MB）→ SFTP 分块上传 + sha256 校验 → 替换二进制重启 → 迁移自动跑到 279、三表建好；`review_storage` 写进 `config.yaml`（`chmod 600`），`cmd/oss-smoke` 对 `threevideo` 桶全 PASS。④ **A5 实跑**：`live-review-upload.test.ts` 指向主站，新增 `DSH_REVIEW_LIVE_TOKEN`，Range 断言改为从详情取现签 `media.proxyUrl` 再打（www 无 `/proxy` 同源中转）→ **1/1 通过**，留下真实审片 `rv_6hbnrhl4l6hrqjpe7uepxwyuje`。
+- **修掉的线上必现 bug**：`ReviewService.Create` 算出 `proxyKey` 却没落库，finalize 永远 409 `NO_PROXY`——直传明明 200，收尾却判定「代理片没传」。修在 service（`proxyKey` 写进 `Review` 结构）+ repository（`SetNillableProxyKey`），并把原先**把这个 bug 当预期**的用例改成断言「建包必须写入 proxyKey」。教训写进方案：直传类流程里，签发地址时用到的 key 必须同步持久化。
+- **两条发版坑（已写进流程）**：① 必须 `go build -tags embed`，漏了跑起来是裸 API、前端全丢；② 迁移文件行尾——我本机工作区把 `241_affiliate_guard_events.sql` 落成 CRLF，`go:embed` 原样打进二进制，迁移校验和 `sha256(TrimSpace(bytes))` 不符 → 启动即崩，发版前 `grep -c $'\r' backend/migrations/*.sql` 必须全 0。
+- **测试**：`review-upload.test.ts`（9 例）、`review-upload-host.test.ts`（6 例）新增 bearer 与未登录断言；`live-review-upload.test.ts` 加 token 与现签 Range。
+- **验证**：`typecheck` 通过；定向 15/15；全量 **274 文件通过 / 4 跳过（278 文件）/ 1957 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过——入口 raw 30,847 B（86%）/ gzip 10,271 B（85%），总 raw 2,162,307 B（89%）/ gzip 495,961 B（89%）。www 侧 `go test ./... -p 2` 全包通过。
+- **顺手发现两个既有问题（未修，建议单独立项）**：`usage_cleanup_service.go:181` 每 10 秒报 `FOR UPDATE is not allowed with UNION/INTERSECT/EXCEPT`；`proxy_expiry_service.go:32` 偶发连接池打满 `too many clients already`。
+- **仍未做**：B 工单（云端库）B1/B2、P2-3 L2 云端镜像、旧 Node 审片服务下线（用户明确保持现状）。
 
 ## 实施第二十九轮：P1-4 资源描述拼词接进生成提示词（2026-12-07）
 

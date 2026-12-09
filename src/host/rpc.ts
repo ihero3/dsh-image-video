@@ -37,6 +37,10 @@ import { SkillLibrary } from '../workbench/skills.ts'
 import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
+import {
+  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, subscribeCloudPack,
+  type CloudPackSummary,
+} from '../workbench/skill-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -51,7 +55,7 @@ import { parseVtt, serializeVtt } from '../workbench/vtt.ts'
 import { findDuplicateAssets } from '../workbench/duplicates.ts'
 import { sha256File } from '../workbench/package.ts'
 import { listDiagnosticLogs } from './diagnostics-log.ts'
-import { createAuthRpcHandler } from './auth.ts'
+import { createAuthRpcHandler, readThreevideoAccessToken } from './auth.ts'
 import { createAuthSettingsStore } from './auth-settings.ts'
 import { summarizePreflight } from './assembly.ts'
 import { formatDuration, predictRenderMs } from '../media/render-predict.ts'
@@ -243,6 +247,17 @@ export interface WorkbenchRpcDeps {
    * 测试用它给确定答案，避免用例依赖外网。
    */
   readonly updateStatus?: (force: boolean) => Promise<PluginUpdateStatus>
+  /**
+   * 读「登录 www」的 access token（`review/upload` 建包要 `jwtAuth`）。
+   * 缺省时按未登录处理并明确报错——审片链路不再有「悄悄 401」这条路。
+   */
+  readonly reviewAuth?: () => Promise<string | undefined>
+  /**
+   * 云端技能库地址与 fetch 注入点（B3）。缺省走 `DSH_SKILL_LIBRARY_BASE_URL` /
+   * `DSH_REVIEW_BASE_URL` / 内置域名与全局 fetch；测试用注入钉住 endpoint/payload。
+   */
+  readonly cloudBaseUrl?: string
+  readonly cloudFetch?: typeof fetch
 }
 
 /**
@@ -456,6 +471,21 @@ async function readSkillPackPayload(payload: unknown): Promise<unknown> {
   }
 }
 
+/** 云端技能库地址：与审片共用域名，允许环境变量覆盖（测试也可直接注入 deps）。 */
+function cloudBaseUrl(deps: WorkbenchRpcDeps): string {
+  return deps.cloudBaseUrl ?? process.env.DSH_SKILL_LIBRARY_BASE_URL
+    ?? process.env.DSH_REVIEW_BASE_URL ?? DEFAULT_REVIEW_BASE_URL
+}
+
+/** 云端技能库登录态：复用审片用的 www token，没有就明确报错，不静默 401。 */
+async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
+  const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
+  if (bearer === undefined || bearer.trim() === '') {
+    throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+  }
+  return bearer
+}
+
 /** 评论文件体积上限：正常一包评论几百 KB 就够，8 MB 之外基本是拿错文件了。 */
 const MAX_REVIEW_FILE_BYTES = 8 * 1024 * 1024
 
@@ -527,6 +557,8 @@ async function shareReview(deps: WorkbenchRpcDeps, input: {
   project: { id: string; name: string }
   job: RenderJob
   baseUrl?: string
+  /** www 登录态 token：建包端点要 jwtAuth，评审人读与留言仍公开。 */
+  bearer?: string
 }): Promise<Record<string, unknown>> {
   const proxyPath = input.job.outputPath
   if (proxyPath === undefined) throw new Error('渲染任务没有产物路径：先重新导出审片包')
@@ -549,6 +581,7 @@ async function shareReview(deps: WorkbenchRpcDeps, input: {
   const hasSubtitle = (await stat(subtitlePath).catch(() => undefined))?.isFile() === true
   const uploaded = await uploadReviewPackage({
     baseUrl: input.baseUrl ?? process.env.DSH_REVIEW_BASE_URL ?? DEFAULT_REVIEW_BASE_URL,
+    ...input.bearer === undefined ? {} : { bearer: input.bearer },
     manifest,
     proxyPath,
     ...hasSubtitle ? { subtitlePath } : {},
@@ -2165,6 +2198,74 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
       return { imported: { skills, prompts, workflows, copied: plan.copied, rejected } }
     }
+    // ---- 云端技能库（B3）：列包 → 取原料 → 本地拼包 → 复用现有导入纪律 ---------------
+    case 'skills/cloud-list': {
+      const packs: readonly CloudPackSummary[] = await listCloudPacks({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { packs }
+    }
+    case 'skills/cloud-sync': {
+      const bearer = await cloudBearer(deps)
+      const id = text(payload, 'id')
+      const version = optionalText(payload, 'version')
+      const projectId = optionalText(payload, 'projectId')
+      const bundle = await getCloudPackBundle({
+        baseUrl: cloudBaseUrl(deps),
+        bearer,
+        id,
+        ...version === undefined ? {} : { version },
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      const pack = buildCloudPack(bundle)
+      // 与手动导入走同一个 case：同 id 生成副本、坏条目逐条拒收、工作流缺项目进 rejected。
+      const result = await answer(deps, 'skills/import-pack', {
+        base64: Buffer.from(JSON.stringify(pack), 'utf8').toString('base64'),
+        ...projectId === undefined ? {} : { projectId },
+      }, signal) as { imported: {
+        skills: number; prompts: number; workflows: number; copied: readonly string[]; rejected: readonly unknown[]
+      } }
+      // 导入成功后再记订阅：内容已经落地了，这一步只是"记下我手上有哪一版"。
+      // 失败不推翻导入结果（技能已经进库了），只把原因带回去让面板提示。
+      let subscribed = false
+      let subscribeError: string | undefined
+      try {
+        await subscribeCloudPack({
+          baseUrl: cloudBaseUrl(deps),
+          bearer,
+          packSlug: bundle.pack.slug,
+          version: pack.version,
+          ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+          ...signal === undefined ? {} : { signal },
+        })
+        subscribed = true
+      } catch (error) {
+        subscribeError = error instanceof Error ? error.message : String(error)
+      }
+      return {
+        imported: result.imported,
+        pack: {
+          name: pack.name, version: pack.version, checksum: pack.checksum,
+          skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
+        },
+        subscribed,
+        ...subscribeError === undefined ? {} : { subscribeError },
+      }
+    }
+    // 订阅清单（B4）：只回版本与内容指纹，包内容按需再取。
+    case 'skills/cloud-subscriptions': {
+      const subscriptions = await listCloudSubscriptions({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { subscriptions }
+    }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':
       return { workflows: await deps.store.listWorkflows(text(payload, 'projectId')) }
@@ -3343,6 +3444,12 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 两个都可能失败且失败原因完全不同（编码参数错 vs 服务器连不上）。分开之后「导出」永远是
     // 本地动作，断网也能用；上传失败还能拿已导出的三件套手工发出去。
     case 'review/upload': {
+      // 建包端点是 `jwtAuth`（主站登录态）：没有 token 就直说去登录，
+      // 不要发出去换一个 401 让用户猜是哪一步、为什么。
+      const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
+      if (bearer === undefined) {
+        throw new Error('还没登录 www 账号：审片要上传到主站，先在「登录」里登一次再上传')
+      }
       const timelineId = text(payload, 'timelineId')
       const timeline = await deps.store.findTimeline(timelineId)
       if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
@@ -3363,7 +3470,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           throw new Error('这条渲染不是审片包：先点「审片包」导出，再上传')
         }
         return await shareReview(deps, {
-          timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'),
+          timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'), bearer,
         })
       }
       // 没指定就用最近一次**已完成的审片包**：`list()` 的顺序不保证，按完成时间挑
@@ -3382,7 +3489,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         throw new Error('还没有导出完成的审片包：先点「审片包」导出，好了再上传')
       }
       return await shareReview(deps, {
-        timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'),
+        timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'), bearer,
       })
     }
     // ---- 已发出去的审片链接（界面重开还能再发一次，不至于每次都要重传）-----
@@ -3829,7 +3936,13 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
     if (connection === undefined) return () => {}
     try {
       // 文本模型服务是可选的：宿主没装配 ctx.llm 时客户端会收到明确报错，手动加段照常可用。
-      const workbench = createWorkbenchHandler({ ...deps, llm: deps.llm ?? ctx.get('llm') })
+      const workbench = createWorkbenchHandler({
+        ...deps,
+        llm: deps.llm ?? ctx.get('llm'),
+        // 审片建包复用「登录 www」的 token：这里把读凭证的能力借给工作台端点，
+        // 免得为一个 token 再走一遍登录闭环（token 明文仍只在宿主内流转）。
+        reviewAuth: deps.reviewAuth ?? (() => readThreevideoAccessToken(ctx)),
+      })
       // 同一个通道按前缀分流：`auth/*` 走登录闭环 dispatcher，其余仍是工作台端点。
       // 共用一条通道让浏览器半边只持有一个 ConnectionHandle（凭证明文只在宿主内流转）。
       // 长期配置（接口地址 / 最近服务商）落在工作台数据目录：重启后仍然有效，无过期。

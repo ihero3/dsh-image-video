@@ -5672,6 +5672,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               setAssets(await apiRef.current.listAssets())
                               await loadTasks()
                             }}
+                            onWorkflowSynced={synced => {
+                              // 剧本页同步后当场刷新画布：只接受当集图，避免别集的图被推错。
+                              if (synced.id !== episodeWorkflowId(activeEpisode.id)) return
+                              setWorkflow(synced)
+                              setWorkflowState('saved')
+                              savedShotFieldsRef.current = shotFieldsSignature(synced.nodes)
+                            }}
                             onAddEpisodeToTimeline={addEpisodeShotsToTimeline}
                             onPreviewAsset={previewAsset}
                             onNotice={(text, tone) => { setNotice({ text, tone }) }}

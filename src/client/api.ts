@@ -17,6 +17,7 @@ import type {
 import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { SkillPackInspection } from '../workbench/skill-pack.ts'
+import type { CloudPackSummary, CloudSubscription } from '../workbench/skill-cloud.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -795,6 +796,22 @@ export interface SkillPackImportView {
   readonly rejected: readonly { readonly path: string; readonly reason: string }[]
 }
 
+/** 云端包拉取结果：本地落了多少 + 远端那份包的元信息 + 是否记下了订阅。 */
+export interface CloudSkillPackSyncView {
+  readonly imported: SkillPackImportView
+  readonly pack: {
+    readonly name: string
+    readonly version: string
+    readonly checksum: string
+    readonly skills: number
+    readonly prompts: number
+    readonly workflows: number
+  }
+  /** 导入成功后是否把订阅记到了云端（B4）；失败不影响已导入的技能。 */
+  readonly subscribed: boolean
+  readonly subscribeError?: string
+}
+
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
@@ -976,6 +993,16 @@ export interface WorkbenchApi {
   inspectSkillPack: (input: SkillPackSourceInput) => Promise<SkillPackInspection>
   /** 导入技能包：同 id 生成副本，坏条目逐条拒收（返回计划里的计数与拒收原因）。 */
   importSkillPack: (input: SkillPackSourceInput) => Promise<SkillPackImportView>
+  /** 列出 www 云端技能库里当前登录用户可见的包（B3）。 */
+  listCloudSkillPacks: () => Promise<readonly CloudPackSummary[]>
+  /** 拉取一个云端包并在本地拼包导入；同 id 生成副本，不覆盖用户改过的版本（B3）。 */
+  syncCloudSkillPack: (input: {
+    readonly id: string
+    readonly version?: string
+    readonly projectId?: string
+  }) => Promise<CloudSkillPackSyncView>
+  /** 我的订阅清单（B4）：云端当前版本 + 内容指纹，用于标记"已订阅 / 有更新"。 */
+  listCloudSkillSubscriptions: () => Promise<readonly CloudSubscription[]>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
@@ -1490,6 +1517,10 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     exportSkillPack: async input => (await call<{ pack: SkillPackExportView }>('skills/export-pack', input)).pack,
     inspectSkillPack: async input => (await call<{ inspection: SkillPackInspection }>('skills/inspect-pack', input)).inspection,
     importSkillPack: async input => (await call<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
+    listCloudSkillPacks: async () => (await call<{ packs: readonly CloudPackSummary[] }>('skills/cloud-list', {})).packs,
+    syncCloudSkillPack: async input => call<CloudSkillPackSyncView>('skills/cloud-sync', input),
+    listCloudSkillSubscriptions: async () =>
+      (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,

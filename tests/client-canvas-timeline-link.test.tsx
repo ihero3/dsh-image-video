@@ -113,35 +113,18 @@ describe('P1-5 canvas timeline link', () => {
     })
   })
 
-  it('整集入轨按镜号补缺，已有片段不动；重复点击不堆副本', async () => {
-    const existing = { id: 'clip-old', shotId: 's1', assetPath: '/outputs/old.mp4', startMs: 0, durationMs: 2000 }
+  it('整集入轨按钮已移除（入口下沉到画布节点 / 时间轴，端点与字典保留可逆）', async () => {
     const host = fakeApi({
-      episodes: [episode([
-        shot('s1', 1),
-        shot('s2', 2, { takes: [{ id: 'take-1', kind: 'video', assetPath: '/outputs/s2-take.mp4', createdAt: STAMP }], activeTakeId: 'take-1' }),
-      ])],
+      episodes: [episode([shot('s1', 1), shot('s2', 2)])],
       workflows: [workflow()],
-      runs: [run({ 'vid-s1': '/outputs/s1.mp4', 'vid-s2': '/outputs/s2.mp4' })],
-      timelines: [timeline([existing])],
-      assetProbe: () => ({ durationMs: 3000 }),
+      runs: [run({ 'vid-s1': '/outputs/s1.mp4' })],
+      timelines: [timeline([])],
     })
     const { view } = renderWorkbench(host)
     fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
-    const addButton = await waitFor(() => {
-      const element = view.container.querySelector('[data-episode-add-to-timeline]')
-      if (element === null) throw new Error('整集入轨按钮没出现')
-      return element as HTMLElement
-    })
-    expect((addButton as HTMLButtonElement).disabled).toBe(false)
-    fireEvent.click(addButton)
-    await waitFor(() => { expect(host.timelines[0]?.tracks[0]?.clips).toHaveLength(2) })
-    const clips = host.timelines[0]!.tracks[0]!.clips
-    expect(clips[0]).toBe(existing)
-    // 有 take 的 s2 优先用 take，不是画布节点产物
-    expect(clips[1]).toMatchObject({ shotId: 's2', assetPath: '/outputs/s2-take.mp4', startMs: 2000, durationMs: 3000 })
-    fireEvent.click(addButton)
-    await waitFor(() => { expect(host.calls.filter(name => name === 'timelines/save').length).toBe(1) })
-    expect(host.timelines[0]!.tracks[0]!.clips).toHaveLength(2)
+    await waitFor(() => { expect(view.container.querySelector('[data-episode-workspace="ep-1"]')).toBeTruthy() })
+    // 用户口径：本集工作区不再外露「整集入轨」，只删入口，宿主端点与中英字典都保留
+    expect(view.container.querySelector('[data-episode-add-to-timeline]')).toBeNull()
   })
 
   it('节点重跑后出现可更新提示，应用时只换产物路径不改剪辑参数', async () => {

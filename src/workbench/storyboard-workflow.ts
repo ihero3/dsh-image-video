@@ -76,6 +76,9 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
     const storyboardId = `sb-${shot.id}`
     const imageId = `img-${shot.id}`
     const videoId = `vid-${shot.id}`
+    // 本镜的资源引用（只认 refs 里的 resource id，不凭空造）：每条引用一个 resource-reference
+    // 节点，连到本镜 image/video 作为上游输入，让视频生成节点有更丰富的上游资源上下文。
+    const resourceRefs = shot.refs.filter(ref => ref.kind === 'resource')
     // 最终提示词才是送工作流节点的提示词：结构化字段、两段提示词与用户手改都在这份里。
     // 老数据没有 finalPrompt 时回落到原来的两段提示词，不让同步失败。
     const finalPrompt = shot.finalPrompt?.trim() === '' ? undefined : shot.finalPrompt
@@ -153,6 +156,24 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
     link(storyboardId, imageId)
     link(storyboardId, videoId)
     link(imageId, videoId)
+    // 每条资源引用一个 resource-reference 节点：放在分镜左侧当上游，连到本镜 image/video。
+    // 输出 asset 与 image(image)/video(media) 端口都兼容；resourceId 是执行时解析文件用的必填键，
+    // shotId 是画布→剧本回写定位用的键，只写 refs 里已有的资源 id，不凭空造。
+    resourceRefs.forEach((ref, refIndex) => {
+      const refNodeId = `ref-${shot.id}-${ref.id}`
+      nodes.push({
+        id: refNodeId,
+        kind: 'resource-reference',
+        position: { x: -260, y: index * 220 + refIndex * 90 },
+        params: {
+          ...defaultParams('resource-reference'),
+          resourceId: ref.id,
+          shotId: shot.id,
+        },
+      })
+      link(refNodeId, imageId)
+      link(refNodeId, videoId)
+    })
     videoIds.push(videoId)
   })
 

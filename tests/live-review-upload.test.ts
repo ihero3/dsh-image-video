@@ -7,12 +7,13 @@
  * 证书链、`PUBLIC_BASE` 与实际地址不一致。这些只有打真服务器才暴露得出来。
  *
  * 运行（不扣费，只传一支 1 秒测试片）：
- *   DSH_REVIEW_LIVE_URL=http://review.123.56.241.127.nip.io \
+ *   DSH_REVIEW_LIVE_URL=https://www.threevideo.com/api \
  *     npx vitest run tests/live-review-upload.test.ts
  *
  * 可选环境变量：
- *   DSH_REVIEW_LIVE_URL  审片服务地址（必填，不填整个文件跳过）
- *   DSH_REVIEW_LIVE_KEEP 设 1 则跑完不删包，方便在浏览器里点开链接看（默认删）
+ *   DSH_REVIEW_LIVE_URL   审片服务地址（必填，不填整个文件跳过）
+ *   DSH_REVIEW_LIVE_TOKEN www 登录态 access token（建包走 jwtAuth，缺了就是 401）
+ *   DSH_REVIEW_LIVE_KEEP  设 1 则跑完不删包，方便在浏览器里点开链接看（默认删）
  *
  * 注意：删包要 `manageToken`，而 `uploadReviewPackage` **故意不返回**它（一次审片
  * 一条链接，令牌不落盘）。这里用同一个模块的建包结果拿不到令牌，所以清理走
@@ -30,6 +31,7 @@ import { uploadReviewPackage } from '../src/workbench/review-upload.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
 const BASE = process.env.DSH_REVIEW_LIVE_URL ?? ''
+const TOKEN = process.env.DSH_REVIEW_LIVE_TOKEN ?? ''
 const LIVE = BASE !== ''
 const STAMP = '2026-12-05T00:00:00.000Z'
 
@@ -98,7 +100,9 @@ describe.skipIf(!LIVE)('线上：真实上传模块 → 已部署的审片服务
     const info = await stat(proxyPath)
 
     const result = await uploadReviewPackage({
-      baseUrl: BASE, manifest, proxyPath, subtitlePath, notes: NOTES,
+      baseUrl: BASE,
+      ...TOKEN === '' ? {} : { bearer: TOKEN },
+      manifest, proxyPath, subtitlePath, notes: NOTES,
     })
 
     expect(result.reviewId).toMatch(/^rv_[a-z2-7]{26}$/)
@@ -110,28 +114,51 @@ describe.skipIf(!LIVE)('线上：真实上传模块 → 已部署的审片服务
     expect(result.notesImported).toBe(2)
     expect(result.notesSkipped).toEqual([])
 
-    // 代理真的落盘了：Range 必须回 206（iOS Safari 不做 Range 就黑屏）
-    const range = await fetch(`${BASE}/v1/reviews/${result.reviewId}/proxy`, {
+    // 代理真的落盘了：Range 必须回 206（iOS Safari 不做 Range 就黑屏）。
+    // www 已不给同源 `/proxy` 中转，媒体地址由详情 API 现签（presigned GET），
+    // 所以这里先取详情再打 Range——顺便证明签名可用于拖动。
+    const mediaDetail = await (await fetch(`${BASE}/v1/reviews/${result.reviewId}`)).json() as {
+      media?: { proxyUrl?: string }
+    }
+    expect(mediaDetail.media?.proxyUrl ?? '').not.toBe('')
+    const range = await fetch(mediaDetail.media!.proxyUrl!, {
       headers: { Range: 'bytes=0-1023' },
     })
     expect(range.status).toBe(206)
     expect(range.headers.get('content-range')).toBe(`bytes 0-1023/${info.size}`)
 
-    // 播放页能开，且带上了 VTT（服务端 finalize 转的）
+    // 播放页要能开。www 上是 Vue SPA（index.html 只有挂载点），旧 Node 服务才是内联
+    // <video> 页；两种形态都认，但评论正文里的 `<b>` 都不能以字面形式落进脚本块。
     const page = await fetch(result.reviewUrl)
     expect(page.status).toBe(200)
     const html = await page.text()
-    expect(html).toContain('<video')
-    expect(html).toContain('subtitle.vtt')
-    // 评论正文里的 `<b>` 不能以字面形式落进脚本块
     expect(html).not.toContain('<b>硬切')
+    if (html.includes('<video')) {
+      expect(html).toContain('subtitle.vtt')
+    } else {
+      expect(html).toContain('id="app"')
+    }
 
-    // 清单与客户端锚点口径一致（锚点数量 = 画面片段数）
-    const manifestResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}/manifest`)
-    expect(manifestResponse.status).toBe(200)
-    const served = await manifestResponse.json() as { timeline?: { durationMs?: number }, targets?: unknown[] }
+    // 锚点与时长从详情 API 取（www），旧 Node 服务没有这个 JSON 端点，回落 manifest。
+    // 两处都来自服务端同一份清单，口径与渲染时一致。
+    const detailResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}`)
+    const detailIsJson =
+      detailResponse.ok &&
+      (detailResponse.headers.get('content-type') ?? '').includes('json')
+    let served: { durationMs?: number, targets?: unknown[], media?: { vttUrl?: string } }
+    if (detailIsJson) {
+      served = await detailResponse.json() as typeof served
+      expect(served.media?.vttUrl).toContain('/subtitle.vtt')
+    } else {
+      const manifestResponse = await fetch(`${BASE}/v1/reviews/${result.reviewId}/manifest`)
+      expect(manifestResponse.status).toBe(200)
+      const manifest = await manifestResponse.json() as {
+        timeline?: { durationMs?: number }, targets?: unknown[]
+      }
+      served = { durationMs: manifest.timeline?.durationMs, targets: manifest.targets }
+    }
     expect(served.targets).toHaveLength(2)
-    expect(served.timeline?.durationMs).toBe(4000)
+    expect(served.durationMs).toBe(4000)
 
     if (process.env.DSH_REVIEW_LIVE_KEEP !== '1') {
       // 没有 manageToken 就删不掉（模块故意不回传，避免令牌落盘）。

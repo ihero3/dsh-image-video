@@ -1112,6 +1112,33 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
 }
 
 /**
+ * 读取已持久化的 www 登录态，供其他宿主模块复用（当前用于审片建包）。
+ *
+ * 只读凭证缝、不触发登录、不刷新、不写回：调用方要的是「现在手里有没有 token」，
+ * 没有就自己报错让用户去登录，而不是替用户重走一遍登录流程。
+ * 记录缺失或解析不出来一律当未登录（`undefined`），不抛异常——调用方的错误文案
+ * 比这里抛出去的更有context。
+ *
+ * @param ctx - 宿主上下文（只读 `credentials`）。
+ * @param options.sessionKey - 隔离测试用的会话键，缺省与登录闭环同一个。
+ * @returns access token；未登录时 `undefined`。
+ */
+export async function readThreevideoAccessToken(
+  ctx: Context,
+  options: { sessionKey?: CredentialKey } = {},
+): Promise<string | undefined> {
+  const credentials = ctx.get('credentials')
+  if (credentials === undefined) return undefined
+  try {
+    const record = await credentials.readRecord(options.sessionKey ?? IMAGE_VIDEO_AUTH_SESSION_KEY)
+    if (record?.kind !== 'grant') return undefined
+    return asStoredSession(record.payload)?.accessToken
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * 把 dispatcher 包成连接通道可直接挂的 handler 形状（补 `details: {}`）。
  *
  * 入口可以把这条 handler 与工作台 handler 合并，也可以按 `auth/` 前缀分流；
