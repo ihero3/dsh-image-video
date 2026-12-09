@@ -16,7 +16,10 @@ import { afterEach } from 'vitest'
  * 断言 `data-workbench-demo-banner` 的用例会无故变红。
  */
 const RESET_STORAGE_PREFIXES: readonly string[] = [
+  // 旧版按集存的剧本草稿（升级迁移测试会主动写入，用例之间仍要清干净）
   'image-video:script-draft:',
+  // 本剧（项目）一份的剧本草稿：不清会让上一个用例的正文漏进下一个
+  'image-video:series-draft:',
   // `P2-4`：发布规格按时间轴存草稿，不清理会让「上一个用例选过抖音」漏到下一个用例
   'image-video:timeline-publish:',
   'image-video:demo-banner-hidden',

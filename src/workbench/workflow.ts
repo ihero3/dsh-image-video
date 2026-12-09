@@ -151,8 +151,7 @@ const VIDEO_RESOLUTION_OPTIONS = [
  *
  * `shotId` 是「画布 → 剧本」反向回写的定位键（分镜同步时写入，用户不改）；
  * 其余五项对应 LiblibTV 分镜表的五个字段（景别/光照/对白/音效/运镜），
- * 连同秒数（`duration`）与最终提示词（`finalPrompt`）构成一镜的完整属性。
- * 秒数与最终提示词已由各自的生成节点字段承载，这里不再重复。
+ * 连同秒数（`duration`）构成一镜的可回写属性——最终提示词不在这里，它是合成结果。
  *
  * 「一镜一分镜节点」改造后，`storyboard` 节点也带同一组字段（外加提示词/比例/尺寸/引用），
  * 并成为反向回写的首选来源；生成节点上的副本保留给手工加的旧节点与既有工作流。
@@ -239,8 +238,7 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     kind: 'image-generate', labelKey: 'nodeImageGenerate', availability: 'runnable', group: 'generate', input: 'image', output: 'image',
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
-      // 最终提示词才是真正送模型的分镜提示词；prompt 仅作旧数据/模板兼容。
-      { id: 'finalPrompt', labelKey: 'shotFieldFinalPrompt', type: 'textarea', default: '' },
+      // 只有 `prompt` 一个提示词框：最终提示词由上游分镜节点合成后拼在前面，这里是用户额外补的词。
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '3:4', options: RATIO_OPTIONS },
       ...SHOT_FIELD_PARAMS,
@@ -250,7 +248,6 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     kind: 'video-generate', labelKey: 'nodeVideoGenerate', availability: 'runnable', group: 'generate', input: 'media', output: 'media',
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
-      { id: 'finalPrompt', labelKey: 'shotFieldFinalPrompt', type: 'textarea', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '16:9', options: VIDEO_RATIO_OPTIONS },
       { id: 'duration', labelKey: 'paramDuration', type: 'number', default: 5 },
@@ -363,6 +360,33 @@ export function normalizeNodeKind(value: unknown): WorkflowNodeKind {
  * @returns 归一化后的节点与连线。
  * @throws {Error} 结构不合法时。
  */
+/**
+ * 图片/视频生成节点曾经有两个提示词框（`finalPrompt` 在前、`prompt` 在后）。
+ *
+ * 运行期 `finalPrompt` 优先、之后还会拼上上游分镜合成出来的同一段文字，
+ * 两者语义本来就重合，却让检视器里多出一个常年空着、填了又会把 `prompt` 变成死字段的输入框。
+ * 现在只保留 `prompt`：这里把老图里的 `finalPrompt` 折进 `prompt`，避免手改过的内容被静默丢掉。
+ *
+ * 取舍按「保持运行结果不变」：`finalPrompt` 此前是真正送模型的那份，所以它非空且与 `prompt`
+ * 不同时以它为准；两者本来就是同一段（同步副本）时保留 `prompt`，不产生无谓的差异。
+ * @param kind - 节点种类（只有两个生成节点有这段历史）。
+ * @param raw - 归一化前的原始参数。
+ * @param clean - 归一化后的参数（就地修改）。
+ */
+function foldLegacyFinalPrompt(
+  kind: WorkflowNodeKind,
+  raw: Readonly<Record<string, unknown>>,
+  clean: Record<string, NodeParamValue>,
+): void {
+  if (kind !== 'image-generate' && kind !== 'video-generate') return
+  const legacy = typeof raw.finalPrompt === 'string' ? raw.finalPrompt.trim() : ''
+  if (legacy === '') return
+  const current = typeof clean.prompt === 'string' ? clean.prompt.trim() : ''
+  // 同一段文字（同步时两处都写了全量提示词）：`prompt` 已经是它，不动
+  if (current !== '' && (current === legacy || current.includes(legacy) || legacy.includes(current))) return
+  clean.prompt = legacy
+}
+
 export function normalizeGraph(
   nodes: unknown,
   edges: unknown,
@@ -397,6 +421,7 @@ export function normalizeGraph(
     const label = typeof node.label === 'string' && node.label.trim() !== ''
       ? node.label.trim().slice(0, 60)
       : undefined
+    foldLegacyFinalPrompt(kind, params, cleanParams)
     return { id, kind, position: { x: Math.round(x), y: Math.round(y) }, params: cleanParams, ...label === undefined ? {} : { label } }
   })
 
@@ -584,12 +609,28 @@ export function portsCompatible(sourceKind: WorkflowNodeKind, targetKind: Workfl
   return PORT_ACCEPTS[nodeSpec(targetKind).input].includes(nodeSpec(sourceKind).output)
 }
 
-/** 一条图校验问题（`T4-3`）。 */
+/**
+ * 一条图校验问题（`T4-3`）。
+ *
+ * `message` 是给宿主日志与 `title` 用的内部英文（`video-generate.prompt is required`），
+ * 界面上的正文要拿 `nodeKind`/`field` 换成标签名——节点 id 与参数键对用户都是内部名。
+ */
 export interface WorkflowIssue {
   readonly code: 'missing-required' | 'port-mismatch' | 'self-loop' | 'dangling-edge' | 'cycle' | 'not-runnable'
   readonly message: string
   readonly nodeId?: string
   readonly edgeId?: string
+  /** 出问题的节点种类（界面据此显示节点标签）。 */
+  readonly nodeKind?: WorkflowNodeKind
+  /** 用户改过的节点显示名；优先于种类标签，同类节点靠它区分。 */
+  readonly nodeLabel?: string
+  /** 缺的必填参数键（界面据此显示参数标签）。 */
+  readonly field?: string
+  /** 端口不兼容的两端种类与显示名。 */
+  readonly sourceKind?: WorkflowNodeKind
+  readonly sourceLabel?: string
+  readonly targetKind?: WorkflowNodeKind
+  readonly targetLabel?: string
 }
 
 /** 图校验结果。 */
@@ -613,11 +654,16 @@ export function validateWorkflow(
   const issues: WorkflowIssue[] = []
   const byId = new Map(nodes.map(node => [node.id, node]))
 
+  // 用户改过显示名的节点，校验问题里也用那个名字，不然同一集里十几个「视频生成」分不出是谁。
+  const displayLabel = (label: string | undefined): string | undefined =>
+    label === undefined || label.trim() === '' ? undefined : label.trim()
+
   for (const node of nodes) {
     const spec = nodeSpec(node.kind)
+    const label = displayLabel(node.label)
     if (spec.availability !== 'runnable') {
       issues.push({
-        code: 'not-runnable', nodeId: node.id,
+        code: 'not-runnable', nodeId: node.id, nodeKind: node.kind, ...label === undefined ? {} : { nodeLabel: label },
         message: `${node.kind} is planned and cannot run (${spec.reasonKey ?? 'no reason recorded'})`,
       })
     }
@@ -625,7 +671,11 @@ export function validateWorkflow(
       if (field.required !== true) continue
       const value = node.params[field.id]
       if (value === undefined || value === '' || value === false) {
-        issues.push({ code: 'missing-required', nodeId: node.id, message: `${node.kind}.${field.id} is required` })
+        issues.push({
+          code: 'missing-required', nodeId: node.id, nodeKind: node.kind, field: field.id,
+          ...label === undefined ? {} : { nodeLabel: label },
+          message: `${node.kind}.${field.id} is required`,
+        })
       }
     }
   }
@@ -644,8 +694,12 @@ export function validateWorkflow(
     const from = nodeSpec(source.kind).output
     const to = nodeSpec(target.kind).input
     if (!portsCompatible(source.kind, target.kind)) {
+      const sourceLabel = displayLabel(source.label)
+      const targetLabel = displayLabel(target.label)
       issues.push({
-        code: 'port-mismatch', edgeId: edge.id,
+        code: 'port-mismatch', edgeId: edge.id, sourceKind: source.kind, targetKind: target.kind,
+        ...sourceLabel === undefined ? {} : { sourceLabel },
+        ...targetLabel === undefined ? {} : { targetLabel },
         message: `${source.kind}(${from}) cannot feed ${target.kind}(${to})`,
       })
     }

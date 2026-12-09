@@ -1,3 +1,115 @@
+## 剧本改为本剧一份：切集不变（2026-12-09）
+
+用户带两张截图纠正上一版口径：「不是本集剧本，是本剧剧本；每次切换集，应该本剧整体剧本不变的」。截图里第 0 集是 5877 字的整本创意，切到第 1 集变成 1617 字的分集正文——正是我上一轮把「该集已落库剧本」当兜底填进剧本框造成的。
+
+- **存储模型**：`pipelineScript` / `pipelineImportedFiles` 从「剧集级快照 + `image-video:script-draft:<episodeId>`」移到「项目级快照 + `image-video:series-draft:<projectId>`」。`switchPipelineEpisode` 不再碰这两项（角色卡 / 音色 / 轨迹等仍按集隔离），`switchPipelineProject` 负责按剧保存恢复。
+- **撤回上一版兜底**：删掉 `switchPipelineEpisode` 的第三参数与 `Workbench` 切集 effect 里的 `scriptSourceText`，`PipelineCard` 也不再做回填。用户主动清空剧本不会被旧内容塞回来。
+- **旧草稿迁移**：升级后首次进入系统时，若项目档还没有，从旧按集 key 里挑「内容最全的一份」当本剧剧本（整本剧本通常比单集正文长）。**旧 key 一律保留不删**，可回溯；项目档一旦写入就不再迁移，避免每切一个项目都把同一份旧草稿带过去。
+- **标签**：上半框新增 `seriesScriptLabel`（中「本剧剧本」/ 英 "Series script"），`scriptSharedInputDesc` 中英同步改为「按项目保存、切换剧集不变」。本集工作区里的每集分段正文仍用 `pipelineScriptLabel`（「本集创意」），两者语义不同，不混用。
+- **护栏**：`workbench-store-script-persist.test.ts` 重写为 9 例（切集不变 / 切项目各自恢复 / 清空后不被塞回 / 按集字段未受影响 / 旧档迁移 / 新档优先）；`client-pipeline-card.test.tsx` 把「上一集剧本不会留在下一集」改为「切到哪一集都是同一份」。剧本草稿改按项目存后，`client-pipeline-card` / `client-pipeline-merge` 的 `afterEach` 补 `localStorage.clear()`，防止用例之间正文累积。
+- **验证**：typecheck 0 错；全量 277 文件通过 / 4 跳过，2008 通过 / 6 跳过 / 0 失败；`tsdown` + `check:bundle` 通过。
+- **刻意未做**：本集工作区里的分段正文仍按集变（每集剧情本就不同），没有把它也固定成本剧剧本；逐秒帧自动出图仍 N-08。
+
+## 剧本跟着集走 + 生成剧本自动富化资产 + 分镜默认值收口（2026-12-09）
+
+用户连着三条反馈：「点击重拆本镜报错，就不要这个按钮了」「生成剧本默认还是没有生成逐秒关键帧的提示词吗？你检查检测」「还是没有做角色、服化道等等引用？生成剧本时直接把这些角色、服化道都跑完，只跑提示词不生产图片…先做引用」；随后又报「只在 0 集或第一个集里有剧本，切换集后就没有剧本」「生成剧本后同时也自动生成角色、场景、道具，每个镜头分镜里自动引用这些服化道，不能没有服化道就不展示引用了，都是文本处理，按实际处理」。
+
+- **切集剧本（F-19）**：剧本草稿按集存在 WeakMap + localStorage，从未输入过的集是空的——这就是「只有第 0 集有剧本」的根因。`switchPipelineEpisode(owner, episodeId, fallbackScript)` 新增第三参数：切到该集时若本地草稿为空，用已落库的 `script.text`（空则分段拼接）填初值。**刻意不用 effect 回填**：那样用户主动清空剧本会被旧内容塞回来，等于永远清不掉。
+- **资产自动富化（F-20）**：新增端点 `episodes/enrich-assets`（`docs/API-SURFACE.md` 已登记）。链路：读这些集剧本 → 逐类走 `entities/extract` → 同名同种资源跳过、其余 `resources/create` 并把 `prompts/generate` 的结果写进 `note` → 再用 `autoLinkResourceRefs` 按分镜提示词文本补 `shot.refs` 并落库。**全程只产文本、不出图**；单类提取或单条提示词失败只进 `warnings`，其余照常；没剧本 / 没选模型如实报错而不是静默返回空。`PipelineCard` 生成剧本后自动触发，失败只占一行提示，不阻断剧本落库。
+- **分镜默认值收口（F-21）**：宿主早就在 `episodes/generate` / `episodes/split` 里预填 refs 与规则逐秒帧，但客户端三条新建路径（生成分镜脚本 / 规则分段 / 手动加镜头）只写 `refs: []` 且不带 frames——截图上「2/2 与 0/5 并存」就是这个半做状态。抽出 `src/workbench/shot-defaults.ts` 作为单一真源（`fillShotDefaults` / `fillStoryboardFrames` / `resizeShotFrames`），宿主与客户端共用；无变化时返回原对象（幂等不落库），手改帧与已有 refs 永不被覆盖。
+- **打开时补帧只补界面**：老镜头没有帧时按规则补一次，让界面不再显示「0/5」。**不写盘**——宿主带回的仍是补帧前那份旧表，写盘会跟用户随后的加 / 删镜头抢写，把新镜头覆盖回去（这是实测踩到的）。
+- **改时长会撞帧校验**：`normalizeShotFrames` 要求 `second ∈ 1..durationSec`，而段内重均分 / 手动加镜头会缩短单镜时长，越界帧让 `saveStoryboard` 直接被拒（用户看到「保存失败」）。`resizeShotFrames` 在改时长时丢掉越界秒并重算最终提示词，手改帧只要还在新范围内就保留。
+- **撤回上一轮序号方案（F-18）**：用户要求「分段的 1 这种红框区域删掉」，于是把上一轮刚做的可点击折叠圆点整块删除（含 `--toggle` 三条 CSS 与对应用例），折叠继续走标题行。镜头卡里的序号圆点是另一处，保留。
+- **重拆本镜（F-22）**：只删界面两处入口与由此产生的死代码（`planStoryboard` 类型 import、`replanningShotId`、`replanShot`）。`storyboard/replan` 端点、`shotReplan*` 字典、LLM 模块与端点测试**均保留未删**，可逆。
+- **验证**：typecheck 0 错；定向 `shot-defaults` 15 通过、`rpc-enrich-assets` 10 通过、`client-pipeline-card` 13 通过、`client-episode-workspace` 57 通过、`workbench-store-script-persist` 7 通过；全量 **277 文件通过 / 4 跳过，2006 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 raw 31023 B / gzip 10308 B；总产物 gzip 89%）。
+- **未做**：逐秒帧自动出图仍是 N-08（真实计费）；同名资源冲突仍留用户手选；桌面宿主是否加载本次构建未验证（`.dsh/profiles/*/node_modules/dsh-image-video` 软链悬空，历史遗留）。
+
+## 本集创意输入框铺满 + 分段序号可点击折叠（2026-12-09）
+
+用户截图反馈两处：「这个输入框怎么这么猥琐？为什么不自动适配右边那么多灰色区域？」「点击椭圆区域1更应该展开折叠，你这么一块1区域不能点击只是摆式」。
+
+- **输入框根因**：`iv-episode-script-editor` 只设了 `min-height`，没给 `width`；该 textarea 直接挂在 `.iv-disclosure-body` 下、没有被 `.iv-sb-field` 包裹（其他 textarea 靠 `.iv-sb-field .iv-input{width:100%}` 撑满），于是按浏览器默认 `cols=20` 渲染成左侧窄条，右侧整片灰色空白。只加 `display:block;width:100%`，不改 `rows`、不改父级布局。
+- **序号圆点根因**：分段卡的 `iv-sb-shot-index`（`EpisodeWorkspace.tsx` 分段列表里）是**纯 `<span>`**，渲染在 `segmentBody()` 之外；真正能折叠的 `data-segment-head` 按钮和 `data-segment-toggle` 都在下一行，所以点圆点没有任何反应。改成 `<button type="button">` 并复用 `toggleCollapsed(segment.id)`，补 `aria-expanded` / `aria-label` / `aria-controls` / `title` 与 `data-segment-index-toggle`；`--toggle` 修饰类只重置按钮默认边框/内边距/字体，保持圆点外观与居中位置不变。
+- **刻意不动**：镜头卡里的 `iv-sb-shot-index` 仍是 `span`（它的 `iv-shot-head` 整行本就可点击）；`data-segment-head` / `data-segment-toggle` 行为不变；不新增字典条目（复用已有 `segmentExpand` / `segmentCollapse`）；不涉及端点，API-SURFACE 不改。
+- **护栏**：`tests/client-episode-workspace.test.tsx` 新增「点序号圆点折叠/展开且状态与折叠按钮同步」；`tests/client-design-system.test.tsx` 新增样式字符串契约，防止 `width:100%` 被后续打磨误删。
+- **验证**：typecheck 0 错；定向 2 文件 / 100 通过；全量 **275 文件通过 / 4 跳过，1973 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 raw 30925 B / gzip 10288 B，总产物 gzip 88%）。
+- **未做**：桌面宿主是否加载了本次构建未验证（历史遗留：`.dsh/profiles/*/node_modules/dsh-image-video` 软链指向不存在的目录，见 12-09 日志）；用户此前报的「点击生成报错」仍缺具体错误文本，本次未复现也未修。
+- **后续（同日）**：序号圆点方案被用户推翻，改为整块删除，见上一条「撤回上一轮序号方案」。
+
+## 剧本卡精简：移除两处提示/入口（2026-12-09）
+
+用户截图圈出「生成剧本」按钮下的红框，要求「红框里面的都删掉：已写入 1 集，可在下面逐级增删 / 一句话成片计划」。
+
+- **删除成功提示**：`PipelineCard.generateScript` 不再 `setNotice('已写入 {n} 集…')`；`pipelineGenerateDone` 的类型联合与中英字典两条一并移除，不留旧字符串。生成后的反馈交给下面的本集工作区，不再占一行。
+- **移除折叠入口**：`<PipelinePlanPanel>` 从剧本卡卸载，`import` 同步删除。这是 P0-2「一句话成片计划」的唯一入口，界面上该折叠条消失。
+- **刻意保留（可逆）**：`src/client/panels/PipelinePlanPanel.tsx`（368 行）、`pipelinePlan*` 字典、功能测试**均未删除**，只是不再挂载。`tests/client-pipeline-plan.test.tsx` 从「经 Workbench 渲染」改为「直接渲染组件」，7 条行为契约全部保留；空剧本用例的提示断言从 DOM 文案改为 `onNotice` 回调（该文案本就由父级展示）。
+- **护栏**：`tests/client-pipeline-card.test.tsx` 的「没有 XX 入口」用例新增 `data-pipeline-plan-details` / `data-pipeline-plan-toggle` / `data-pipeline-intent-input` 缺席断言，并断言生成后不再出现 `[data-pipeline-notice]`。
+- **验证**：typecheck 0 错；定向 17 通过；全量 **275 文件通过 / 4 跳过 / 1971 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（总产物 gzip 88%，比上轮 90% 更小）。
+- **未做**：未删除 P0-2 功能代码、字典与端点；若要彻底删除该能力需另行确认（属于另一级别的删除动作）。
+
+## 生成即预填引用与逐秒帧 + 逐秒模型选择 + 术语统一（2026-12-09）
+
+用户反馈：「生成的分镜提示词没有，点击生成报错，然后也没看到这一分镜是否有引用服化道和角色轨迹等等引用？也就是生成剧本最好也自动生成隔壁 tab 的这几个引用呢？然后慢慢人工添加和修改。」确认口径：「只预填无歧义资源引用」，并补充两点：「图片提示词改成分镜提示词，没有自动生成逐秒提示词；生成逐秒提示词需要有个文本模型选择，默认按照规则拆分的每秒提示词。」
+
+- **引用预填**：新增纯函数 `src/workbench/auto-link.ts` 的 `autoLinkResourceRefs`，复用建议态 `suggestResourceLinks` 的匹配（名称/别名/分类），只取 `ambiguous === false` 的建议转成 `SegmentRef`；同名冲突一律跳过留用户手选，绝不自动挑一个。`episodes/generate` 与 `episodes/split` 落库时从项目资源库预填 `refs`，不再写死 `refs: []`。
+- **逐秒帧预填**：新增 `src/host/rpc.ts` 的纯 helper `prepareShotDefaults`，落库时用 `fallbackFramePrompts` 按规则拆出 `frames`（1..N 连续）、标 `framesSource:'rule'`。这是默认文本，用户随后可在分镜卡点「生成逐秒提示词」改用模型重算，手改过的秒数仍由 `mergeFramePrompts` 保留。没有无效地生成图片（N 次生图是真实计费）。
+- **模型选择**：逐秒区新增独立文本模型下拉（`data-shot-frames-text-model`），默认「规则拆分」不传 provider/model，选中模型才走 AI；与全局剧本模型互不影响。字典新增 `shotFramesTextModel`，中英同步。
+- **术语统一**：用户可见的「图片提示词」全量改为「分镜提示词」——字典、最终提示词标签（`GENERATED_FINAL_PROMPT_LABELS` / `storyboard-prompt.ts` / `shot-fields.ts`）与相关测试断言同步，不留旧字符串。通用生图端点 `media/generate` 的「图片提示词」是另一语义，保留。
+- **验证**：typecheck 0 错；定向 34 + 110 + 54 通过；全量 **275 文件通过 / 4 跳过 / 1971 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 gzip 85%、总产物 gzip 90%）。
+- **未做**：逐秒帧自动出图仍见台账 N-08；同名资源冲突仍需用户手选，不自动消歧。
+
+## 分镜模块从「生成端」转为「上游数据端」（2026-12-08）
+
+用户给出完整重构规格并确认四项口径：只移分镜面板的视频生成；逐秒只生成提示词不出图；资产引用沿用现有 `refs` 分组；Payload 只对接自研工作流。随后补充「逐秒关键帧 / 图片提示词 / 最终提示词三个页签里不要最终提示词」——最终提示词从界面彻底移除，只保留内部合成供下游视频节点使用。
+
+- **数据层**：`ShotRecord` 加可选 `frames` / `framesSource` / `promptMicroEdit`；`normalizeShotFrames` 校验 `second ∈ 1..durationSec` 且不重复，时长缩短时只裁掉越界秒、不静默补词。`composeFinalPrompt` 把逐秒帧与微调补进去，但界面不再露出。schemaVersion 保持 1，加字段不迁库。
+- **提示词层**：新增纯模块 `src/workbench/frame-prompt.ts`——JSON 模板、解析、无模型/坏输出时的确定性回落、手改合并（手改过的秒数永不被覆盖）。新增端点 `storyboard/frame-prompts`（`docs/API-SURFACE.md` 已登记），模型调用失败如实进 `warnings`，不伪造成功。
+- **UI**：删掉单镜视频提示词/视频模型/生成按钮与分段批量生成视频按钮；删掉表格与卡片里的最终提示词输入框、合成与复制按钮；新增逐秒关键帧区（生成按钮、1s..Ns 可编辑框、留空的图片位说明）。图片提示词仍在，资源引用 chips 仍展示，只引用已存在的资源。
+- **工作流**：`buildEpisodeWorkflow` 的 storyboard 节点新增 `frames` / `assetRefs` 输入，`composeStoryboardPrompt` 会把它们拼进下游读到的最终提示词；引用只给 id，不编造资源名。
+- **验证**：typecheck 0 错；全量 **275 文件通过 / 4 跳过 / 1966 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过。**未做**：逐秒帧自动出图（真实计费，见台账 N-08）、ComfyUI/n8n 导出格式。
+
+## 建需求功能台账 + 项目开发 Skill，清理死代码与过时文档（2026-12-08）
+
+用户要求：「优化代码，把没用的代码给我删除掉，也把没用或者过时的 md 文件删除掉；更新需求功能台账 md；生成一个 skill，把每次需求约束执行和方法论固化下来，台账和 skill 以后自动迭代进化。」随后又给出完整协作守则（先读项目概览、先评估后确认、最小增量、三层解耦、验证留证、冲突处理），要求原样纳入 skill，其中 `project_overview.md` 只是举例，用本项目自己的名字。
+
+- **代码清理**：删除 5 个全仓零引用导出函数——`hasOpacityCurve`、`defaultDiagnosticLogPath`、`parseSize`、`wanxHttpOpts`、`hasShotFields`，连带清掉随之无用的 `hasKeyframes` / `join` / `WorkflowNode` import。`scripts/smoke-export.ts` 虽无脚本引用，但是有用法说明的零花费发布冒烟工具，**保留**。
+- **文档清理**：用户明确选择「全部直接删除」。先备份 13 份到 `~/.workbuddy/backups/dsh-image-video/md-20261208-170311/`，再分两批移入系统回收站并逐批核验。删除范围：自标过时的归档 HANDOFF、根目录 QUICK-CREATE-REDESIGN、三份 PANE-REDESIGN、评审纪要、整改清单、STATUS 快照、R6/R7 验收清单、旧 TASKS 台账、两份设计/重构任务书。修掉 `ROADMAP.md` / `快速创建.md` / `快速创作-功能清单.md` / `REQUIREMENTS.md` / `UI-POLISH-PLAN*.md` 里指向它们的现行链接（归档文档保留历史原文）。
+- **新台账**：`docs/需求功能台账.md` 成为全局唯一需求功能账本——13 条已实现能力（F-01..F-13，状态 + 落点 + 证据）、7 条明确未做（N-01..N-07，含原因）、维护协议、变更记录。旧 `tests/tasks-table.test.ts` 改为 `tests/requirement-ledger.test.ts`，从「阶段表数字一致」改成「已实现行必须有状态、落点、证据；未做行必须有原因」。
+- **新 Skill**：项目级 `.workbuddy/skills/dsh-image-video-dev/`（`SKILL.md` + `references/project-notes.md`），按 skill-creator 规范生成并通过 `quick_validate.py`。固化用户给的六步流程、荣耻守则、三层解耦、冲突处理、本仓库验证仪式、删除纪律，以及「每次需求收尾必须更新台账 + CHANGELOG + 契约 + 测试护栏，并自检 skill 约束」的自迭代闭环。
+- **验证**：typecheck 0 错；全量 **274 文件通过 / 4 跳过 / 1961 通过 / 6 跳过 / 0 失败**（原 `tasks-table` 1 例换成台账 3 例）；`tsdown` + `check:bundle` 通过（总 raw 89% / gzip 89%）。
+- **未做**：真机付费验收、P1-2 低清两段式、P1-6 上游 ASR 502、P2-3 公网最后一跳，见台账「三」。
+
+## 校验问题优先显示用户改过的节点名（2026-12-08）
+
+接着上一条，用户又圈出校验列表：「错误提示里面的节点名称都是节点名称，不是用户修改的节点名称……用户如果修改了节点名称，就用修改的节点名称展示比较好。」截图里两处都叫「视频生成」，其中一处已被改成 `111`，列表里却看不出来。
+
+- **改名优先**：`WorkflowIssue` 再加 `nodeLabel` / `sourceLabel` / `targetLabel`（可选，空白不算），`validateWorkflow` 从 `WorkflowNode.label` 带上；界面 `kindText()` 先看自定义名，没改名才回落到种类标签。连线类问题两端同理。
+- **没改名时不变**：结果仍是「视频生成 · 提示词 — 必填参数为空」；改过名就是「111 · 提示词 — 必填参数为空」。`message` 与 `title` 仍保留 `image-generate.prompt is required` 这种内部名，方便对代码。
+- **测试**：`workflow-canvas.client` 在校验用例里把节点改名成 `111`，断言正文跟着变、种类标签消失、title 仍带内部名；`workflow-catalog` 断言空白 label 不带出、非空 label 去空格后带出。
+- 验证：typecheck 0 错；全量 **274 文件通过 / 4 跳过 / 1959 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（总 raw 89% / gzip 89%）。
+
+## 流程校验的问题改用标签名，不再暴露节点 id 与参数键（2026-12-08）
+
+用户截图圈出「流程校验」列表：「错误提示能否用标签名称来提示，这样更能知道那个属性有问题，你的这种内部名称提示看不懂。」原来一行是 `video-generate-mxe1m0zx-1: 必填参数为空`——节点 id 与参数键都是内部名，还看不出到底哪个字段。
+
+- **界面文案换成标签**：`missing-required` 渲染成「视频生成 · 提示词 — 必填参数为空」，`port-mismatch` 渲染成「图片生成 → 语音合成 — 端口类型不匹配」，`not-runnable` 只给节点标签。内部名退到 `title` 里，排障时仍对得上代码。
+- **靠结构化字段而不是解析 `message`**：`WorkflowIssue` 新增 `nodeKind` / `field` / `sourceKind` / `targetKind`，`validateWorkflow` 在报问题时填上；`message` 仍是内部英文，宿主运行前拒绝（`runner.ts` 的 `error`）继续用它，日志口径不变。标签由客户端用 `nodeSpec().labelKey` / `params[].labelKey` 查，纯函数层不需要 locale。
+- **测试**：`workflow-canvas.client` 的校验用例加「正文含节点与参数标签、不含 `image-generate`」；`workflow-catalog` 断言问题自带 `nodeKind`/`field` 与端口两端的 `sourceKind`/`targetKind`。
+- 验证：typecheck 0 错；全量 **274 文件通过 / 4 跳过 / 1959 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（总 raw 89% / gzip 89%）。
+
+## 去掉生成节点的「最终提示词」字段：一个节点只留一个提示词框（2026-12-08）
+
+用户指着生图 / 生视频节点的检视器问：「最终提示词这个不用吧，逻辑上用不上吧，本来就是这些输入参数直接应该生成结果，要这个最终提示词是干什么呢？」——说得对。`finalPrompt` 与 `prompt` 语义重合：运行期 `finalPrompt` 优先，之后又在上游文本前再拼一遍同一段，等于同一句话写两处、还两处都能改。
+
+- **字段删掉**：`NODE_CATALOG` 里 `image-generate` / `video-generate` 只剩 `prompt`（必填），检视器不再出第二个提示词框。合成这件事仍由上游 `storyboard` 节点（`compose`）做，下游照旧通过 `upstreamTexts()` 读——用户要的「输入直接出结果」本来就是这样，多出来的只是那个冗余字段。
+- **老数据不丢**：`normalizeGraph` 新增 `foldLegacyFinalPrompt`，把历史节点的 `finalPrompt` 折进 `prompt`。只有「新值不像老值」时才折：老值与现有 `prompt` 相同、或互为子串（说明是当初自动拷贝的那段）就保留现有 `prompt`，用户手写的东西不会被冲掉。`buildArgs` 里的 `legacyFinal` 只作运行期回落，给没走过归一化的旧图兜底。
+- **补词不被覆盖**：`updateParam` 同步副本时先判断当前 `prompt` 是不是纯拷贝（空 / 等于改前合成结果 / 是它的子串），是才刷新成新的合成结果；用户自己补的词保留原样。
+- **提示词框下加一句说明**：`canvasGeneratePromptHint`——上游合成的那段会拼在前面，这里只补额外要加的词。文案挂在框下（右列，`grid-column:2`），并且给 textarea 补了 `aria-label`：说明文字在 `<label>` 里会把可访问名撑成一长串，不补的话按标签查不到框。
+- **同步口径跟着收**：`SHOT_SYNC_PARAM_KEYS` 去掉 `finalPrompt`（回写镜头 `finalPrompt` 的是故事层合成，不是生成节点该管的），`shotFieldsSignature` 与 `shotParams` 同步去掉；分镜表本身的六字段（含 `finalPrompt`）不变。
+- **测试**：`workflow-node-semantics` 改断言 `params.prompt` 并新增「归一化后没有 `finalPrompt` 属性」；`client-workflow-storyboard` 新增「用户补的词不被合成结果覆盖」与检视器无 `finalPrompt`、有 hint 的用例；`workbench-episode-sync-export` 改断言 `params.prompt` + `finalPrompt === undefined`。
+- 验证：typecheck 0 错；全量 **274 文件通过 / 4 跳过 / 1959 通过 / 6 跳过 / 0 失败**；`tsdown` 构建通过。**未做**：把「合成结果」也显示成画布预览产物（现在只在检视器旁看得到影响）。
+- 文档回写：`docs/API-SURFACE.md` 的 `sync-episode` / `sync-shot-fields` 两行、`docs/快速创作-功能清单.md` 分镜六字段那条改成新口径。
+
 ## 实施第二十九轮：P1-4 资源描述拼词接进生成提示词（2026-12-07）
 
 - **做了什么**：补上 P1-4 剩下的那条代码侧缺口——此前引用只把资源图带进 `media/generate.images`，提示词仍以用户填的 `imagePrompt` 为准，模型不知道「林夏」是谁。新增纯模块 `src/workbench/shot-prompt.ts` 的 `composeShotPrompt`：按引用 `order` 把资源的名称与备注拼进提示词，按资源 id 去重，素材引用与失效资源记 `skipped`；没有可描述资源时提示词逐字节等于入参。拼词复用 `compose.ts` 的 `buildComposePrompt`，与 `media/compose` 同一套措辞，但**仍走 `media/generate`**——换用 `media/compose` 会丢掉任务账本与 `shotId`（P0-4 的 take 登记与取消能力）。只作用于图片提示词，视频仍按 `videoPrompt` 生成。

@@ -66,9 +66,11 @@ describe('首次启动演示数据', () => {
     expect(getWorkbenchField(host.api, 'roleCards')).toHaveLength(1)
     expect(getWorkbenchField(host.api, 'voiceCards')).toHaveLength(1)
     expect(getWorkbenchField(host.api, 'motionCards')).toHaveLength(2)
-    // 草稿必须落在演示集自己的键上：否则切集/刷新时被空草稿覆盖，剧本页看起来是空的。
-    const draft = JSON.parse(localStorage.getItem(`image-video:script-draft:${episode!.id}`) ?? '{}') as { pipelineScript?: string }
-    expect(draft.pipelineScript).toContain('霓虹雨夜')
+    // 本剧剧本按项目（不是按集）存草稿：落在项目档上，切集不会被空草稿覆盖。
+    const seriesDraft = JSON.parse(
+      localStorage.getItem(`image-video:series-draft:${host.projects[0]!.id}`) ?? '{}',
+    ) as { pipelineScript?: string }
+    expect(seriesDraft.pipelineScript).toContain('霓虹雨夜')
 
     expect(localStorage.getItem(DEMO_STORAGE_KEY)).toBe('1')
     expect(view.container.querySelector('[data-workbench-demo-banner="true"]')?.getAttribute('data-demo-present')).toBe('true')

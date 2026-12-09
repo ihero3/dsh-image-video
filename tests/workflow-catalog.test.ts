@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  NODE_CATALOG, WORKFLOW_TEMPLATES, catalogSummary, defaultParams, isRunnable, nodeSpec, portsCompatible,
+  NODE_CATALOG, WORKFLOW_TEMPLATES, catalogSummary, defaultParams, isRunnable, nodeSpec, normalizeGraph, portsCompatible,
   validateWorkflow,
   type NodeParamValue, type WorkflowEdge, type WorkflowNode, type WorkflowNodeKind,
 } from '../src/workbench/workflow.ts'
@@ -48,6 +48,35 @@ describe('node catalog', () => {
     expect(ids).toContain('referenceVideo')
     expect(ids).toContain('compare')
     expect(defaultParams('video-generate')).toMatchObject({ duration: 5, compare: false })
+  })
+
+  it('生成节点只有一个提示词框：finalPrompt 折进 prompt，不丢手改内容', () => {
+    for (const kind of ['image-generate', 'video-generate'] as const) {
+      const ids = nodeSpec(kind).params.map(field => field.id)
+      expect(ids).toContain('prompt')
+      expect(ids).not.toContain('finalPrompt')
+    }
+    // 老的 finalPrompt 是真正送模型的那份：与 prompt 不同就以它为准
+    const overridden = normalizeGraph(
+      [{ id: 'img', kind: 'image-generate', position: { x: 0, y: 0 }, params: { prompt: '旧副本', finalPrompt: '手改过的提示词' } }],
+      [],
+    )
+    expect(overridden.nodes[0]?.params.prompt).toBe('手改过的提示词')
+    expect(overridden.nodes[0]?.params).not.toHaveProperty('finalPrompt')
+    // 两处本来就是同一段（同步副本）：保留 prompt，不制造差异
+    const same = normalizeGraph(
+      [{ id: 'img', kind: 'image-generate', position: { x: 0, y: 0 }, params: { prompt: '夜景', finalPrompt: '夜景' } }],
+      [],
+    )
+    expect(same.nodes[0]?.params.prompt).toBe('夜景')
+    // 空 prompt 直接被填上，不至于因为必填而卡住运行
+    const empty = normalizeGraph(
+      [{ id: 'vid', kind: 'video-generate', position: { x: 0, y: 0 }, params: { finalPrompt: '推近' } }],
+      [],
+    )
+    expect(empty.nodes[0]?.params.prompt).toBe('推近')
+    // 分镜节点本来就没有这个字段，不受影响
+    expect(nodeSpec('storyboard').params.map(field => field.id)).not.toContain('finalPrompt')
   })
 
   it('offers exactly the three video resolutions the owner specified', () => {
@@ -119,6 +148,13 @@ describe('graph validation (T4-3)', () => {
     const result = validateWorkflow([node('a', 'image-generate', { prompt: '' })], [])
     expect(result.issues.map(issue => issue.code)).toContain('missing-required')
     expect(result.issues[0]?.nodeId).toBe('a')
+    // 问题自带节点种类与字段键，界面才能换成标签名（`message` 内部名留给日志）
+    expect(result.issues[0]?.nodeKind).toBe('image-generate')
+    expect(result.issues[0]?.field).toBe('prompt')
+    expect(result.issues[0]?.nodeLabel).toBeUndefined()
+    // 用户改过名的问题带着原名，界面优先展示它
+    const renamed = validateWorkflow([{ ...node('a', 'image-generate', { prompt: '' }), label: ' 111 ' }], [])
+    expect(renamed.issues[0]?.nodeLabel).toBe('111')
   })
 
   it('flags port mismatches (resource into text)', () => {
@@ -126,7 +162,10 @@ describe('graph validation (T4-3)', () => {
       [node('a', 'resource-reference', { resourceId: 'res-1' }), node('b', 'script', { text: 'x' })],
       [edge('a', 'b')],
     )
-    expect(result.issues.some(issue => issue.code === 'port-mismatch')).toBe(true)
+    const mismatch = result.issues.find(issue => issue.code === 'port-mismatch')
+    expect(mismatch).toBeTruthy()
+    expect(mismatch?.sourceKind).toBe('resource-reference')
+    expect(mismatch?.targetKind).toBe('script')
   })
 
   it('ships templates that instantiate into runnable graphs (R-FLW-7)', () => {

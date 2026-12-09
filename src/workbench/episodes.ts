@@ -97,6 +97,14 @@ export interface ShotTake {
 /** 一个镜头最多保留多少个 take；超出后丢最旧的，避免剧本无限膨胀。 */
 export const MAX_SHOT_TAKES = 20
 
+/** 一秒关键帧：只存提示词，图片由用户/下游按需生成，不在这里假装有图。 */
+export interface ShotFrame {
+  readonly second: number
+  readonly framePrompt: string
+  readonly imageUrl?: string
+  readonly manualEdited?: boolean
+}
+
 /** 一个分镜镜头。 */
 export interface ShotRecord {
   readonly id: string
@@ -113,8 +121,13 @@ export interface ShotRecord {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
-  /** 合成后的最终提示词：由结构化字段 + 两段提示词拼出，可手工再改。 */
+  /** 合成后的最终提示词：由结构化字段 + 逐秒帧 + 两段提示词拼出，界面不再露出，供下游视频节点用。 */
   readonly finalPrompt?: string
+  /** 逐秒关键帧（1..durationSec）：自动生成但手改永久保留。 */
+  readonly frames?: readonly ShotFrame[]
+  readonly framesSource?: 'llm' | 'rule' | 'manual'
+  /** 结构化拼接后的可微调补充，取代随意的长文本输入。 */
+  readonly promptMicroEdit?: string
   /** 重拍产物（旧镜头没有，按「无」处理）；最新一条在末尾。 */
   readonly takes?: readonly ShotTake[]
   /** 当前选用的 take id；指向不存在的 take 时按最新一条处理。 */
@@ -424,6 +437,42 @@ function normalizeShotTakes(value: unknown): ShotTake[] {
   })
 }
 
+/** 逐秒帧上限：镜头时长上限 30s，留一点余量挡住畸形载荷。 */
+export const MAX_SHOT_FRAMES = 30
+const MAX_FRAME_PROMPT_LENGTH = 800
+
+/**
+ * 校验逐秒关键帧：秒数必须在 1..durationSec 内且不重复。
+ * 老镜头没有 frames 时返回空数组，由界面按需生成；不在这里凭空补提示词。
+ */
+export function normalizeShotFrames(value: unknown, durationSec: number): ShotFrame[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('镜头逐秒关键帧必须是数组')
+  if (value.length > MAX_SHOT_FRAMES) throw new Error(`镜头逐秒关键帧最多 ${MAX_SHOT_FRAMES} 条`)
+  const seen = new Set<number>()
+  return value.map((raw, index) => {
+    if (typeof raw !== 'object' || raw === null) throw new Error(`逐秒关键帧[${index}] 必须是对象`)
+    const entry = raw as Record<string, unknown>
+    if (typeof entry.second !== 'number' || !Number.isInteger(entry.second)
+      || entry.second < 1 || entry.second > durationSec) {
+      throw new Error(`逐秒关键帧[${index}].second 必须是 1..${durationSec} 的整数`)
+    }
+    if (seen.has(entry.second)) throw new Error(`逐秒关键帧 second ${entry.second} 重复`)
+    seen.add(entry.second)
+    if (typeof entry.framePrompt !== 'string') throw new Error(`逐秒关键帧[${index}].framePrompt 必须是字符串`)
+    const framePrompt = entry.framePrompt.trim()
+    if (framePrompt.length > MAX_FRAME_PROMPT_LENGTH) {
+      throw new Error(`逐秒关键帧[${index}].framePrompt 最多 ${MAX_FRAME_PROMPT_LENGTH} 个字符`)
+    }
+    const imageUrl = typeof entry.imageUrl === 'string' ? entry.imageUrl.trim() : ''
+    return {
+      second: entry.second, framePrompt,
+      ...imageUrl === '' ? {} : { imageUrl },
+      ...entry.manualEdited === true ? { manualEdited: true } : {},
+    }
+  }).sort((left, right) => left.second - right.second)
+}
+
 export function normalizeShots(value: unknown): ShotRecord[] {
   if (!Array.isArray(value)) throw new Error('shots 必须是数组')
   const shots = value.map((raw, index) => {
@@ -441,12 +490,18 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const sound = normalizeShotMeta(entry.sound, '音效')
     const camera = normalizeShotMeta(entry.camera, '运镜')
     const finalPrompt = normalizePromptText(entry.finalPrompt)
+    const durationSec = normalizeSegmentDuration(entry.durationSec)
+    const frames = normalizeShotFrames(entry.frames, durationSec)
+    const framesSource: ShotRecord['framesSource'] =
+      entry.framesSource === 'llm' || entry.framesSource === 'rule' || entry.framesSource === 'manual'
+        ? entry.framesSource : undefined
+    const promptMicroEdit = normalizePromptText(entry.promptMicroEdit)
     const takes = normalizeShotTakes(entry.takes)
     const activeTakeId = normalizeOptionalId(entry.activeTakeId, '当前 take')
     return {
       id,
       order,
-      durationSec: normalizeSegmentDuration(entry.durationSec),
+      durationSec,
       imagePrompt: normalizePromptText(entry.imagePrompt),
       videoPrompt: normalizePromptText(entry.videoPrompt),
       ...imageModel === undefined ? {} : { imageModel },
@@ -458,6 +513,9 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...sound === '' ? {} : { sound },
       ...camera === '' ? {} : { camera },
       ...finalPrompt === '' ? {} : { finalPrompt },
+      ...frames.length === 0 ? {} : { frames },
+      ...framesSource === undefined ? {} : { framesSource },
+      ...promptMicroEdit === '' ? {} : { promptMicroEdit },
       ...takes.length === 0 ? {} : { takes },
       // 指向不存在的 take 时宁可当「无选择」（界面走最新一条），不把脏 id 落库
       ...activeTakeId === undefined || !takes.some(take => take.id === activeTakeId) ? {} : { activeTakeId },
@@ -491,6 +549,9 @@ export interface FinalPromptLabels {
   readonly camera: string
   readonly imagePrompt: string
   readonly videoPrompt: string
+  /** 可选：逐秒帧与微调补充；老数据没有时合成结果逐字节不变。 */
+  readonly frames?: string
+  readonly microEdit?: string
 }
 
 /** 合成只需要这七个字段，分镜表草案与落库镜头都满足。 */
@@ -503,6 +564,8 @@ export interface FinalPromptSource {
   readonly imagePrompt: string
   readonly videoPrompt: string
   readonly finalPrompt?: string
+  readonly frames?: readonly ShotFrame[]
+  readonly promptMicroEdit?: string
 }
 
 /**
@@ -517,8 +580,10 @@ export const GENERATED_FINAL_PROMPT_LABELS: FinalPromptLabels = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
-  imagePrompt: '图片提示词',
+  imagePrompt: '分镜提示词',
   videoPrompt: '视频提示词',
+  frames: '逐秒关键帧',
+  microEdit: '补充要求',
 }
 
 /**
@@ -544,6 +609,13 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.camera, shot.camera)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
+  if (shot.frames !== undefined && shot.frames.length > 0) {
+    const frameText = shot.frames
+      .map(frame => `${frame.second}s ${frame.framePrompt}`)
+      .join('；')
+    append(labels.frames ?? '逐秒关键帧', frameText)
+  }
+  append(labels.microEdit ?? '补充要求', shot.promptMicroEdit)
   return lines.join('\n')
 }
 

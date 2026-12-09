@@ -19,7 +19,7 @@ const LABELS = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
-  imagePrompt: '图片提示词',
+  imagePrompt: '分镜提示词',
   videoPrompt: '视频提示词',
 } as const
 

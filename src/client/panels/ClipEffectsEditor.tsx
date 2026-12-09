@@ -9,7 +9,7 @@ import type { ReactElement } from 'react'
 import { Icon } from '../icons.tsx'
 import {
   COLOR_GRADE_DEFAULTS, COLOR_GRADE_RANGES, COLOR_PRESETS, KEYFRAME_LIMITS, KEYFRAME_PROPS, SUBTITLE_PRESETS,
-  applySubtitlePreset, hasKeyframes, type ClipColorGrade, type ClipKeyframe, type ColorPreset,
+  applySubtitlePreset, type ClipColorGrade, type ClipKeyframe, type ColorPreset,
   type KeyframeProp, type SubtitlePresetId,
 } from '../../workbench/clip-effects.ts'
 import type { SubtitleStyle, TrackKind } from '../../workbench/timeline.ts'
@@ -319,9 +319,4 @@ export function SubtitleStylePresets({ style, onChange, t }: SubtitleStylePreset
       </label>
     </>
   )
-}
-
-/** 关键帧是否已经设了「不透明度」曲线（供检查器决定是否需要提示逐帧混合成本）。 */
-export function hasOpacityCurve(keyframes: readonly ClipKeyframe[] | undefined): boolean {
-  return hasKeyframes(keyframes, 'opacity')
 }

@@ -1,0 +1,181 @@
+/**
+ * `episodes/generate` 的生成顺序护栏（F-24）。
+ *
+ * 用户口径：「在本剧剧集生成剧集按钮点击后，先生成本集的角色、服化道等等，再执行剧本分镜，
+ * 这样分镜就有可以引用的角色服化道了，要不然引用功能一直没看到。」
+ *
+ * 所以生成端点必须：有文本模型时先跑资产富化（提取 + 建资源 + 写提示词），再落分镜；
+ * 分镜一落库就带引用。没选模型时跳过富化并如实提示，不脑造引用。富化失败不阻断剧本落库。
+ */
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createWorkbenchHandler } from '../src/host/rpc.ts'
+import { WorkbenchStore } from '../src/workbench/store.ts'
+import { GenerationRegistry } from '../src/workbench/cancel.ts'
+import { WorkflowRunner } from '../src/workbench/runner.ts'
+import { RenderRegistry } from '../src/media/render-registry.ts'
+import { RenderService } from '../src/media/render.ts'
+
+/** 结构草案：一集一段一镜，正文与画面提示词都点名「林夏 / 天台」，好让引用能命中。 */
+const PLAN = JSON.stringify({
+  episodes: [{
+    title: '雨夜',
+    script: '林夏在天台撑伞。',
+    segments: [{
+      promptText: '林夏站在天台',
+      shots: [{ shot: '撑伞', imagePrompt: '林夏在天台撑伞', videoPrompt: '林夏撑伞走来' }],
+    }],
+  }],
+})
+
+/**
+ * 文本模型替身：按请求文案分支。
+ * - 结构草案请求含「编剧兼分镜师」；
+ * - 提取请求含「所有角色 / 场景与地点」等分区 marker；
+ * - 提示词请求以「主体：」开头。
+ */
+function fakeLlm(): { llm: unknown; prompts: string[] } {
+  const prompts: string[] = []
+  const categories: ReadonlyArray<{ marker: string; items: Array<{ name: string; note: string }> }> = [
+    { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }] },
+    { marker: '场景与地点', items: [{ name: '天台', note: '雨夜霓虹' }] },
+    { marker: '服装与服饰', items: [{ name: '风衣', note: '深色' }] },
+    { marker: '道具与器物', items: [{ name: '雨伞', note: '黑伞' }] },
+  ]
+  return {
+    prompts,
+    llm: {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* (options: unknown) {
+          const messages = (options as { messages?: Array<{ content?: Array<{ text?: string }> }> }).messages ?? []
+          const prompt = messages[0]?.content?.[0]?.text ?? ''
+          prompts.push(prompt)
+          let reply: string
+          if (prompt.includes('编剧兼分镜师')) reply = PLAN
+          else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
+          else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: reply }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      }),
+    },
+  }
+}
+
+async function harness(options: { llm?: unknown } = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'dsh-gen-order-'))
+  const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-gen-order-out-'))
+  await writeFile(join(outputsDir, 'clip.mp4'), 'mp4')
+  const store = new WorkbenchStore({ directory: dataDir, now: () => new Date('2026-12-10T00:00:00.000Z') })
+  const runner = new WorkflowRunner({
+    store,
+    newRunId: () => 'run-1',
+    generateImage: { async execute() { return { localPath: join(outputsDir, 'shot.png'), bytes: 10 } } },
+    generateVideo: { async execute() { return { videoPath: join(outputsDir, 'clip.mp4'), bytes: 20 } } },
+  })
+  const renders = new RenderRegistry({ render: new RenderService({ outputsDir }), registerAsset: async () => {} })
+  const handler = createWorkbenchHandler({
+    provider: 'threevideo', outputsDir, store, registry: new GenerationRegistry(), runner, renders,
+    ...options.llm === undefined ? {} : { llm: options.llm as never },
+    defaults: () => ({
+      mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
+      videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
+    }),
+  })
+  const project = await store.createProject('生成顺序测试')
+  async function call(endpoint: string, payload?: unknown) {
+    return await handler(endpoint, payload, new AbortController().signal, {} as never)
+  }
+  async function ok<T>(endpoint: string, payload?: unknown): Promise<T> {
+    const result = await call(endpoint, payload)
+    if (!result.ok) throw new Error(`refused: ${result.error.code} ${result.error.message}`)
+    return result.value as T
+  }
+  return { ok, call, store, project }
+}
+
+interface GenerateResult {
+  readonly episodes: Array<{ id: string }>
+  readonly warnings: readonly string[]
+}
+
+describe('episodes/generate · 先富化再落分镜', () => {
+  it('选模型时先建资源再落分镜：分镜一落库就带引用，warnings 如实回传', async () => {
+    const fake = fakeLlm()
+    const { ok, store, project } = await harness({ llm: fake.llm })
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 1, segments: 1, shots: 1,
+    })
+
+    // 请求顺序：结构草案 → 四类提取 → 每条实体写提示词；富化全在落分镜之前
+    expect(fake.prompts[0]).toContain('编剧兼分镜师')
+    expect(fake.prompts.some(prompt => prompt.includes('所有角色'))).toBe(true)
+    expect(fake.prompts.some(prompt => prompt.includes('主体：林夏'))).toBe(true)
+
+    // 资源已建好，提示词写进 note
+    const resources = await store.listResources(project.id)
+    expect(resources.map(item => `${item.kind}:${item.name}`).sort()).toEqual([
+      'costume:风衣', 'prop:雨伞', 'role:林夏', 'scene:天台',
+    ])
+    expect(resources.find(item => item.name === '林夏')?.note).toContain('定妆提示词')
+
+    // 关键：没有单独调 enrich-assets，分镜落库时就带上了引用
+    const episode = await store.getEpisode(result.episodes[0]!.id)
+    const nameOf = (id: string): string => resources.find(item => item.id === id)?.name ?? ''
+    const shot = episode.storyboards[0]!.shots[0]!
+    expect(shot.refs.map(ref => nameOf(ref.id)).sort()).toEqual(['天台', '林夏'])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('没选模型时跳过富化：资源库空、分镜无引用，warnings 说明跳过原因', async () => {
+    const { ok, store, project } = await harness()
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      episodes: 1, segments: 1, shots: 1,
+    })
+    expect(await store.listResources(project.id)).toEqual([])
+    const episode = await store.getEpisode(result.episodes[0]!.id)
+    expect(episode.storyboards[0]!.shots[0]!.refs).toEqual([])
+    expect(result.warnings.some(item => item.includes('未选择文本模型'))).toBe(true)
+  })
+
+  it('富化失败不阻断剧本落库：分镜照常生成，错误进 warnings', async () => {
+    const llm = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* (options: unknown) {
+          const messages = (options as { messages?: Array<{ content?: Array<{ text?: string }> }> }).messages ?? []
+          const prompt = messages[0]?.content?.[0]?.text ?? ''
+          if (prompt.includes('编剧兼分镜师')) {
+            yield { type: 'block-start', index: 0, blockType: 'text' }
+            yield { type: 'text-delta', index: 0, text: PLAN }
+            yield { type: 'block-end', index: 0, block: { type: 'text', text: PLAN } }
+            yield { type: 'finish', reason: 'stop' }
+            return
+          }
+          throw new Error('模型额度不足')
+        },
+      }),
+    }
+    const { ok, store, project } = await harness({ llm })
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 1, segments: 1, shots: 1,
+    })
+    expect(result.episodes).toHaveLength(1)
+    expect(result.warnings.some(item => item.includes('提取失败'))).toBe(true)
+    const episode = await store.getEpisode(result.episodes[0]!.id)
+    expect(episode.storyboards[0]!.shots).toHaveLength(1)
+  })
+})

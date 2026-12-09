@@ -465,6 +465,13 @@ describe('视觉层级契约（R7）', () => {
     expect(WORKBENCH_STYLE).toContain('.iv-sb-seg-actions{flex:none;margin-left:auto;display:flex')
   })
 
+  it('本集创意输入框铺满内容区，分段卡不再有独占一行的序号圆点', () => {
+    // 起因（2026-12-09）：textarea 没被 .iv-sb-field 包裹且缺 width，按默认 cols=20 缩成左侧窄条。
+    // 分段卡顶部那个独占一行、居中显示的序号圆点随后按用户要求整块删除。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-script-editor{display:block;width:100%;min-height:180px')
+    expect(WORKBENCH_STYLE).not.toContain('.iv-sb-shot-index--toggle')
+  })
+
   it('本集已选每行不折行，删除按钮 × 始终和缩略图/名称/分类框同一行', () => {
     // 起因（2026-11-25）：基础 .iv-row{flex-wrap:wrap} 在窄面板里把 × 挤到第二行。
     // 主题层后注入且选择器更具体，必须显式把本集已选行改回 nowrap、固定分类框与操作区宽度。

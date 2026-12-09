@@ -21,7 +21,7 @@ import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflo
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
 import type { OutputFile } from '../src/workbench/outputs.ts'
 import type { EpisodeRecord, EpisodeRefCategory, SegmentRecord, SegmentRef, ShotRecord, ShotTake, StoryboardRecord } from '../src/workbench/episodes.ts'
-import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/workbench/episodes.ts'
+import { distributeDurationToShots, normalizeShotFrames, withGeneratedFinalPrompt } from '../src/workbench/episodes.ts'
 import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
@@ -206,6 +206,8 @@ export function fakeApi(options: {
   let promptSequence = prompts.length
   /** `A-5` 补充：`generatePrompt` 收到的入参（测试断言用）。 */
   const promptGenerateInputs: Array<{ subject: string; kind?: string; note?: string; provider?: string; model?: string }> = []
+  /** 逐秒提示词生成收到的入参（测试断言模型选择用）。 */
+  const framePromptInputs: Array<{ provider?: string; model?: string; durationSec: number }> = []
   /** `B-16`：导出历史（内存态，`recordExport`/`updateExport` 会改它）。 */
   const exportRecords: ExportRecord[] = [...(options.exports ?? [])]
   let exportSequence = exportRecords.length
@@ -310,6 +312,23 @@ export function fakeApi(options: {
     calls.push('prompts/generate')
     promptGenerateInputs.push(input)
     return { text: `${input.subject}：黑发、旧夹克，站在雨里，冷色霓虹光，电影感浅景深` }
+  },
+  // 逐秒帧替身：按 durationSec 回填固定帧，不生成图片、不产生随机结果。
+  generateFramePrompts: async input => {
+    calls.push('storyboard/frame-prompts')
+    framePromptInputs.push({
+      durationSec: input.durationSec,
+      ...input.provider === undefined ? {} : { provider: input.provider },
+      ...input.model === undefined ? {} : { model: input.model },
+    })
+    return {
+      frames: Array.from({ length: input.durationSec }, (_, index) => ({
+        second: index + 1, framePrompt: `${input.imagePrompt}（第 ${index + 1} 秒）`,
+      })),
+      finalPrompt: input.imagePrompt,
+      source: 'llm' as const,
+      warnings: [],
+    }
   },
   listPrompts: async filter => {
     calls.push('prompts/list')
@@ -814,6 +833,8 @@ export function fakeApi(options: {
       }
       return { episode: await api.getEpisode(input.episodeId), created }
     },
+    // 资产富化夹具：真实提取 / 建资源 / 补引用由宿主完成，这里只满足契约。
+    enrichEpisodeAssets: async () => ({ resources: [], prompts: 0, linkedShots: 0, warnings: [] }),
     // 剧本结构夹具：按请求的三级数量建集 / 段 / 镜（真实生成由宿主调模型完成）。
     generateEpisodes: async input => {
       const episodeCount = Math.max(1, Math.min(12, Math.round(input.episodes ?? 1)))
@@ -874,6 +895,7 @@ export function fakeApi(options: {
       throw new Error(`未知的分镜：${id}`)
     },
     saveStoryboard: async input => {
+      calls.push('storyboard/save')
       const episode = await api.getEpisode(
         episodeRecords.find(candidate => candidate.segments.some(segment => segment.id === input.segmentId))?.id ?? '',
       )
@@ -906,6 +928,17 @@ export function fakeApi(options: {
               ...typeof entry.sound === 'string' ? { sound: entry.sound } : {},
               ...typeof entry.camera === 'string' ? { camera: entry.camera } : {},
               ...typeof entry.finalPrompt === 'string' ? { finalPrompt: entry.finalPrompt } : {},
+              // 逐秒帧按真实宿主口径收窄，别在替身里静默丢掉（否则界面用例看不到效果）。
+              ...(() => {
+                const frames = Array.isArray(entry.frames)
+                  ? normalizeShotFrames(entry.frames, typeof entry.durationSec === 'number' ? entry.durationSec : 5)
+                  : []
+                return frames.length === 0 ? {} : { frames }
+              })(),
+              ...entry.framesSource === 'llm' || entry.framesSource === 'rule' || entry.framesSource === 'manual'
+                ? { framesSource: entry.framesSource } : {},
+              ...typeof entry.promptMicroEdit === 'string' && entry.promptMicroEdit !== ''
+                ? { promptMicroEdit: entry.promptMicroEdit } : {},
               // `P0-4`/`P1-2`：宿主按白名单收 takes 与当前选择；替身同样要收，
               // 否则「重拍登记 / 宫格换 take」在用例里永远看不到效果。
               ...Array.isArray(entry.takes)
@@ -1506,7 +1539,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

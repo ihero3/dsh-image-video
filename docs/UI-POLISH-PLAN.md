@@ -608,7 +608,7 @@ v1 把 Toast 完全推到二期，理由是"需要宿主级 overlay 容器"。�
 
 > **状态：🟡 可执行件已就绪，等待真机执行**（2026-10-28）。  
 > 已交付：`scripts/check-contrast.mjs`（对比度）、`scripts/diff-ui-baseline.mjs`（像素 diff，复用已有 `sharp`，**零新增依赖**）、`scripts/capture-ui-baseline.mjs` 支持 `DSH_BASELINE_OUT` 分目录采集、`.gitignore` 忽略 `current/` 与 `diff/`。  
-> **逐步命令与判读规则见 [`docs/R6-4-验收清单.md`](./R6-4-验收清单.md)**；本文件只保留设计理由。
+> **逐步命令与判读规则本文件不再重复**；旧 `R6-4-验收清单.md` 已于 2026-12-08 清理，现状见 [`需求功能台账.md`](./需求功能台账.md)。
 
 ### 6.1 浏览器矩阵（jsdom 测不出来，必须真机）
 

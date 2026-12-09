@@ -160,10 +160,5 @@ export const wanxAdapter: ProviderAdapter = {
   queryTask,
 }
 
-/** 从配置解析万象 HttpOpts（已由 config.resolveActiveProvider 解析凭证）。 */
-export function wanxHttpOpts(apiKey: string, baseURL: string, timeoutMs: number, retryTimes: number, signal?: AbortSignal): HttpOpts {
-  return { apiKey, baseURL, timeoutMs, retryTimes, signal }
-}
-
 /** 复用 downloadMedia 供任务管理器下载万象生成的媒体。 */
 export { downloadMedia }

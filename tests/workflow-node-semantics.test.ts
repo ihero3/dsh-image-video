@@ -116,12 +116,13 @@ describe('shot fields round-trip through the canvas', () => {
     const video = flow.nodes.find(node => node.kind === 'video-generate')!
     for (const node of [image, video]) {
       expect(node.params.shotId).toBe('shot-1')
-      expect(node.params.finalPrompt).toBe('雨夜特写，霓虹')
       expect(node.params.shotSize).toBe('特写')
       expect(node.params.lighting).toBe('霓虹')
       expect(node.params.dialogue).toBe('你好')
       expect(node.params.sound).toBe('雨声')
       expect(node.params.camera).toBe('推镜')
+      // 生成节点只有一个提示词框，提示词副本是镜头已经定稿的最终提示词
+      expect(node.params.prompt).toBe('雨夜特写，霓虹')
     }
     expect(video.params.duration).toBe(6)
   })
@@ -137,22 +138,37 @@ describe('shot fields round-trip through the canvas', () => {
     const shotId = savedSb.shots[0]!.id
     const episode = await workbench.getEpisode(created.id)
     const flow = buildEpisodeWorkflow(episode)
+    // 画布上的真实动作：改分镜字段会同步到同镜的两个生成节点；生成节点自己也能改提示词。
+    // 三个节点都带 shotId，字段副本保持一致，反向回写按后写优先合并。
     const mutated = {
       ...flow,
-      nodes: flow.nodes.map(node => node.kind === 'video-generate'
-        ? { ...node, params: { ...node.params, finalPrompt: '用户改过的最终提示词', shotSize: '全景', camera: '拉镜' } }
-        : node),
+      nodes: flow.nodes.map(node => {
+        if (node.kind !== 'storyboard' && node.kind !== 'image-generate' && node.kind !== 'video-generate') return node
+        return {
+          ...node,
+          params: {
+            ...node.params, shotSize: '全景', camera: '拉镜',
+            ...node.kind === 'video-generate' ? { prompt: '用户改过的最终提示词' } : {},
+          },
+        }
+      }),
     }
     const saved = await workbench.saveWorkflow({
       id: mutated.id, projectId: project.id, name: mutated.name, nodes: mutated.nodes, edges: mutated.edges,
     })
+    // 归一化不再留 finalPrompt 参数；手改的提示词落在 prompt 上
+    const savedVideo = saved.nodes.find(node => node.kind === 'video-generate')!
+    expect(savedVideo.params).not.toHaveProperty('finalPrompt')
+    expect(savedVideo.params.prompt).toBe('用户改过的最终提示词')
     const patches = collectShotFieldPatches(saved)
-    expect(patches.get(shotId)?.finalPrompt).toBe('用户改过的最终提示词')
+    // 最终提示词仍由分镜节点的输入合成，结构化字段照常回写
+    expect(patches.get(shotId)?.finalPrompt).toContain('景别：全景')
     const before = await workbench.listStoryboards(created.id)
     expect(await workbench.syncShotFieldsFromWorkflow(saved.id)).toBeGreaterThan(0)
     const after = await workbench.listStoryboards(created.id)
     expect(after[0]?.shots).toHaveLength(before[0]?.shots.length ?? 0)
-    expect(after[0]?.shots[0]).toMatchObject({ finalPrompt: '用户改过的最终提示词', shotSize: '全景', camera: '拉镜' })
+    expect(after[0]?.shots[0]).toMatchObject({ shotSize: '全景', camera: '拉镜' })
+    expect(after[0]?.shots[0]?.finalPrompt).toContain('景别：全景')
   })
 
   it('signature changes only when shot fields change, not when positions change', () => {

@@ -13,7 +13,11 @@ import type { WorkbenchApi } from '../src/client/api.ts'
 import { PipelineCard } from '../src/client/PipelineCard.tsx'
 import { en, type WorkbenchLocaleKey } from '../src/client/locales.ts'
 
-afterEach(() => { cleanup() })
+afterEach(() => {
+  cleanup()
+  // 剧本草稿按项目（本剧）存，用例之间必须清掉，否则上一个用例导入的正文会累积到下一个
+  localStorage.clear()
+})
 
 const t = (key: WorkbenchLocaleKey): string => en[key]
 

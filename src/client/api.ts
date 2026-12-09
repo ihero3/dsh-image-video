@@ -658,6 +658,33 @@ export interface SplitEpisodeResult {
   readonly created: readonly SegmentRecord[]
 }
 
+/** 生成剧本后的资产自动富化：只产文本、不出图。 */
+export interface EnrichEpisodeAssetsInput {
+  readonly projectId: string
+  /** 参与提取与引用回填的集（生成剧本后传本次落库的全部集）。 */
+  readonly episodeIds: readonly string[]
+  readonly provider: string
+  readonly model: string
+  /** 只跑哪几类；缺省 role / scene / costume / prop。 */
+  readonly categories?: readonly ('role' | 'scene' | 'costume' | 'prop')[]
+}
+
+export interface EnrichEpisodeAssetsResult {
+  /** 本次新建的资源（`prompt` 为写进 note 的提示词文本，空串表示生成失败）。 */
+  readonly resources: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly kind: string
+    readonly prompt: string
+  }>
+  /** 成功生成提示词的资源数。 */
+  readonly prompts: number
+  /** 被补上引用的镜头数。 */
+  readonly linkedShots: number
+  /** 失败原因（单类提取或单条提示词失败），不阻断其余实体。 */
+  readonly warnings: readonly string[]
+}
+
 /** 剧本结构生成：一段剧本或一句话创意 → 集 → 分段 → 分镜。 */
 export interface GenerateEpisodesInput {
   readonly projectId: string
@@ -682,9 +709,11 @@ export interface GenerateEpisodesInput {
   readonly skillId?: string
 }
 
-/** 剧本结构生成的结果：受影响集的完整记录（含新分段与分镜）。 */
+/** 剧本结构生成的结果：受影响集的完整记录（含新分段与分镜）与富化警告。 */
 export interface GenerateEpisodesResult {
   readonly episodes: readonly EpisodeRecord[]
+  /** 生成时资产自动富化的警告（选了模型才富化；没选模型会提示跳过原因）。 */
+  readonly warnings?: readonly string[]
 }
 
 /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数。 */
@@ -907,6 +936,8 @@ export interface WorkbenchApi {
   splitEpisode: (input: SplitEpisodeInput) => Promise<SplitEpisodeResult>
   /** 生成剧本结构：剧本/创意 → 集 → 分段 → 分镜（追加落库，不覆盖已有内容）。 */
   generateEpisodes: (input: GenerateEpisodesInput, signal?: AbortSignal) => Promise<GenerateEpisodesResult>
+  /** 生成剧本后的资产自动富化：提取角色/场景/服装/道具 → 建资源写提示词 → 按分镜补引用（不出图）。 */
+  enrichEpisodeAssets: (input: EnrichEpisodeAssetsInput, signal?: AbortSignal) => Promise<EnrichEpisodeAssetsResult>
   /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数（不落库）。 */
   suggestEpisodeCounts: (input: SuggestEpisodeCountsInput) => Promise<EpisodeCountSuggestion>
   /** 从剧本提取实体（角色 / 场景 / 道具·服装）：只返回候选，入库逐条走 `createResource`。 */
@@ -1046,6 +1077,29 @@ export interface WorkbenchApi {
     readonly provider?: string
     readonly model?: string
   }) => Promise<{ readonly text: string }>
+  /** 逐秒关键帧提示词：只生成文本与下游视频节点核心 Prompt，不生成图片。 */
+  generateFramePrompts: (input: {
+    readonly durationSec: number
+    readonly imagePrompt: string
+    readonly videoPrompt?: string
+    readonly shotSize?: string
+    readonly lighting?: string
+    readonly camera?: string
+    readonly dialogue?: string
+    readonly sound?: string
+    readonly roles?: readonly string[]
+    readonly scenes?: readonly string[]
+    readonly props?: readonly string[]
+    readonly trajectories?: readonly string[]
+    readonly skillId?: string
+    readonly provider?: string
+    readonly model?: string
+  }) => Promise<{
+    readonly frames: readonly { readonly second: number; readonly framePrompt: string }[]
+    readonly finalPrompt: string
+    readonly source: 'llm' | 'rule'
+    readonly warnings: readonly string[]
+  }>
   /** 剧本 → 分镜表（`A-7`）。传 `provider`+`model` 时走文本模型四步拆解（`B-20`）。 */
   planStoryboard: (input: {
     projectId: string
@@ -1401,6 +1455,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       await backfillEpisodeShots(result.episodes)
       return { ...result, episodes: result.episodes.map(normalizeEpisode) }
     },
+    enrichEpisodeAssets: (input, signal) =>
+      call<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
     suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
     extractEntities: input => call<ExtractEntitiesResult>('entities/extract', { ...input }),
     listStoryboards: async episodeId =>
@@ -1514,6 +1570,12 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     composeMedia: input => call<ComposeMediaResult>('media/compose', input),
     extractPrompt: input => call<ExtractedPrompt>('prompts/extract', input),
     generatePrompt: input => call<{ text: string }>('prompts/generate', input),
+    generateFramePrompts: input => call<{
+      frames: { second: number; framePrompt: string }[]
+      finalPrompt: string
+      source: 'llm' | 'rule'
+      warnings: string[]
+    }>('storyboard/frame-prompts', input),
     planStoryboard: async input => {
       const plan = await call<StoryboardPlan>('storyboard/plan', input)
       return { ...plan, shots: plan.shots.map(shot => withShotFieldFallback(shot)) }

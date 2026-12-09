@@ -12,7 +12,7 @@
 
 import type { ShotRecord, StoryboardRecord } from './episodes.ts'
 import { composeStoryboardPrompt } from './storyboard-prompt.ts'
-import type { WorkflowNode, WorkflowRecord } from './workflow.ts'
+import type { WorkflowRecord } from './workflow.ts'
 
 /** 允许从画布回写的分镜字段（秒数只在 video 节点上有；其余两个节点都带）。 */
 export const REVERSIBLE_SHOT_FIELDS = [
@@ -123,9 +123,4 @@ function mergeShot(shot: ShotRecord, patch: ShotFieldPatch): ShotRecord {
     changed = true
   }
   return changed ? mutable as unknown as ShotRecord : shot
-}
-
-/** 供测试/诊断：一个节点是否携带可回写的分镜字段。 */
-export function hasShotFields(node: WorkflowNode): boolean {
-  return typeof node.params.shotId === 'string' && node.params.shotId.trim() !== ''
 }

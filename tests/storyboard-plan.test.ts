@@ -46,7 +46,7 @@ describe('planStoryboard', () => {
     expect(shot.dialogue).toBeUndefined()
     expect(shot.sound).toBeUndefined()
     expect(shot.finalPrompt).toContain('景别：中景')
-    expect(shot.finalPrompt).toContain('图片提示词：')
+    expect(shot.finalPrompt).toContain('分镜提示词：')
   })
 })
 

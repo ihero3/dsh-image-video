@@ -244,6 +244,21 @@ describe('workflow canvas', () => {
       expect(view.container.querySelector('[data-workflow-issues]')?.getAttribute('data-workflow-issues')).toBe('1')
     })
     expect(view.container.querySelector('[data-workflow-issue="missing-required"]')).toBeTruthy()
+    // 正文用标签名（节点 + 参数），内部 id 与参数键只留在 title 里
+    const issueText = (): string =>
+      view.container.querySelector('[data-workflow-issue="missing-required"]')?.textContent ?? ''
+    expect(issueText()).toContain(en.nodeImageGenerate)
+    expect(issueText()).toContain(en.paramPrompt)
+    expect(issueText()).not.toContain('image-generate')
+    expect(issueText()).not.toMatch(/image-generate-/)
+    expect(issueText()).toContain(en.issueRequired)
+    // 用户给节点改名后，问题正文跟着改名走，同类节点才分得清是谁
+    fireEvent.change(await screen.findByLabelText(en.canvasNodeLabel), { target: { value: '111' } })
+    await waitFor(() => { expect(issueText()).toContain('111') })
+    expect(issueText()).not.toContain(en.nodeImageGenerate)
+    expect(issueText()).toContain(en.paramPrompt)
+    expect(view.container.querySelector('[data-workflow-issue="missing-required"]')?.getAttribute('title'))
+      .toContain('image-generate.prompt is required')
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-node-invalid')).toBe('true')
     })

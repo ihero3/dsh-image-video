@@ -156,15 +156,6 @@ export interface ProviderAdapter {
   imageAsync?: ImageAsyncCapability
 }
 
-/** 从 "1024x1024" 格式解析宽高。 */
-export function parseSize(size: string): { width: number; height: number } {
-  const match = /^(\d+)x(\d+)$/i.exec(size.trim())
-  if (!match || match[1] === undefined || match[2] === undefined) {
-    return { width: 1024, height: 1024 }
-  }
-  return { width: Number(match[1]), height: Number(match[2]) }
-}
-
 /**
  * 尺寸分隔符归一化：配置默认值沿用百炼风格 "1024*1024"（星号），
  * 而 threevideo（OpenAI 风格）与火山方舟均要求 "1024x1024"（字母 x）。

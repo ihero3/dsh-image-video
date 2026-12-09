@@ -47,13 +47,13 @@ import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
 import { useHistoryStack } from './use-history-stack.ts'
 
-/** 一镜的 image/video 两个节点需要保持一致的字段（含最终提示词）。 */
+/** 一镜的 image/video 两个节点需要保持一致的字段（含秒数）。 */
 const SHOT_SYNC_PARAM_KEYS = new Set([
-  'finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration',
+  'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration',
 ])
 /**
- * 分镜节点的输入属性。改其中任一项都要让同 shotId 的 image/video 副本跟上，
- * 并把重新合成后的 finalPrompt 写进副本——反向回写读的是生成节点上的副本。
+ * 分镜节点的输入属性。改其中任一项都要让同 shotId 的 image/video 副本跟上。
+ * 生成节点只有一个提示词框，没有额外的「最终提示词」字段要维护。
  */
 const SHOT_STORYBOARD_KEYS = new Set([
   'prompt', 'ratio', 'size', 'duration', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera',
@@ -66,6 +66,11 @@ type RefOption = { readonly id: string; readonly name: string; readonly path?: s
 export interface ReferenceSources {
   readonly assets?: readonly RefOption[]
   readonly resources?: readonly RefOption[]
+}
+
+/** 生成节点：只有这两个种类的提示词会和上游合成结果拼在一起。 */
+function isGenerateKind(kind: WorkflowNodeKind): boolean {
+  return kind === 'image-generate' || kind === 'video-generate'
 }
 
 /** 引用节点是否按其 id/path 显示自身产物缩略图。 */
@@ -1214,11 +1219,17 @@ function CanvasSurface({
     }
     const storyboardParams = isStoryboard ? { ...target?.data.params, [key]: value } : undefined
     const composed = storyboardParams === undefined ? '' : composeStoryboardPrompt(storyboardParams)
+    // 改分镜输入前那份合成文本：用来判断副本的提示词是不是同步时留下的纯拷贝。
+    // 纯拷贝（整段被旧合成文本包含）跟着改写，避免旧措辞留在副本里被再拼一次；
+    // 用户自己补过词的副本不动，那几行本来就不在合成文本里，运行时会单独保留。
+    const before = isStoryboard ? composeStoryboardPrompt(target?.data.params ?? {}) : ''
     const nextNodes = nodes.map(node => {
       if (node.id !== id && !paired.has(node.id)) return node
       const params = { ...node.data.params, [key]: value }
-      // 改分镜输入 → 生成节点副本上的最终提示词跟着重算（回写读的是副本）。
-      if (isStoryboard && composed !== '' && node.id !== id) params.finalPrompt = composed
+      if (isStoryboard && node.id !== id && composed !== '') {
+        const copy = typeof node.data.params.prompt === 'string' ? node.data.params.prompt.trim() : ''
+        if (copy === '' || copy === before || before.includes(copy)) params.prompt = composed
+      }
       return { ...node, data: { ...node.data, params } }
     })
     // 连续打字合并成一步历史
@@ -2079,13 +2090,25 @@ function CanvasSurface({
                           )
                           : field.type === 'textarea'
                             ? (
-                              <textarea
-                                className="iv-input iv-textarea"
-                                data-workflow-param={field.id}
-                                rows={2}
-                                value={String(selectedNodes[0]!.data.params[field.id] ?? '')}
-                                onChange={event => { updateParam(selectedNodes[0]!.id, field.id, event.target.value) }}
-                              />
+                              <>
+                                <textarea
+                                  className="iv-input iv-textarea"
+                                  data-workflow-param={field.id}
+                                  aria-label={t(field.labelKey as WorkbenchLocaleKey)}
+                                  rows={2}
+                                  value={String(selectedNodes[0]!.data.params[field.id] ?? '')}
+                                  onChange={event => { updateParam(selectedNodes[0]!.id, field.id, event.target.value) }}
+                                />
+                                {/* 生成节点只有一个提示词框：上游分镜合成的最终提示词会拼在这段前面，
+                                    这里补的只是额外的词——不说清楚，用户会以为提示词得自己重写一遍。 */}
+                                {field.id === 'prompt' && isGenerateKind(selectedNodes[0]!.data.kind)
+                                  ? (
+                                    <span className="iv-meta iv-field-hint" data-workflow-prompt-hint="true">
+                                      {t('canvasGeneratePromptHint')}
+                                    </span>
+                                  )
+                                  : null}
+                              </>
                             )
                             : (
                               <input
@@ -2276,12 +2299,30 @@ function CanvasSurface({
                     : issue.code === 'self-loop' ? 'issueSelfLoop'
                       : issue.code === 'dangling-edge' ? 'issueDangling'
                         : issue.code === 'cycle' ? 'issueCycle' : 'issuePlanned')
+                // 界面上不出现节点 id 与参数键（`video-generate-mxe1m0zx-1: …` 没人看得懂），
+                // 换成节点名（用户改名优先）与参数标签；`title` 仍留内部名，排障时对得上代码。
+                const kindText = (kind?: WorkflowNodeKind, customLabel?: string): string => {
+                  const label = customLabel?.trim()
+                  if (label !== undefined && label !== '') return label
+                  return kind === undefined ? '' : t(nodeSpec(kind).labelKey as WorkbenchLocaleKey)
+                }
+                const fieldText = (kind?: WorkflowNodeKind, field?: string): string => {
+                  if (kind === undefined || field === undefined) return ''
+                  const labelKey = nodeSpec(kind).params.find(param => param.id === field)?.labelKey
+                  return labelKey === undefined ? field : t(labelKey as WorkbenchLocaleKey)
+                }
+                const subject = issue.code === 'port-mismatch'
+                  ? [kindText(issue.sourceKind, issue.sourceLabel), kindText(issue.targetKind, issue.targetLabel)]
+                    .filter(part => part !== '').join(' → ')
+                  : [kindText(issue.nodeKind, issue.nodeLabel), fieldText(issue.nodeKind, issue.field)]
+                    .filter(part => part !== '').join(' · ')
+                const text = subject === '' ? label : `${subject} — ${label}`
                 const nodeId = issue.nodeId
                 // 连线类问题（自环/悬空/成环）没有节点可跳，保持纯文本，不假装能点
                 if (nodeId === undefined) {
                   return (
                     <span key={key} className="iv-issue" data-workflow-issue={issue.code} title={issue.message}>
-                      <Icon name="alert" size={12} />{label}
+                      <Icon name="alert" size={12} />{text}
                     </span>
                   )
                 }
@@ -2293,10 +2334,10 @@ function CanvasSurface({
                     data-workflow-issue={issue.code}
                     data-workflow-issue-target={nodeId}
                     data-workflow-issue-focus={issueFocus === nodeId ? 'true' : 'false'}
-                    title={`${issue.message} · ${t('issueFocusHint')}`}
+                    title={`${text} · ${issue.message} · ${t('issueFocusHint')}`}
                     onClick={() => { focusIssueNode(nodeId) }}
                   >
-                    <Icon name="alert" size={12} />{`${nodeId}: ${label}`}
+                    <Icon name="alert" size={12} />{text}
                   </button>
                 )
               })}

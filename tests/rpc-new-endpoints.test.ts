@@ -138,6 +138,39 @@ describe('new endpoint coverage (A136)', () => {
     expect((await store.listEpisodes(project.id)).map(episode => episode.no)).toEqual([0, 1])
   })
 
+  it('pre-fills unambiguous refs and rule-based per-second frames on generation', async () => {
+    const { ok, store, project } = await harness()
+    await store.createResource({ projectId: project.id, kind: 'role', name: '林夏' })
+    await store.createResource({ projectId: project.id, kind: 'scene', name: '雨夜街道' })
+    const result = await ok<{
+      episodes: Array<{ storyboards: Array<{ shots: Array<{
+        refs: Array<{ kind: string; id: string }>
+        frames?: Array<{ second: number; framePrompt: string }>
+        framesSource?: string
+      }> }> }>
+    }>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏走进雨夜街道。她停下脚步。远处传来脚步声。',
+      episodes: 1,
+      segments: 1,
+      shots: 1,
+      shotDurationSec: 3,
+    })
+    const shots = result.episodes[0]!.storyboards.flatMap(storyboard => storyboard.shots)
+    expect(shots.length).toBeGreaterThan(0)
+    // 无歧义的资源按名称命中，且引用 id 与资源库一致
+    const resourceIds = (await store.listResources(project.id)).map(resource => resource.id)
+    const linked = shots.flatMap(shot => shot.refs.map(ref => ref.id))
+    expect(linked.length).toBeGreaterThan(0)
+    expect(linked.every(id => resourceIds.includes(id))).toBe(true)
+    // 每镜逐秒帧从 1 连续到时长，来源标记为规则拆分
+    for (const shot of shots) {
+      expect(shot.framesSource).toBe('rule')
+      expect(shot.frames?.map(frame => frame.second)).toEqual([1, 2, 3])
+      expect(shot.frames?.every(frame => frame.framePrompt !== '')).toBe(true)
+    }
+  })
+
   it('fills the target episode first, then creates siblings', async () => {
     const { ok, store, project } = await harness()
     const target = await store.createEpisode(project.id, {})
@@ -204,7 +237,8 @@ describe('new endpoint coverage (A136)', () => {
       segments: 2,
       shots: 1,
     })
-    expect(calls).toBe(1)
+    // 结构解码只用第一次模型调用；其余调用来自内嵌的资产富化（角色/场景/服装/道具提取）
+    expect(calls).toBeGreaterThanOrEqual(1)
     expect(result.episodes).toHaveLength(1)
     expect(result.episodes[0]!.title).toBe('雨夜')
     expect(result.episodes[0]!.script.text).toBe('第一集正文')

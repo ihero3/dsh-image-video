@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { suggestResourceLinks } from '../src/workbench/auto-link.ts'
+import { autoLinkResourceRefs, suggestResourceLinks } from '../src/workbench/auto-link.ts'
 import type { ResourceRecord } from '../src/workbench/records.ts'
 
 function resource(
@@ -59,5 +59,34 @@ describe('P1-4 资源自动关联建议', () => {
       resource('r1', '林夏', { note: '别名=林夏的朋友' }),
     ])
     expect(suggestions[0]).toMatchObject({ via: 'name', term: '林夏' })
+  })
+})
+
+describe('生成分镜时预填无歧义引用', () => {
+  it('命中唯一资源 → 生成从 1 连续编号的资源引用', () => {
+    expect(autoLinkResourceRefs('林夏走进雨夜街道', [
+      resource('r1', '林夏'),
+      resource('r2', '雨夜街道', { kind: 'scene' }),
+      resource('r3', '无关的伞', { kind: 'prop' }),
+    ])).toEqual([
+      { kind: 'resource', id: 'r1', order: 1 },
+      { kind: 'resource', id: 'r2', order: 2 },
+    ])
+  })
+
+  it('同名冲突的资源一律不预填，留给用户手选', () => {
+    expect(autoLinkResourceRefs('林夏出现', [
+      resource('r1', '林夏', { note: '第一版定妆' }),
+      resource('r2', '林夏', { kind: 'scene' }),
+    ])).toEqual([])
+  })
+
+  it('已引用的资源不重复写入，新引用接在后面编号', () => {
+    expect(autoLinkResourceRefs('林夏和雨夜街道', [
+      resource('r1', '林夏'),
+      resource('r2', '雨夜街道', { kind: 'scene' }),
+    ], [{ kind: 'resource', id: 'r1', order: 1 }])).toEqual([
+      { kind: 'resource', id: 'r2', order: 2 },
+    ])
   })
 })

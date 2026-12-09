@@ -151,6 +151,39 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.episodes[0]?.storyboards[0]?.shots.length).toBe(2)
   })
 
+  it('拆出的分镜自动带上资源引用与逐秒帧，不用先手动加引用', async () => {
+    // 用户口径：生成剧本 / 分镜时就把角色、服化道引用与逐秒提示词一起处理好。
+    const { host, view } = await renderWorkspace({
+      segments: [segment('seg-1', 1, {
+        promptText: '林夏在天台撑伞',
+        durationSec: 6,
+        refs: [{ kind: 'resource', id: 'res-1', order: 1 }],
+      })],
+      resources: [resource('res-1', '林夏')],
+    })
+    fireEvent.click(view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-shot]').length).toBeGreaterThan(0) })
+    const shots = host.episodes[0]?.storyboards[0]?.shots ?? []
+    // 段上的资源引用带到每一镜；逐秒帧按每镜时长补齐（6 秒 / 2 镜 → 每镜 3 帧）
+    expect(shots[0]?.refs.map(ref => ref.id)).toContain('res-1')
+    expect(shots[0]?.frames).toHaveLength(3)
+    expect(shots[0]?.framesSource).toBe('rule')
+  })
+
+  it('打开本集时给没有逐秒帧的旧镜头按规则补齐', async () => {
+    // 旧数据里的镜头只有 imagePrompt / videoPrompt，界面会显示「0/5」；打开时补一次。
+    // 只补界面不写盘：写盘会跟用户随后加 / 删镜头抢写，把新镜头覆盖回去。
+    const { view } = await renderWorkspace({
+      segments: [segment('seg-1', 1, { durationSec: 4 })],
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1, { durationSec: 4 })])],
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-shot-frames-empty="shot-1"]')).toBeNull()
+    })
+    // 4 秒 4 帧：逐秒一行
+    expect(view.container.querySelectorAll('[data-shot-frame-prompt^="shot-1:"]').length).toBe(4)
+  })
+
   it('splits storyboard shots so their durations sum exactly to the segment duration', async () => {
     const { host, view } = await renderWorkspace({ segments: [segment('seg-1', 1, { durationSec: 5 })] })
     fireEvent.click(view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLElement)
@@ -217,7 +250,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2)])],
     })
     // 逐镜生成按钮与分段操作按钮共用同一套 action 样式
-    for (const selector of ['[data-shot-generate-image="shot-1"]', '[data-shot-generate-video="shot-1"]']) {
+    for (const selector of ['[data-shot-generate-image="shot-1"]']) {
       const button = view.container.querySelector(selector) as HTMLElement
       expect(button.classList.contains('iv-btn--action')).toBe(true)
       expect(button.classList.contains('iv-btn--action--soft')).toBe(true)
@@ -234,10 +267,9 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     const { view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
     })
-    // 图像模型与视频模型各自是一个紧凑行容器，标签 span 与下拉、按钮都在其中
+    // 图像模型是一个紧凑行容器，标签 span 与下拉、按钮都在其中
     for (const [selectSel, buttonSel, label] of [
       ['[data-shot-image-model="shot-1"]', '[data-shot-generate-image="shot-1"]', en.generateImageModel],
-      ['[data-shot-video-model="shot-1"]', '[data-shot-generate-video="shot-1"]', en.generateVideoModel],
     ] as const) {
       const select = view.container.querySelector(selectSel) as HTMLElement
       const button = view.container.querySelector(buttonSel) as HTMLElement
@@ -250,7 +282,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     }
   })
 
-  it('分镜提示词与模型行按「图片提示词→图像模型→视频提示词→视频模型」交替排列', async () => {
+  it('分镜主区按「分镜提示词 → 图像模型/生成 → 逐秒关键帧」排列，没有视频生成行', async () => {
     const { view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
     })
@@ -260,10 +292,52 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       child.classList.contains('iv-sb-field') ? 'field'
         : child.classList.contains('iv-shot-tool-row') ? 'tool' : 'other'
     ))
-    // 每组提示词输入紧跟着自己的模型/生成按钮行，不出现标签独占一行或两组间距不一致
-    expect(order).toEqual(['field', 'tool', 'field', 'tool'])
-    expect(main.querySelectorAll(':scope > .iv-sb-field')).toHaveLength(2)
-    expect(main.querySelectorAll(':scope > .iv-shot-tool-row')).toHaveLength(2)
+    expect(order).toEqual(['field', 'tool', 'other'])
+    expect(main.querySelectorAll(':scope > .iv-sb-field')).toHaveLength(1)
+    expect(main.querySelectorAll(':scope > .iv-shot-tool-row')).toHaveLength(1)
+    expect(main.querySelector('[data-shot-generate-video]')).toBeNull()
+    expect(main.querySelector('[data-shot-final-prompt]')).toBeNull()
+  })
+
+  it('逐秒提示词自动生成，手改过的秒数在重新生成后仍保留', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.frames?.length).toBe(3)
+    })
+    expect(view.container.querySelectorAll('[data-shot-frame-prompt^="shot-1:"]')).toHaveLength(3)
+    const first = view.container.querySelector('[data-shot-frame-prompt="shot-1:1"]') as HTMLTextAreaElement
+    fireEvent.change(first, { target: { value: '手改的第一秒' } })
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.frames?.[0]?.framePrompt).toBe('手改的第一秒')
+    })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.frames?.[0]?.framePrompt).toBe('手改的第一秒')
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.frames?.[1]?.framePrompt).toContain('第 2 秒')
+    })
+    expect(view.container.querySelector('[data-shot-final-prompt]')).toBeNull()
+  })
+
+  it('逐秒提示词默认按规则拆分（不传模型），选了文本模型才走 AI', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    const select = view.container.querySelector('[data-shot-frames-text-model="shot-1"]') as HTMLSelectElement
+    expect(select).toBeTruthy()
+    // 默认规则项：不传 provider/model，宿主按规则拆分
+    expect(select.value).toBe('rules')
+    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(1) })
+    expect(host.framePromptInputs[0]).toEqual({ durationSec: 3 })
+
+    // 选了文本模型：provider/model 原样传给宿主
+    fireEvent.change(select, { target: { value: 'fake::fake-text' } })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(2) })
+    expect(host.framePromptInputs[1]).toEqual({ durationSec: 3, provider: 'fake', model: 'fake-text' })
   })
 
   it('saves a shot prompt edit on blur', async () => {
@@ -304,7 +378,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(promptRow.classList.contains('iv-shot-prompt-row--with-refs')).toBe(false)
     expect(view.container.querySelector('[data-shot-refs="shot-1"]')).toBeNull()
     expect(promptRow.querySelector('[data-shot-image-prompt="shot-1"]')).toBeTruthy()
-    expect(promptRow.querySelector('[data-shot-video-prompt="shot-1"]')).toBeTruthy()
+    expect(promptRow.querySelector('[data-shot-generate-frames="shot-1"]')).toBeTruthy()
 
     fireEvent.click(view.container.querySelector('[data-shot-ref-add="shot-1"]') as HTMLElement)
     await waitFor(() => { expect(view.container.querySelector('[data-ref-picker="shot-1"]')).toBeTruthy() })
@@ -719,6 +793,18 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(collapsed()).toBe(false)
   })
 
+  it('分段卡不再显示独占一行的序号圆点，折叠仍走标题行', async () => {
+    const { view } = await renderWorkspace()
+    expect(view.container.querySelector('[data-segment-index-toggle="seg-1"]')).toBeNull()
+    const card = view.container.querySelector('[data-segment="seg-1"]') as HTMLElement
+    // 只查分段卡的顶层子元素：镜头卡标题行里的序号圆点是另一处，保留。
+    expect([...card.children].some(child => child.classList.contains('iv-sb-shot-index'))).toBe(false)
+    const head = view.container.querySelector('[data-segment-head="seg-1"]') as HTMLElement
+    expect(head).toBeTruthy()
+    fireEvent.click(head)
+    await waitFor(() => { expect(view.container.querySelector('[data-segment-preview="seg-1"]')).toBeTruthy() })
+  })
+
   it('filters picker candidates by search and closes on Escape or outside click', async () => {
     const { view } = await renderWorkspace()
     fireEvent.click(view.container.querySelector('[data-segment-ref-add="seg-1"]') as HTMLElement)
@@ -749,7 +835,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-ref-picker="seg-1"]')).toBeNull() })
   })
 
-  it('generates every shot at once — images from the image button, videos queued from the video button', async () => {
+  it('generates every shot at once — images from the image button, no video button in the storyboard pane', async () => {
     const { host, view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [
         shot('shot-1', 1, { imageModel: 'fake-image@fake' }),
@@ -768,10 +854,6 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
         .toContain(en.segmentGenerateAllImagesDone.replace('{done}', '2').replace('{total}', '2'))
     })
 
-    fireEvent.click(view.container.querySelector('[data-segment-generate-all-videos="seg-1"]') as HTMLElement)
-    await waitFor(() => { expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video')).toHaveLength(2) })
-    expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video').map(payload => payload.shotId))
-      .toEqual(['shot-1', 'shot-2'])
   })
 
   it('lets one shot override the image model and regenerate just that shot', async () => {
@@ -786,11 +868,9 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-2"]') as HTMLElement)
     await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
     expect(host.generatePayloads[0]).toMatchObject({ shotId: 'shot-2', mediaMode: 'image', model: value })
-    fireEvent.change(view.container.querySelector('[data-shot-video-model="shot-1"]') as HTMLSelectElement, { target: { value: '' } })
-    await waitFor(() => { expect(host.episodes[0]?.storyboards[0]?.shots[0]?.videoModel).toBeUndefined() })
   })
 
-  it('把分镜引用解析成参考图带进图片生成，视频不隐式注入', async () => {
+  it('把分镜引用解析成参考图带进图片生成', async () => {
     const { host, view } = await renderWorkspace({
       resources: [resource('res-1', '主角', { assetPaths: ['/tmp/outputs/role-front.png', '/tmp/outputs/role-side.png'] })],
       storyboards: [storyboard('seg-1', [shot('shot-1', 1, {
@@ -813,12 +893,9 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.generatePayloads[0]?.images)
       .toEqual(['/tmp/outputs/role-front.png', '/tmp/outputs/role-side.png', '/tmp/outputs/ref.png'])
 
-    fireEvent.click(view.container.querySelector('[data-shot-generate-video="shot-1"]') as HTMLElement)
-    await waitFor(() => { expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video')).toHaveLength(1) })
-    expect(host.generatePayloads.find(payload => payload.mediaMode === 'video')?.images).toBeUndefined()
   })
 
-  it('把引用资源的名称与备注拼进图片提示词，视频提示词保持原样', async () => {
+  it('把引用资源的名称与备注拼进分镜提示词', async () => {
     const { host, view } = await renderWorkspace({
       resources: [
         resource('res-role', '林夏', { note: '红衣长发' }),
@@ -841,9 +918,6 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.generatePayloads[0]?.prompt)
       .toBe('林夏走进雨夜街道\nrole「林夏」：红衣长发\nscene「雨夜街道」：霓虹灯')
 
-    fireEvent.click(view.container.querySelector('[data-shot-generate-video="shot-1"]') as HTMLElement)
-    await waitFor(() => { expect(host.generatePayloads.filter(payload => payload.mediaMode === 'video')).toHaveLength(1) })
-    expect(host.generatePayloads.find(payload => payload.mediaMode === 'video')?.prompt).toBe('林夏缓缓抬头')
   })
 
   it('引用全都拿不到参考图时只提示、不发参考图', async () => {

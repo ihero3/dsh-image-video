@@ -34,7 +34,7 @@ function makeEpisode(): EpisodeRecord {
       shots: [{
         id: 'shot-1', order: 1, durationSec: 6, imagePrompt: '夜景', videoPrompt: '推进',
         shotSize: '特写', lighting: '霓虹', dialogue: '你好', sound: '雨声', camera: '推镜',
-        finalPrompt: '景别：特写\n光照氛围：霓虹\n图片提示词：夜景', refs: [],
+        finalPrompt: '景别：特写\n光照氛围：霓虹\n分镜提示词：夜景', refs: [],
       }],
     }],
   }
@@ -54,14 +54,14 @@ describe('storyboard prompt composition', () => {
   it('composes structured fields plus the prompt text, skipping empty fields', () => {
     const composed = composeStoryboardPrompt({
       shotSize: '特写', lighting: '', dialogue: '你好', sound: '', camera: '推镜',
-      prompt: '图片提示词：夜景',
+      prompt: '分镜提示词：夜景',
     })
-    expect(composed).toBe('景别：特写\n对白/旁白：你好\n运镜：推镜\n图片提示词：夜景')
+    expect(composed).toBe('景别：特写\n对白/旁白：你好\n运镜：推镜\n分镜提示词：夜景')
     expect(composeStoryboardPrompt({ prompt: '   ' })).toBe('')
   })
 
   it('sync prompt text keeps the same labels as the script final prompt', () => {
-    expect(storyboardPromptText('夜景', '推进')).toBe('图片提示词：夜景\n视频提示词：推进')
+    expect(storyboardPromptText('夜景', '推进')).toBe('分镜提示词：夜景\n视频提示词：推进')
   })
 
   it('catalog carries one-shot inputs and a compose executor', () => {
@@ -92,7 +92,7 @@ describe('episode → storyboard graph', () => {
     const image = flow.nodes.find(node => node.kind === 'image-generate')
     const video = flow.nodes.find(node => node.kind === 'video-generate')
     expect(storyboard?.id).toBe('sb-shot-1')
-    expect(storyboard?.params.prompt).toBe('图片提示词：夜景\n视频提示词：推进')
+    expect(storyboard?.params.prompt).toBe('分镜提示词：夜景\n视频提示词：推进')
     expect(storyboard?.params.shotSize).toBe('特写')
     expect(storyboard?.params.duration).toBe(6)
     expect(flow.edges.map(edge => `${edge.source}->${edge.target}`)).toContain('sb-shot-1->img-shot-1')
@@ -146,7 +146,7 @@ describe('compose executor in a run', () => {
     expect(sb?.outputPath).toBeUndefined()
     const imageArgs = calls[0] as { prompt: string }
     expect(imageArgs.prompt).toContain('景别：特写')
-    expect(imageArgs.prompt).toContain('图片提示词：夜景')
+    expect(imageArgs.prompt).toContain('分镜提示词：夜景')
     // 同步副本不能重复送一遍：分镜节点已经是最终提示词来源
     expect(imageArgs.prompt.match(/景别：特写/g)).toHaveLength(1)
   })

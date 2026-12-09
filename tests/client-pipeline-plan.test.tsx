@@ -1,40 +1,40 @@
 // @vitest-environment jsdom
 /**
  * `P0-2` 对话式计划卡：计划阶段零花费、参数只来自明确表达、确认后才执行。
+ *
+ * 2026-12-09：剧本卡不再挂载这块折叠面板（用户要求移除「一句话成片计划」入口）。
+ * 组件文件与功能保留、可逆，测试因此改为直接渲染组件，继续覆盖同样的行为契约。
  */
-import { afterEach, describe, expect, it } from 'vitest'
-import { Workbench } from '../src/client/Workbench.tsx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkbenchApi } from '../src/client/api.ts'
-import { en } from '../src/client/locales.ts'
+import { en, type WorkbenchLocaleKey } from '../src/client/locales.ts'
+import { PipelinePlanPanel } from '../src/client/panels/PipelinePlanPanel.tsx'
 import type { WorkflowRunRecord } from '../src/workbench/workflow.ts'
-import { cleanup, clientProps, fakeApi, fireEvent, render, screen, waitFor } from './client-fake-api.ts'
+import { cleanup, fakeApi, fireEvent, render, waitFor } from './client-fake-api.ts'
 
 afterEach(cleanup)
 
-function renderScriptPage() {
-  const host = fakeApi()
-  host.projects.push({
-    schemaVersion: 1, id: 'prj-1', name: '雨夜',
-    createdAt: '2026-12-04T00:00:00.000Z', updatedAt: '2026-12-04T00:00:00.000Z',
-  })
-  const view = render(<Workbench {...clientProps({ api: host.api })} />)
-  fireEvent.click(screen.getByRole('button', { name: en.modeScript }))
-  return { host, view }
-}
+const t = (key: WorkbenchLocaleKey): string => en[key]
 
-async function fillScript(view: ReturnType<typeof renderScriptPage>['view'], text: string): Promise<void> {
-  const input = await waitFor(() => {
-    const found = view.container.querySelector<HTMLTextAreaElement>('[data-pipeline-script="true"]')
-    expect(found).toBeTruthy()
-    return found as HTMLTextAreaElement
-  })
-  fireEvent.change(input, { target: { value: text } })
+/** 直接渲染计划面板组件；剧本通过 prop 传入，不再依赖剧本卡的挂载。 */
+function renderPlanPanel(script: string) {
+  const host = fakeApi()
+  const onNotice = vi.fn()
+  const view = render(
+    <PipelinePlanPanel
+      api={host.api}
+      t={t}
+      projectId="prj-1"
+      script={script}
+      onNotice={onNotice}
+    />,
+  )
+  return { host, view, onNotice }
 }
 
 describe('P0-2 对话式计划卡', () => {
   it('生成计划只调 pipelines/compose，不碰付费生成；确认后才执行', async () => {
-    const { host, view } = renderScriptPage()
-    await fillScript(view, '雨夜。男人撑伞走过巷口。车灯亮起。')
+    const { host, view } = renderPlanPanel('雨夜。男人撑伞走过巷口。车灯亮起。')
     const details = view.container.querySelector<HTMLDetailsElement>('[data-pipeline-plan-details="true"]')
     expect(details).toBeTruthy()
     if (details !== null) details.open = true
@@ -61,19 +61,17 @@ describe('P0-2 对话式计划卡', () => {
   })
 
   it('没有剧本时不发编排请求', async () => {
-    const { host, view } = renderScriptPage()
-    // 等剧本卡挂载（项目加载完成后按钮才可用），否则点的是还没接线的按钮
-    await fillScript(view, '')
+    const { host, view, onNotice } = renderPlanPanel('')
     const details = view.container.querySelector<HTMLDetailsElement>('[data-pipeline-plan-details="true"]')
     if (details !== null) details.open = true
     fireEvent.click(view.container.querySelector('[data-pipeline-intent-compose="true"]') as HTMLButtonElement)
-    await waitFor(() => { expect(view.container.textContent).toContain(en.pipelinePlanNoScript) })
+    // 空剧本的提示走 onNotice 回调（父级负责展示），组件自身不渲染该文案
+    await waitFor(() => { expect(onNotice).toHaveBeenCalledWith(en.pipelinePlanNoScript, 'error') })
     expect(host.calls).not.toContain('pipelines/compose')
   })
 
   it('失败记录可只重跑失败节点：run.only + exactOnly，不走 retryRun', async () => {
-    const { host, view } = renderScriptPage()
-    await fillScript(view, '雨夜。男人撑伞走过巷口。')
+    const { host, view } = renderPlanPanel('雨夜。男人撑伞走过巷口。')
     const failedRun: WorkflowRunRecord = {
       schemaVersion: 1, id: 'run-failed', workflowId: 'wfl-1', projectId: 'prj-1',
       status: 'failed', graph: { nodes: [], edges: [] },
@@ -104,8 +102,7 @@ describe('P0-2 对话式计划卡', () => {
   })
 
   it('成功后可把产物铺成时间轴并起导出：先 saveTimeline 再 renderTimeline', async () => {
-    const { host, view } = renderScriptPage()
-    await fillScript(view, '雨夜。男人撑伞走过巷口。车灯亮起。月色很冷。')
+    const { host, view } = renderPlanPanel('雨夜。男人撑伞走过巷口。车灯亮起。月色很冷。')
     const succeededRun: WorkflowRunRecord = {
       schemaVersion: 1, id: 'run-ok', workflowId: 'wfl-1', projectId: 'prj-1',
       status: 'succeeded', startedAt: '2026-12-05T00:00:00.000Z',
@@ -153,8 +150,7 @@ describe('P0-2 对话式计划卡', () => {
   })
 
   it('no successful output keeps the delivery button disabled', async () => {
-    const { host, view } = renderScriptPage()
-    await fillScript(view, '雨夜。男人撑伞走过巷口。')
+    const { host, view } = renderPlanPanel('雨夜。男人撑伞走过巷口。')
     host.api.listRuns = async () => []
     const details = view.container.querySelector<HTMLDetailsElement>('[data-pipeline-plan-details="true"]')
     if (details !== null) details.open = true

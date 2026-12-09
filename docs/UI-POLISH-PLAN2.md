@@ -466,7 +466,7 @@
 | --- | --- |
 | `scripts/check-emphasis.mjs` + `pnpm run check:emphasis` | **已就绪**：10 条硬断言（尺寸/字号阶梯、提示词高度、busy 环、block 红条与语义色）+ 2 类软提示（accent/lg 配额）；缺 playwright 时 exit 2 |
 | `data-workbench-pane="paneCreate"` | **已补**：快速模式主创 pane 原先没有标识，配额检查与后续真机脚本都无法定位它 |
-| `docs/R7-验收清单.md` | **已就绪**：沙箱段 → 浏览器段 → 人工段三段式；含"预期会变 / 绝不能变"对照表（这轮像素 diff 必然非空，必须知道哪些是预期的） |
+| `docs/R7-验收清单.md` | 已于 2026-12-08 清理（历史验收记录）；现状见 [`需求功能台账.md`](./需求功能台账.md) |
 | `tests/client-design-system.test.tsx` | **28/28**：新增的 4 条把"文本域归 rows 管 / sm busy 环 10px / 主创 W1 簇 / 导出 lg"钉成结构契约 |
 | 覆盖率 `test:coverage`、PNG 基线、眯眼/3 秒测试 | **待真机**（沙箱渲染完整工作台会 OOM） |
 

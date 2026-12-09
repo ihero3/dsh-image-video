@@ -84,19 +84,21 @@ describe('buildEpisodeWorkflow', () => {
       shots: [{
         order: 1, durationSec: 10, imagePrompt: '画面提示词', videoPrompt: '视频提示词',
         shotSize: '中景', lighting: '冷蓝月光',
-        finalPrompt: '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词',
+        finalPrompt: '景别：中景\n光照氛围：冷蓝月光\n分镜提示词：画面提示词\n视频提示词：视频提示词',
       }],
     })
     const graph = buildEpisodeWorkflow(await store.getEpisode(episode.id))
-    const finalPrompt = '景别：中景\n光照氛围：冷蓝月光\n图片提示词：画面提示词\n视频提示词：视频提示词'
-    // 分镜节点的 `prompt` 只有两段原始提示词，结构化字段在它自己的参数里——
-    // 合成后的最终提示词才与 image/video 节点上的 finalPrompt 一致。
+    const finalPrompt = '景别：中景\n光照氛围：冷蓝月光\n分镜提示词：画面提示词\n视频提示词：视频提示词'
+    // 分镜节点的 `prompt` 只有两段原始提示词，结构化字段在它自己的参数里——合成后的最终提示词才是送模型的那份。
+    // 生成节点只有一个提示词框，带的是同一份最终提示词的副本（当场同步，不重复送模型）。
     const storyboard = graph.nodes.find(node => node.kind === 'storyboard')!
-    expect(storyboard.params.prompt).toBe('图片提示词：画面提示词\n视频提示词：视频提示词')
+    expect(storyboard.params.prompt).toBe('分镜提示词：画面提示词\n视频提示词：视频提示词')
     expect(composeStoryboardPrompt(storyboard.params)).toBe(finalPrompt)
     const generateNodes = graph.nodes.filter(node => node.kind === 'image-generate' || node.kind === 'video-generate')
     expect(generateNodes).toHaveLength(2)
-    expect(generateNodes.every(node => node.params.finalPrompt === finalPrompt)).toBe(true)
+    expect(generateNodes.every(node => node.params.prompt === finalPrompt)).toBe(true)
+    expect(generateNodes.every(node => node.params.finalPrompt === undefined)).toBe(true)
+    expect(validateWorkflow(graph.nodes, graph.edges).ok).toBe(true)
     expect(validateWorkflow(graph.nodes, graph.edges).ok).toBe(true)
   })
 

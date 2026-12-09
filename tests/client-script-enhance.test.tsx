@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 剧本分区增强：分镜结构化字段、表格视图、最终提示词合成与单镜重拆。
+ * 剧本分区增强：分镜结构化字段、表格视图、最终提示词合成；单镜重拆入口已按需求移除（端点保留）。
  *
  * 新增能力全部是叠加视图：默认卡片视图与既有 data-* 契约不变。
  */
@@ -63,23 +63,19 @@ async function renderWorkspace() {
 }
 
 describe('剧本分区 · 分镜表增强', () => {
-  it('默认仍是卡片视图，一键合成把结构化字段拼进最终提示词', async () => {
-    const { host, view } = await renderWorkspace()
+  it('默认仍是卡片视图，分镜卡不再出现最终提示词与视频生成入口', async () => {
+    const { view } = await renderWorkspace()
     expect(view.container.querySelector('[data-shot="shot-1"]')).toBeTruthy()
     expect(view.container.querySelector('[data-shot-table]')).toBeNull()
-
-    fireEvent.click(view.container.querySelector('[data-shot-compose-prompt="shot-1"]') as HTMLButtonElement)
-    await waitFor(() => {
-      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.finalPrompt).toBe([
-        `${en.shotFieldShotSize}：中景`, `${en.shotFieldLighting}：冷蓝月光`,
-        `${en.storyboardImagePromptLabel}：画面 1`, `${en.storyboardVideoPromptLabel}：运镜 1`,
-      ].join('\n'))
-    })
-    expect((view.container.querySelector('[data-shot-final-prompt="shot-1"]') as HTMLTextAreaElement).value)
-      .toContain(`${en.shotFieldShotSize}：中景`)
+    expect(view.container.querySelector('[data-shot-compose-prompt="shot-1"]')).toBeNull()
+    expect(view.container.querySelector('[data-shot-final-prompt="shot-1"]')).toBeNull()
+    expect(view.container.querySelector('[data-shot-generate-video="shot-1"]')).toBeNull()
+    // 上游数据端的核心入口改为逐秒提示词
+    expect(view.container.querySelector('[data-shot-generate-frames="shot-1"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-shot-frames="shot-1"]')?.textContent).toContain(en.shotFramesLabel)
   })
 
-  it('切到表格视图后可直接编辑景别并合成 / 重拆指定镜头', async () => {
+  it('切到表格视图后可直接编辑景别；重拆本镜入口已移除', async () => {
     const { host, view } = await renderWorkspace()
     fireEvent.click(view.container.querySelector('[data-shot-view-toggle="table:seg-1"]') as HTMLButtonElement)
     const table = await waitFor(() => {
@@ -95,17 +91,13 @@ describe('剧本分区 · 分镜表增强', () => {
     fireEvent.blur(size)
     await waitFor(() => { expect(host.episodes[0]?.storyboards[0]?.shots[1]?.shotSize).toBe('远景') })
 
-    fireEvent.click(table.querySelector('[data-shot-table-compose="shot-2"]') as HTMLButtonElement)
-    await waitFor(() => {
-      expect(host.episodes[0]?.storyboards[0]?.shots[1]?.finalPrompt).toContain(`${en.shotFieldShotSize}：远景`)
-    })
-
-    fireEvent.click(table.querySelector('[data-shot-table-replan="shot-2"]') as HTMLButtonElement)
-    await waitFor(() => {
-      expect(host.episodes[0]?.storyboards[0]?.shots[1]?.imagePrompt).toBe('重拆画面 2')
-      expect(host.calls).toContain('storyboard/replan')
-    })
-    expect(host.episodes[0]?.storyboards[0]?.shots[0]?.imagePrompt).toBe('画面 1')
+    expect(table.querySelector('[data-shot-table-compose="shot-2"]')).toBeNull()
+    expect(table.querySelector('[data-shot-table-input="finalPrompt:shot-2"]')).toBeNull()
+    // 用户要求移除「重拆本镜」按钮：端点与 LLM 模块保留，界面两处入口都不再出现。
+    expect(table.querySelector('[data-shot-table-replan="shot-2"]')).toBeNull()
+    expect(view.container.querySelector('[data-shot-replan="shot-2"]')).toBeNull()
+    expect(host.calls).not.toContain('storyboard/replan')
+    expect(host.episodes[0]?.storyboards[0]?.shots[1]?.imagePrompt).toBe('画面 2')
   })
 
   it('表格视图添加镜头沿用同一套时长联动', async () => {

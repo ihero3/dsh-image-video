@@ -29,6 +29,10 @@ import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRe
 import { AsrNotReadyError, extractAudioForAsr, type AsrService } from '../media/asr.ts'
 import { ExportHistory } from '../workbench/exports.ts'
 import { PromptLibrary } from '../workbench/prompts.ts'
+import {
+  FRAME_PROMPT_MAX_TOKENS, FRAME_PROMPT_SYSTEM, buildFramePromptUserMessage, fallbackFramePrompts, parseFramePromptOutput,
+  type FramePromptAssets, type FramePromptInput, type FramePromptResult,
+} from '../workbench/frame-prompt.ts'
 import { SkillLibrary } from '../workbench/skills.ts'
 import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
@@ -93,10 +97,12 @@ import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
 import type { RenderRegistry } from '../media/render-registry.ts'
 import {
   normalizeMediaKind, normalizeProjectName, normalizeResourceKind, normalizeResourceName,
-  type MotionKeyframe,
+  type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
 import { distributeDurationToShots, withGeneratedFinalPrompt } from '../workbench/episodes.ts'
+import { autoLinkResourceRefs } from '../workbench/auto-link.ts'
+import { prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults.ts'
 import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
 import {
   DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC,
@@ -725,7 +731,8 @@ async function splitEpisode(
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
   const skillId = optionalText(payload, 'skillId')
-  const resources = (await deps.store.listResources(episode.projectId)).map(resource => ({
+  const fullResources = await deps.store.listResources(episode.projectId)
+  const resources = fullResources.map(resource => ({
     id: resource.id, kind: resource.kind, name: resource.name,
     ...resource.note === undefined ? {} : { note: resource.note },
   }))
@@ -744,26 +751,31 @@ async function splitEpisode(
       // 每镜都补上 finalPrompt，同步到工作流时直接可用，不必再点一次「生成分镜脚本」。
       const planned = planStoryboard({ script: proposal.promptText, resources })
       const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
-      const shots = planned.shots.map((shot, index) => withGeneratedFinalPrompt({
-        // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
-        finalPrompt: undefined,
-        id: newWorkbenchId('shot'),
-        order: index + 1,
-        durationSec: durations[index]!,
-        imagePrompt: shot.imagePrompt,
-        videoPrompt: shot.videoPrompt,
-        refs: [],
-        ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
-        ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
-        ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
-        ...shot.sound === undefined ? {} : { sound: shot.sound },
-        ...shot.camera === undefined ? {} : { camera: shot.camera },
-        ...proposal.shotSize === undefined ? {} : { shotSize: proposal.shotSize },
-        ...proposal.lighting === undefined ? {} : { lighting: proposal.lighting },
-        ...proposal.dialogue === undefined ? {} : { dialogue: proposal.dialogue },
-        ...proposal.sound === undefined ? {} : { sound: proposal.sound },
-        ...proposal.camera === undefined ? {} : { camera: proposal.camera },
-      }))
+      const shots = planned.shots.map((shot, index) => {
+        const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, fullResources, durations[index]!)
+        return withGeneratedFinalPrompt({
+          // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
+          finalPrompt: undefined,
+          id: newWorkbenchId('shot'),
+          order: index + 1,
+          durationSec: durations[index]!,
+          imagePrompt: shot.imagePrompt,
+          videoPrompt: shot.videoPrompt,
+          refs: defaults.refs,
+          frames: defaults.frames,
+          framesSource: 'rule' as const,
+          ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+          ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+          ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+          ...shot.sound === undefined ? {} : { sound: shot.sound },
+          ...shot.camera === undefined ? {} : { camera: shot.camera },
+          ...proposal.shotSize === undefined ? {} : { shotSize: proposal.shotSize },
+          ...proposal.lighting === undefined ? {} : { lighting: proposal.lighting },
+          ...proposal.dialogue === undefined ? {} : { dialogue: proposal.dialogue },
+          ...proposal.sound === undefined ? {} : { sound: proposal.sound },
+          ...proposal.camera === undefined ? {} : { camera: proposal.camera },
+        })
+      })
       await deps.store.upsertStoryboard({
         episodeId,
         segmentId: segment.id,
@@ -863,6 +875,50 @@ async function draftEpisodePlan(
 }
 
 /**
+ * 剧本 → 富化资产 → 集 / 分段 / 分镜一次落库。
+ *
+ * 顺序是产品硬要求：先按剧本文本跑角色 / 场景 / 服装 / 道具提取并建资源（只产文本），
+ * 再落分镜，这样 `materializeEpisodePlan` 里的 `prepareShotDefaults` 读到的资源库已经
+ * 有新资产，分镜一落库就带引用。没选文本模型时跳过富化并如实提示，不脑造引用。
+ * 富化失败不阻断剧本落库，错误进 warnings。
+ * @param deps - RPC 依赖（store / llm）。
+ * @param payload - 载荷：projectId / script / brief / 模型 / 三级数量等。
+ * @param signal - 取消信号，透传给所有模型调用。
+ * @returns 受影响集与富化警告。
+ */
+async function generateEpisodesWithAssets(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{ episodes: EpisodeRecord[]; warnings: readonly string[] }> {
+  const choice = optionalModelChoice(payload)
+  // 先出结构草案：选了模型时剧本文本可能由模型补全，取草案里的正文才与落库一致
+  const plan = await draftEpisodePlan(deps, payload, signal)
+  const warnings: string[] = []
+  if (choice !== undefined && deps.llm !== undefined) {
+    const script = plan.map(entry => entry.script).join('\n').trim()
+    if (script !== '') {
+      try {
+        const enriched = await createEpisodeAssetsFromScript(deps, {
+          projectId: text(payload, 'projectId'),
+          script,
+          choice,
+          signal,
+        })
+        warnings.push(...enriched.warnings)
+      } catch (error) {
+        // 富化是附加动作：失败不阻断剧本落库，只如实提示
+        warnings.push(`资产自动富化失败：${messageOf(error)}`)
+      }
+    }
+  } else {
+    // 没选文本模型：明确告知用户为什么分镜没有自动引用，不凭空造资源
+    warnings.push('未选择文本模型，已跳过角色 / 场景 / 服装 / 道具自动提取与分镜引用')
+  }
+  return { episodes: await materializeEpisodePlan(deps, payload, plan), warnings }
+}
+
+/**
  * 让文本模型按剧本内容推荐集 / 每集段 / 每段镜三个数量（不落库）。
  *
  * 与结构生成分开，响应只要三个整数；结果夹取到合法区间后回填到界面，用户仍可手改。
@@ -924,6 +980,7 @@ async function materializeEpisodePlan(
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
   const skillId = optionalText(payload, 'skillId')
+  const resources = await deps.store.listResources(projectId)
   const created: EpisodeRecord[] = []
   try {
     for (const entry of plan) {
@@ -947,19 +1004,24 @@ async function materializeEpisodePlan(
           episodeId: episode.id,
           segmentId: saved.id,
           ...skillId === undefined || skillId === '' ? {} : { skillId },
-          shots: segment.shots.map((shot, index) => ({
-            order: index + 1,
-            durationSec: shot.durationSec,
-            imagePrompt: shot.imagePrompt,
-            videoPrompt: shot.videoPrompt,
-            refs: [],
-            ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
-            ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
-            ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
-            ...shot.sound === undefined ? {} : { sound: shot.sound },
-            ...shot.camera === undefined ? {} : { camera: shot.camera },
-            ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
-          })),
+          shots: segment.shots.map((shot, index) => {
+            const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec)
+            return {
+              order: index + 1,
+              durationSec: shot.durationSec,
+              imagePrompt: shot.imagePrompt,
+              videoPrompt: shot.videoPrompt,
+              refs: defaults.refs,
+              frames: defaults.frames,
+              framesSource: 'rule' as const,
+              ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+              ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+              ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+              ...shot.sound === undefined ? {} : { sound: shot.sound },
+              ...shot.camera === undefined ? {} : { camera: shot.camera },
+              ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
+            }
+          }),
         })
       }
       created.push(await deps.store.getEpisode(episode.id))
@@ -983,6 +1045,164 @@ function readExtractCategory(payload: unknown): ExtractCategory {
   const value = optionalText(payload, 'category')
   if (value === 'role' || value === 'scene' || value === 'costume' || value === 'prop' || value === 'voice' || value === 'motion') return value
   throw new Error('未知的提取分区')
+}
+
+/** 生成剧本后可自动富化的资产分区：角色 / 场景 / 服装 / 道具。 */
+const ENRICH_CATEGORIES: readonly ExtractCategory[] = ['role', 'scene', 'costume', 'prop']
+
+/** 提取分区 → 资源种类（服装归 costume，其余同名）。 */
+function enrichResourceKind(category: ExtractCategory): ResourceKind {
+  return category === 'role' ? 'role' : category === 'scene' ? 'scene' : category === 'costume' ? 'costume' : 'prop'
+}
+
+/** 分区的中文名，只用在 warnings 里，避免把内部枚举抛给用户。 */
+function enrichCategoryLabel(category: ExtractCategory): string {
+  return category === 'role' ? '角色' : category === 'scene' ? '场景' : category === 'costume' ? '服装' : '道具'
+}
+
+/** 读可选的分区清单；缺省四类，未知值直接报错，不静默丢弃。 */
+function readEnrichCategories(payload: unknown): readonly ExtractCategory[] {
+  const raw = field(payload, 'categories')
+  if (raw === undefined) return ENRICH_CATEGORIES
+  if (!Array.isArray(raw)) throw new Error('categories 必须是字符串数组')
+  const picked = raw.filter((entry): entry is ExtractCategory =>
+    entry === 'role' || entry === 'scene' || entry === 'costume' || entry === 'prop')
+  if (picked.length === 0) throw new Error('categories 至少要包含 role / scene / costume / prop 之一')
+  return picked
+}
+
+/**
+ * 剧本文本 → 资产：按分区提取实体、同名资源跳过、其余新建并把提示词写进 `note`。
+ *
+ * 只产文本不出图，也不碰分镜引用：引用由落库阶段的 `prepareShotDefaults` 或
+ * `enrichEpisodeAssets` 的回填负责。抽成共享函数让「生成时先富化再落分镜」和
+ * 「生成后单独富化」两条路径走同一套提取 / 建资源逻辑，不再各写一份。
+ * 单类提取或单条提示词失败只进 `warnings`，不影响其余实体。
+ */
+async function createEpisodeAssetsFromScript(
+  deps: WorkbenchRpcDeps,
+  input: {
+    projectId: string
+    script: string
+    choice: { provider: string; model: string }
+    categories?: readonly ExtractCategory[]
+    signal?: AbortSignal
+  },
+): Promise<{
+  resources: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }>
+  warnings: string[]
+}> {
+  const { projectId, script, choice, signal } = input
+  const warnings: string[] = []
+  const existing: ResourceRecord[] = [...await deps.store.listResources(projectId)]
+  const created: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }> = []
+  for (const category of input.categories ?? ENRICH_CATEGORIES) {
+    let items: readonly ExtractItem[] = []
+    try {
+      items = (await extractEntities(deps, {
+        script,
+        category,
+        provider: choice.provider,
+        model: choice.model,
+      }, signal)).items
+    } catch (error) {
+      warnings.push(`${enrichCategoryLabel(category)}提取失败：${messageOf(error)}`)
+      continue
+    }
+    for (const item of items) {
+      const kind = enrichResourceKind(category)
+      if (existing.some(resource => resource.kind === kind && resource.name === item.name)) continue
+      let prompt = ''
+      try {
+        prompt = (await generatePromptText(deps, {
+          subject: item.name,
+          kind,
+          note: item.note,
+          provider: choice.provider,
+          model: choice.model,
+        }, signal)).text
+      } catch (error) {
+        warnings.push(`「${item.name}」提示词生成失败：${messageOf(error)}`)
+      }
+      const resource = await deps.store.createResource({
+        projectId,
+        kind,
+        name: item.name,
+        ...prompt === '' ? {} : { note: prompt },
+      })
+      existing.push(resource)
+      created.push({ id: resource.id, name: resource.name, kind: resource.kind, prompt })
+    }
+  }
+  return { resources: created, warnings }
+}
+
+/**
+ * 生成剧本后的资产自动富化：剧本 → 资产 → 分镜引用，全程只产文本、不出图。
+ *
+ * 顺序：读这些集的剧本 → 按分区提取实体 → 同名资源跳过、其余新建并把提示词写进 `note`
+ * → 把资源按分镜提示词文本补进 `shot.refs`（只补无歧义、已引用的不重复）。
+ * 单类提取或单条提示词失败只进 `warnings`，不影响其余实体；没有任何剧本时如实报错。
+ */
+async function enrichEpisodeAssets(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{
+  resources: ReadonlyArray<{ id: string; name: string; kind: ResourceKind; prompt: string }>
+  prompts: number
+  linkedShots: number
+  warnings: readonly string[]
+}> {
+  const projectId = text(payload, 'projectId')
+  const episodeIds = stringArray(payload, 'episodeIds')
+  if (episodeIds.length === 0) throw new Error('先选一集再自动生成角色 / 场景 / 道具')
+  const choice = optionalModelChoice(payload)
+  if (choice === undefined) throw new Error('请选择文本模型后再自动生成角色 / 场景 / 道具')
+  const episodes = await Promise.all(episodeIds.map(id => deps.store.getEpisode(id)))
+  const script = episodes
+    .map(episode => episode.script.text.trim() === ''
+      ? episode.segments.map(segment => segment.promptText).join('\n')
+      : episode.script.text)
+    .join('\n')
+    .trim()
+  if (script === '') throw new Error('这些集还没有剧本，无法提取角色 / 场景 / 道具')
+  const { resources: created, warnings } = await createEpisodeAssetsFromScript(deps, {
+    projectId,
+    script,
+    choice,
+    categories: readEnrichCategories(payload),
+    signal,
+  })
+  let linkedShots = 0
+  const all = await deps.store.listResources(projectId)
+  for (const episode of episodes) {
+    for (const storyboard of episode.storyboards) {
+      let changed = false
+      const shots = storyboard.shots.map(shot => {
+        const added = autoLinkResourceRefs(shotDefaultText(shot), all, shot.refs)
+        if (added.length === 0) return shot
+        changed = true
+        linkedShots += 1
+        return { ...shot, refs: [...shot.refs, ...added] }
+      })
+      if (!changed) continue
+      // 必须带 id：upsertStoryboard 不带 id 会新建一张分镜表，原表的 refs 就永远补不上。
+      await deps.store.upsertStoryboard({
+        id: storyboard.id,
+        episodeId: episode.id,
+        segmentId: storyboard.segmentId,
+        ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
+        shots,
+      })
+    }
+  }
+  return {
+    resources: created,
+    prompts: created.filter(resource => resource.prompt !== '').length,
+    linkedShots,
+    warnings,
+  }
 }
 
 /**
@@ -1096,6 +1316,77 @@ async function generatePromptText(
     .trim()
   if (text === '') throw new Error('模型没有返回提示词结果')
   return { text }
+}
+
+/** 从载荷里读资产名数组；只接受字符串数组，缺项按空数组，不猜资源。 */
+function framePromptAssets(payload: unknown): FramePromptAssets {
+  const source = payload as Record<string, unknown>
+  const read = (key: string): string[] => {
+    const value = source[key]
+    if (!Array.isArray(value)) return []
+    return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      .map(item => item.trim())
+  }
+  return { roles: read('roles'), scenes: read('scenes'), props: read('props'), trajectories: read('trajectories') }
+}
+
+/**
+ * 逐秒关键帧提示词：结构化输入 → N 条 frame_prompt + 下游视频节点核心 Prompt。
+ * 不生成图片（那是真实计费）；无模型或模型输出不合法时按规则回落并带 warnings。
+ */
+async function generateFramePrompts(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<FramePromptResult> {
+  const record = payload as Record<string, unknown>
+  const durationSec = typeof record.durationSec === 'number' && Number.isInteger(record.durationSec)
+    && record.durationSec >= 1 && record.durationSec <= 30 ? record.durationSec : undefined
+  if (durationSec === undefined) throw new Error('逐秒关键帧需要 1..30 秒的整数时长')
+  const imagePrompt = optionalText(payload, 'imagePrompt')?.trim() ?? ''
+  if (imagePrompt === '') throw new Error('先写分镜提示词，再生成逐秒关键帧')
+  const input: FramePromptInput = {
+    durationSec,
+    imagePrompt,
+    videoPrompt: optionalText(payload, 'videoPrompt')?.trim() ?? '',
+    shotSize: optionalText(payload, 'shotSize')?.trim() ?? '',
+    lighting: optionalText(payload, 'lighting')?.trim() ?? '',
+    camera: optionalText(payload, 'camera')?.trim() ?? '',
+    dialogue: optionalText(payload, 'dialogue')?.trim() ?? '',
+    sound: optionalText(payload, 'sound')?.trim() ?? '',
+    assets: framePromptAssets(payload),
+  }
+  const choice = optionalModelChoice(payload)
+  const llm = deps.llm
+  if (choice === undefined || llm === undefined) {
+    return fallbackFramePrompts(input, '没有可用文本模型，已按规则逐秒拆分')
+  }
+  const skill = await resolveSkillPrompt(deps, payload)
+  const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
+    .filter(part => part.trim() !== '').join('\n')
+  const prepared = await llm.prepareCall(
+    { provider: choice.provider, model: choice.model, maxTokens: FRAME_PROMPT_MAX_TOKENS },
+    signal,
+  )
+  const options: GenerateOptions = {
+    ...prepared.config,
+    messages: [createUserMessage({ content: [{ type: 'text', text: brief }], source: { kind: 'user' } })],
+    system: FRAME_PROMPT_SYSTEM,
+    ...signal === undefined ? {} : { signal },
+  }
+  try {
+    const assembler = new BlockAssembler()
+    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+    const text = assembler.blocks()
+      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+      .join('')
+      .trim()
+    return parseFramePromptOutput(text, durationSec)
+      ?? fallbackFramePrompts(input, '模型输出不符合逐秒帧 JSON 契约，已按规则回落')
+  } catch (error) {
+    return fallbackFramePrompts(input, `模型生成逐秒帧失败：${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /**
@@ -1645,10 +1936,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'episodes/split':
       return await splitEpisode(deps, payload, signal)
     // 剧本 → 集 → 分段 → 分镜：一次生成整棵结构并落库（每级都能再手动增删）。
-    case 'episodes/generate': {
-      const plan = await draftEpisodePlan(deps, payload, signal)
-      return { episodes: await materializeEpisodePlan(deps, payload, plan) }
-    }
+    case 'episodes/generate':
+      return await generateEpisodesWithAssets(deps, payload, signal)
+    // 生成剧本后的资产富化：提取角色 / 场景 / 服装 / 道具 → 建资源并写提示词 → 按分镜补引用（只产文本，不出图）
+    case 'episodes/enrich-assets':
+      return await enrichEpisodeAssets(deps, payload, signal)
     // 自动取数：按剧本内容让模型推荐集 / 段 / 镜三级数量，不落库。
     case 'episodes/suggestCounts':
       return await suggestEpisodeCounts(deps, payload, signal)
@@ -2720,6 +3012,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // `A-5` 补充：给单个主体写一段可出图的提示词（角色卡「生成角色提示词」用）。
     case 'prompts/generate':
       return await generatePromptText(deps, payload, signal)
+    case 'storyboard/frame-prompts':
+      return await generateFramePrompts(deps, payload, signal)
     case 'media/ffmpeg': {
       // 允许带一个 path 做"检查指定副本"的诊断（UI 的重新检查按钮用默认路径）
       const candidate = optionalText(payload, 'path')

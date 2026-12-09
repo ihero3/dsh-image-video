@@ -1,8 +1,8 @@
 /**
  * 剧本生成页四个分区共用的「剧本输入 + 导入本地文件」。
  *
- * 剧本文本与导入文件（文件名 + 原文）都放在跨挂载 store 里，按剧集保存/恢复；
- * 剧本分段、角色、场景、道具四个分区渲染的都是这一份，内容与文件名始终一致。
+ * 剧本是**本剧（项目）一份**，按项目保存/恢复，切换剧集不变；剧本文本与导入文件
+ * （文件名 + 原文）都放在跨挂载 store 里，四个分区渲染的都是这一份，内容与文件名始终一致。
  * 导入成功后正文追加进剧本框，原文另存一份，供提取分区独立使用。
  *
  * @module dsh-image-video/client/panels/SharedScriptInput
@@ -67,7 +67,7 @@ export function SharedScriptInput(props: SharedScriptInputProps) {
 
   return (
     <div className="iv-sc-io" data-shared-script-input="true">
-        <span className="iv-meta">{t('pipelineScriptLabel')}</span>
+        <span className="iv-meta">{t('seriesScriptLabel')}</span>
         <textarea
           ref={scriptRef}
           className="iv-input iv-textarea"

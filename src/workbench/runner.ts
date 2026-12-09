@@ -506,9 +506,9 @@ export class WorkflowRunner {
     done: Map<string, WorkflowRunNodeRecord>,
   ): Record<string, unknown> {
     const upstreamText = this.upstreamTexts(node, workflow, done)
-    // 最终提示词优先；老节点只有 prompt 时照常工作（分镜同步会把 finalPrompt 也写进 prompt）。
-    const final = typeof node.params.finalPrompt === 'string' ? node.params.finalPrompt.trim() : ''
-    const own = final !== '' ? final : (typeof node.params.prompt === 'string' ? node.params.prompt : '')
+    // 生成节点只有一个提示词框（`prompt`）；尚未归一化的旧图可能还带 `finalPrompt`，读到就用。
+    const legacyFinal = typeof node.params.finalPrompt === 'string' ? node.params.finalPrompt.trim() : ''
+    const own = legacyFinal !== '' ? legacyFinal : (typeof node.params.prompt === 'string' ? node.params.prompt : '')
     // 上游 storyboard 已经合成了同一镜的最终提示词：同步过来的 image/video 节点各自也带了
     // 一份 prompt/finalPrompt 副本，逐行去掉与上游重合的部分（整段比较会因为字段顺序不同漏判），
     // 只把用户额外补的内容留下。既不重复烧 token，也不丢手工加的提示词。

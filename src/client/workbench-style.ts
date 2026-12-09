@@ -1144,6 +1144,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-field>span{color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .iv-field .iv-input,.iv-field .iv-select{height:21px;font-size:var(--iv-fs-body)}
 .iv-field textarea.iv-input{height:auto}
+/* 提示词框下的说明走右列，不挤在 92px 的标签列里 */
+.iv-field>span.iv-field-hint{grid-column:2;white-space:normal;line-height:1.5;margin-top:calc(var(--iv-sp-2) * -1)}
 
 /* ---- xyflow 节点卡片（画布内） ---- */
 .iv-node{position:relative;width:188px;border-radius:var(--iv-r);border:1px solid var(--iv-line-2);background:var(--iv-panel);

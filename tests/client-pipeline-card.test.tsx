@@ -15,7 +15,11 @@ import { PipelineCard } from '../src/client/PipelineCard.tsx'
 import { switchPipelineEpisode } from '../src/client/workbench-store.ts'
 import { en, zh, type WorkbenchLocaleKey } from '../src/client/locales.ts'
 
-afterEach(() => { cleanup() })
+afterEach(() => {
+  cleanup()
+  // 剧本草稿现在按项目存（本剧一份），用例之间必须清掉，否则上一个用例的正文会漏进下一个
+  localStorage.clear()
+})
 
 const t = (key: WorkbenchLocaleKey): string => en[key]
 
@@ -46,11 +50,13 @@ describe('PipelineCard · 只生成剧本', () => {
       'data-pipeline-shots-panel', 'data-pipeline-inline', 'data-pipeline-result',
       'data-pipeline-export', 'data-pipeline-save-episode', 'data-pipeline-pick',
       'data-pipeline-windows', 'data-pipeline-window-select', 'data-pipeline-button-hints',
+      'data-pipeline-plan-details', 'data-pipeline-plan-toggle', 'data-pipeline-intent-input',
     ]) {
       expect(container.querySelector(`[${attr}]`), attr).toBeNull()
     }
     expect(container.textContent).not.toContain('split into')
     expect(container.textContent).not.toContain('本次只拆')
+    expect(container.textContent).not.toContain(en.pipelinePlanOpen)
     expect(container.querySelector('[data-pipeline-script-generate]')).not.toBeNull()
   })
 
@@ -74,11 +80,14 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(episodes.placeholder).toBe(en.pipelineAuto)
   })
 
-  it('输入框标签改为「本集创意」，旧文案不再出现', () => {
+  it('输入框标签改为「本剧剧本」，不再按集命名', () => {
     const zhT = (key: WorkbenchLocaleKey): string => zh[key]
     const { container } = render(<PipelineCard api={makeApi()} t={zhT} projectId="prj-1" />)
-    expect(container.textContent).toContain('本集创意')
+    // 剧本是本剧一份，切集不变；「本集工作区」里的每集正文仍叫「本集创意」
+    expect(container.textContent).toContain('本剧剧本')
     expect(container.textContent).not.toContain('剧本 / 一句话创意')
+    expect(zh.seriesScriptLabel).toBe('本剧剧本')
+    expect(en.seriesScriptLabel).toBe('Series script')
   })
 
   it('生成设置摘要：自动与手填数量都带括号，自动不回显推算数字', () => {
@@ -119,8 +128,82 @@ describe('PipelineCard · 只生成剧本', () => {
       episodes: 1, segments: 3, shots: 4,
     }), expect.any(AbortSignal))
     await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledWith(created) })
-    expect(container.querySelector('[data-pipeline-notice]')?.textContent)
-      .toBe(en.pipelineGenerateDone.replace('{n}', '1'))
+    // 红框里的「已写入 N 集」成功提示已移除：生成后不再占用一行
+    expect(container.querySelector('[data-pipeline-notice]')).toBeNull()
+  })
+
+  it('选模型时把模型交给生成端点，随结果返回的富化警告如实显示', async () => {
+    // 用户口径：资产富化已内嵌到 episodes/generate——先富化再落分镜，分镜一落库就带引用。
+    // 客户端不再单独调富化端点，只负责把生成结果里的 warnings 显示出来。
+    const created = [{ id: 'ep-9', no: 0 }, { id: 'ep-10', no: 1 }]
+    const generateEpisodes = vi.fn(async () => ({
+      episodes: created,
+      warnings: ['场景提取失败：超时'],
+    }))
+    const api = makeApi({
+      listTextModels: vi.fn(async () => ({
+        models: [{ provider: 'deepseek', id: 'deepseek-chat', name: 'DeepSeek', providerName: 'DeepSeek' }],
+      })),
+      generateEpisodes,
+    } as unknown as Partial<WorkbenchApi>)
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。林夏抬头。' } })
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-pipeline-text-model] option')).toHaveLength(2)
+    })
+    fireEvent.change(container.querySelector('[data-pipeline-text-model]') as HTMLSelectElement, {
+      target: { value: 'deepseek::deepseek-chat' },
+    })
+    fireEvent.click(generateButton(container))
+
+    await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
+    expect(generateEpisodes).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'deepseek', model: 'deepseek-chat',
+    }), expect.any(AbortSignal))
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('场景提取失败')
+    })
+  })
+
+  it('富化警告不阻断剧本：警告进提示行，剧本已经落库', async () => {
+    const generateEpisodes = vi.fn(async () => ({
+      episodes: [{ id: 'ep-9', no: 0 }],
+      warnings: ['资产自动富化失败：模型额度不足'],
+    }))
+    const api = makeApi({ generateEpisodes } as unknown as Partial<WorkbenchApi>)
+    const onEpisodesGenerated = vi.fn()
+    const { container } = render(
+      <PipelineCard api={api} t={t} projectId="prj-1" onEpisodesGenerated={onEpisodesGenerated} />,
+    )
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(container))
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent)
+        .toContain('模型额度不足')
+    })
+    // 剧本生成成功照旧回调，富化警告只是附加提示
+    expect(onEpisodesGenerated).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-pipeline-error]')).toBeNull()
+  })
+
+  it('没选文本模型时不把模型交给生成端点（富化在宿主内按模型开关判断）', async () => {
+    const generateEpisodes = vi.fn(async () => ({
+      episodes: [{ id: 'ep-9', no: 0 }],
+      warnings: ['未选择文本模型，已跳过角色 / 场景 / 服装 / 道具自动提取与分镜引用'],
+    }))
+    const api = makeApi({ generateEpisodes } as unknown as Partial<WorkbenchApi>)
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(container))
+    await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
+    expect(generateEpisodes).toHaveBeenCalledWith(expect.not.objectContaining({
+      provider: expect.anything(),
+    }), expect.any(AbortSignal))
+    // 跳过提示照常显示
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('未选择文本模型')
+    })
   })
 
   it('生成中按钮禁用并显示进行态；失败如实报错', async () => {
@@ -166,18 +249,21 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(container.textContent).toContain(en.pipelineNeedsProject)
   })
 
-  it('切换剧集：上一集剧本不会留在下一集，切回来内容还在', () => {
+  it('切换剧集：本剧剧本原样保留，切到哪一集都是同一份', () => {
+    // 用户口径：「不是本集剧本，是本剧剧本；每次切换集，应该本剧整体剧本不变的」
     const api = makeApi()
     const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '悟空 · 古装奇幻短剧 · 10 集' } })
     act(() => { switchPipelineEpisode(api, 'ep-1') })
-    fireEvent.change(scriptInput(container), { target: { value: '第一部的剧本' } })
+    expect(scriptInput(container).value).toBe('悟空 · 古装奇幻短剧 · 10 集')
+    act(() => { switchPipelineEpisode(api, 'ep-2') })
+    expect(scriptInput(container).value).toBe('悟空 · 古装奇幻短剧 · 10 集')
+    act(() => { switchPipelineEpisode(api, 'ep-1') })
+    expect(scriptInput(container).value).toBe('悟空 · 古装奇幻短剧 · 10 集')
+    // 用户主动清空就是清空，切集不会把旧内容塞回来
+    fireEvent.change(scriptInput(container), { target: { value: '' } })
     act(() => { switchPipelineEpisode(api, 'ep-2') })
     expect(scriptInput(container).value).toBe('')
-    fireEvent.change(scriptInput(container), { target: { value: '第二部的剧本' } })
-    act(() => { switchPipelineEpisode(api, 'ep-1') })
-    expect(scriptInput(container).value).toBe('第一部的剧本')
-    act(() => { switchPipelineEpisode(api, 'ep-2') })
-    expect(scriptInput(container).value).toBe('第二部的剧本')
   })
 
   it('生成中显示耗时并可取消，取消后不报错', async () => {

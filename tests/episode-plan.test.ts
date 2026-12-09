@@ -56,7 +56,7 @@ describe('episode plan', () => {
     const byRules = planEpisodesByRules({ ...request, script: '雨夜街头。小雨撑伞走来。' })[0]!
       .segments[0]!.shots[0]!
     expect(byRules.shotSize).toBe('中景')
-    expect(byRules.finalPrompt).toContain('图片提示词：')
+    expect(byRules.finalPrompt).toContain('分镜提示词：')
   })
 
   it('uses the one-line idea when the script is empty', () => {

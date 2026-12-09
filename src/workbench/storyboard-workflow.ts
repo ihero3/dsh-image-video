@@ -36,7 +36,7 @@ export function episodeWorkflowId(episodeId: string): string {
 export function shotFieldsSignature(
   nodes: readonly { readonly kind: string; readonly params: Readonly<Record<string, string | number | boolean>> }[],
 ): string {
-  const fields = ['finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration', 'prompt', 'ratio', 'size'] as const
+  const fields = ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration', 'prompt', 'ratio', 'size'] as const
   return nodes
     .filter(node => node.kind === 'storyboard' || node.kind === 'image-generate' || node.kind === 'video-generate')
     .map(node => {
@@ -86,9 +86,17 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
     // 节点上的 refs JSON 既不能编辑也不参与执行，已经移除。
     // 分镜的七项属性都落到 storyboard 节点上：提示词、比例、尺寸、秒数、
     // 景别、光照、对白、音效、运镜；最终提示词是这些输入合出来的结果，不是另一个输入。
+    // 逐秒帧与资产引用作为分镜节点的输入属性带进工作流：下游视频节点读的是这里合成的结果，
+    // 引用只给 id（界面上才有资源名），不在这里凭空补名字。
+    const frameText = shot.frames === undefined || shot.frames.length === 0
+      ? ''
+      : shot.frames.map(frame => `${frame.second}s ${frame.framePrompt}`).join('；')
+    const assetRefsText = shot.refs.filter(ref => ref.kind === 'resource').map(ref => ref.id).join('、')
     const storyboardParams = {
       shotId: shot.id,
       prompt: storyboardPromptText(shot.imagePrompt, shot.videoPrompt),
+      frames: frameText,
+      assetRefs: assetRefsText,
       ratio: '16:9',
       size: '',
       duration: shot.durationSec,
@@ -99,10 +107,10 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       camera: shot.camera ?? '',
     }
     // image/video 节点保留同一份字段副本：既有工作流、手工加的节点与反向回写都还认它。
-    // 执行时以上游 storyboard 合成的文本为准，这里的副本不重复送模型。
+    // 提示词副本是同步那一刻的全量文本（老图里还留着一份 `finalPrompt` 由 normalizeGraph 折进来），
+    // 执行时以上游 storyboard 合成的文本为准，副本只补用户额外加的词。
     const shotParams = {
       shotId: shot.id,
-      finalPrompt: finalPrompt ?? '',
       prompt: imagePrompt,
       shotSize: shot.shotSize ?? '',
       lighting: shot.lighting ?? '',

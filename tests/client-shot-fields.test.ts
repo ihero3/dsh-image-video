@@ -112,6 +112,6 @@ describe('客户端分镜字段兜底', () => {
     const { api } = fakeApi()
     const plan = await api.planStoryboard({ projectId: 'prj-1', script: '雨夜街头' })
     expect(plan.shots[0]!.shotSize).toBe('中景')
-    expect(plan.shots[0]!.finalPrompt).toContain('图片提示词：雨夜街头')
+    expect(plan.shots[0]!.finalPrompt).toContain('分镜提示词：雨夜街头')
   })
 })

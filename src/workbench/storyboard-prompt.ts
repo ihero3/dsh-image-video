@@ -16,6 +16,8 @@ export const STORYBOARD_PROMPT_LABELS = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
+  frames: '逐秒关键帧',
+  assetRefs: '资产引用',
   prompt: '提示词',
 } as const
 
@@ -34,7 +36,7 @@ export function storyboardPromptText(imagePrompt: string, videoPrompt: string): 
     const text = value.trim()
     if (text !== '') lines.push(`${label}：${text}`)
   }
-  append('图片提示词', imagePrompt)
+  append('分镜提示词', imagePrompt)
   append('视频提示词', videoPrompt)
   return lines.join('\n')
 }
@@ -56,7 +58,9 @@ export function composeStoryboardPrompt(params: PromptParams): string {
   append(STORYBOARD_PROMPT_LABELS.dialogue, 'dialogue')
   append(STORYBOARD_PROMPT_LABELS.sound, 'sound')
   append(STORYBOARD_PROMPT_LABELS.camera, 'camera')
-  // 提示词字段本身已经是可直接送模型的文本（同步时会带上「图片提示词/视频提示词」标签），
+  append(STORYBOARD_PROMPT_LABELS.frames, 'frames')
+  append(STORYBOARD_PROMPT_LABELS.assetRefs, 'assetRefs')
+  // 提示词字段本身已经是可直接送模型的文本（同步时会带上「分镜提示词/视频提示词」标签），
   // 再套一层「提示词：」只会让下游拿到重复前缀，所以这里原样追加。
   const prompt = params.prompt
   if (typeof prompt === 'string' && prompt.trim() !== '') lines.push(prompt.trim())

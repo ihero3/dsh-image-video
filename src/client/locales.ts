@@ -369,6 +369,7 @@ export type WorkbenchLocaleKey =
   | 'canvasPickClearQuery'
   | 'canvasPickHint'
   | 'canvasNoParams'
+  | 'canvasGeneratePromptHint'
   | 'canvasShotActiveFor'
   | 'canvasSelfLoop'
   | 'nodeCreativeInput'
@@ -1100,6 +1101,7 @@ export type WorkbenchLocaleKey =
   | 'segJump'
   | 'pipelineTitle'
   | 'pipelineScriptLabel'
+  | 'seriesScriptLabel'
   | 'pipelineScriptPlaceholder'
   | 'pipelineShots'
   | 'pipelineDuration'
@@ -1115,7 +1117,6 @@ export type WorkbenchLocaleKey =
   | 'pipelineSummaryCount'
   | 'pipelineGenerate'
   | 'pipelineGeneratingScript'
-  | 'pipelineGenerateDone'
   | 'pipelineGenerateNeedsSource'
   | 'pipelineShotsCount'
   | 'pipelineWarnings'
@@ -1505,6 +1506,7 @@ export type WorkbenchLocaleKey =
   | 'pipelineGenerateElapsed'
   | 'pipelineGenerateCancel'
   | 'pipelineGenerateCancelled'
+  | 'pipelineEnrichFailed'
   | 'shotViewCard'
   | 'shotViewTable'
   | 'shotFieldShotSize'
@@ -1515,6 +1517,13 @@ export type WorkbenchLocaleKey =
   | 'shotFieldFinalPrompt'
   | 'shotComposePrompt'
   | 'shotComposeDone'
+  | 'shotFramesLabel'
+  | 'shotFramesTextModel'
+  | 'shotGenerateFrames'
+  | 'shotFramesHint'
+  | 'shotFramesEmpty'
+  | 'shotFramesGenerated'
+  | 'shotFramesFailed'
   | 'shotCopyPrompt'
   | 'shotCopyDone'
   | 'shotCopyFailed'
@@ -1534,6 +1543,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   sectionProject: 'Series',
   pipelineTitle: 'One-click film: script → shots → image → video',
   pipelineScriptLabel: 'Episode idea',
+  seriesScriptLabel: 'Series script',
   pipelineScriptPlaceholder: 'Rainy street at night — paste a full script, or just a one-line idea and let the model expand it.',
   pipelineShots: 'Shots',
   pipelineDuration: 'Seconds per shot',
@@ -1549,7 +1559,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineSummaryCount: '({value})',
   pipelineGenerate: 'Generate script',
   pipelineGeneratingScript: 'Generating…',
-  pipelineGenerateDone: '{n} episode(s) written into this series',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
   pipelineShotsCount: 'shots',
   pipelineWarnings: 'Note',
@@ -1746,7 +1755,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   extractRoleTitle: 'Character extraction',
   extractRoleDesc: 'Pull every character out of the current episode script; each candidate can be added to the resource library as a role.',
   extractSceneTitle: 'Scene extraction',
-  extractSceneDesc: 'Pull every location out of the script, with time, lighting and set dressing that image prompts can use.',
+  extractSceneDesc: 'Pull every location out of the script, with time, lighting and set dressing that shot prompts can use.',
   extractPropTitle: 'Props & costume extraction',
   extractPropDesc: 'Pull props and costumes out of the script; costumes record who wears them.',
   extractRun: 'Extract from script',
@@ -1775,7 +1784,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleCardImportLibraryHint: 'Use a saved episode prompt as this card\'s default value.',
   roleCardImportLibraryEmpty: 'This episode has no prompts yet',
   scriptSharedInputTitle: 'Shared script input',
-  scriptSharedInputDesc: 'One script and one import list across all four tabs; saved per episode.',
+  scriptSharedInputDesc: 'One series script and one import list across all four tabs; saved per project, unchanged when switching episodes.',
   extractModelLabel: 'Extraction text model',
   extractPromptLabel: 'Character extraction prompt',
   extractPromptPlaceholder: 'Extra requirements, e.g. only characters with lines. Output must stay a JSON array.',
@@ -2053,6 +2062,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasPickClearQuery: 'Clear search',
   canvasPickHint: '↑↓ navigate · Enter select · Esc close',
   canvasNoParams: 'This node has no parameters yet',
+  canvasGeneratePromptHint: 'The shot prompt composed upstream is prepended; add only the extra wording you want.',
   canvasShotActiveFor: 'Active for downstream',
   canvasSelfLoop: 'A node cannot connect to itself',
   nodeCreativeInput: 'Creative input',
@@ -2459,8 +2469,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: 'No usable reference image in these refs',
   shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
   shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
-  shotPromptSubjectsHint: 'Image prompt will include {n} linked resource description(s)',
-  shotPromptSubjectsTitle: 'Linked resource names and notes are appended to the image prompt; video stays on your video prompt',
+  shotPromptSubjectsHint: 'Shot prompt will include {n} linked resource description(s)',
+  shotPromptSubjectsTitle: 'Linked resource names and notes are appended to the shot prompt; video stays on your video prompt',
   shotMultiRoleRoles: 'Multiple characters in this shot: {names}',
   shotMultiRoleHint: 'Several characters\' reference images compete here. Generation still runs; consider keeping one lead per shot and letting the others appear without a reference.',
   episodeSyncWorkflow: 'Sync to workflow',
@@ -2807,14 +2817,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardCharactersLabel: 'Characters',
   storyboardCharactersEmpty: 'none detected',
   storyboardSceneLabel: 'Scene',
-  storyboardImagePromptLabel: 'Image prompt',
+  storyboardImagePromptLabel: 'Shot prompt',
   storyboardVideoPromptLabel: 'Video prompt',
   storyboardToGenerate: 'To generate form',
   storyboardToCanvas: 'To canvas',
-  storyboardSentGenerate: 'Shot {n} image prompt sent to the generate form.',
-  storyboardSentCanvas: 'Shot {n} image prompt sent to the canvas image node.',
+  storyboardSentGenerate: 'Shot {n} storyboard prompt sent to the generate form.',
+  storyboardSentCanvas: 'Shot {n} storyboard prompt sent to the canvas image node.',
   storyboardToCanvasFailed: 'Could not send to canvas',
-  storyboardEmptyPrompt: 'This shot has no image prompt yet — write one first.',
+  storyboardEmptyPrompt: 'This shot has no shot prompt yet — write one first.',
   paneExports: 'Export history',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
@@ -3045,6 +3055,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineGenerateElapsed: 'Generating · {sec}s',
   pipelineGenerateCancel: 'Cancel',
   pipelineGenerateCancelled: 'Generation cancelled',
+  pipelineEnrichFailed: 'Script saved, but auto-creating roles/scenes/props failed: {message}',
   shotViewCard: 'Cards',
   shotViewTable: 'Table',
   shotFieldShotSize: 'Shot size',
@@ -3055,6 +3066,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldFinalPrompt: 'Final prompt',
   shotComposePrompt: 'Compose final prompt',
   shotComposeDone: 'Final prompt composed',
+  shotFramesLabel: 'Per-second frames',
+  shotFramesTextModel: 'Text model for per-second prompts',
+  shotGenerateFrames: 'Generate per-second prompts',
+  shotFramesHint: 'Only prompts are generated, split by rules by default. Pick a text model to regenerate with AI. Images stay empty for you or the downstream workflow; hand-edited seconds are kept.',
+  shotFramesEmpty: 'No per-second frames yet',
+  shotFramesGenerated: 'Per-second prompts generated',
+  shotFramesFailed: 'Failed to generate per-second prompts',
   shotCopyPrompt: 'Copy',
   shotCopyDone: 'Copied to clipboard',
   shotCopyFailed: 'Clipboard unavailable',
@@ -3190,6 +3208,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   sectionProject: '剧集',
   pipelineTitle: '一键成片：剧本 → 分镜 → 生图 → 生视频',
   pipelineScriptLabel: '本集创意',
+  seriesScriptLabel: '本剧剧本',
   pipelineScriptPlaceholder: '雨夜街头，林夏撑伞走来——粘贴整段剧本，或只写一句话创意，模型会补全成剧本。',
   pipelineShots: '分镜数',
   pipelineDuration: '每镜秒数',
@@ -3205,7 +3224,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineSummaryCount: '（{value}）',
   pipelineGenerate: '生成剧本',
   pipelineGeneratingScript: '生成中…',
-  pipelineGenerateDone: '已写入 {n} 集，可在下面逐级增删',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',
   pipelineShotsCount: '个分镜',
   pipelineWarnings: '提醒',
@@ -3420,7 +3438,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   extractAddBoth: '加入资源库与本集提示词',
   extractAddedLibrary: '已加入本集提示词库：{name}',
   scriptSharedInputTitle: '共享剧本输入',
-  scriptSharedInputDesc: '四个分区共用这一份剧本与导入文件，按剧集分别保存。',
+  scriptSharedInputDesc: '四个分区共用这一份本剧剧本与导入文件，按项目保存，切换剧集不变。',
   extractModelLabel: '提取文本模型',
   extractPromptLabel: '角色提取提示词',
   extractPromptPlaceholder: '补充提取要求，例如：只提取有台词的人物；输出仍按 JSON 数组。',
@@ -3709,6 +3727,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasPickClearQuery: '清空搜索',
   canvasPickHint: '↑↓ 选择 · Enter 确认 · Esc 关闭',
   canvasNoParams: '这个节点暂时没有参数',
+  canvasGeneratePromptHint: '上游分镜合成的提示词会拼在这段前面，这里只补额外要加的词。',
   canvasShotActiveFor: '已按下游激活',
   canvasSelfLoop: '节点不能连到自己',
   nodeCreativeInput: '创作输入',
@@ -4115,8 +4134,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: '这些引用里没有可用的参考图',
   shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
   shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
-  shotPromptSubjectsHint: '图片提示词将拼入 {n} 条引用资源描述',
-  shotPromptSubjectsTitle: '引用资源的名称与备注会拼进图片提示词；视频仍按视频提示词生成',
+  shotPromptSubjectsHint: '分镜提示词将拼入 {n} 条引用资源描述',
+  shotPromptSubjectsTitle: '引用资源的名称与备注会拼进分镜提示词；视频仍按视频提示词生成',
   shotMultiRoleRoles: '同镜有多个角色：{names}',
   shotMultiRoleHint: '多个角色的参考图会互相竞争。生成照常执行；建议每镜只留一个主角带参考图，其他角色靠提示词出现。',
   episodeSyncWorkflow: '同步到工作流',
@@ -4463,14 +4482,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardCharactersLabel: '角色',
   storyboardCharactersEmpty: '未识别到角色',
   storyboardSceneLabel: '场景',
-  storyboardImagePromptLabel: '图片提示词',
+  storyboardImagePromptLabel: '分镜提示词',
   storyboardVideoPromptLabel: '视频提示词',
   storyboardToGenerate: '带入生成',
   storyboardToCanvas: '送入画布',
-  storyboardSentGenerate: '第 {n} 镜的图片提示词已带入生成表单。',
-  storyboardSentCanvas: '第 {n} 镜的图片提示词已送入画布图片节点。',
+  storyboardSentGenerate: '第 {n} 镜的分镜提示词已带入生成表单。',
+  storyboardSentCanvas: '第 {n} 镜的分镜提示词已送入画布图片节点。',
   storyboardToCanvasFailed: '送入画布失败',
-  storyboardEmptyPrompt: '这一镜还没有图片提示词——先写一个。',
+  storyboardEmptyPrompt: '这一镜还没有分镜提示词——先写一个。',
   paneExports: '导出历史',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
@@ -4584,6 +4603,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineGenerateElapsed: '生成中 · {sec} 秒',
   pipelineGenerateCancel: '取消',
   pipelineGenerateCancelled: '已取消生成',
+  pipelineEnrichFailed: '剧本已生成，但自动生成角色/场景/道具失败：{message}',
   shotViewCard: '卡片',
   shotViewTable: '表格',
   shotFieldShotSize: '景别',
@@ -4594,6 +4614,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldFinalPrompt: '最终提示词',
   shotComposePrompt: '合成最终提示词',
   shotComposeDone: '最终提示词已合成',
+  shotFramesLabel: '逐秒关键帧',
+  shotFramesTextModel: '逐秒提示词文本模型',
+  shotGenerateFrames: '生成逐秒提示词',
+  shotFramesHint: '只生成提示词，默认按规则拆分；选文本模型可改用 AI 重算。图片留空由你或下游工作流决定；手改过的秒数会保留。',
+  shotFramesEmpty: '还没有逐秒关键帧',
+  shotFramesGenerated: '逐秒提示词已生成',
+  shotFramesFailed: '逐秒提示词生成失败',
   shotCopyPrompt: '复制',
   shotCopyDone: '已复制到剪贴板',
   shotCopyFailed: '剪贴板不可用',

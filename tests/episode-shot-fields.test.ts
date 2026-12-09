@@ -65,7 +65,7 @@ describe('分镜结构化字段', () => {
 
   it('旧数据 finalPrompt 为 null 时不炸，照常合成', () => {
     const shot = { ...baseShot, finalPrompt: null as unknown as string }
-    expect(withGeneratedFinalPrompt(shot).finalPrompt).toContain('图片提示词：雨夜街头，主角回头')
+    expect(withGeneratedFinalPrompt(shot).finalPrompt).toContain('分镜提示词：雨夜街头，主角回头')
   })
 
   it('缺字段时补确定性默认值与最终提示词，已有值不覆盖', () => {

@@ -112,7 +112,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-textarea,.iv textarea.iv-input{height:auto;min-height:84px;padding:10px 12px;line-height:1.55;font-size:13px;border-radius:10px}
 .iv .iv-episode-script{display:flex;flex-direction:column;gap:8px}
 .iv .iv-episode-script-head{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-.iv .iv-episode-script-editor{min-height:180px;line-height:1.7;font-size:13px}
+.iv .iv-episode-script-editor{display:block;width:100%;min-height:180px;line-height:1.7;font-size:13px}
 .iv .iv-seg-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
 .iv .iv-seg-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,28%,300px)}
 .iv .iv-seg-ref-side{display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:0}

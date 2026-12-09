@@ -103,3 +103,23 @@ export function suggestResourceLinks(
     ambiguous: suggestion.via === 'name' && (nameCounts.get(suggestion.name) ?? 0) > 1,
   }))
 }
+
+/**
+ * 生成剧本 / 分镜时预填引用槽：只取无歧义建议，同名冲突一律跳过留给用户手选。
+ *
+ * 与 `suggestResourceLinks` 的建议态不同，这里直接产出 `SegmentRef`，用于新建分镜落库。
+ * 只预填资源引用（不碰素材），order 从 1 连续编号；`used` 里的引用不重复写入。
+ */
+export function autoLinkResourceRefs(
+  text: string,
+  resources: readonly ResourceRecord[],
+  used: readonly SegmentRef[] = [],
+): SegmentRef[] {
+  return suggestResourceLinks(text, resources, used)
+    .filter(suggestion => !suggestion.ambiguous)
+    .map((suggestion, index) => ({
+      kind: 'resource' as const,
+      id: suggestion.id,
+      order: used.length + index + 1,
+    }))
+}

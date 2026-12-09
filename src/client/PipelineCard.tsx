@@ -1,5 +1,5 @@
 /**
- * 剧本生成卡片（2026-11-24 产品精简）：这一块**只生成剧本**——把本集创意写成集。
+ * 剧本生成卡片（2026-11-24 产品精简）：这一块**只生成剧本**——把本剧剧本拆成集。
  *
  * 分镜、画布、图片、视频、逐镜编辑等出口已从本卡片移除，它们仍在各自的工作区里，
  * 不受这里的影响。这里保留的是所有短剧功能**共享**的输入面：
@@ -20,7 +20,6 @@ import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
 import { switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
 import { SharedScriptInput } from './panels/SharedScriptInput.tsx'
-import { PipelinePlanPanel } from './panels/PipelinePlanPanel.tsx'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from './skill-tokens.tsx'
 import type { WorkbenchLocaleKey } from './locales.ts'
 
@@ -48,6 +47,10 @@ type PlanCount = number | 'auto'
 
 export function PipelineCard(props: PipelineCardProps) {
   const { api, t, projectId, injectScript, emphasis = 'primary' } = props
+  /**
+   * 剧本是**本剧（项目）一份**：按项目存草稿，切换剧集不换内容。
+   * 不做「切集兜底」——那会把某一集的正文塞进本剧剧本框，也会让用户清空剧本时清不掉。
+   */
   const [script, setScript] = useWorkbenchField(api, 'pipelineScript')
   // 外部注入的剧本变化时覆盖（空串不覆盖，避免把用户正在写的内容清掉）
   useEffect(() => {
@@ -204,8 +207,12 @@ export function PipelineCard(props: PipelineCardProps) {
         ...counts,
         ...skillId === '' ? {} : { skillId },
       }, controller.signal)
-      setNotice(t('pipelineGenerateDone').replace('{n}', String(result.episodes.length)))
       await props.onEpisodesGenerated?.(result.episodes)
+      // 资产富化已内嵌到 episodes/generate：选了模型时先富化再落分镜，分镜一落库就带引用。
+      // 警告随生成结果一起返回（含没选模型时的跳过提示），照常显示；剧本已经落库，不阻断。
+      if (result.warnings !== undefined && result.warnings.length > 0) {
+        setNotice(result.warnings.join('；'))
+      }
     } catch (cause) {
       if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))
@@ -346,16 +353,6 @@ export function PipelineCard(props: PipelineCardProps) {
         </div>
         {error === undefined ? null : <p className="iv-err" data-pipeline-error="true">{error}</p>}
         {notice === undefined ? null : <p className="iv-meta" data-pipeline-notice="true">{notice}</p>}
-        <PipelinePlanPanel
-          api={api}
-          t={t}
-          projectId={projectId}
-          script={cleanScript}
-          onNotice={(text, tone) => {
-            if (tone === 'error') setError(text)
-            else setNotice(text)
-          }}
-        />
       </div>
     </div>
   )

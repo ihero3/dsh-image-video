@@ -7,7 +7,7 @@
  * 安全：沿用 Collector 的脱敏口径（**不写提示词、不写绝对路径**），只写事件名/错误摘要/时间。
  */
 import { appendFile, mkdir, readFile, rename, stat, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
 /** 落盘条目（与 Collector 的快照同构，不含提示词与路径）。 */
 export interface DiagnosticLogEntry {
@@ -91,9 +91,4 @@ export async function listDiagnosticLogs(path: string, policy: RotationPolicy = 
 export async function tailDiagnosticLog(path: string, lines = 200): Promise<string[]> {
   const text = await readFile(path, 'utf8').catch(() => '')
   return text.trim() === '' ? [] : text.trim().split('\n').slice(-Math.max(1, lines))
-}
-
-/** 默认日志路径（与工作台数据同目录）。 */
-export function defaultDiagnosticLogPath(workbenchDir: string): string {
-  return join(workbenchDir, 'diagnostics.log')
 }

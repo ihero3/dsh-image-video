@@ -266,49 +266,91 @@ const INITIAL: WorkbenchUiState = {
 }
 
 /**
- * 共享剧本文本与导入文件是用户真正的创作内容，不能只留在内存里。
- * 按剧集 id 落到 localStorage：刷新/重启后仍能恢复；无痕模式或超额时静默忽略，
+ * 剧本是**本剧（项目）一份**：剧本文本与导入文件按项目 id 落到 localStorage，
+ * 切换剧集不换内容；刷新/重启后仍能恢复。无痕模式或超额时静默忽略，
  * 不影响编辑本身（宿主项目文件才是正式存档，这里只是输入草稿）。
+ *
+ * 2026-12-09 之前按剧集 id 存（`image-video:script-draft:<episodeId>`），切集就会换成那一集的
+ * 正文，用户看到的「本剧剧本」忽长忽短。旧 key 一律保留不删，读不到新档时迁移一份过来。
  */
 type ScriptDraftField = 'pipelineScript' | 'pipelineImportedFiles'
 type ScriptDraft = Pick<WorkbenchUiState, ScriptDraftField>
 
 const SCRIPT_DRAFT_FIELDS: readonly ScriptDraftField[] = ['pipelineScript', 'pipelineImportedFiles']
+const LEGACY_SCRIPT_DRAFT_PREFIX = 'image-video:script-draft:'
 
-function scriptDraftKey(episodeId: string): string {
-  return `image-video:script-draft:${episodeId}`
+function seriesDraftKey(projectId: string): string {
+  return `image-video:series-draft:${projectId}`
 }
 
-function readScriptDraft(episodeId: string): Partial<ScriptDraft> | undefined {
+/** 解析一份草稿；导入中断的文件标成失败，不假装已经成功。 */
+function parseScriptDraft(raw: string): ScriptDraft | undefined {
   try {
-    const raw = localStorage.getItem(scriptDraftKey(episodeId))
-    if (raw === null) return undefined
     const parsed = JSON.parse(raw) as Record<string, unknown>
-    const draft: Record<string, unknown> = {}
-    if (typeof parsed['pipelineScript'] === 'string') draft['pipelineScript'] = parsed['pipelineScript']
-    if (Array.isArray(parsed['pipelineImportedFiles'])) {
-      // 上次导入没做完就关掉页面：标成失败，让用户重新导入，不假装已经成功。
-      draft['pipelineImportedFiles'] = (parsed['pipelineImportedFiles'] as PipelineImportedFile[]).map(file => ({
-        name: file.name,
-        text: file.text,
-        status: file.status === 'importing' ? 'failed' : file.status,
-        ...file.status === 'importing' ? { error: '导入中断，请重新导入' } : {},
-        ...file.error === undefined ? {} : { error: file.error },
-      }))
+    return {
+      pipelineScript: typeof parsed['pipelineScript'] === 'string' ? parsed['pipelineScript'] : '',
+      pipelineImportedFiles: Array.isArray(parsed['pipelineImportedFiles'])
+        ? (parsed['pipelineImportedFiles'] as PipelineImportedFile[]).map(file => ({
+          name: file.name,
+          text: file.text,
+          status: file.status === 'importing' ? 'failed' : file.status,
+          ...file.status === 'importing' ? { error: '导入中断，请重新导入' } : {},
+          ...file.error === undefined ? {} : { error: file.error },
+        }))
+        : [],
     }
-    return Object.keys(draft).length === 0 ? undefined : draft as Partial<ScriptDraft>
   } catch {
     return undefined
   }
 }
 
-function writeScriptDraft(episodeId: string, state: WorkbenchUiState): void {
+/**
+ * 老版本按集存的草稿迁移：挑内容最全的一份当本剧剧本。
+ * 旧版切集时会给每集各写一份（整本剧本通常最长，分集正文较短），这里不删任何旧 key。
+ */
+function readLegacySeriesDraft(): ScriptDraft | undefined {
+  try {
+    let best: ScriptDraft | undefined
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key === null || !key.startsWith(LEGACY_SCRIPT_DRAFT_PREFIX)) continue
+      const raw = localStorage.getItem(key)
+      if (raw === null) continue
+      const draft = parseScriptDraft(raw)
+      if (draft === undefined || draft.pipelineScript.trim() === '') continue
+      if (best === undefined
+        || draft.pipelineScript.length > best.pipelineScript.length
+        || (draft.pipelineScript.length === best.pipelineScript.length
+          && draft.pipelineImportedFiles.length > best.pipelineImportedFiles.length)) {
+        best = draft
+      }
+    }
+    return best
+  } catch {
+    return undefined
+  }
+}
+
+function readSeriesDraft(projectId: string, allowLegacy = false): ScriptDraft | undefined {
+  try {
+    const raw = localStorage.getItem(seriesDraftKey(projectId))
+    const parsed = raw === null ? undefined : parseScriptDraft(raw)
+    if (parsed !== undefined) return parsed
+    // 升级后首次进入系统：项目级草稿还没写过，从旧按集草稿里迁移一份。
+    // 只在首次进入时做——否则每切一个新项目都会把同一份旧草稿带过去。
+    return allowLegacy && projectId !== '' ? readLegacySeriesDraft() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeSeriesDraft(projectId: string, state: WorkbenchUiState): void {
   const draft: ScriptDraft = {
     pipelineScript: state.pipelineScript,
     pipelineImportedFiles: state.pipelineImportedFiles,
   }
   try {
-    localStorage.setItem(scriptDraftKey(episodeId), JSON.stringify(draft))
+    localStorage.setItem(seriesDraftKey(projectId), JSON.stringify(draft))
   } catch {
     // 无痕模式 / 配额不足：草稿存不下，但不该让正在输入的用户看到报错
   }
@@ -330,8 +372,8 @@ const stores = new WeakMap<object, Store>()
 function storeOf(owner: object): Store {
   let store = stores.get(owner)
   if (store === undefined) {
-    // 新建状态桶时先恢复空 id 档（首集加载前的草稿）；切到具体集会再按 id 恢复。
-    const restored = readScriptDraft('')
+    // 新建状态桶时先恢复「未选项目」档（首项目加载前的草稿）；切到具体项目会再按项目恢复。
+    const restored = readSeriesDraft('')
     store = {
       state: restored === undefined ? INITIAL : { ...INITIAL, ...restored },
       listeners: new Set(),
@@ -370,7 +412,7 @@ export function setWorkbenchField<K extends keyof WorkbenchUiState>(
   if (Object.is(previous, next)) return
   store.state = { ...store.state, [key]: next }
   if (SCRIPT_DRAFT_FIELDS.includes(key as ScriptDraftField)) {
-    writeScriptDraft(store.state.pipelineEpisodeId, store.state)
+    writeSeriesDraft(store.state.pipelineProjectId, store.state)
   }
   for (const listener of store.listeners) listener()
 }
@@ -379,15 +421,21 @@ export function setWorkbenchField<K extends keyof WorkbenchUiState>(
 export type PipelineFieldSnapshot = Pick<
   WorkbenchUiState,
   'pipelineShots' | 'pipelineDuration' | 'pipelineManualPick' | 'pipelineTextModel' | 'pipelineSkillId'
+  | 'pipelineScript' | 'pipelineImportedFiles'
 >
 
-/** 新项目的成片表单初值（剧本文本与导入文件按剧集存，不在这里）。 */
+/**
+ * 新项目的成片表单初值。
+ * 剧本与导入文件也属于项目（本剧一份），切集不变；角色卡等按集存，见 {@link switchPipelineEpisode}。
+ */
 const PIPELINE_FIELDS_INITIAL: PipelineFieldSnapshot = {
   pipelineShots: 4,
   pipelineDuration: 6,
   pipelineManualPick: [],
   pipelineTextModel: '',
   pipelineSkillId: '',
+  pipelineScript: '',
+  pipelineImportedFiles: [],
 }
 
 /** 每个 API 实例一份「项目 id → 成片表单」快照，避免切换项目后还显示上一个项目的剧本。 */
@@ -411,6 +459,8 @@ function snapshotPipelineFields(state: WorkbenchUiState): PipelineFieldSnapshot 
     pipelineManualPick: state.pipelineManualPick,
     pipelineTextModel: state.pipelineTextModel,
     pipelineSkillId: state.pipelineSkillId,
+    pipelineScript: state.pipelineScript,
+    pipelineImportedFiles: state.pipelineImportedFiles,
   }
 }
 
@@ -418,7 +468,7 @@ function snapshotPipelineFields(state: WorkbenchUiState): PipelineFieldSnapshot 
  * 切换到另一个项目的成片表单：先保存当前项目的填写内容，再恢复目标项目的（没有则回到默认值）。
  *
  * 不分项目的话，切换项目后分镜数与模型选择都还是上一部的内容——用户会以为"没刷新"。
- * 剧本文本、导入文件与角色卡按**剧集**存（见 {@link switchPipelineEpisode}），四个分区共享。
+ * 剧本与导入文件也按项目走：一部剧一份，切换剧集不变（角色卡等按集存，见 {@link switchPipelineEpisode}）。
  * @param owner - 宿主 API 实例（状态桶的键）。
  * @param projectId - 目标项目 id；空串表示没有选中项目。
  */
@@ -429,23 +479,31 @@ export function switchPipelineProject(owner: object, projectId: string): void {
   if (store.state.pipelineProjectId !== '') {
     snapshots.set(store.state.pipelineProjectId, snapshotPipelineFields(store.state))
   }
-  const restored = snapshots.get(projectId) ?? PIPELINE_FIELDS_INITIAL
-  store.state = { ...store.state, pipelineProjectId: projectId, ...restored }
+  const firstProject = store.state.pipelineProjectId === ''
+  const persisted = readSeriesDraft(projectId, firstProject)
+  const restored = { ...(snapshots.get(projectId) ?? PIPELINE_FIELDS_INITIAL), ...persisted }
+  // 首次进入系统：内存里可能还留着「未选项目」时写的剧本，或从旧按集草稿迁移来的内容。
+  // 目标项目既没有快照也没有落盘草稿时，别用初值把它冲掉。项目之间切换则不继承。
+  const keepCurrent = firstProject && persisted === undefined && snapshots.get(projectId) === undefined
+  const script = keepCurrent && restored.pipelineScript.trim() === ''
+    ? store.state.pipelineScript : restored.pipelineScript
+  const importedFiles = keepCurrent && restored.pipelineImportedFiles.length === 0
+    ? store.state.pipelineImportedFiles : restored.pipelineImportedFiles
+  store.state = { ...store.state, pipelineProjectId: projectId, ...restored, pipelineScript: script, pipelineImportedFiles: importedFiles }
+  // 把迁移来的 / 当前项目的内容写回项目档，避免下次读不到又重新迁移
+  if (projectId !== '' && (firstProject || persisted === undefined)) writeSeriesDraft(projectId, store.state)
   for (const listener of store.listeners) listener()
 }
 
-/** 跟随剧集的共享输入与角色卡。 */
+/** 跟随剧集的角色卡与各分区提取设置；剧本正文不在这里（本剧一份，见 {@link switchPipelineProject}）。 */
 export type EpisodeScriptSnapshot = Pick<
   WorkbenchUiState,
-  'pipelineScript' | 'pipelineImportedFiles'
-  | 'roleCards' | 'roleExtractPrompt' | 'roleExtractModel' | 'roleExtractSkillId'
+  'roleCards' | 'roleExtractPrompt' | 'roleExtractModel' | 'roleExtractSkillId'
   | 'voiceCards' | 'voiceExtractModel' | 'voiceExtractPrompt'
   | 'motionCards' | 'motionExtractModel' | 'motionExtractPrompt'
 >
 
 const EPISODE_SCRIPT_INITIAL: EpisodeScriptSnapshot = {
-  pipelineScript: '',
-  pipelineImportedFiles: [],
   roleCards: [],
   roleExtractPrompt: '',
   roleExtractModel: '',
@@ -458,7 +516,7 @@ const EPISODE_SCRIPT_INITIAL: EpisodeScriptSnapshot = {
   motionExtractPrompt: '',
 }
 
-/** 每个 API 实例一份「剧集 id → 共享剧本输入 / 角色卡」快照。 */
+/** 每个 API 实例一份「剧集 id → 角色卡 / 分区提取设置」快照。 */
 const episodeScriptSnapshots = new WeakMap<object, Map<string, EpisodeScriptSnapshot>>()
 
 function episodeScriptSnapshotsOf(owner: object): Map<string, EpisodeScriptSnapshot> {
@@ -471,17 +529,19 @@ function episodeScriptSnapshotsOf(owner: object): Map<string, EpisodeScriptSnaps
 }
 
 /**
- * 切换剧集：先保存当前剧集的共享剧本输入与角色卡，再恢复目标剧集的内容。
- * 剧本分段 / 角色 / 场景 / 道具四个分区读写同一份 store，因此切回来看到的是原内容。
+ * 切换剧集：先保存当前剧集的角色卡与各分区提取设置，再恢复目标剧集的内容。
+ *
+ * **剧本文本与导入文件不随集切换**：那是本剧（项目）一份的创作内容，切到第几集都该是同一份。
+ * 角色卡 / 音色 / 轨迹等按集隔离，切回来看到的是各自的内容。
+ * @param owner - 宿主 API 实例（状态桶的键）。
+ * @param episodeId - 目标集 id；空串表示还没有选中集。
  */
 export function switchPipelineEpisode(owner: object, episodeId: string): void {
   const store = storeOf(owner)
   if (store.state.pipelineEpisodeId === episodeId) return
   const snapshots = episodeScriptSnapshotsOf(owner)
-  // 空 id 也是一档（首集加载前的草稿）：无条件先存，否则首次切集时写的内容会丢
+  // 空 id 也是一档（首集加载前的输入）：无条件先存，否则首次切集时写的内容会丢
   snapshots.set(store.state.pipelineEpisodeId, {
-    pipelineScript: store.state.pipelineScript,
-    pipelineImportedFiles: store.state.pipelineImportedFiles,
     roleCards: store.state.roleCards,
     roleExtractPrompt: store.state.roleExtractPrompt,
     roleExtractModel: store.state.roleExtractModel,
@@ -493,10 +553,7 @@ export function switchPipelineEpisode(owner: object, episodeId: string): void {
     motionExtractModel: store.state.motionExtractModel,
     motionExtractPrompt: store.state.motionExtractPrompt,
   })
-  // 剧本文本与导入文件额外落 localStorage：重启后 WeakMap 快照随之销毁，靠这里恢复。
-  writeScriptDraft(store.state.pipelineEpisodeId, store.state)
-  const persisted = readScriptDraft(episodeId)
-  const restored = { ...(snapshots.get(episodeId) ?? EPISODE_SCRIPT_INITIAL), ...persisted }
+  const restored = snapshots.get(episodeId) ?? EPISODE_SCRIPT_INITIAL
   store.state = { ...store.state, pipelineEpisodeId: episodeId, ...restored }
   for (const listener of store.listeners) listener()
 }

@@ -82,7 +82,7 @@ import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
-import { setWorkbenchField, switchPipelineEpisode, useWorkbenchField } from './workbench-store.ts'
+import { setWorkbenchField, switchPipelineEpisode, switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
 import type { WorkbenchScriptTab } from './workbench-store.ts'
 import {
   DEMO_QUICK_PROMPT, DEMO_SCRIPT,
@@ -1322,7 +1322,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const episodesRef = useRef(episodes)
   episodesRef.current = episodes
-  // 四个剧本分区共享的输入与角色卡按剧集保存/恢复（切集时先存旧的再读新的）
+  // 角色卡与各分区提取设置按剧集保存/恢复；剧本文本属于本剧（项目）一份，切集不变
   useEffect(() => { switchPipelineEpisode(apiRef.current, activeEpisodeId ?? '') }, [activeEpisodeId])
   const [episodeResourceView, setEpisodeResourceView] = useState<'selected' | 'all'>('selected')
   const [episodeRenaming, setEpisodeRenaming] = useState(false)
@@ -3370,13 +3370,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
 
   /**
-   * 演示数据附带的 UI 草稿：剧本页四个分区与快速创作页的表单。按集隔离，用户可随时改。
-   * 必须先切到演示集再写：否则草稿落在「未选集」的键上，随后 loadEpisodes 选中演示集
-   * 时会从它自己的空 localStorage 草稿恢复，把演示剧本冲掉。
+   * 演示数据附带的 UI 草稿：剧本页四个分区与快速创作页的表单。
+   *
+   * 必须先切到演示项目 + 演示集再写：剧本是本剧（项目）一份，
+   * 不先 `switchPipelineProject` 的话草稿会落到「未选项目」档，重启后演示剧本就没了；
+   * 角色卡等按集字段也要先 `switchPipelineEpisode`，否则落在空集档上。
    */
   const fillDemoDrafts = useCallback((ids: DemoRecordIds): void => {
     setActiveId(ids.projectId)
     setActiveEpisodeId(ids.episodeId)
+    switchPipelineProject(apiRef.current, ids.projectId)
     switchPipelineEpisode(apiRef.current, ids.episodeId)
     setWorkbenchField(apiRef.current, 'pipelineScript', DEMO_SCRIPT)
     setWorkbenchField(apiRef.current, 'roleCards', buildDemoRoleCards())
