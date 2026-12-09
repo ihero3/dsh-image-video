@@ -91,3 +91,67 @@ describe('云端技能库页签（B3）', () => {
     expect(host.skills).toHaveLength(0)
   })
 })
+
+describe('投稿到团队（B5）', () => {
+  it('选团队 + 填包路径 → 提交待审，本地技能库不变', async () => {
+    const host = fakeApi({
+      cloudPacks: [SUMMARY],
+      cloudTeams: [{ id: 7, name: '制作组' }, { id: 9, name: '外包组' }],
+    })
+    const view = await openCloud(host)
+
+    const select = await waitFor(() => {
+      const found = view.container.querySelector('[data-skill-cloud-team="true"]') as HTMLSelectElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLSelectElement
+    })
+    // 默认选第一个团队。
+    expect(select.value).toBe('7')
+    fireEvent.change(select, { target: { value: '9' } })
+
+    const input = view.container.querySelector('[data-skill-cloud-submit-source="true"]') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'D:/packs/my-pack.json' } })
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-submit="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(view.container.querySelector('[data-skill-cloud-submitted="true"]')).toBeTruthy() })
+    expect(host.submittedPacks).toEqual([{ teamId: 9, path: 'D:/packs/my-pack.json' }])
+    // 投稿是上行动作：本地一条技能都不该多。
+    expect(host.skills).toHaveLength(0)
+    expect(view.container.querySelector('[data-skill-cloud-submitted="true"]')?.textContent)
+      .toContain(en.skillCloudSubmitDone.replace('{name}', '投稿包').replace('{version}', '1.0')
+        .replace('{skills}', '1').replace('{prompts}', '0').replace('{workflows}', '0'))
+  })
+
+  it('没有团队时按钮不可用并说明原因', async () => {
+    const host = fakeApi({ cloudPacks: [SUMMARY], cloudTeams: [] })
+    const view = await openCloud(host)
+
+    await waitFor(() => { expect(view.container.querySelector('[data-skill-cloud-no-teams="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-skill-cloud-no-teams="true"]')?.textContent).toBe(en.skillCloudSubmitNoTeams)
+    const button = view.container.querySelector('[data-skill-cloud-submit="true"]') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+  })
+
+  it('投稿失败把服务端原因摆在页内', async () => {
+    const host = fakeApi({
+      cloudPacks: [SUMMARY],
+      cloudTeams: [{ id: 7, name: '制作组' }],
+      cloudSubmitError: '该团队待审投稿已达 100 条上限',
+    })
+    const view = await openCloud(host)
+
+    const input = await waitFor(() => {
+      const found = view.container.querySelector('[data-skill-cloud-submit-source="true"]') as HTMLInputElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLInputElement
+    })
+    fireEvent.change(input, { target: { value: 'D:/packs/bad.json' } })
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-submit="true"]') as HTMLElement)
+
+    await waitFor(() => {
+      const alert = view.container.querySelector('[data-skill-cloud-error="true"], [role="alert"]')
+      expect(alert?.textContent).toContain('待审投稿已达 100 条上限')
+    })
+    expect(view.container.querySelector('[data-skill-cloud-submitted="true"]')).toBeNull()
+  })
+})

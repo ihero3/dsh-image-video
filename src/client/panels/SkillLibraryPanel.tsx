@@ -14,10 +14,10 @@ import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
 import type {
-  CloudSkillPackSyncView, SkillPackExportView, SkillPackImportView,
+  CloudSkillPackSyncView, CloudSkillSubmitView, SkillPackExportView, SkillPackImportView,
 } from '../api.ts'
 import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
-import type { CloudPackSummary, CloudSubscription } from '../../workbench/skill-cloud.ts'
+import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../../workbench/skill-cloud.ts'
 
 export interface SkillLibraryPanelProps {
   readonly api: WorkbenchApi
@@ -64,6 +64,12 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [cloudError, setCloudError] = useState<string | undefined>(undefined)
   const [cloudBusy, setCloudBusy] = useState<string | undefined>(undefined)
   const [cloudImported, setCloudImported] = useState<CloudSkillPackSyncView | undefined>(undefined)
+  /** 投稿（B5）：选团队 + 本地包路径；投出去的是待审包，本地库一个字节都不改。 */
+  const [teams, setTeams] = useState<readonly CloudTeam[]>([])
+  const [teamId, setTeamId] = useState<number | undefined>(undefined)
+  const [submitSource, setSubmitSource] = useState('')
+  const [submitBusy, setSubmitBusy] = useState(false)
+  const [submitted, setSubmitted] = useState<CloudSkillSubmitView | undefined>(undefined)
 
   /** 读取当前库；失败保留旧列表并在顶部报原因。 */
   const load = async (target: SkillKind): Promise<void> => {
@@ -102,6 +108,49 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       setCloudError(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
     } finally {
       setCloudLoading(false)
+    }
+  }
+
+  /**
+   * 团队列表：投稿要选目标团队。
+   *
+   * 单独一趟请求、单独 catch：团队接口挂了不该把"列包"一起拖死，
+   * 用户还能正常导入，只是暂时投不了稿。
+   */
+  const loadTeams = async (): Promise<void> => {
+    try {
+      const list = await api.listCloudSkillTeams()
+      setTeams(list)
+      setTeamId(current => current ?? list[0]?.id)
+    } catch {
+      setTeams([])
+    }
+  }
+
+  /** 投稿：把本地技能包上传到团队待审区；不导入、不改本地库。 */
+  const submitPack = async (): Promise<void> => {
+    if (teamId === undefined) {
+      onNotice(t('skillCloudSubmitNoTeams'), 'error')
+      return
+    }
+    setSubmitBusy(true)
+    setSubmitted(undefined)
+    try {
+      const result = await api.submitCloudSkillPack({ teamId, path: submitSource.trim() })
+      setSubmitted(result)
+      onNotice(
+        t('skillCloudSubmitDone')
+          .replace('{name}', result.submission.name)
+          .replace('{version}', result.submission.version)
+          .replace('{skills}', String(result.submission.counts.skills))
+          .replace('{prompts}', String(result.submission.counts.prompts))
+          .replace('{workflows}', String(result.submission.counts.workflows)),
+        'info',
+      )
+    } catch (thrown) {
+      onNotice(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setSubmitBusy(false)
     }
   }
 
@@ -317,7 +366,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
             aria-selected={cloud}
             className={`iv-btn iv-btn--sm${cloud ? ' iv-btn--acc' : ''}`}
             data-skill-cloud-tab="true"
-            onClick={() => { setCloud(true); void loadCloud() }}
+            onClick={() => { setCloud(true); void loadCloud(); void loadTeams() }}
           >
             {t('skillCloudTab')}
           </button>
@@ -393,6 +442,66 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                     : cloudImported.imported.rejected.map(issue => (
                         <span className="iv-meta" key={`${issue.path}:${issue.reason}`}>{issue.path}：{issue.reason}</span>
                       ))}
+                </div>
+              )}
+          <div className="iv-skill-import" data-skill-cloud-submit-row="true">
+            <span className="iv-meta">{t('skillCloudSubmitLabel')}</span>
+            {teams.length === 0
+              ? <span className="iv-meta" data-skill-cloud-no-teams="true">{t('skillCloudSubmitNoTeams')}</span>
+              : (
+                  <select
+                    className="iv-input"
+                    data-skill-cloud-team="true"
+                    aria-label={t('skillCloudSubmitLabel')}
+                    value={teamId === undefined ? '' : String(teamId)}
+                    onChange={event => { setTeamId(Number(event.target.value)) }}
+                  >
+                    {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                )}
+            <input
+              className="iv-input"
+              value={submitSource}
+              data-skill-cloud-submit-source="true"
+              placeholder={t('skillCloudSubmitPlaceholder')}
+              aria-label={t('skillCloudSubmitPlaceholder')}
+              onChange={event => { setSubmitSource(event.target.value) }}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && teamId !== undefined && submitSource.trim() !== '') void submitPack()
+              }}
+            />
+            <button
+              type="button"
+              className="iv-btn iv-btn--sm"
+              data-skill-cloud-submit="true"
+              disabled={submitBusy || teamId === undefined || submitSource.trim() === ''}
+              onClick={() => { void submitPack() }}
+            >
+              {t('skillCloudSubmitAction')}
+            </button>
+          </div>
+          {submitted === undefined
+            ? null
+            : (
+                <div className="iv-skill-pack-preview" data-skill-cloud-submitted="true">
+                  <span className="iv-meta">
+                    {t('skillCloudSubmitDone')
+                      .replace('{name}', submitted.submission.name)
+                      .replace('{version}', submitted.submission.version)
+                      .replace('{skills}', String(submitted.submission.counts.skills))
+                      .replace('{prompts}', String(submitted.submission.counts.prompts))
+                      .replace('{workflows}', String(submitted.submission.counts.workflows))}
+                  </span>
+                  {submitted.rejected.length === 0
+                    ? null
+                    : (
+                        <>
+                          <span className="iv-meta">{t('skillCloudSubmitRejected')}</span>
+                          {submitted.rejected.map(issue => (
+                            <span className="iv-meta" key={`${issue.path}:${issue.reason}`}>{issue.path}：{issue.reason}</span>
+                          ))}
+                        </>
+                      )}
                 </div>
               )}
         </div>

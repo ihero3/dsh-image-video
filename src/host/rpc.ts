@@ -38,7 +38,8 @@ import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, subscribeCloudPack,
+  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, listCloudTeams,
+  submitCloudPack, subscribeCloudPack,
   type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
@@ -2265,6 +2266,49 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...signal === undefined ? {} : { signal },
       })
       return { subscriptions }
+    }
+    // 投稿（B5）：把一份本地技能包投进团队待审区。
+    //
+    // 复用 `planSkillPackImport` 做规范化（它本来就是"把任意包变成可落地的三段条目"），
+    // 但**不落地到本地库**——投稿是上行动作，本地一个字节都不改。包里被拒收的条目
+    // 原样带回去，让用户知道"这几条没投上去"。
+    case 'skills/cloud-submit': {
+      const teamId = Number(field(payload, 'teamId'))
+      if (!Number.isFinite(teamId) || teamId <= 0) throw new Error('投稿需要先选一个团队')
+      const raw = await readSkillPackPayload(payload)
+      const inspection = inspectSkillPack(raw)
+      if (!inspection.compatible) {
+        throw new Error(`这份包不能投稿：${inspection.reason ?? '格式不认识'}`)
+      }
+      // 空 existing：投稿不做"同 id 生成副本"——重命名是导入到本地库才需要的事。
+      const plan = planSkillPackImport(raw, {})
+      if (plan.skills.length === 0 && plan.prompts.length === 0 && plan.workflows.length === 0) {
+        throw new Error('这份包里没有可投稿的条目')
+      }
+      const submission = await submitCloudPack({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        teamId,
+        name: inspection.name,
+        version: inspection.version,
+        ...optionalText(payload, 'slug') === undefined ? {} : { slug: optionalText(payload, 'slug') },
+        skills: plan.skills,
+        prompts: plan.prompts,
+        workflows: plan.workflows,
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { submission, rejected: plan.rejected }
+    }
+    // 可投稿的团队列表（B5）：投稿面板选目标用。
+    case 'skills/cloud-teams': {
+      const teams = await listCloudTeams({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { teams }
     }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':

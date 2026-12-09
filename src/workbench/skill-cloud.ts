@@ -317,3 +317,82 @@ export async function subscribeCloudPack(req: SkillCloudRequest & {
   }, req), 'subscribe 响应')
   return subscription(body.subscription, 0)
 }
+
+/** 一个可投稿的团队（`GET /api/v1/teams`）。 */
+export interface CloudTeam {
+  readonly id: number
+  readonly name: string
+}
+
+/**
+ * `GET /api/v1/teams`：列出我加入的团队，供投稿时选目标。
+ *
+ * 团队端点是 www 的老接口，响应是 `{code,data:{items:[...]}}` 的分页壳，
+ * 与技能库那套 `{error:{code,message}}` 不同——两种形状都在这里消化掉，
+ * 上层只看到 `CloudTeam[]`。
+ */
+export async function listCloudTeams(req: SkillCloudRequest): Promise<readonly CloudTeam[]> {
+  const body = record(await getJson(`${base(req)}/api/v1/teams`, req), 'teams 响应')
+  const data = record(body.data, 'teams.data')
+  return array(data.items, 'teams.data.items').map((raw, index) => {
+    const item = record(raw, `teams[${index}]`)
+    const id = item.id
+    if (typeof id !== 'number' || !Number.isFinite(id) || id <= 0) {
+      throw new Error(`云端技能库返回的 teams[${index}].id 不是正整数`)
+    }
+    return { id, name: text(item.name, `teams[${index}].name`) }
+  })
+}
+
+/** 投稿结果：待审包的标识与状态。 */
+export interface CloudSubmission {
+  readonly id: string
+  readonly slug: string
+  readonly name: string
+  readonly version: string
+  readonly status: string
+  readonly counts: { readonly skills: number; readonly prompts: number; readonly workflows: number }
+}
+
+/**
+ * `POST /api/v1/skills/submit`：把一份包投进团队待审区。
+ *
+ * 投完**不等于**进团队库：服务端建的是 `status=pending` 的包，只有作者看得到，
+ * 团队成员审过才翻成 team。这里不做本地状态变更——待审状态的真源在云端。
+ */
+export async function submitCloudPack(req: SkillCloudRequest & {
+  readonly teamId: number
+  readonly name: string
+  readonly version: string
+  readonly description?: string
+  readonly slug?: string
+  readonly skills: readonly SkillPackSkillEntry[]
+  readonly prompts: readonly SkillPackPromptEntry[]
+  readonly workflows: readonly SkillPackWorkflowEntry[]
+}): Promise<CloudSubmission> {
+  if (!Number.isFinite(req.teamId) || req.teamId <= 0) throw new Error('投稿需要先选一个团队')
+  const body = record(await postJson(`${base(req)}/api/v1/skills/submit`, {
+    teamId: req.teamId,
+    name: text(req.name, '包名'),
+    version: text(req.version, '包版本'),
+    ...req.description === undefined || req.description === '' ? {} : { description: req.description },
+    ...req.slug === undefined || req.slug === '' ? {} : { slug: req.slug },
+    skills: req.skills,
+    prompts: req.prompts,
+    workflows: req.workflows,
+  }, req), 'submit 响应')
+  const pack = record(body.pack, 'submit.pack')
+  const counts = record(body.counts, 'submit.counts')
+  return {
+    id: text(pack.id, 'submit.pack.id'),
+    slug: text(pack.slug, 'submit.pack.slug'),
+    name: text(pack.name, 'submit.pack.name'),
+    version: text(pack.version, 'submit.pack.version'),
+    status: text(pack.status, 'submit.pack.status'),
+    counts: {
+      skills: number(counts.skills, 'submit.counts.skills'),
+      prompts: number(counts.prompts, 'submit.counts.prompts'),
+      workflows: number(counts.workflows, 'submit.counts.workflows'),
+    },
+  }
+}

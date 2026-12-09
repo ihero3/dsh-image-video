@@ -4,7 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, subscribeCloudPack,
+  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, listCloudTeams,
+  submitCloudPack, subscribeCloudPack,
   type CloudPackBundle,
 } from '../src/workbench/skill-cloud.ts'
 import { skillPackChecksum } from '../src/workbench/skill-pack.ts'
@@ -159,5 +160,83 @@ describe('云端订阅（B4）', () => {
       baseUrl: 'https://example.test', bearer: 'tok-1', packSlug: 'nope',
       fetch: failing as unknown as typeof fetch,
     })).rejects.toThrow('技能包不存在')
+  })
+})
+
+describe('投稿与团队（B5）', () => {
+  it('团队列表读 www 的 data.items 分页壳，只留 id 与名字', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      code: 0,
+      data: {
+        items: [{ id: 7, name: '制作组', slug: 'studio', status: 'active' }, { id: 9, name: '外包组' }],
+        total: 2, page: 1, page_size: 2, pages: 1,
+      },
+    }))
+    const teams = await listCloudTeams({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(teams).toEqual([{ id: 7, name: '制作组' }, { id: 9, name: '外包组' }])
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string]
+    expect(url).toBe('https://example.test/api/v1/teams')
+  })
+
+  it('团队列表里出现非正整数 id 就拒，不把脏数据带进投稿', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      code: 0, data: { items: [{ id: '7', name: '制作组' }], total: 1, page: 1, page_size: 1, pages: 1 },
+    }))
+    await expect(listCloudTeams({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('teams[0].id')
+  })
+
+  it('投稿打 POST /skills/submit，三段条目原样上行，空可选字段不占位', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: {
+        id: 'pack-1', slug: 'sub-abcd1234-my-pack', name: '我的投稿', version: '1.0',
+        status: 'pending', visibility: 'private',
+      },
+      counts: { skills: 1, prompts: 1, workflows: 0 },
+    }))
+    const submission = await submitCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 7,
+      name: '我的投稿', version: '1.0',
+      skills: [{ kind: 'director', id: 'shot-list', name: '分镜', description: '', prompt: '拆镜头' }],
+      prompts: [{ id: 'hook', name: '钩子', text: '三秒冲突' }],
+      workflows: [],
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://example.test/api/v1/skills/submit')
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok-1')
+    expect(JSON.parse(String(init.body))).toEqual({
+      teamId: 7,
+      name: '我的投稿',
+      version: '1.0',
+      skills: [{ kind: 'director', id: 'shot-list', name: '分镜', description: '', prompt: '拆镜头' }],
+      prompts: [{ id: 'hook', name: '钩子', text: '三秒冲突' }],
+      workflows: [],
+    })
+    expect(submission).toMatchObject({ status: 'pending', slug: 'sub-abcd1234-my-pack' })
+    expect(submission.counts).toEqual({ skills: 1, prompts: 1, workflows: 0 })
+  })
+
+  it('没有团队时投稿直接拒，不发请求', async () => {
+    const fetchImpl = vi.fn()
+    await expect(submitCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 0,
+      name: 'x', version: '1.0', skills: [], prompts: [], workflows: [],
+      fetch: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('选一个团队')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('服务端驳回投稿时把原因原样带出来', async () => {
+    const fetchImpl = vi.fn(async () => response({ error: { message: '该团队待审投稿已达 100 条上限' } }, 422))
+    await expect(submitCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 7,
+      name: 'x', version: '1.0', skills: [], prompts: [], workflows: [],
+      fetch: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('待审投稿已达 100 条上限')
   })
 })

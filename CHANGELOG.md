@@ -21,6 +21,17 @@
 - **删整集入轨（F-25）**：本集工作区头部只删按钮与解构，`onAddEpisodeToTimeline` prop、宿主端点、中英字典与画布节点入轨都保留，可逆。
 - **验证**：typecheck 0 错；定向 `rpc-episode-generate-order` 4 / `client-pipeline-card` 13 / `rpc-enrich-assets` 10 / `rpc-new-endpoints` 26 / `workflow-storyboard-node` 10 / `client-episode-workspace` 57 / `client-canvas-timeline-link` 5 全通过；全量 **282 文件通过 / 4 跳过，2035 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 gzip 86%、总产物 gzip 89%）。
 - **刻意未做**：没选文本模型时不脑造引用（只提示跳过）；`asset` 类引用不转资源节点；逐秒帧自动出图仍 N-08。
+## 云端技能库投稿入口（B5，2026-12-09）
+
+服务端 B5（投稿 → 团队待审 → 成员审核 → 管理员晋升）落地后，插件这轮补上「投出去」的入口：云端库页签里选团队、填包路径、提交待审。
+
+- **协议层**（`src/workbench/skill-cloud.ts`）：新增 `listCloudTeams`（GET `/api/v1/teams`，读 www 的 `{data:{items}}` 分页壳）与 `submitCloudPack`（POST `/api/v1/skills/submit`）。团队 id 必须是正整数，否则拒——脏 id 带进投稿只会在服务端变成一句看不懂的 422。
+- **宿主**（`src/host/rpc.ts`）：`skills/cloud-teams` + `skills/cloud-submit`。投稿复用 `planSkillPackImport` 做规范化（它本来就是「把任意包变成可落地的三段条目」），但**不写本地库**——投稿是上行动作。先 `inspectSkillPack` 挡不认识的格式，包里被拒收的条目原样带回。
+- **界面**：云端库页签底部新增「投稿到团队」一行（团队下拉 + 包路径 + 提交待审），结果行显示投出去的名字/版本/条数；被拒条目逐条列出。没有团队时按钮禁用并说明原因（投稿需要团队来审）。
+- **为什么不做「投稿成功就进团队库」的乐观显示**：待审状态的真源在云端，审核通过前只有作者可见；本地不记任何投稿状态，避免两处口径打架。
+- **验证**：typecheck 0 错；定向 `skill-cloud` 14 / `host-skill-cloud` 8 / `client-skill-cloud` 6 全通过；全量见下。
+- **未做**：`buildSkillPack` 的作者署名（包格式还没有 author 字段，"作者字段随包导出"这条验收要等格式加字段）；待审区 / 审核动作仍只在服务端，插件没有「审别人的投稿」界面。
+
 ## 剧本改为本剧一份：切集不变（2026-12-09）
 
 用户带两张截图纠正上一版口径：「不是本集剧本，是本剧剧本；每次切换集，应该本剧整体剧本不变的」。截图里第 0 集是 5877 字的整本创意，切到第 1 集变成 1617 字的分集正文——正是我上一轮把「该集已落库剧本」当兜底填进剧本框造成的。

@@ -664,6 +664,12 @@ export type WorkbenchLocaleKey =
   | 'skillCloudSubscribed'
   | 'skillCloudOutdated'
   | 'skillCloudSubscribeFailed'
+  | 'skillCloudSubmitLabel'
+  | 'skillCloudSubmitPlaceholder'
+  | 'skillCloudSubmitAction'
+  | 'skillCloudSubmitDone'
+  | 'skillCloudSubmitNoTeams'
+  | 'skillCloudSubmitRejected'
   | 'skillsHint'
   | 'skillsRefresh'
   | 'skillInsert'
@@ -2366,6 +2372,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubscribed: 'Subscribed',
   skillCloudOutdated: 'Update available',
   skillCloudSubscribeFailed: 'Imported locally, but the subscription was not recorded',
+  skillCloudSubmitLabel: 'Submit to team',
+  skillCloudSubmitPlaceholder: 'Path to a skill-pack .json',
+  skillCloudSubmitAction: 'Submit for review',
+  skillCloudSubmitDone: 'Submitted {name} v{version} for review ({skills} skills / {prompts} prompts / {workflows} templates). It stays private until a teammate approves it.',
+  skillCloudSubmitNoTeams: 'You are not in any team yet: submissions need a team to review them.',
+  skillCloudSubmitRejected: 'These entries were not submitted',
   skillsHint: 'Skills live under skills/ in the workbench data directory; built-in skills are read-only but can be disabled.',
   skillsRefresh: 'Refresh',
   skillInsert: 'Insert skill',
@@ -4040,6 +4052,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubscribed: '已订阅',
   skillCloudOutdated: '有更新',
   skillCloudSubscribeFailed: '已导入到本地，但订阅没记上',
+  skillCloudSubmitLabel: '投稿到团队',
+  skillCloudSubmitPlaceholder: '技能包 .json 的本地路径',
+  skillCloudSubmitAction: '提交待审',
+  skillCloudSubmitDone: '已提交 {name} v{version} 待审（{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板）。团队成员审核通过前，只有你自己能看到。',
+  skillCloudSubmitNoTeams: '你还没有加入任何团队：投稿需要团队来审核。',
+  skillCloudSubmitRejected: '以下条目没有投上去',
   skillsHint: '技能保存在工作台数据目录的 skills/ 下；内置技能只读但可以禁用。',
   skillsRefresh: '刷新',
   skillInsert: '插入 Skill',

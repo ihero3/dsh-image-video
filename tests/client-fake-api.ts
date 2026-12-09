@@ -118,6 +118,10 @@ export function fakeApi(options: {
   cloudError?: string
   /** `B4` 订阅清单初始内容（测试替身）；导入成功后替身会自己追加一条。 */
   cloudSubscriptions?: readonly CloudSubscription[]
+  /** `B5` 团队列表替身（投稿要选目标团队）。 */
+  cloudTeams?: readonly { readonly id: number; readonly name: string }[]
+  /** `B5` 投稿替身：缺省按成功返回一个 pending 包。 */
+  cloudSubmitError?: string
 } = {}) {
   const projects: ProjectRecord[] = []
   const assets: AssetRecord[] = [...(options.assets ?? [])]
@@ -128,6 +132,8 @@ export function fakeApi(options: {
   /** 双技能库（内存态）。 */
   const skillRecords: SkillRecord[] = [...(options.skills ?? [])]
   let skillSequence = skillRecords.length
+  /** `B5`：投稿请求留档，用例据此断言"投了什么、投给哪个团队"。 */
+  const submittedPacks: { readonly teamId: number; readonly path?: string; readonly base64?: string }[] = []
   /** `B4` 订阅清单（内存态）：导入成功后追加，模拟服务端记下"我手上有这一版"。 */
   let cloudSubscriptions: readonly CloudSubscription[] = [...(options.cloudSubscriptions ?? [])]
   /** 技能包（`P2-2`）：替身里是一份 JSON + 最近一次导出的路径。测试可拿它验导入流程。 */
@@ -1122,6 +1128,24 @@ export function fakeApi(options: {
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
       return cloudSubscriptions
     },
+    listCloudSkillTeams: async () => {
+      calls.push('skills/cloud-teams')
+      return options.cloudTeams ?? []
+    },
+    submitCloudSkillPack: async input => {
+      calls.push('skills/cloud-submit')
+      if (options.cloudSubmitError !== undefined) throw new Error(options.cloudSubmitError)
+      submittedPacks.push(input)
+      return {
+        submission: {
+          id: `pack-sub-${submittedPacks.length}`,
+          slug: `sub-abcd1234-${input.teamId}`,
+          name: '投稿包', version: '1.0', status: 'pending',
+          counts: { skills: 1, prompts: 0, workflows: 0 },
+        },
+        rejected: [],
+      }
+    },
     syncCloudSkillPack: async input => {
       calls.push('skills/cloud-sync')
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
@@ -1596,7 +1620,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

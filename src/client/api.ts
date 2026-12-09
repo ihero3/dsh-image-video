@@ -17,7 +17,7 @@ import type {
 import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { SkillPackInspection } from '../workbench/skill-pack.ts'
-import type { CloudPackSummary, CloudSubscription } from '../workbench/skill-cloud.ts'
+import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../workbench/skill-cloud.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -812,6 +812,20 @@ export interface CloudSkillPackSyncView {
   readonly subscribeError?: string
 }
 
+/** 投稿结果（B5）：投出去的是一份待审包，不是已经进团队库的资产。 */
+export interface CloudSkillSubmitView {
+  readonly submission: {
+    readonly id: string
+    readonly slug: string
+    readonly name: string
+    readonly version: string
+    readonly status: string
+    readonly counts: { readonly skills: number; readonly prompts: number; readonly workflows: number }
+  }
+  /** 包里被拒收的条目（不拦整包，原样带回来告诉用户）。 */
+  readonly rejected: readonly { readonly path: string; readonly reason: string }[]
+}
+
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
@@ -1003,6 +1017,15 @@ export interface WorkbenchApi {
   }) => Promise<CloudSkillPackSyncView>
   /** 我的订阅清单（B4）：云端当前版本 + 内容指纹，用于标记"已订阅 / 有更新"。 */
   listCloudSkillSubscriptions: () => Promise<readonly CloudSubscription[]>
+  /** 我加入的团队（B5）：投稿时选目标团队。 */
+  listCloudSkillTeams: () => Promise<readonly CloudTeam[]>
+  /** 把一份技能包投进团队待审区（B5）：只上传，不改本地库。 */
+  submitCloudSkillPack: (input: {
+    readonly teamId: number
+    readonly path?: string
+    readonly base64?: string
+    readonly slug?: string
+  }) => Promise<CloudSkillSubmitView>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
@@ -1521,6 +1544,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     syncCloudSkillPack: async input => call<CloudSkillPackSyncView>('skills/cloud-sync', input),
     listCloudSkillSubscriptions: async () =>
       (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,
+    listCloudSkillTeams: async () => (await call<{ teams: readonly CloudTeam[] }>('skills/cloud-teams', {})).teams,
+    submitCloudSkillPack: async input => call<CloudSkillSubmitView>('skills/cloud-submit', input),
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,

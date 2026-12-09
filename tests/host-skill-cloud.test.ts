@@ -13,6 +13,7 @@ import { WorkflowRunner } from '../src/workbench/runner.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { RenderService } from '../src/media/render.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
+import { buildSkillPack } from '../src/workbench/skill-pack.ts'
 
 const PACK = {
   id: 'pack-uuid-1', slug: 'starter', name: '云端入门包', description: '',
@@ -170,5 +171,71 @@ describe('云端技能库宿主端点（B3）', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.message).toContain('先登录')
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('投稿与团队（B5）', () => {
+  it('cloud-submit 把本地包投到 /skills/submit，本地库一个字节都不改', async () => {
+    const pack = buildSkillPack({
+      skills: [{ kind: 'director', id: 'shot-list', name: '分镜拆解', description: '', prompt: '按场次拆镜头' }],
+      prompts: [{ id: 'hook', name: '开场钩子', text: '三秒内给冲突' }],
+      workflows: [],
+      name: '投稿包',
+      version: '1.0',
+    })
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url)
+      if (target.endsWith('/skills/submit') && init?.method === 'POST') {
+        return response({
+          pack: {
+            id: 'pack-sub-1', slug: 'sub-abcd1234-p', name: '投稿包', version: '1.0',
+            status: 'pending', visibility: 'private',
+          },
+          counts: { skills: 1, prompts: 1, workflows: 0 },
+        }, 201)
+      }
+      throw new Error(`未预期的请求：${target}`)
+    })
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+
+    const result = await ok<{
+      submission: { id: string; status: string; counts: { skills: number; prompts: number } }
+      rejected: unknown[]
+    }>('skills/cloud-submit', {
+      teamId: 7,
+      base64: Buffer.from(JSON.stringify(pack), 'utf8').toString('base64'),
+    })
+    expect(result.submission.status).toBe('pending')
+    expect(result.submission.counts).toEqual({ skills: 1, prompts: 1, workflows: 0 })
+    expect(result.rejected).toEqual([])
+
+    const body = JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body))
+    expect(body.teamId).toBe(7)
+    expect(body.name).toBe('投稿包')
+    expect(body.version).toBe('1.0')
+    expect(body.skills).toEqual([
+      { kind: 'director', id: 'shot-list', name: '分镜拆解', description: '', prompt: '按场次拆镜头' },
+    ])
+
+    // 投稿是上行动作：本地技能库不该多出任何条目。
+    const listed = await ok<{ skills: SkillRecord[] }>('skills/list')
+    expect(listed.skills.filter(skill => !skill.builtin)).toHaveLength(0)
+  })
+
+  it('投稿要求团队：没给 teamId 直接拒，不发请求', async () => {
+    const fetchImpl = vi.fn()
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    await expect(ok('skills/cloud-submit', { base64: 'e30=' })).rejects.toThrow('选一个团队')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('cloud-teams 读 www 的团队分页壳', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      code: 0, data: { items: [{ id: 7, name: '制作组' }], total: 1, page: 1, page_size: 1, pages: 1 },
+    }))
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{ teams: { id: number; name: string }[] }>('skills/cloud-teams')
+    expect(result.teams).toEqual([{ id: 7, name: '制作组' }])
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/teams')
   })
 })
