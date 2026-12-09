@@ -47,7 +47,7 @@ import { parseVtt, serializeVtt } from '../workbench/vtt.ts'
 import { findDuplicateAssets } from '../workbench/duplicates.ts'
 import { sha256File } from '../workbench/package.ts'
 import { listDiagnosticLogs } from './diagnostics-log.ts'
-import { createAuthRpcHandler } from './auth.ts'
+import { createAuthRpcHandler, readThreevideoAccessToken } from './auth.ts'
 import { createAuthSettingsStore } from './auth-settings.ts'
 import { summarizePreflight } from './assembly.ts'
 import { formatDuration, predictRenderMs } from '../media/render-predict.ts'
@@ -237,6 +237,11 @@ export interface WorkbenchRpcDeps {
    * 测试用它给确定答案，避免用例依赖外网。
    */
   readonly updateStatus?: (force: boolean) => Promise<PluginUpdateStatus>
+  /**
+   * 读「登录 www」的 access token（`review/upload` 建包要 `jwtAuth`）。
+   * 缺省时按未登录处理并明确报错——审片链路不再有「悄悄 401」这条路。
+   */
+  readonly reviewAuth?: () => Promise<string | undefined>
 }
 
 /**
@@ -521,6 +526,8 @@ async function shareReview(deps: WorkbenchRpcDeps, input: {
   project: { id: string; name: string }
   job: RenderJob
   baseUrl?: string
+  /** www 登录态 token：建包端点要 jwtAuth，评审人读与留言仍公开。 */
+  bearer?: string
 }): Promise<Record<string, unknown>> {
   const proxyPath = input.job.outputPath
   if (proxyPath === undefined) throw new Error('渲染任务没有产物路径：先重新导出审片包')
@@ -543,6 +550,7 @@ async function shareReview(deps: WorkbenchRpcDeps, input: {
   const hasSubtitle = (await stat(subtitlePath).catch(() => undefined))?.isFile() === true
   const uploaded = await uploadReviewPackage({
     baseUrl: input.baseUrl ?? process.env.DSH_REVIEW_BASE_URL ?? DEFAULT_REVIEW_BASE_URL,
+    ...input.bearer === undefined ? {} : { bearer: input.bearer },
     manifest,
     proxyPath,
     ...hasSubtitle ? { subtitlePath } : {},
@@ -3049,6 +3057,12 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 两个都可能失败且失败原因完全不同（编码参数错 vs 服务器连不上）。分开之后「导出」永远是
     // 本地动作，断网也能用；上传失败还能拿已导出的三件套手工发出去。
     case 'review/upload': {
+      // 建包端点是 `jwtAuth`（主站登录态）：没有 token 就直说去登录，
+      // 不要发出去换一个 401 让用户猜是哪一步、为什么。
+      const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
+      if (bearer === undefined) {
+        throw new Error('还没登录 www 账号：审片要上传到主站，先在「登录」里登一次再上传')
+      }
       const timelineId = text(payload, 'timelineId')
       const timeline = await deps.store.findTimeline(timelineId)
       if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
@@ -3069,7 +3083,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           throw new Error('这条渲染不是审片包：先点「审片包」导出，再上传')
         }
         return await shareReview(deps, {
-          timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'),
+          timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'), bearer,
         })
       }
       // 没指定就用最近一次**已完成的审片包**：`list()` 的顺序不保证，按完成时间挑
@@ -3088,7 +3102,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         throw new Error('还没有导出完成的审片包：先点「审片包」导出，好了再上传')
       }
       return await shareReview(deps, {
-        timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'),
+        timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'), bearer,
       })
     }
     // ---- 已发出去的审片链接（界面重开还能再发一次，不至于每次都要重传）-----
@@ -3535,7 +3549,13 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
     if (connection === undefined) return () => {}
     try {
       // 文本模型服务是可选的：宿主没装配 ctx.llm 时客户端会收到明确报错，手动加段照常可用。
-      const workbench = createWorkbenchHandler({ ...deps, llm: deps.llm ?? ctx.get('llm') })
+      const workbench = createWorkbenchHandler({
+        ...deps,
+        llm: deps.llm ?? ctx.get('llm'),
+        // 审片建包复用「登录 www」的 token：这里把读凭证的能力借给工作台端点，
+        // 免得为一个 token 再走一遍登录闭环（token 明文仍只在宿主内流转）。
+        reviewAuth: deps.reviewAuth ?? (() => readThreevideoAccessToken(ctx)),
+      })
       // 同一个通道按前缀分流：`auth/*` 走登录闭环 dispatcher，其余仍是工作台端点。
       // 共用一条通道让浏览器半边只持有一个 ConnectionHandle（凭证明文只在宿主内流转）。
       // 长期配置（接口地址 / 最近服务商）落在工作台数据目录：重启后仍然有效，无过期。

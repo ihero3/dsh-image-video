@@ -1,3 +1,13 @@
+## 实施第三十轮：审片并入 www 落地生产（A3 改址 + 部署 + A5 实跑，2026-12-09）
+
+- **做了什么**：把「审片并入 www」这条线从代码做到线上可用，三步都收口。① **A3 改址**：审片上传的 base URL 从 `https://www.threevideo.com/api` 改成**根地址** `https://www.threevideo.com`——线上 `/api/v1/reviews` 是 Gin 默认 404，真实路由挂在根 `/v1/reviews`（`/review/:id` 页面同源）。② **A3 鉴权补齐**：`uploadReviewPackage` 新增 `bearer` 入参（建包端点走 `jwtAuth`，缺了就是 401）；`src/host/auth.ts` 新增只读导出 `readThreevideoAccessToken`，`rpc.ts` 注入 `reviewAuth` 复用 www 登录态，并在 `review/upload` 分支开头取 token——没登录直接回「还没登录 www 账号…」，不再把 401 抛给用户猜。③ **生产部署**（`114.55.105.55` / `www.threevideo.com`）：交叉编译 `-tags embed` → gzip（163MB→64MB）→ SFTP 分块上传 + sha256 校验 → 替换二进制重启 → 迁移自动跑到 279、三表建好；`review_storage` 写进 `config.yaml`（`chmod 600`），`cmd/oss-smoke` 对 `threevideo` 桶全 PASS。④ **A5 实跑**：`live-review-upload.test.ts` 指向主站，新增 `DSH_REVIEW_LIVE_TOKEN`，Range 断言改为从详情取现签 `media.proxyUrl` 再打（www 无 `/proxy` 同源中转）→ **1/1 通过**，留下真实审片 `rv_6hbnrhl4l6hrqjpe7uepxwyuje`。
+- **修掉的线上必现 bug**：`ReviewService.Create` 算出 `proxyKey` 却没落库，finalize 永远 409 `NO_PROXY`——直传明明 200，收尾却判定「代理片没传」。修在 service（`proxyKey` 写进 `Review` 结构）+ repository（`SetNillableProxyKey`），并把原先**把这个 bug 当预期**的用例改成断言「建包必须写入 proxyKey」。教训写进方案：直传类流程里，签发地址时用到的 key 必须同步持久化。
+- **两条发版坑（已写进流程）**：① 必须 `go build -tags embed`，漏了跑起来是裸 API、前端全丢；② 迁移文件行尾——我本机工作区把 `241_affiliate_guard_events.sql` 落成 CRLF，`go:embed` 原样打进二进制，迁移校验和 `sha256(TrimSpace(bytes))` 不符 → 启动即崩，发版前 `grep -c $'\r' backend/migrations/*.sql` 必须全 0。
+- **测试**：`review-upload.test.ts`（9 例）、`review-upload-host.test.ts`（6 例）新增 bearer 与未登录断言；`live-review-upload.test.ts` 加 token 与现签 Range。
+- **验证**：`typecheck` 通过；定向 15/15；全量 **274 文件通过 / 4 跳过（278 文件）/ 1957 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过——入口 raw 30,847 B（86%）/ gzip 10,271 B（85%），总 raw 2,162,307 B（89%）/ gzip 495,961 B（89%）。www 侧 `go test ./... -p 2` 全包通过。
+- **顺手发现两个既有问题（未修，建议单独立项）**：`usage_cleanup_service.go:181` 每 10 秒报 `FOR UPDATE is not allowed with UNION/INTERSECT/EXCEPT`；`proxy_expiry_service.go:32` 偶发连接池打满 `too many clients already`。
+- **仍未做**：B 工单（云端库）B1/B2、P2-3 L2 云端镜像、旧 Node 审片服务下线（用户明确保持现状）。
+
 ## 实施第二十九轮：P1-4 资源描述拼词接进生成提示词（2026-12-07）
 
 - **做了什么**：补上 P1-4 剩下的那条代码侧缺口——此前引用只把资源图带进 `media/generate.images`，提示词仍以用户填的 `imagePrompt` 为准，模型不知道「林夏」是谁。新增纯模块 `src/workbench/shot-prompt.ts` 的 `composeShotPrompt`：按引用 `order` 把资源的名称与备注拼进提示词，按资源 id 去重，素材引用与失效资源记 `skipped`；没有可描述资源时提示词逐字节等于入参。拼词复用 `compose.ts` 的 `buildComposePrompt`，与 `media/compose` 同一套措辞，但**仍走 `media/generate`**——换用 `media/compose` 会丢掉任务账本与 `shotId`（P0-4 的 take 登记与取消能力）。只作用于图片提示词，视频仍按 `videoPrompt` 生成。

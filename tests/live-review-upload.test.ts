@@ -11,8 +11,9 @@
  *     npx vitest run tests/live-review-upload.test.ts
  *
  * 可选环境变量：
- *   DSH_REVIEW_LIVE_URL  审片服务地址（必填，不填整个文件跳过）
- *   DSH_REVIEW_LIVE_KEEP 设 1 则跑完不删包，方便在浏览器里点开链接看（默认删）
+ *   DSH_REVIEW_LIVE_URL   审片服务地址（必填，不填整个文件跳过）
+ *   DSH_REVIEW_LIVE_TOKEN www 登录态 access token（建包走 jwtAuth，缺了就是 401）
+ *   DSH_REVIEW_LIVE_KEEP  设 1 则跑完不删包，方便在浏览器里点开链接看（默认删）
  *
  * 注意：删包要 `manageToken`，而 `uploadReviewPackage` **故意不返回**它（一次审片
  * 一条链接，令牌不落盘）。这里用同一个模块的建包结果拿不到令牌，所以清理走
@@ -30,6 +31,7 @@ import { uploadReviewPackage } from '../src/workbench/review-upload.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
 const BASE = process.env.DSH_REVIEW_LIVE_URL ?? ''
+const TOKEN = process.env.DSH_REVIEW_LIVE_TOKEN ?? ''
 const LIVE = BASE !== ''
 const STAMP = '2026-12-05T00:00:00.000Z'
 
@@ -98,7 +100,9 @@ describe.skipIf(!LIVE)('线上：真实上传模块 → 已部署的审片服务
     const info = await stat(proxyPath)
 
     const result = await uploadReviewPackage({
-      baseUrl: BASE, manifest, proxyPath, subtitlePath, notes: NOTES,
+      baseUrl: BASE,
+      ...TOKEN === '' ? {} : { bearer: TOKEN },
+      manifest, proxyPath, subtitlePath, notes: NOTES,
     })
 
     expect(result.reviewId).toMatch(/^rv_[a-z2-7]{26}$/)
@@ -110,8 +114,14 @@ describe.skipIf(!LIVE)('线上：真实上传模块 → 已部署的审片服务
     expect(result.notesImported).toBe(2)
     expect(result.notesSkipped).toEqual([])
 
-    // 代理真的落盘了：Range 必须回 206（iOS Safari 不做 Range 就黑屏）
-    const range = await fetch(`${BASE}/v1/reviews/${result.reviewId}/proxy`, {
+    // 代理真的落盘了：Range 必须回 206（iOS Safari 不做 Range 就黑屏）。
+    // www 已不给同源 `/proxy` 中转，媒体地址由详情 API 现签（presigned GET），
+    // 所以这里先取详情再打 Range——顺便证明签名可用于拖动。
+    const mediaDetail = await (await fetch(`${BASE}/v1/reviews/${result.reviewId}`)).json() as {
+      media?: { proxyUrl?: string }
+    }
+    expect(mediaDetail.media?.proxyUrl ?? '').not.toBe('')
+    const range = await fetch(mediaDetail.media!.proxyUrl!, {
       headers: { Range: 'bytes=0-1023' },
     })
     expect(range.status).toBe(206)
