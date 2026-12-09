@@ -34,7 +34,8 @@ import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, type CloudPackSummary,
+  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, subscribeCloudPack,
+  type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
@@ -1936,13 +1937,42 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }, signal) as { imported: {
         skills: number; prompts: number; workflows: number; copied: readonly string[]; rejected: readonly unknown[]
       } }
+      // 导入成功后再记订阅：内容已经落地了，这一步只是"记下我手上有哪一版"。
+      // 失败不推翻导入结果（技能已经进库了），只把原因带回去让面板提示。
+      let subscribed = false
+      let subscribeError: string | undefined
+      try {
+        await subscribeCloudPack({
+          baseUrl: cloudBaseUrl(deps),
+          bearer,
+          packSlug: bundle.pack.slug,
+          version: pack.version,
+          ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+          ...signal === undefined ? {} : { signal },
+        })
+        subscribed = true
+      } catch (error) {
+        subscribeError = error instanceof Error ? error.message : String(error)
+      }
       return {
         imported: result.imported,
         pack: {
           name: pack.name, version: pack.version, checksum: pack.checksum,
           skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
         },
+        subscribed,
+        ...subscribeError === undefined ? {} : { subscribeError },
       }
+    }
+    // 订阅清单（B4）：只回版本与内容指纹，包内容按需再取。
+    case 'skills/cloud-subscriptions': {
+      const subscriptions = await listCloudSubscriptions({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { subscriptions }
     }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':

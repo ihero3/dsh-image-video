@@ -274,7 +274,8 @@
 | `skills/inspect-pack` | `{path?,base64?,projectId?}` | `{inspection}`（**只读**；识别不了的文件不抛错而是 `compatible:false` + `reason`，界面能直接把原因摆在按钮旁。`checksum.matches:false` 只警告不拦——包被改过要告知，但拦不拦由用户判断） |
 | `skills/import-pack` | `{path?,base64?,projectId?}` | `{imported:{skills,prompts,workflows,copied,rejected}}`（同 id 一律**生成副本**，内置 id 永不占用；没有 `projectId` 时包里的工作流模板进 `rejected` 并说明原因，不静默丢弃） |
 | `skills/cloud-list` | — | `{packs:[{id,slug,name,description,version,visibility,origin,updatedAt}]}`（B3：GET `/api/v1/skills/packs`，复用 www 登录态；未登录明确报错，不发匿名请求） |
-| `skills/cloud-sync` | `{id,version?,projectId?}` | `{imported,pack:{name,version,checksum,skills,prompts,workflows}}`（B3：GET `/api/v1/skills/packs/:id` 取原料 → 插件 `buildSkillPack` 拼包 → 复用 `skills/import-pack`，同 id 生成副本；不写云端订阅状态，那是 B4） |
+| `skills/cloud-sync` | `{id,version?,projectId?}` | `{imported,pack:{name,version,checksum,skills,prompts,workflows},subscribed,subscribeError?}`（B3：GET `/api/v1/skills/packs/:id` 取原料 → 插件 `buildSkillPack` 拼包 → 复用 `skills/import-pack`，同 id 生成副本。B4：导入成功后 `POST /api/v1/skills/subscribe` 记下「我手上有这一版」；订阅失败**不推翻导入结果**，只回 `subscribed:false` + 原因） |
+| `skills/cloud-subscriptions` | — | `{subscriptions:[{packSlug,available,name?,version?,lockedVersion?,visibility?,fingerprint?,outdated,counts?}]}`（B4：GET `/api/v1/skills/sync`；只回版本与内容指纹，包内容按需再取。`available:false` 表示包已删除或对我不可见，记录仍在。老服务端 404 时降级为空清单） |
 
 ### 技能包（`P2-2`）
 

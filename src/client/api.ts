@@ -17,7 +17,7 @@ import type {
 import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { SkillPackInspection } from '../workbench/skill-pack.ts'
-import type { CloudPackSummary } from '../workbench/skill-cloud.ts'
+import type { CloudPackSummary, CloudSubscription } from '../workbench/skill-cloud.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -767,7 +767,7 @@ export interface SkillPackImportView {
   readonly rejected: readonly { readonly path: string; readonly reason: string }[]
 }
 
-/** 云端包拉取结果：本地落了多少 + 远端那份包的元信息。 */
+/** 云端包拉取结果：本地落了多少 + 远端那份包的元信息 + 是否记下了订阅。 */
 export interface CloudSkillPackSyncView {
   readonly imported: SkillPackImportView
   readonly pack: {
@@ -778,6 +778,9 @@ export interface CloudSkillPackSyncView {
     readonly prompts: number
     readonly workflows: number
   }
+  /** 导入成功后是否把订阅记到了云端（B4）；失败不影响已导入的技能。 */
+  readonly subscribed: boolean
+  readonly subscribeError?: string
 }
 
 export interface WorkbenchApi {
@@ -967,6 +970,8 @@ export interface WorkbenchApi {
     readonly version?: string
     readonly projectId?: string
   }) => Promise<CloudSkillPackSyncView>
+  /** 我的订阅清单（B4）：云端当前版本 + 内容指纹，用于标记"已订阅 / 有更新"。 */
+  listCloudSkillSubscriptions: () => Promise<readonly CloudSubscription[]>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
@@ -1458,6 +1463,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     importSkillPack: async input => (await call<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
     listCloudSkillPacks: async () => (await call<{ packs: readonly CloudPackSummary[] }>('skills/cloud-list', {})).packs,
     syncCloudSkillPack: async input => call<CloudSkillPackSyncView>('skills/cloud-sync', input),
+    listCloudSkillSubscriptions: async () =>
+      (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,

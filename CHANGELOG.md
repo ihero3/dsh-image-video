@@ -1,3 +1,13 @@
+## 实施第三十二轮：云端技能库 B4 订阅与同步（2026-12-09）
+
+- **服务端（www 仓）**：新增订阅表 `skill_subscriptions`（迁移 281 + ent schema），业务键 `(user_id, pack_slug)` 唯一——订阅对象是**包**而不是单条目：包有版本，升级时比对包版本，slug 跨版本稳定，包换行 id 订阅也不该断。`pack_id` 只记录订阅当时指向哪一行，`version` 为空表示「跟随最新」。
+- **两个端点**（都要求登录）：`POST /api/v1/skills/subscribe`（`{packSlug,version?,subscribed?}`，`subscribed:false` 即取消）与 `GET /api/v1/skills/sync`。订阅前必须能读该包，跨团队知道 slug 也一律 **404**；重复订阅同一版本不新增行、不产生 UPDATE（否则「清单是否变化」失去判断依据）；取消未订阅的包幂等成功；单用户上限 200 个包。
+- **同步只回清单**：每个订阅给「云端当前版本 + 锁定版本 + 内容指纹 + 三类条目数」，**不下发包内容**——907 条官方技能全量下发会让面板每次打开拉十几 MB。指纹覆盖「我实际能导入的成员」（已按可见性过滤），排序后哈希，所以换团队、改可见性、改正文都会变；版本升了但正文没动则不变（重新导入没有意义）。包被删或变得不可见时清单留一条 `available:false`，不静默删记录。
+- **插件侧**：`skill-cloud.ts` 新增 `listCloudSubscriptions` / `subscribeCloudPack`（`/sync` 404 降级为空清单，老服务端不会让面板整块挂掉）；`skills/cloud-sync` 在导入成功后 `POST /skills/subscribe` 记下锁定版本，**订阅失败不推翻导入结果**（技能已落地，只回 `subscribed:false` + 原因）；新增 `skills/cloud-subscriptions`；云端库页签对已导入的包打「已订阅 / 有更新」标记，新增 3 个中英文案键三处同步。
+- **门禁**：补上 280/281 的「迁移 ↔ ent schema 逐列一致」测试（B1 落地时漏了这条，顺带把 CRLF 检查也钉进去）。
+- **验证**：www `go build ./...` + `-tags embed` 通过；`go test ./... -p 2` EXIT=0；新增 6 个 B4 用例（401 / 订阅+同步幂等 / 跨团队 404 / outdated 与指纹变化 / 不可见订阅 / 数量上限）全过。插件 `typecheck` 通过；定向 17/17（`skill-cloud` 9 / `host-skill-cloud` 5 / `client-skill-cloud` 3）。
+- **仍未做**：B5 投稿与审核（建包 → 团队待审 → 成员审核 → 管理员 promote）；liblib.tv 871 条无正文条目另行整理。
+
 ## 实施第三十一轮：云端技能库 B3 本地接入（2026-12-09）
 
 - **做了什么**：本地插件接上已上线的 www 云端技能库。新增纯模块 `src/workbench/skill-cloud.ts`：列包（`GET /api/v1/skills/packs`）、取包原料（`GET /api/v1/skills/packs/:id`）、把原料拼成 `skill-pack`；服务端只返回条目，checksum 与排序依旧由插件 `buildSkillPack` 现算，Go 侧不复刻 `stableStringify`。宿主新增 `skills/cloud-list` 与 `skills/cloud-sync`，登录态复用审片那条 www token（`reviewAuth`），没登录直接说清楚；`cloud-sync` 取回原料拼包后**递归复用 `skills/import-pack`**，所以同 id 生成副本、坏条目逐条拒收、没有项目时工作流进 rejected 的纪律一条没少。

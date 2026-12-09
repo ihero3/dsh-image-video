@@ -43,6 +43,27 @@ export interface SkillCloudRequest {
   readonly signal?: AbortSignal
 }
 
+/**
+ * 一条订阅状态（`GET /api/v1/skills/sync`）。
+ *
+ * 只带版本与内容指纹，不带包内容：清单要能随手拉，十几 MB 的正文按需再取。
+ * `outdated` 由服务端按"订阅时锁定的版本 vs 云端当前版本"给出；
+ * 指纹变化则意味着**内容**变了（版本号没动也可能变），本地据此提示"可更新"。
+ */
+export interface CloudSubscription {
+  readonly packSlug: string
+  /** false = 包已删除或对我不可见；记录仍在，但拿不到名字与内容。 */
+  readonly available: boolean
+  readonly name?: string
+  readonly version?: string
+  /** 订阅时锁定的版本；空表示跟随最新。 */
+  readonly lockedVersion?: string
+  readonly visibility?: string
+  readonly fingerprint?: string
+  readonly outdated: boolean
+  readonly counts?: { readonly skills: number; readonly prompts: number; readonly workflows: number }
+}
+
 function record(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`云端技能库返回的 ${path} 不是对象`)
@@ -67,7 +88,7 @@ function array(value: unknown, path: string): readonly unknown[] {
   return value
 }
 
-async function getJson(url: string, req: SkillCloudRequest): Promise<unknown> {
+async function getJson(url: string, req: SkillCloudRequest, allowStatus: readonly number[] = []): Promise<unknown> {
   const impl = req.fetch ?? globalThis.fetch
   const headers: Record<string, string> = { accept: 'application/json' }
   if (req.bearer.trim() === '') throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
@@ -77,6 +98,8 @@ async function getJson(url: string, req: SkillCloudRequest): Promise<unknown> {
     headers,
     ...req.signal === undefined ? {} : { signal: req.signal },
   })
+  // 老版本服务端没有这个端点时按"没有数据"处理，而不是让整个面板报错。
+  if (allowStatus.includes(response.status)) return undefined
   if (!response.ok) {
     const body = await response.text().catch(() => '')
     let message = body.slice(0, 300)
@@ -85,6 +108,32 @@ async function getJson(url: string, req: SkillCloudRequest): Promise<unknown> {
       if (typeof parsed.error?.message === 'string' && parsed.error.message !== '') message = parsed.error.message
     } catch { /* 非 JSON 响应就保留原文片段 */ }
     if (response.status === 401) throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+    throw new Error(`云端技能库 HTTP ${response.status}：${message}`)
+  }
+  return response.json()
+}
+
+async function postJson(url: string, body: unknown, req: SkillCloudRequest): Promise<unknown> {
+  const impl = req.fetch ?? globalThis.fetch
+  if (req.bearer.trim() === '') throw new Error('还没登录 www.threevideo.com：先登录再同步订阅')
+  const response = await impl(url, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      authorization: `Bearer ${req.bearer}`,
+    },
+    body: JSON.stringify(body),
+    ...req.signal === undefined ? {} : { signal: req.signal },
+  })
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '')
+    let message = raw.slice(0, 300)
+    try {
+      const parsed = JSON.parse(raw) as { error?: { message?: unknown } }
+      if (typeof parsed.error?.message === 'string' && parsed.error.message !== '') message = parsed.error.message
+    } catch { /* 非 JSON 响应就保留原文片段 */ }
+    if (response.status === 401) throw new Error('还没登录 www.threevideo.com：先登录再同步订阅')
     throw new Error(`云端技能库 HTTP ${response.status}：${message}`)
   }
   return response.json()
@@ -193,4 +242,78 @@ export function buildCloudPack(bundle: CloudPackBundle): SkillPack {
     name: bundle.name,
     version: bundle.version,
   })
+}
+
+function number(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`云端技能库返回的 ${path} 不是数字`)
+  }
+  return value
+}
+
+function subscription(raw: unknown, index: number): CloudSubscription {
+  const path = `subscriptions[${index}]`
+  const item = record(raw, path)
+  const packSlug = text(item.packSlug, `${path}.packSlug`)
+  if (item.available !== true) {
+    // 包没了 / 不可见：服务端只回 slug，其余字段不该猜。
+    return { packSlug, available: false, outdated: false }
+  }
+  const counts = item.counts === undefined || item.counts === null ? undefined : record(item.counts, `${path}.counts`)
+  return {
+    packSlug,
+    available: true,
+    ...(optionalText(item.name, `${path}.name`) === undefined ? {} : { name: text(item.name, `${path}.name`) }),
+    ...(optionalText(item.version, `${path}.version`) === undefined ? {} : { version: text(item.version, `${path}.version`) }),
+    ...(optionalText(item.lockedVersion, `${path}.lockedVersion`) === undefined
+      ? {}
+      : { lockedVersion: text(item.lockedVersion, `${path}.lockedVersion`) }),
+    ...(optionalText(item.visibility, `${path}.visibility`) === undefined
+      ? {}
+      : { visibility: text(item.visibility, `${path}.visibility`) }),
+    ...(optionalText(item.fingerprint, `${path}.fingerprint`) === undefined
+      ? {}
+      : { fingerprint: text(item.fingerprint, `${path}.fingerprint`) }),
+    outdated: item.outdated === true,
+    ...counts === undefined ? {} : {
+      counts: {
+        skills: number(counts.skills, `${path}.counts.skills`),
+        prompts: number(counts.prompts, `${path}.counts.prompts`),
+        workflows: number(counts.workflows, `${path}.counts.workflows`),
+      },
+    },
+  }
+}
+
+/**
+ * `GET /api/v1/skills/sync`：我订阅的包现在是什么版本、内容指纹变了没。
+ *
+ * 老服务端没有这个端点（404）时返回空清单而不是抛错：面板照常能列包、能导入，
+ * 只是没有"已订阅"标记——降级要比整块功能挂掉好。
+ */
+export async function listCloudSubscriptions(req: SkillCloudRequest): Promise<readonly CloudSubscription[]> {
+  const body = await getJson(`${base(req)}/api/v1/skills/sync`, req, [404])
+  if (body === undefined) return []
+  const parsed = record(body, 'sync 响应')
+  return array(parsed.subscriptions ?? [], 'subscriptions').map(subscription)
+}
+
+/**
+ * `POST /api/v1/skills/subscribe`：订阅 / 取消订阅（幂等）。
+ *
+ * 订阅的是包：`version` 非空表示"我手上是这个版本"，云端发新版后同步会报 outdated；
+ * 空表示跟随最新。
+ */
+export async function subscribeCloudPack(req: SkillCloudRequest & {
+  readonly packSlug: string
+  readonly version?: string
+  readonly subscribed?: boolean
+}): Promise<CloudSubscription> {
+  const packSlug = text(req.packSlug, '包 slug')
+  const body = record(await postJson(`${base(req)}/api/v1/skills/subscribe`, {
+    packSlug,
+    ...req.version === undefined || req.version === '' ? {} : { version: req.version },
+    ...req.subscribed === undefined ? {} : { subscribed: req.subscribed },
+  }, req), 'subscribe 响应')
+  return subscription(body.subscription, 0)
 }

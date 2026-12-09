@@ -4,7 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, type CloudPackBundle,
+  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, subscribeCloudPack,
+  type CloudPackBundle,
 } from '../src/workbench/skill-cloud.ts'
 import { skillPackChecksum } from '../src/workbench/skill-pack.ts'
 
@@ -84,5 +85,79 @@ describe('云端技能库协议层（B3）', () => {
 
   it('同一批云端原料两次拼包 checksum 相同', () => {
     expect(buildCloudPack(BUNDLE).checksum).toBe(buildCloudPack(BUNDLE).checksum)
+  })
+})
+
+describe('云端订阅（B4）', () => {
+  it('订阅清单只读版本与指纹；不可用的包只留 slug', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      subscriptions: [
+        {
+          packSlug: 'starter', available: true, name: '入门包', version: '2.0', lockedVersion: '1.0',
+          visibility: 'official', fingerprint: 'fp-1', outdated: true,
+          counts: { skills: 4, prompts: 2, workflows: 1 },
+        },
+        { packSlug: 'gone', available: false },
+      ],
+      unavailable: 1, total: 2,
+    }))
+    const subscriptions = await listCloudSubscriptions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://example.test/api/v1/skills/sync')
+    expect(subscriptions).toHaveLength(2)
+    expect(subscriptions[0]).toMatchObject({
+      packSlug: 'starter', available: true, version: '2.0', lockedVersion: '1.0',
+      outdated: true, fingerprint: 'fp-1',
+    })
+    expect(subscriptions[0]?.counts).toEqual({ skills: 4, prompts: 2, workflows: 1 })
+    // 不可见时不下发名字：服务端不给，这里也不能凭空补。
+    expect(subscriptions[1]).toEqual({ packSlug: 'gone', available: false, outdated: false })
+  })
+
+  it('老服务端没有 /sync 时返回空清单，而不是让面板整块挂掉', async () => {
+    const fetchImpl = vi.fn(async () => response({ error: { message: 'not found' } }, 404))
+    const subscriptions = await listCloudSubscriptions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(subscriptions).toEqual([])
+  })
+
+  it('订阅打 POST /skills/subscribe，带上锁定版本', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      subscription: {
+        packSlug: 'starter', available: true, name: '入门包', version: '1.0.0',
+        lockedVersion: '1.0.0', outdated: false,
+      },
+    }))
+    const subscription = await subscribeCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packSlug: 'starter', version: '1.0.0',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://example.test/api/v1/skills/subscribe')
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok-1')
+    expect(JSON.parse(String(init.body))).toEqual({ packSlug: 'starter', version: '1.0.0' })
+    expect(subscription).toMatchObject({ packSlug: 'starter', available: true, lockedVersion: '1.0.0' })
+  })
+
+  it('取消订阅显式带 subscribed=false；服务端拒收时把原因带出来', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      subscription: { packSlug: 'starter', available: false },
+    }))
+    await subscribeCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packSlug: 'starter', subscribed: false,
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body))).toEqual({
+      packSlug: 'starter', subscribed: false,
+    })
+
+    const failing = vi.fn(async () => response({ error: { message: '技能包不存在' } }, 404))
+    await expect(subscribeCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packSlug: 'nope',
+      fetch: failing as unknown as typeof fetch,
+    })).rejects.toThrow('技能包不存在')
   })
 })

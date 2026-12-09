@@ -17,7 +17,7 @@ import type {
   CloudSkillPackSyncView, SkillPackExportView, SkillPackImportView,
 } from '../api.ts'
 import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
-import type { CloudPackSummary } from '../../workbench/skill-cloud.ts'
+import type { CloudPackSummary, CloudSubscription } from '../../workbench/skill-cloud.ts'
 
 export interface SkillLibraryPanelProps {
   readonly api: WorkbenchApi
@@ -59,6 +59,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   /** 云端库（B3）：第三个页签只列包；真正导入复用宿主 `skills/import-pack` 的纪律。 */
   const [cloud, setCloud] = useState(false)
   const [cloudPacks, setCloudPacks] = useState<readonly CloudPackSummary[]>([])
+  const [cloudSubs, setCloudSubs] = useState<readonly CloudSubscription[]>([])
   const [cloudLoading, setCloudLoading] = useState(false)
   const [cloudError, setCloudError] = useState<string | undefined>(undefined)
   const [cloudBusy, setCloudBusy] = useState<string | undefined>(undefined)
@@ -81,12 +82,22 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     if (!cloud) void load(kind)
   }, [kind, cloud])
 
+  /** 订阅清单：只是"哪些包我已经导入过"，失败时当作没订阅（不影响列包与导入）。 */
+  const loadSubscriptions = async (): Promise<void> => {
+    try {
+      setCloudSubs(await api.listCloudSkillSubscriptions())
+    } catch {
+      setCloudSubs([])
+    }
+  }
+
   /** 云端库：只读列包；失败保留旧列表并把原因摆在页内。 */
   const loadCloud = async (): Promise<void> => {
     setCloudLoading(true)
     setCloudError(undefined)
     try {
-      setCloudPacks(await api.listCloudSkillPacks())
+      const [packs] = await Promise.all([api.listCloudSkillPacks(), loadSubscriptions()])
+      setCloudPacks(packs)
     } catch (thrown) {
       setCloudError(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
     } finally {
@@ -114,7 +125,15 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           .replace('{workflows}', String(result.imported.workflows)),
         result.imported.rejected.length === 0 ? 'info' : 'error',
       )
+      // 订阅没记上不推翻"导入成功"：技能已经在本地了，只是面板不会打"已订阅"标记。
+      if (!result.subscribed) {
+        onNotice(
+          `${t('skillCloudSubscribeFailed')}：${result.subscribeError ?? ''}`.trim(),
+          'error',
+        )
+      }
       await load(kind)
+      await loadSubscriptions()
       await onSkillsChanged()
     } catch (thrown) {
       onNotice(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
@@ -328,23 +347,36 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           <div className="iv-prompt-lib" data-skill-cloud-list="true">
             {cloudPacks.length === 0
               ? <span className="iv-meta" data-skill-cloud-empty="true">{t('skillCloudEmpty')}</span>
-              : cloudPacks.map(item => (
-                  <div className="iv-prompt-row" key={item.id} data-skill-cloud-item={item.slug}>
-                    <span className="iv-ellipsis" title={item.description === '' ? item.name : `${item.name}：${item.description}`}>
-                      {item.name} v{item.version}
-                    </span>
-                    <span className="iv-chip">{item.visibility}</span>
-                    <button
-                      type="button"
-                      className="iv-btn iv-btn--sm"
-                      data-skill-cloud-sync={item.id}
-                      disabled={cloudBusy !== undefined}
-                      onClick={() => { void syncCloud(item) }}
-                    >
-                      {t('skillCloudSync')}
-                    </button>
-                  </div>
-                ))}
+              : cloudPacks.map(item => {
+                  const subscription = cloudSubs.find(candidate => candidate.packSlug === item.slug)
+                  return (
+                    <div className="iv-prompt-row" key={item.id} data-skill-cloud-item={item.slug}>
+                      <span className="iv-ellipsis" title={item.description === '' ? item.name : `${item.name}：${item.description}`}>
+                        {item.name} v{item.version}
+                      </span>
+                      <span className="iv-chip">{item.visibility}</span>
+                      {subscription === undefined || !subscription.available
+                        ? null
+                        : (
+                            <span
+                              className="iv-chip"
+                              data-skill-cloud-state={subscription.outdated ? 'outdated' : 'subscribed'}
+                            >
+                              {t(subscription.outdated ? 'skillCloudOutdated' : 'skillCloudSubscribed')}
+                            </span>
+                          )}
+                      <button
+                        type="button"
+                        className="iv-btn iv-btn--sm"
+                        data-skill-cloud-sync={item.id}
+                        disabled={cloudBusy !== undefined}
+                        onClick={() => { void syncCloud(item) }}
+                      >
+                        {t('skillCloudSync')}
+                      </button>
+                    </div>
+                  )
+                })}
           </div>
           {cloudImported === undefined
             ? null

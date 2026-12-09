@@ -25,7 +25,7 @@ import { distributeDurationToShots, withGeneratedFinalPrompt } from '../src/work
 import { planStoryboard } from '../src/workbench/storyboard.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 import { buildSkillPack, inspectSkillPack, planSkillPackImport } from '../src/workbench/skill-pack.ts'
-import type { CloudPackBundle, CloudPackSummary } from '../src/workbench/skill-cloud.ts'
+import type { CloudPackBundle, CloudPackSummary, CloudSubscription } from '../src/workbench/skill-cloud.ts'
 // 审片包替身用**真实域函数**算清单（替身应该仿真宿主，不能自己编锚点/规格）
 import {
   buildReviewFileName, buildReviewManifest, coerceReviewNotes, parseReviewNotes, planReviewTargets,
@@ -116,6 +116,8 @@ export function fakeApi(options: {
   cloudPacks?: readonly CloudPackSummary[]
   cloudBundle?: CloudPackBundle
   cloudError?: string
+  /** `B4` 订阅清单初始内容（测试替身）；导入成功后替身会自己追加一条。 */
+  cloudSubscriptions?: readonly CloudSubscription[]
 } = {}) {
   const projects: ProjectRecord[] = []
   const assets: AssetRecord[] = [...(options.assets ?? [])]
@@ -126,6 +128,8 @@ export function fakeApi(options: {
   /** 双技能库（内存态）。 */
   const skillRecords: SkillRecord[] = [...(options.skills ?? [])]
   let skillSequence = skillRecords.length
+  /** `B4` 订阅清单（内存态）：导入成功后追加，模拟服务端记下"我手上有这一版"。 */
+  let cloudSubscriptions: readonly CloudSubscription[] = [...(options.cloudSubscriptions ?? [])]
   /** 技能包（`P2-2`）：替身里是一份 JSON + 最近一次导出的路径。测试可拿它验导入流程。 */
   let skillPack: unknown
   let skillPackPath: string | undefined
@@ -1080,6 +1084,11 @@ export function fakeApi(options: {
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
       return options.cloudPacks ?? []
     },
+    listCloudSkillSubscriptions: async () => {
+      calls.push('skills/cloud-subscriptions')
+      if (options.cloudError !== undefined) throw new Error(options.cloudError)
+      return cloudSubscriptions
+    },
     syncCloudSkillPack: async input => {
       calls.push('skills/cloud-sync')
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
@@ -1093,12 +1102,25 @@ export function fakeApi(options: {
         base64: Buffer.from(JSON.stringify(pack), 'utf8').toString('base64'),
         ...input.projectId === undefined ? {} : { projectId: input.projectId },
       })
+      // 与真实宿主一致：导入成功就记订阅，并把指纹换成刚导入的这份内容。
+      const slug = bundle.pack?.slug ?? input.id
+      cloudSubscriptions = [
+        ...cloudSubscriptions.filter(entry => entry.packSlug !== slug),
+        {
+          packSlug: slug, available: true, name: pack.name, version: pack.version,
+          lockedVersion: pack.version, outdated: false,
+          counts: {
+            skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
+          },
+        },
+      ]
       return {
         imported,
         pack: {
           name: pack.name, version: pack.version, checksum: pack.checksum,
           skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
         },
+        subscribed: true,
       }
     },
     importEpisode: async input => {

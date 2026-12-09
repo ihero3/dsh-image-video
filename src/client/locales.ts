@@ -660,6 +660,9 @@ export type WorkbenchLocaleKey =
   | 'skillCloudSync'
   | 'skillCloudSynced'
   | 'skillCloudFailed'
+  | 'skillCloudSubscribed'
+  | 'skillCloudOutdated'
+  | 'skillCloudSubscribeFailed'
   | 'skillsHint'
   | 'skillsRefresh'
   | 'skillInsert'
@@ -2350,6 +2353,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudSync: 'Import pack',
   skillCloudSynced: 'Imported cloud pack {name} v{version}: {skills} skills / {prompts} prompts / {workflows} templates',
   skillCloudFailed: 'Cloud library failed',
+  skillCloudSubscribed: 'Subscribed',
+  skillCloudOutdated: 'Update available',
+  skillCloudSubscribeFailed: 'Imported locally, but the subscription was not recorded',
   skillsHint: 'Skills live under skills/ in the workbench data directory; built-in skills are read-only but can be disabled.',
   skillsRefresh: 'Refresh',
   skillInsert: 'Insert skill',
@@ -4012,6 +4018,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudSync: '导入此包',
   skillCloudSynced: '已导入云端包 {name} v{version}：{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
   skillCloudFailed: '云端技能库操作失败',
+  skillCloudSubscribed: '已订阅',
+  skillCloudOutdated: '有更新',
+  skillCloudSubscribeFailed: '已导入到本地，但订阅没记上',
   skillsHint: '技能保存在工作台数据目录的 skills/ 下；内置技能只读但可以禁用。',
   skillsRefresh: '刷新',
   skillInsert: '插入 Skill',

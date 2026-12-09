@@ -70,8 +70,8 @@ describe('云端技能库宿主端点（B3）', () => {
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok-1')
   })
 
-  it('cloud-sync 取原料拼包后落到本地库，同 id 仍是副本', async () => {
-    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+  it('cloud-sync 取原料拼包后落到本地库，同 id 仍是副本，并记下订阅', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = String(url)
       if (target.endsWith('/packs/pack-uuid-1?version=1.0.0')) {
         return response({
@@ -79,6 +79,10 @@ describe('云端技能库宿主端点（B3）', () => {
           skills: [{ kind: 'director', id: 'cloud-director', name: '云端导演', description: '', prompt: '云端提示词' }],
           prompts: [], workflows: [], counts: { skills: 1, prompts: 0, workflows: 0 },
         })
+      }
+      // B4：导入成功后宿主再把"我手上有哪一版"记到云端。
+      if (target.endsWith('/skills/subscribe') && init?.method === 'POST') {
+        return response({ subscription: { packSlug: 'starter', available: true, version: '1.0.0', lockedVersion: '1.0.0' } })
       }
       throw new Error(`未预期的请求：${target}`)
     })
@@ -88,12 +92,23 @@ describe('云端技能库宿主端点（B3）', () => {
     const synced = await ok<{
       imported: { skills: number; copied: string[]; rejected: unknown[] }
       pack: { name: string; version: string; checksum: string; skills: number }
+      subscribed: boolean
+      subscribeError?: string
     }>('skills/cloud-sync', { id: 'pack-uuid-1', version: '1.0.0' })
     expect(synced.pack).toMatchObject({ name: PACK.name, version: '1.0.0', skills: 1 })
     expect(synced.pack.checksum).toMatch(/^[a-f0-9]{64}$/)
     expect(synced.imported.skills).toBe(1)
     expect(synced.imported.copied).toEqual(['cloud-director → cloud-director-copy'])
     expect(synced.imported.rejected).toEqual([])
+    expect(synced.subscribed).toBe(true)
+    expect(synced.subscribeError).toBeUndefined()
+
+    // 订阅打的是 slug + 刚导入的版本（锁定版本，云端发新版才能报"有更新"）。
+    const subscribeCall = fetchImpl.mock.calls.find(([url]) => String(url).endsWith('/skills/subscribe'))
+    expect(subscribeCall).toBeDefined()
+    expect(JSON.parse(String((subscribeCall?.[1] as RequestInit).body))).toEqual({
+      packSlug: 'starter', version: '1.0.0',
+    })
 
     const listed = await ok<{ skills: SkillRecord[] }>('skills/list')
     const skills = listed.skills
@@ -101,6 +116,51 @@ describe('云端技能库宿主端点（B3）', () => {
     expect(userIds).toHaveLength(2)
     expect(userIds).toEqual(expect.arrayContaining(['cloud-director', 'cloud-director-copy']))
     expect(skills.find(skill => skill.id === 'cloud-director')?.prompt).toBe('本地版本')
+  })
+
+  it('订阅失败不推翻导入结果：技能已落地，只把原因带回去', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url)
+      if (target.endsWith('/packs/pack-uuid-1?version=1.0.0')) {
+        return response({
+          pack: PACK, name: PACK.name, version: PACK.version,
+          skills: [{ kind: 'director', id: 'cloud-director', name: '云端导演', description: '', prompt: '云端提示词' }],
+          prompts: [], workflows: [], counts: { skills: 1, prompts: 0, workflows: 0 },
+        })
+      }
+      return response({ error: { message: '订阅关系写不进去' } }, 422)
+    })
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const synced = await ok<{ imported: { skills: number }; subscribed: boolean; subscribeError?: string }>(
+      'skills/cloud-sync', { id: 'pack-uuid-1', version: '1.0.0' },
+    )
+    expect(synced.imported.skills).toBe(1)
+    expect(synced.subscribed).toBe(false)
+    expect(synced.subscribeError).toContain('订阅关系写不进去')
+  })
+
+  it('cloud-subscriptions 只回版本与指纹，老服务端 404 时降级为空清单', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      subscriptions: [
+        {
+          packSlug: 'starter', available: true, name: '云端入门包', version: '2.0', lockedVersion: '1.0.0',
+          visibility: 'official', fingerprint: 'fp-1', outdated: true,
+          counts: { skills: 1, prompts: 0, workflows: 0 },
+        },
+      ],
+      unavailable: 0, total: 1,
+    }))
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{ subscriptions: { packSlug: string; outdated: boolean; fingerprint?: string }[] }>(
+      'skills/cloud-subscriptions',
+    )
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toBe('https://skill.example.test/api/v1/skills/sync')
+    expect(result.subscriptions[0]).toMatchObject({ packSlug: 'starter', outdated: true, fingerprint: 'fp-1' })
+
+    const missing = vi.fn(async () => response({ error: { message: 'not found' } }, 404))
+    const fallback = await machine({ cloudFetch: missing as unknown as typeof fetch, bearer: 'tok-1' })
+    const empty = await fallback.ok<{ subscriptions: unknown[] }>('skills/cloud-subscriptions')
+    expect(empty.subscriptions).toEqual([])
   })
 
   it('没登录就不发请求，错误直接说清去登录', async () => {
