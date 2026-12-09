@@ -654,6 +654,12 @@ export type WorkbenchLocaleKey =
   | 'skillPackImported'
   | 'skillPackCopied'
   | 'skillPackFailed'
+  | 'skillCloudTab'
+  | 'skillCloudDesc'
+  | 'skillCloudEmpty'
+  | 'skillCloudSync'
+  | 'skillCloudSynced'
+  | 'skillCloudFailed'
   | 'skillsHint'
   | 'skillsRefresh'
   | 'skillInsert'
@@ -2338,6 +2344,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillPackImported: 'Imported {skills} skills / {prompts} prompts / {workflows} templates',
   skillPackCopied: '{count} imported as copies (nothing was overwritten)',
   skillPackFailed: 'Skill pack failed',
+  skillCloudTab: 'Cloud library',
+  skillCloudDesc: 'Pull a published pack from the www skill library. Sign in to www first; importing still follows the local no-overwrite rules.',
+  skillCloudEmpty: 'No cloud packs are visible to this account yet.',
+  skillCloudSync: 'Import pack',
+  skillCloudSynced: 'Imported cloud pack {name} v{version}: {skills} skills / {prompts} prompts / {workflows} templates',
+  skillCloudFailed: 'Cloud library failed',
   skillsHint: 'Skills live under skills/ in the workbench data directory; built-in skills are read-only but can be disabled.',
   skillsRefresh: 'Refresh',
   skillInsert: 'Insert skill',
@@ -3994,6 +4006,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillPackImported: '已导入 {skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
   skillPackCopied: '{count} 条生成了副本（没有覆盖你原有的）',
   skillPackFailed: '技能包操作失败',
+  skillCloudTab: '云端库',
+  skillCloudDesc: '从 www 技能库拉取已发布的技能包；先登录 www。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
+  skillCloudEmpty: '当前账号还看不到云端技能包。',
+  skillCloudSync: '导入此包',
+  skillCloudSynced: '已导入云端包 {name} v{version}：{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
+  skillCloudFailed: '云端技能库操作失败',
   skillsHint: '技能保存在工作台数据目录的 skills/ 下；内置技能只读但可以禁用。',
   skillsRefresh: '刷新',
   skillInsert: '插入 Skill',

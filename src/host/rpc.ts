@@ -33,6 +33,9 @@ import { SkillLibrary } from '../workbench/skills.ts'
 import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
+import {
+  buildCloudPack, getCloudPackBundle, listCloudPacks, type CloudPackSummary,
+} from '../workbench/skill-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -242,6 +245,12 @@ export interface WorkbenchRpcDeps {
    * 缺省时按未登录处理并明确报错——审片链路不再有「悄悄 401」这条路。
    */
   readonly reviewAuth?: () => Promise<string | undefined>
+  /**
+   * 云端技能库地址与 fetch 注入点（B3）。缺省走 `DSH_SKILL_LIBRARY_BASE_URL` /
+   * `DSH_REVIEW_BASE_URL` / 内置域名与全局 fetch；测试用注入钉住 endpoint/payload。
+   */
+  readonly cloudBaseUrl?: string
+  readonly cloudFetch?: typeof fetch
 }
 
 /**
@@ -453,6 +462,21 @@ async function readSkillPackPayload(payload: unknown): Promise<unknown> {
   } catch (error) {
     throw new Error(`技能包不是合法 JSON：${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+/** 云端技能库地址：与审片共用域名，允许环境变量覆盖（测试也可直接注入 deps）。 */
+function cloudBaseUrl(deps: WorkbenchRpcDeps): string {
+  return deps.cloudBaseUrl ?? process.env.DSH_SKILL_LIBRARY_BASE_URL
+    ?? process.env.DSH_REVIEW_BASE_URL ?? DEFAULT_REVIEW_BASE_URL
+}
+
+/** 云端技能库登录态：复用审片用的 www token，没有就明确报错，不静默 401。 */
+async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
+  const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
+  if (bearer === undefined || bearer.trim() === '') {
+    throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+  }
+  return bearer
 }
 
 /** 评论文件体积上限：正常一包评论几百 KB 就够，8 MB 之外基本是拿错文件了。 */
@@ -1880,6 +1904,45 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         }
       }
       return { imported: { skills, prompts, workflows, copied: plan.copied, rejected } }
+    }
+    // ---- 云端技能库（B3）：列包 → 取原料 → 本地拼包 → 复用现有导入纪律 ---------------
+    case 'skills/cloud-list': {
+      const packs: readonly CloudPackSummary[] = await listCloudPacks({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { packs }
+    }
+    case 'skills/cloud-sync': {
+      const bearer = await cloudBearer(deps)
+      const id = text(payload, 'id')
+      const version = optionalText(payload, 'version')
+      const projectId = optionalText(payload, 'projectId')
+      const bundle = await getCloudPackBundle({
+        baseUrl: cloudBaseUrl(deps),
+        bearer,
+        id,
+        ...version === undefined ? {} : { version },
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      const pack = buildCloudPack(bundle)
+      // 与手动导入走同一个 case：同 id 生成副本、坏条目逐条拒收、工作流缺项目进 rejected。
+      const result = await answer(deps, 'skills/import-pack', {
+        base64: Buffer.from(JSON.stringify(pack), 'utf8').toString('base64'),
+        ...projectId === undefined ? {} : { projectId },
+      }, signal) as { imported: {
+        skills: number; prompts: number; workflows: number; copied: readonly string[]; rejected: readonly unknown[]
+      } }
+      return {
+        imported: result.imported,
+        pack: {
+          name: pack.name, version: pack.version, checksum: pack.checksum,
+          skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
+        },
+      }
     }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':

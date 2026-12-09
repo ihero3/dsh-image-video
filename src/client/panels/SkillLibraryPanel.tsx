@@ -14,9 +14,10 @@ import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
 import type {
-  SkillPackExportView, SkillPackImportView,
+  CloudSkillPackSyncView, SkillPackExportView, SkillPackImportView,
 } from '../api.ts'
 import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
+import type { CloudPackSummary } from '../../workbench/skill-cloud.ts'
 
 export interface SkillLibraryPanelProps {
   readonly api: WorkbenchApi
@@ -55,6 +56,13 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [packInspection, setPackInspection] = useState<SkillPackInspection | undefined>(undefined)
   const [packImported, setPackImported] = useState<SkillPackImportView | undefined>(undefined)
   const [packBusy, setPackBusy] = useState<'export' | 'inspect' | 'import' | undefined>(undefined)
+  /** 云端库（B3）：第三个页签只列包；真正导入复用宿主 `skills/import-pack` 的纪律。 */
+  const [cloud, setCloud] = useState(false)
+  const [cloudPacks, setCloudPacks] = useState<readonly CloudPackSummary[]>([])
+  const [cloudLoading, setCloudLoading] = useState(false)
+  const [cloudError, setCloudError] = useState<string | undefined>(undefined)
+  const [cloudBusy, setCloudBusy] = useState<string | undefined>(undefined)
+  const [cloudImported, setCloudImported] = useState<CloudSkillPackSyncView | undefined>(undefined)
 
   /** 读取当前库；失败保留旧列表并在顶部报原因。 */
   const load = async (target: SkillKind): Promise<void> => {
@@ -70,8 +78,50 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   }
 
   useEffect(() => {
-    void load(kind)
-  }, [kind])
+    if (!cloud) void load(kind)
+  }, [kind, cloud])
+
+  /** 云端库：只读列包；失败保留旧列表并把原因摆在页内。 */
+  const loadCloud = async (): Promise<void> => {
+    setCloudLoading(true)
+    setCloudError(undefined)
+    try {
+      setCloudPacks(await api.listCloudSkillPacks())
+    } catch (thrown) {
+      setCloudError(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+    } finally {
+      setCloudLoading(false)
+    }
+  }
+
+  /** 拉取云端包并导入：同 id 生成副本，不覆盖用户改过的版本。 */
+  const syncCloud = async (item: CloudPackSummary): Promise<void> => {
+    setCloudBusy(item.id)
+    setCloudError(undefined)
+    try {
+      const result = await api.syncCloudSkillPack({
+        id: item.id,
+        ...item.version === undefined || item.version === '' ? {} : { version: item.version },
+        ...projectId === undefined ? {} : { projectId },
+      })
+      setCloudImported(result)
+      onNotice(
+        t('skillCloudSynced')
+          .replace('{name}', result.pack.name)
+          .replace('{version}', result.pack.version)
+          .replace('{skills}', String(result.imported.skills))
+          .replace('{prompts}', String(result.imported.prompts))
+          .replace('{workflows}', String(result.imported.workflows)),
+        result.imported.rejected.length === 0 ? 'info' : 'error',
+      )
+      await load(kind)
+      await onSkillsChanged()
+    } catch (thrown) {
+      onNotice(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setCloudBusy(undefined)
+    }
+  }
 
   /** 导入后刷新列表，并让依赖启用状态的界面一起更新。 */
   const importSkill = async (): Promise<void> => {
@@ -234,27 +284,88 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               key={candidate}
               type="button"
               role="tab"
-              aria-selected={kind === candidate}
-              className={`iv-btn iv-btn--sm${kind === candidate ? ' iv-btn--acc' : ''}`}
+              aria-selected={!cloud && kind === candidate}
+              className={`iv-btn iv-btn--sm${!cloud && kind === candidate ? ' iv-btn--acc' : ''}`}
               data-skill-kind-tab={candidate}
-              onClick={() => { setKind(candidate) }}
+              onClick={() => { setCloud(false); setKind(candidate) }}
             >
               {t(KIND_META[candidate].label)}
             </button>
           ))}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cloud}
+            className={`iv-btn iv-btn--sm${cloud ? ' iv-btn--acc' : ''}`}
+            data-skill-cloud-tab="true"
+            onClick={() => { setCloud(true); void loadCloud() }}
+          >
+            {t('skillCloudTab')}
+          </button>
         </div>
         <button
           type="button"
           className="iv-btn iv-btn--ghost iv-btn--sm"
           data-skills-refresh="true"
-          disabled={loading}
-          onClick={() => { void load(kind) }}
+          disabled={cloud ? cloudLoading : loading}
+          onClick={() => { void (cloud ? loadCloud() : load(kind)) }}
         >
           {t('skillsRefresh')}
         </button>
       </div>
-      <span className="iv-meta" data-skill-kind-desc="true">{t(KIND_META[kind].desc)}</span>
+      {cloud ? null : <span className="iv-meta" data-skill-kind-desc="true">{t(KIND_META[kind].desc)}</span>}
 
+      {cloud ? (
+        <div className="iv-skill-cloud" data-skill-cloud="true">
+          <span className="iv-meta">{t('skillCloudDesc')}</span>
+          {cloudError === undefined ? null : (
+            <div className="iv-alert" data-skill-cloud-error="true" role="alert">
+              <Icon name="alert" size={12} />
+              <span>{cloudError}</span>
+            </div>
+          )}
+          {cloudLoading ? <span className="iv-meta" data-skill-cloud-loading="true">{t('skillsRefresh')}…</span> : null}
+          <div className="iv-prompt-lib" data-skill-cloud-list="true">
+            {cloudPacks.length === 0
+              ? <span className="iv-meta" data-skill-cloud-empty="true">{t('skillCloudEmpty')}</span>
+              : cloudPacks.map(item => (
+                  <div className="iv-prompt-row" key={item.id} data-skill-cloud-item={item.slug}>
+                    <span className="iv-ellipsis" title={item.description === '' ? item.name : `${item.name}：${item.description}`}>
+                      {item.name} v{item.version}
+                    </span>
+                    <span className="iv-chip">{item.visibility}</span>
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--sm"
+                      data-skill-cloud-sync={item.id}
+                      disabled={cloudBusy !== undefined}
+                      onClick={() => { void syncCloud(item) }}
+                    >
+                      {t('skillCloudSync')}
+                    </button>
+                  </div>
+                ))}
+          </div>
+          {cloudImported === undefined
+            ? null
+            : (
+                <div className="iv-skill-pack-preview" data-skill-cloud-imported="true">
+                  <span className="iv-meta">
+                    {t('skillPackImported')
+                      .replace('{skills}', String(cloudImported.imported.skills))
+                      .replace('{prompts}', String(cloudImported.imported.prompts))
+                      .replace('{workflows}', String(cloudImported.imported.workflows))}
+                  </span>
+                  {cloudImported.imported.rejected.length === 0
+                    ? null
+                    : cloudImported.imported.rejected.map(issue => (
+                        <span className="iv-meta" key={`${issue.path}:${issue.reason}`}>{issue.path}：{issue.reason}</span>
+                      ))}
+                </div>
+              )}
+        </div>
+      ) : (
+        <>
       {error === undefined ? null : <div className="iv-alert" data-skill-error="true" role="alert">
         <Icon name="alert" size={12} />
         <span>{error}</span>
@@ -547,6 +658,8 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       </div>
 
       <span className="iv-meta">{t('skillsHint')}</span>
+        </>
+      )}
     </div>
   )
 }
