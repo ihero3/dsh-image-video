@@ -7,6 +7,7 @@
 - **门禁**：补上 280/281 的「迁移 ↔ ent schema 逐列一致」测试（B1 落地时漏了这条，顺带把 CRLF 检查也钉进去）。
 - **验证**：www `go build ./...` + `-tags embed` 通过；`go test ./... -p 2` EXIT=0；新增 6 个 B4 用例（401 / 订阅+同步幂等 / 跨团队 404 / outdated 与指纹变化 / 不可见订阅 / 数量上限）全过。插件 `typecheck` 通过；定向 17/17（`skill-cloud` 9 / `host-skill-cloud` 5 / `client-skill-cloud` 3）。
 - **仍未做**：B5 投稿与审核（建包 → 团队待审 → 成员审核 → 管理员 promote）；liblib.tv 871 条无正文条目另行整理。
+- **上线（123 主站，用户确认后执行）**：备份 `/opt/backups/b4-subscriptions-20261209_163723/`（旧二进制 + config + 351M dump + schema.sql）；新二进制 sha256 `9e868152…`，一次性 ed25519 + `scp -O` 上传后即删；重启迁移 380→**381**，`skill_subscriptions` 建表 + 3 索引；`subscribe`/`sync` 本机与公网均 **401**（挂载正常非 404），首页 200，订阅表 0 行。带登录态的订阅/同步未在线上实跑（需真实用户 JWT）。
 
 ## 实施第三十一轮：云端技能库 B3 本地接入（2026-12-09）
 
