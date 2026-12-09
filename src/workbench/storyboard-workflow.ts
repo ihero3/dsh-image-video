@@ -5,12 +5,13 @@
  * - `storyboard` 是**一镜一节点**，承载该镜的提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数，
  *   执行时把这些输入合成最终提示词；
  * - `image-generate` / `video-generate` 引用分镜节点的最终提示词，各自产出首帧图与镜头视频；
- * - 每镜独立成支，各自的 `video-generate` 汇聚到同一个 `preview`。
+ * - 各镜的 `video-generate` 按整集镜头顺序**串成一条链**（`vid-1 → vid-2 → …`），
+ *   让上一镜的尾帧成为下一镜的首帧（跨段连续），链上每个节点也都汇聚到同一个 `preview`。
  *
  * 早期版本把镜头串成 `img1 → vid1 → img2 → vid2 → preview`，但 `video-generate` 的输出是
  * `media`，`image-generate` 的输入只收文本/图片，端口不兼容 → `validateWorkflow` 产出
- * `port-mismatch` → 画布运行按钮禁用（评审清单 B1）。镜头本就是"逐镜独立生成"的语义，
- * 改成并行分支既消除不匹配，也不会把上一镜的成片误当下一镜的生图提示词。
+ * `port-mismatch` → 画布运行按钮禁用（评审清单 B1）。现在只把**视频串视频**（`media → media`），
+ * 生图节点仍是各自的并行分支：不匹配消失，也不会把上一镜的成片误当下一镜的生图提示词。
  *
  * 节点 id 由镜头 id 推导，因此同一份分镜重复同步得到**完全相同**的图（幂等），
  * 而增删镜头会自然反映到下一次同步结果里。工作流 id 按集固定，重复同步只更新同一份文档。
@@ -185,6 +186,18 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
     position: { x: 780, y: Math.round((shots.length - 1) * 110) },
     params: defaultParams('preview'),
   })
+  // 视频按整集镜头顺序串成一条链（跨段连续）：`vid-1 → vid-2 → …`。
+  // 目的就是"上一镜的尾帧是下一镜的首帧"——执行时下游视频节点会抽上游视频的尾帧当首帧
+  // （抽不到才回落本镜首帧图，见 `runner.ts`）。`media → media` 端口兼容，校验不受影响。
+  // 首镜没有上游视频，仍走自己的首帧图。
+  for (let index = 1; index < videoIds.length; index += 1) {
+    const previous = videoIds[index - 1] as string
+    const current = videoIds[index] as string
+    // 同一镜 id 重复出现在两处（脏数据/复用 id）时不串：自环或回边会让整张图变成环，
+    // 校验一报 cycle 这一集就整个跑不了，比少一条连续性更糟。
+    if (previous === current || edges.some(item => item.source === current && item.target === previous)) continue
+    link(previous, current)
+  }
   // media → media，端口兼容；每个镜头各自产出一路预览输入。
   for (const videoId of videoIds) link(videoId, previewId)
 

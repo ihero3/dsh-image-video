@@ -473,6 +473,11 @@ export interface WorkflowRunNodeRecord {
   readonly attempts?: number
   /** 这条结果来自跨运行缓存（没有真的调外部生成，`R-FLW-5`）。 */
   readonly cached?: boolean
+  /**
+   * 执行时的额外说明（不参与成败判定）。目前只有视频节点用：
+   * 首帧是承接上一镜的尾帧，还是尾帧抽不到已回落本镜首帧图——连续性要能核对，就不暗中发生。
+   */
+  readonly note?: string
 }
 
 /** 一次运行的记录（含图快照，`R-FLW-6`）。 */

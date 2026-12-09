@@ -12,7 +12,8 @@
 import { extractOutcome } from './ledger.ts'
 import { nodeCacheKey } from './node-cache.ts'
 import { composeStoryboardPrompt } from './storyboard-prompt.ts'
-import { stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
+import { basename } from 'node:path'
 import {
   NODE_EXECUTORS,
   validateWorkflow,
@@ -53,9 +54,29 @@ export function isTransientFailure(message: string): boolean {
     .test(message)
 }
 
+/** 结构化日志钩子之外，把任意抛出物折成一句人能读的话。 */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** 执行一个生成节点所需的最小工具面（`ToolDefinition` 的子集）。 */
 export interface GenerationTool {
   execute(args: unknown, exec: unknown): Promise<unknown>
+}
+
+/** 一次 `buildArgs` 的结果：真参数、缓存指纹参数，以及执行时要交代的附加信息。 */
+interface BuiltArgs {
+  /** 直接交给生成工具的参数。 */
+  readonly args: Record<string, unknown>
+  /**
+   * 算缓存指纹用的参数：与 `args` 同构，但**临时**路径换成稳定标记。
+   * 尾帧抽出来的是随机临时文件，用它算指纹会导致每次都 miss，缓存等于没有。
+   */
+  readonly cacheArgs: Record<string, unknown>
+  /** 写进节点记录的说明（目前是首帧来源：承接尾帧 / 已回落）。 */
+  readonly note?: string
+  /** 临时尾帧的清理动作（节点执行完调用，包括命中缓存与失败路径）。 */
+  readonly cleanup?: () => Promise<void>
 }
 
 /** 运行器依赖。 */
@@ -69,6 +90,11 @@ export interface WorkflowRunnerDeps {
    * 不伪造成功；装配后与对话里的语音工具共用同一落盘/账本/取消语义。
    */
   readonly generateSpeech?: GenerationTool
+  /**
+   * 抽取视频**尾帧**（分镜视频首尾帧链接用）。可选：宿主没装配时，下一镜按回落到
+   * 本镜首帧图处理，节点记录会写明"已回落"，不假装连续。
+   */
+  readonly extractTailFrame?: (path: string, signal?: AbortSignal) => Promise<string>
   /** 运行 id 生成（测试注入）。 */
   readonly newRunId?: () => string
   /** 时钟（测试注入）。 */
@@ -354,87 +380,94 @@ export class WorkflowRunner {
       }
     }
     const maxAttempts = Math.max(1, this.deps.nodeAttempts ?? DEFAULT_NODE_ATTEMPTS)
-    const args = this.buildArgs(node, workflow, done)
-
-    // 跨运行缓存（`R-FLW-5`）：同参数同上游 → 直接复用上次产物，不再调外部生成
-    const cacheKey = nodeCacheKey({ kind: node.kind, args })
-    // 防御：缓存是 store 的可选能力，缺了也不该让整次运行崩掉（测试替身就没有）
-    const cacheLookup = this.deps.cache === false || options.bypassCache === true
-      ? undefined
-      : this.deps.store.lookupNodeCache?.bind(this.deps.store)
-    if (cacheLookup !== undefined) {
-      const hit = await cacheLookup(cacheKey).catch(() => undefined)
-      const stillThere = hit === undefined ? false : await stat(hit.outputPath).then(() => true).catch(() => false)
-      if (hit !== undefined && stillThere) {
-        const finishedAt = (this.deps.now?.() ?? new Date()).toISOString()
-        return {
-          nodeId: node.id, kind: node.kind, status: 'succeeded', startedAt, finishedAt,
-          attempts: 1, cached: true, outputPath: hit.outputPath,
-          ...hit.bytes === undefined ? {} : { bytes: hit.bytes },
-        }
-      }
-    }
-
-    let lastMessage = ''
-    const timeoutMs = Math.max(1, this.deps.nodeTimeoutMs?.(node.kind)
-      ?? DEFAULT_NODE_TIMEOUT_MS[node.kind] ?? FALLBACK_NODE_TIMEOUT_MS)
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      // 每次尝试独立控制器 + 超时护栏：既让工具能收到取消信号，也保证"工具不听话"时节点仍能结束
-      const attemptController = new AbortController()
-      const combined = AbortSignal.any([signal, attemptController.signal])
-      let timedOut = false
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true
-          attemptController.abort()
-          reject(new Error(`节点执行超时（${Math.round(timeoutMs / 1000)}s）：上游没有在时限内返回`))
-        }, timeoutMs)
-        timer.unref?.()
-      })
-      try {
-        const value = await Promise.race([tool.execute(args, { signal: combined }), timeoutPromise])
-        const extracted = extractOutcome(value)
-        if (this.deps.cache !== false && typeof extracted.outputPath === 'string') {
-          await this.deps.store.rememberNodeCache?.({
-            key: cacheKey, kind: node.kind, args, outputPath: extracted.outputPath,
-            ...extracted.bytes === undefined ? {} : { bytes: extracted.bytes },
-            runId: run.id, nodeId: node.id, at: (this.deps.now?.() ?? new Date()).toISOString(),
-          }).catch(() => undefined)
-        }
-        return {
-          nodeId: node.id, kind: node.kind, status: 'succeeded', startedAt,
-          finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, ...extracted,
-        }
-      } catch (error) {
-        lastMessage = error instanceof Error ? error.message : String(error)
-        const cancelled = signal.aborted || /abort|cancel/i.test(lastMessage)
-        if (cancelled) {
+    const built = await this.buildArgs(node, workflow, done, signal)
+    const args = built.args
+    // 尾帧是临时文件：不管命中缓存、失败还是取消，节点收尾都要删掉它
+    try {
+      // 跨运行缓存（`R-FLW-5`）：同参数同上游 → 直接复用上次产物，不再调外部生成
+      const cacheKey = nodeCacheKey({ kind: node.kind, args: built.cacheArgs })
+      // 防御：缓存是 store 的可选能力，缺了也不该让整次运行崩掉（测试替身就没有）
+      const cacheLookup = this.deps.cache === false || options.bypassCache === true
+        ? undefined
+        : this.deps.store.lookupNodeCache?.bind(this.deps.store)
+      if (cacheLookup !== undefined) {
+        const hit = await cacheLookup(cacheKey).catch(() => undefined)
+        const stillThere = hit === undefined ? false : await stat(hit.outputPath).then(() => true).catch(() => false)
+        if (hit !== undefined && stillThere) {
+          const finishedAt = (this.deps.now?.() ?? new Date()).toISOString()
           return {
-            nodeId: node.id, kind: node.kind, status: 'cancelled', startedAt,
-            finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, error: lastMessage,
+            nodeId: node.id, kind: node.kind, status: 'succeeded', startedAt, finishedAt,
+            attempts: 1, cached: true, outputPath: hit.outputPath,
+            ...hit.bytes === undefined ? {} : { bytes: hit.bytes },
+            ...built.note === undefined ? {} : { note: built.note },
           }
         }
-        // 上游抖动这类瞬时失败自动重试（owner 要求 ≥3 次），确定性失败立即收手
-        if (attempt < maxAttempts && isTransientFailure(lastMessage)) {
-          this.deps.onError?.(`node ${node.id} attempt ${attempt}/${maxAttempts} failed transiently: ${lastMessage}`)
-          const delay = this.deps.retryBackoffMs?.(attempt) ?? (this.deps.retryDelayMs ?? 800) * attempt
-          await new Promise(resolve => { setTimeout(resolve, delay) })
-          continue
-        }
-        return {
-          nodeId: node.id, kind: node.kind, status: 'failed', startedAt,
-          finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, error: lastMessage,
-        }
-      } finally {
-        if (timer !== undefined) clearTimeout(timer)
-        void timedOut
       }
-    }
-    return {
-      nodeId: node.id, kind: node.kind, status: 'failed', startedAt,
-      finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: maxAttempts,
-      error: lastMessage === '' ? 'node failed without an error message' : lastMessage,
+
+      let lastMessage = ''
+      const timeoutMs = Math.max(1, this.deps.nodeTimeoutMs?.(node.kind)
+        ?? DEFAULT_NODE_TIMEOUT_MS[node.kind] ?? FALLBACK_NODE_TIMEOUT_MS)
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        // 每次尝试独立控制器 + 超时护栏：既让工具能收到取消信号，也保证"工具不听话"时节点仍能结束
+        const attemptController = new AbortController()
+        const combined = AbortSignal.any([signal, attemptController.signal])
+        let timedOut = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true
+            attemptController.abort()
+            reject(new Error(`节点执行超时（${Math.round(timeoutMs / 1000)}s）：上游没有在时限内返回`))
+          }, timeoutMs)
+          timer.unref?.()
+        })
+        try {
+          const value = await Promise.race([tool.execute(args, { signal: combined }), timeoutPromise])
+          const extracted = extractOutcome(value)
+          if (this.deps.cache !== false && typeof extracted.outputPath === 'string') {
+            await this.deps.store.rememberNodeCache?.({
+              key: cacheKey, kind: node.kind, args: built.cacheArgs, outputPath: extracted.outputPath,
+              ...extracted.bytes === undefined ? {} : { bytes: extracted.bytes },
+              runId: run.id, nodeId: node.id, at: (this.deps.now?.() ?? new Date()).toISOString(),
+            }).catch(() => undefined)
+          }
+          return {
+            nodeId: node.id, kind: node.kind, status: 'succeeded', startedAt,
+            finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, ...extracted,
+            ...built.note === undefined ? {} : { note: built.note },
+          }
+        } catch (error) {
+          lastMessage = error instanceof Error ? error.message : String(error)
+          const cancelled = signal.aborted || /abort|cancel/i.test(lastMessage)
+          if (cancelled) {
+            return {
+              nodeId: node.id, kind: node.kind, status: 'cancelled', startedAt,
+              finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, error: lastMessage,
+            }
+          }
+          // 上游抖动这类瞬时失败自动重试（owner 要求 ≥3 次），确定性失败立即收手
+          if (attempt < maxAttempts && isTransientFailure(lastMessage)) {
+            this.deps.onError?.(`node ${node.id} attempt ${attempt}/${maxAttempts} failed transiently: ${lastMessage}`)
+            const delay = this.deps.retryBackoffMs?.(attempt) ?? (this.deps.retryDelayMs ?? 800) * attempt
+            await new Promise(resolve => { setTimeout(resolve, delay) })
+            continue
+          }
+          return {
+            nodeId: node.id, kind: node.kind, status: 'failed', startedAt,
+            finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: attempt, error: lastMessage,
+          }
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+          void timedOut
+        }
+      }
+      return {
+        nodeId: node.id, kind: node.kind, status: 'failed', startedAt,
+        finishedAt: (this.deps.now?.() ?? new Date()).toISOString(), attempts: maxAttempts,
+        error: lastMessage === '' ? 'node failed without an error message' : lastMessage,
+      }
+    } finally {
+      await built.cleanup?.()
     }
   }
 
@@ -500,11 +533,12 @@ export class WorkflowRunner {
   }
 
   /** 节点参数 → 工具参数（与对话里 `generate_image` / `generate_video` 同一套语义）。 */
-  private buildArgs(
+  private async buildArgs(
     node: WorkflowNode,
     workflow: WorkflowRecord,
     done: Map<string, WorkflowRunNodeRecord>,
-  ): Record<string, unknown> {
+    signal?: AbortSignal,
+  ): Promise<BuiltArgs> {
     const upstreamText = this.upstreamTexts(node, workflow, done)
     // 生成节点只有一个提示词框（`prompt`）；尚未归一化的旧图可能还带 `finalPrompt`，读到就用。
     const legacyFinal = typeof node.params.finalPrompt === 'string' ? node.params.finalPrompt.trim() : ''
@@ -523,12 +557,13 @@ export class WorkflowRunner {
       // 以图生图：上游有成功的**图片**产物就作为 image 传给生图工具；
       // 没有（或上游只有文本/视频）时自然退回文生图，不把视频路径塞给 image。
       const firstFrame = this.upstreamImageOutput(node, workflow, done)
-      return {
+      const args = {
         prompt,
         size: typeof node.params.ratio === 'string' ? node.params.ratio : '3:4',
         ...model === '' ? {} : { model },
         ...firstFrame === undefined ? {} : { image: firstFrame },
       }
+      return { args, cacheArgs: args }
     }
 
     if (node.kind === 'voice-synthesize') {
@@ -538,19 +573,44 @@ export class WorkflowRunner {
       const voice = typeof node.params.voice === 'string' ? node.params.voice.trim() : ''
       const instruction = typeof node.params.instruction === 'string' ? node.params.instruction.trim() : ''
       const speed = typeof node.params.speed === 'number' && Number.isFinite(node.params.speed) ? node.params.speed : undefined
-      return {
+      const args = {
         text: [upstreamText, ownText].filter(part => part !== '').join('\n'),
         ...voice === '' ? {} : { voice },
         ...model === '' ? {} : { model },
         ...instruction === '' ? {} : { instruction },
         ...speed === undefined ? {} : { speed },
       }
+      return { args, cacheArgs: args }
     }
 
     const reference = typeof node.params.referenceVideo === 'string' ? node.params.referenceVideo : ''
     const resolution = typeof node.params.resolution === 'string' ? node.params.resolution : ''
-    const firstFrame = this.upstreamOutput(node, workflow, done)
-    return {
+    // 首尾帧链接（owner 口径：尾帧优先 / 整集全链 / 抽不到回落本镜首帧图）：
+    // 上游是上一镜的视频 → 抽它的尾帧当本镜首帧，**覆盖**本镜自己的首帧图，让动作真的接得上；
+    // 抽不到（没装 ffmpeg / 视频没有可解码帧 / 宿主没装配能力）就退回本镜首帧图，
+    // 并在节点记录里写明已回落——连续性没做到要说出来，不能装作接上了。
+    const previousVideo = this.upstreamVideoOutput(node, workflow, done)
+    let firstFrame = this.upstreamImageOutput(node, workflow, done)
+    let note: string | undefined
+    let cleanup: (() => Promise<void>) | undefined
+    let chainedFrame: string | undefined
+    if (previousVideo !== undefined) {
+      const extract = this.deps.extractTailFrame
+      if (extract === undefined) {
+        note = `上一镜（${basename(previousVideo)}）的尾帧取不到：宿主未提供尾帧提取能力，已回落到本镜首帧图`
+      } else {
+        try {
+          const frame = await extract(previousVideo, signal)
+          firstFrame = frame
+          chainedFrame = `tail:${previousVideo}`
+          note = `首帧承接上一镜尾帧（${basename(previousVideo)}）`
+          cleanup = async () => { await rm(frame, { force: true }).catch(() => {}) }
+        } catch (error) {
+          note = `上一镜（${basename(previousVideo)}）尾帧提取失败：${messageOf(error)}，已回落到本镜首帧图`
+        }
+      }
+    }
+    const args = {
       prompt,
       duration: typeof node.params.duration === 'number' ? node.params.duration : 5,
       aspectRatio: typeof node.params.ratio === 'string' ? node.params.ratio : '16:9',
@@ -560,6 +620,14 @@ export class WorkflowRunner {
       ...resolution === '' ? {} : { resolution },
       ...firstFrame === undefined ? {} : { image: firstFrame },
       ...reference === '' ? {} : { media: [{ video: reference }] },
+    }
+    return {
+      args,
+      // 抽出来的尾帧落在随机临时路径上：拿它算指纹会次次 miss（缓存等于没有），
+      // 换成稳定的 `tail:<上一镜成片>` —— 同一段上游产物仍然命中同一条缓存。
+      cacheArgs: chainedFrame === undefined ? args : { ...args, image: chainedFrame },
+      ...note === undefined ? {} : { note },
+      ...cleanup === undefined ? {} : { cleanup },
     }
   }
 
@@ -586,14 +654,20 @@ export class WorkflowRunner {
     return parts.join('\n')
   }
 
-  /** 最近的上游产物路径（按拓扑序里最后一个已成功的媒体节点），作为首帧。 */
-  private upstreamOutput(
+  /**
+   * 上游成功的**视频**产物路径（首尾帧链接的上游：上一镜的成片）。
+   *
+   * 只认 `video-generate` 节点：串链后本镜视频的直接上游里还挂着分镜节点、本镜首帧图与
+   * 资源引用，它们都不是"上一镜的成片"，绝不能拿它们的产物去抽尾帧。
+   */
+  private upstreamVideoOutput(
     node: WorkflowNode,
     workflow: WorkflowRecord,
     done: Map<string, WorkflowRunNodeRecord>,
   ): string | undefined {
     let found: string | undefined
     for (const upstream of this.upstreams(node, workflow)) {
+      if (upstream.kind !== 'video-generate') continue
       const record = done.get(upstream.id)
       if (record?.status === 'succeeded' && record.outputPath !== undefined) found = record.outputPath
     }

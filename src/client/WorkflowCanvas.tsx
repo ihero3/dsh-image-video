@@ -403,7 +403,11 @@ function runNodeReason(
   node: WorkflowRunNodeRecord,
   t: (key: WorkbenchLocaleKey) => string,
 ): string {
-  if (node.error === undefined) return ''
+  if (node.error === undefined) {
+    // 成功节点没有错误可显示，但执行说明要看得见：「首帧承接上一镜尾帧」还是「已回落本镜首帧图」
+    // 直接决定这条视频跟上一镜连没连上，用户要在运行记录里能核对。
+    return node.note === undefined ? '' : node.note.slice(0, 60)
+  }
   if (node.error.startsWith('no executor for')) return t('runSkippedNoExecutor')
   if (node.error === 'blocked by an upstream failure') return t('runSkippedBlocked')
   return node.error.slice(0, 60)

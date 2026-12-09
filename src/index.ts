@@ -31,6 +31,7 @@ import { appendDiagnosticLog } from './host/diagnostics-log.ts'
 import { ProbeCache } from './media/probe-cache.ts'
 import { probeMediaSpec } from './media/render.ts'
 import { probeFfmpeg } from './media/ffmpeg.ts'
+import { extractVideoTailFrame } from './media/tail-frame.ts'
 import { sep } from 'node:path'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -429,6 +430,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
       generateImage: proxyTool('image'),
       generateVideo: proxyTool('video'),
       generateSpeech: proxyTool('speech'),
+      // 首尾帧链接：下一镜抽上一镜成片的尾帧当首帧（抽不到由运行器回落到本镜首帧图）
+      extractTailFrame: extractVideoTailFrame,
       log: logEntry,
       onError: message => { ctx.logger?.warn?.(`image-video workbench: ${message}`) },
     })

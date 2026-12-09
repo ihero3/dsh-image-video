@@ -40,7 +40,7 @@ async function episodeWithShots(store: WorkbenchStore) {
 }
 
 describe('buildEpisodeWorkflow', () => {
-  it('maps every shot to an independent storyboard → image → video branch converging on preview', async () => {
+  it('maps every shot to a storyboard → image → video branch, chaining the videos in shot order', async () => {
     const { store } = await makeStore()
     const { episode } = await episodeWithShots(store)
     const graph = buildEpisodeWorkflow(episode)
@@ -53,10 +53,10 @@ describe('buildEpisodeWorkflow', () => {
     expect(graph.nodes.filter(node => node.kind === 'image-generate')).toHaveLength(2)
     expect(graph.nodes.filter(node => node.kind === 'video-generate')).toHaveLength(2)
     expect(graph.nodes.at(-1)?.kind).toBe('preview')
-    // B1：每镜独立一支，两镜共 8 条边
-    // （sb→img ×2 + sb→vid ×2 + img→vid ×2 + vid→preview ×2），
-    // 不允许出现 vid1 → img2 这种 media → image 的跨镜连线。
-    expect(graph.edges).toHaveLength(8)
+    // B1 护栏仍在：每镜自己的 image 分支独立（不允许 vid1 → img2 这种 media → image 跨镜连线）；
+    // 视频之间额外按顺序串一条尾帧→首帧的链（vid1 → vid2），共 9 条边。
+    // （sb→img ×2 + sb→vid ×2 + img→vid ×2 + 串链 ×1 + vid→preview ×2）
+    expect(graph.edges).toHaveLength(9)
     expect(graph.edges.map(edge => [edge.source, edge.target])).toEqual([
       [`sb-${episode.storyboards[0]!.shots[0]!.id}`, `img-${episode.storyboards[0]!.shots[0]!.id}`],
       [`sb-${episode.storyboards[0]!.shots[0]!.id}`, `vid-${episode.storyboards[0]!.shots[0]!.id}`],
@@ -64,6 +64,7 @@ describe('buildEpisodeWorkflow', () => {
       [`sb-${episode.storyboards[0]!.shots[1]!.id}`, `img-${episode.storyboards[0]!.shots[1]!.id}`],
       [`sb-${episode.storyboards[0]!.shots[1]!.id}`, `vid-${episode.storyboards[0]!.shots[1]!.id}`],
       [`img-${episode.storyboards[0]!.shots[1]!.id}`, `vid-${episode.storyboards[0]!.shots[1]!.id}`],
+      [`vid-${episode.storyboards[0]!.shots[0]!.id}`, `vid-${episode.storyboards[0]!.shots[1]!.id}`],
       [`vid-${episode.storyboards[0]!.shots[0]!.id}`, 'prv-episode'],
       [`vid-${episode.storyboards[0]!.shots[1]!.id}`, 'prv-episode'],
     ])
@@ -124,8 +125,9 @@ describe('buildEpisodeWorkflow', () => {
     const storyboard = episode.storyboards[0]!
 
     for (const count of [1, 3]) {
+      // 第三镜用独立 id：同 id 复用在真实数据里等于同一个节点，测不出"三镜串链"
       const shots = storyboard.shots.slice(0, count).concat(
-        count === 3 ? [{ ...storyboard.shots[0]!, order: 3, imagePrompt: '远景', videoPrompt: '拉远' }] : [],
+        count === 3 ? [{ ...storyboard.shots[0]!, id: `${storyboard.shots[0]!.id}-third`, order: 3, imagePrompt: '远景', videoPrompt: '拉远' }] : [],
       )
       await store.upsertStoryboard({
         id: storyboard.id, episodeId: episode.id, segmentId: storyboard.segmentId, shots,
@@ -133,7 +135,8 @@ describe('buildEpisodeWorkflow', () => {
       const graph = buildEpisodeWorkflow(await store.getEpisode(episode.id))
       const validation = validateWorkflow(graph.nodes, graph.edges)
       expect(validation.ok, `${count} shots: ${validation.issues.map(issue => issue.message).join('; ')}`).toBe(true)
-      expect(graph.edges).toHaveLength(count * 4)
+      // 每镜 4 条（分镜→图、分镜→视频、图→视频、视频→预览）+ 视频串链的 count-1 条
+      expect(graph.edges).toHaveLength(count * 4 + count - 1)
     }
   })
 

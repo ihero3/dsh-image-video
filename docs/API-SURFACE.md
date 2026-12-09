@@ -167,10 +167,10 @@
 | `workflows/save` | `{projectId,id?,name,nodes,edges}` | `{workflow}` |
 | `workflows/remove` | `{workflowId}` | `{removed}` |
 | `workflows/run` | `{workflowId,only?:string[],exactOnly?:boolean}`（`only` 非空字符串数组；缺省部分运行 = 这些节点 + 全部下游（重试语义），`exactOnly:true` = **恰好这些节点、不带下游**（画布「只跑这个节点」省 token）；未选中节点在记录里标 `skipped / not part of this run`） | `{run}` |
-| `workflows/runs` | `{projectId,workflowId?}` | `{runs}` |
+| `workflows/runs` | `{projectId,workflowId?}` | `{runs}`（`nodeRuns[].note` 是执行说明：视频节点会写「首帧承接上一镜尾帧（x.mp4）」或「…尾帧提取失败/取不到，已回落到本镜首帧图」，便于核对跨镜连续性；不影响成败判定） |
 | `workflows/run-cancel` | `{runId}` | `{cancelled}` |
 | `workflows/run-retry` | `{runId}` | `{run}`（复用上次产物的成功节点） |
-| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `storyboard → image-generate → video-generate`，末尾 `preview`；storyboard 是一镜一节点，提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数都是输入，`compose` 执行器纯计算合成最终提示词供下游引用；**每个镜头的每条资源引用额外映射成一个 `resource-reference` 节点**，连到该镜的 `image-generate` 与 `video-generate` 作为上游输入（`asset` 端口，`shotId`/`resourceId` 作回写定位键；只有 `refs` 里的资源 id，不凭空造）；image/video 只留 `prompt` 一个提示词字段（不再有 `finalPrompt`）与景别/光照/对白/音效/运镜/秒数副本；工作流 id 按集固定 `wfl-ep-<id>`，任意集都能同步、重复同步幂等） |
+| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `storyboard → image-generate → video-generate`，末尾 `preview`；storyboard 是一镜一节点，提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数都是输入，`compose` 执行器纯计算合成最终提示词供下游引用；**每个镜头的每条资源引用额外映射成一个 `resource-reference` 节点**，连到该镜的 `image-generate` 与 `video-generate` 作为上游输入（`asset` 端口，`shotId`/`resourceId` 作回写定位键；只有 `refs` 里的资源 id，不凭空造）；image/video 只留 `prompt` 一个提示词字段（不再有 `finalPrompt`）与景别/光照/对白/音效/运镜/秒数副本；**各镜 `video-generate` 按整集镜头顺序串成一条链**（`vid-N → vid-N+1`，跨段连续，`media → media` 端口兼容），执行时下游视频节点抽上游成片的**尾帧**当自己的首帧（覆盖本镜首帧图），抽不到就回落本镜首帧图并记进 `nodeRuns[].note`；工作流 id 按集固定 `wfl-ep-<id>`，任意集都能同步、重复同步幂等） |
 | `workflows/sync-shot-fields` | `{workflowId}` | `{updated:number}` —— 画布→剧本反向同步：按节点 `shotId` 把景别/光照/对白/音效/运镜/秒数回写**已存在**镜头（storyboard 节点属性也参与，生成节点副本后写覆盖；不增删镜头、不改顺序；字段无变化时 0 次写盘；生成节点的 `prompt` 是给模型的提示词，不回写镜头 `finalPrompt`） |
 | `pipelines/compose` | `{projectId, script, mode?, shots?, shotDurations?, duration?, imageModel?, videoModel?, ratio?, strictResources?, styleNote?, resourceIds?, provider?, model?, skillId?}` | `{pipeline: {workflowId, name, mode, shots, nodes, warnings, missingResources, matchedResources}}` —— **只编排不跑**（零花费；`P0-2`） |
 | `pipelines/run` | 同上 | `{pipeline, run}` —— 编排并立刻起跑（剧本 → 分镜 →（生图）→ 生视频） |
