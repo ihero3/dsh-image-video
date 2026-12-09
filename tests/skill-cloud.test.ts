@@ -4,8 +4,9 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, listCloudTeams,
-  submitCloudPack, subscribeCloudPack,
+  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudPacks, listCloudSubmissions,
+  listCloudSubscriptions, listCloudTeams, promoteCloudPack, reviewCloudSubmission, submitCloudPack,
+  subscribeCloudPack,
   type CloudPackBundle,
 } from '../src/workbench/skill-cloud.ts'
 import { skillPackChecksum } from '../src/workbench/skill-pack.ts'
@@ -238,5 +239,130 @@ describe('投稿与团队（B5）', () => {
       name: 'x', version: '1.0', skills: [], prompts: [], workflows: [],
       fetch: fetchImpl as unknown as typeof fetch,
     })).rejects.toThrow('待审投稿已达 100 条上限')
+  })
+})
+
+describe('投稿审核（B5）', () => {
+  it('待审列表把 teamId 放查询串，审核字段只在服务端下发时出现', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      submissions: [
+        {
+          id: 'pack-a', slug: 'sub-abcd1234-a', name: '待审包', version: '1.0',
+          visibility: 'private', status: 'pending', authorUserId: 12,
+          updatedAt: '2026-12-09T10:00:00Z',
+        },
+        {
+          id: 'pack-b', slug: 'sub-abcd1234-b', name: '被驳回的包', version: '1.1',
+          visibility: 'private', status: 'rejected', reviewNote: '镜头表太粗',
+          reviewedBy: 12, selfReviewed: true, updatedAt: '2026-12-09T11:00:00Z',
+        },
+      ],
+      total: 2,
+    }))
+    const list = await listCloudSubmissions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 7,
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string]
+    expect(url).toBe('https://example.test/api/v1/skills/submissions?teamId=7')
+    expect(list[0]).toMatchObject({ id: 'pack-a', status: 'pending' })
+    expect(list[0].reviewNote).toBeUndefined()
+    expect(list[0].selfReviewed).toBeUndefined()
+    expect(list[1]).toMatchObject({ status: 'rejected', reviewNote: '镜头表太粗', selfReviewed: true })
+  })
+
+  it('显式 status 追加成重复查询参数；没团队时不发请求', async () => {
+    const fetchImpl = vi.fn(async () => response({ submissions: [], total: 0 }))
+    await listCloudSubmissions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 7, statuses: ['pending', 'rejected'],
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string]
+    expect(url).toBe('https://example.test/api/v1/skills/submissions?teamId=7&status=pending&status=rejected')
+
+    const idle = vi.fn()
+    await expect(listCloudSubmissions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', teamId: 0,
+      fetch: idle as unknown as typeof fetch,
+    })).rejects.toThrow('选一个团队')
+    expect(idle).not.toHaveBeenCalled()
+  })
+
+  it('投稿全文走 submissions/:id，形状与 packs/:id 一致', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: { ...PACK, status: 'pending', visibility: 'private' },
+      name: '入门包', version: '1.0.0',
+      skills: [{ kind: 'director', id: 'cloud-director', name: '云端导演', description: '', prompt: '你是云端导演' }],
+      prompts: [{ id: 'cloud-prompt', name: '云端提示词', text: '开场' }],
+      workflows: [{ name: '云端模板', nodes: [], edges: [] }],
+      counts: { skills: 1, prompts: 1, workflows: 1 },
+    }))
+    const bundle = await getCloudSubmission({
+      baseUrl: 'https://example.test', bearer: 'tok-1', id: 'pack-uuid-1',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string]
+    expect(url).toBe('https://example.test/api/v1/skills/submissions/pack-uuid-1')
+    expect(bundle.pack.status).toBe('pending')
+    expect(bundle.skills[0].prompt).toBe('你是云端导演')
+  })
+
+  it('通过时不带 note，驳回必须写意见（空意见不发请求）', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: { ...PACK, status: 'approved', visibility: 'team' },
+    }))
+    const approved = await reviewCloudSubmission({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packId: 'pack-uuid-1', decision: 'approve',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://example.test/api/v1/skills/review')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ packId: 'pack-uuid-1', decision: 'approve' })
+    expect(approved).toMatchObject({ status: 'approved', visibility: 'team' })
+
+    const idle = vi.fn()
+    await expect(reviewCloudSubmission({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packId: 'pack-uuid-1', decision: 'reject',
+      note: '   ',
+      fetch: idle as unknown as typeof fetch,
+    })).rejects.toThrow('驳回需要写审核意见')
+    expect(idle).not.toHaveBeenCalled()
+  })
+
+  it('驳回把意见原样上行', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: { ...PACK, status: 'rejected', visibility: 'private', reviewNote: '镜头表太粗' },
+    }))
+    const rejected = await reviewCloudSubmission({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packId: 'pack-uuid-1', decision: 'reject',
+      note: '  镜头表太粗  ',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body))).toEqual({
+      packId: 'pack-uuid-1', decision: 'reject', note: '镜头表太粗',
+    })
+    expect(rejected.reviewNote).toBe('镜头表太粗')
+  })
+
+  it('晋升打 POST /skills/promote，403 的原文带出来', async () => {
+    const ok = vi.fn(async () => response({
+      pack: { ...PACK, status: 'approved', visibility: 'official' },
+    }))
+    const promoted = await promoteCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packId: 'pack-uuid-1',
+      fetch: ok as unknown as typeof fetch,
+    })
+    const [url, init] = ok.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://example.test/api/v1/skills/promote')
+    expect(JSON.parse(String(init.body))).toEqual({ packId: 'pack-uuid-1' })
+    expect(promoted.visibility).toBe('official')
+
+    const denied = vi.fn(async () => response({ error: { message: '只有平台管理员能晋升技能包' } }, 403))
+    await expect(promoteCloudPack({
+      baseUrl: 'https://example.test', bearer: 'tok-1', packId: 'pack-uuid-1',
+      fetch: denied as unknown as typeof fetch,
+    })).rejects.toThrow('只有平台管理员能晋升技能包')
   })
 })

@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-09.1'
+export const MODERN_THEME_VERSION = '2026-12-09.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -379,6 +379,15 @@ font-size:13px;line-height:1.55;
 .iv .iv-skill-pack-preview>.iv-meta{font-size:var(--iv-fs-micro)}
 .iv .iv-skill-pack-preview>.iv-alert{margin:0}
 .iv .iv-skill-pack-rejected{margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn)}
+/* B5 审稿：待审队列 + 正文块（等宽、限高，长提示词不撑爆面板） */
+.iv .iv-skill-review{display:flex;flex-direction:column;gap:var(--iv-sp-2);width:100%;min-width:0;
+  margin-top:var(--iv-sp-3);padding-top:var(--iv-sp-3);border-top:1px solid var(--iv-line)}
+.iv .iv-skill-review-head{display:flex;align-items:center;gap:var(--iv-sp-2);width:100%}
+.iv .iv-skill-review-text{margin:0;padding:var(--iv-sp-3);max-height:160px;overflow:auto;
+  border-radius:var(--iv-r-sm);border:1px solid var(--iv-line);background:var(--iv-panel);
+  font-family:var(--iv-mono);font-size:var(--iv-fs-micro);color:var(--iv-tx2);
+  white-space:pre-wrap;word-break:break-word}
+.iv .iv-skill-review-note{flex:1 1 200px;min-width:0}
 .iv .iv-clip-ins-field-label{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
 /* 发布规格（P2-4）：导出条里的「平台 + 文案 + 交付清单」 */
 .iv .iv-publish{flex:1 1 100%;min-width:0}

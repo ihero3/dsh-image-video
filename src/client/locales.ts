@@ -672,6 +672,25 @@ export type WorkbenchLocaleKey =
   | 'skillCloudSubmitDone'
   | 'skillCloudSubmitNoTeams'
   | 'skillCloudSubmitRejected'
+  | 'skillCloudReviewTitle'
+  | 'skillCloudReviewEmpty'
+  | 'skillCloudReviewRefresh'
+  | 'skillCloudReviewOpen'
+  | 'skillCloudReviewClose'
+  | 'skillCloudReviewApprove'
+  | 'skillCloudReviewReject'
+  | 'skillCloudReviewNote'
+  | 'skillCloudReviewNoteRequired'
+  | 'skillCloudReviewApproved'
+  | 'skillCloudReviewRejectedDone'
+  | 'skillCloudReviewFailed'
+  | 'skillCloudReviewPending'
+  | 'skillCloudReviewRejectedState'
+  | 'skillCloudReviewSelf'
+  | 'skillCloudReviewAuthorNote'
+  | 'skillCloudPromote'
+  | 'skillCloudPromoted'
+  | 'skillCloudPromoteFailed'
   | 'skillsHint'
   | 'skillsRefresh'
   | 'skillInsert'
@@ -2389,6 +2408,25 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubmitDone: 'Submitted {name} v{version} for review ({skills} skills / {prompts} prompts / {workflows} templates). It stays private until a teammate approves it.',
   skillCloudSubmitNoTeams: 'You are not in any team yet: submissions need a team to review them.',
   skillCloudSubmitRejected: 'These entries were not submitted',
+  skillCloudReviewTitle: 'Submissions waiting for review',
+  skillCloudReviewEmpty: 'Nothing is waiting for review in this team.',
+  skillCloudReviewRefresh: 'Reload',
+  skillCloudReviewOpen: 'Read',
+  skillCloudReviewClose: 'Collapse',
+  skillCloudReviewApprove: 'Approve',
+  skillCloudReviewReject: 'Reject',
+  skillCloudReviewNote: 'Review note (required to reject)',
+  skillCloudReviewNoteRequired: 'Write why it is rejected: the author needs it to revise.',
+  skillCloudReviewApproved: 'Approved {name} v{version}: it is now visible to the team.',
+  skillCloudReviewRejectedDone: 'Rejected {name} v{version}: the note goes back to the author.',
+  skillCloudReviewFailed: 'Review failed',
+  skillCloudReviewPending: 'Pending',
+  skillCloudReviewRejectedState: 'Rejected',
+  skillCloudReviewSelf: 'Self-reviewed',
+  skillCloudReviewAuthorNote: 'Author note',
+  skillCloudPromote: 'Promote to official',
+  skillCloudPromoted: 'Promoted {name} v{version} into the official library.',
+  skillCloudPromoteFailed: 'Promotion failed',
   skillsHint: 'Skills live under skills/ in the workbench data directory; built-in skills are read-only but can be disabled.',
   skillsRefresh: 'Refresh',
   skillInsert: 'Insert skill',
@@ -4078,6 +4116,25 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubmitDone: '已提交 {name} v{version} 待审（{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板）。团队成员审核通过前，只有你自己能看到。',
   skillCloudSubmitNoTeams: '你还没有加入任何团队：投稿需要团队来审核。',
   skillCloudSubmitRejected: '以下条目没有投上去',
+  skillCloudReviewTitle: '待审投稿',
+  skillCloudReviewEmpty: '这个团队暂时没有待审投稿。',
+  skillCloudReviewRefresh: '重新拉取',
+  skillCloudReviewOpen: '看全文',
+  skillCloudReviewClose: '收起',
+  skillCloudReviewApprove: '通过',
+  skillCloudReviewReject: '驳回',
+  skillCloudReviewNote: '审核意见（驳回必填）',
+  skillCloudReviewNoteRequired: '驳回要写清原因：作者据此改稿。',
+  skillCloudReviewApproved: '已通过 {name} v{version}：团队成员现在能看到它了。',
+  skillCloudReviewRejectedDone: '已驳回 {name} v{version}：意见会回到作者那里。',
+  skillCloudReviewFailed: '审核失败',
+  skillCloudReviewPending: '待审',
+  skillCloudReviewRejectedState: '已驳回',
+  skillCloudReviewSelf: '自审',
+  skillCloudReviewAuthorNote: '作者说明',
+  skillCloudPromote: '晋升官方',
+  skillCloudPromoted: '已把 {name} v{version} 晋升进官方库。',
+  skillCloudPromoteFailed: '晋升失败',
   skillsHint: '技能保存在工作台数据目录的 skills/ 下；内置技能只读但可以禁用。',
   skillsRefresh: '刷新',
   skillInsert: '插入 Skill',

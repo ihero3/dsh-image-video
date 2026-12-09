@@ -15,7 +15,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillSubmissionView, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -126,6 +126,13 @@ export function fakeApi(options: {
   cloudTeams?: readonly { readonly id: number; readonly name: string }[]
   /** `B5` 投稿替身：缺省按成功返回一个 pending 包。 */
   cloudSubmitError?: string
+  /** `B5` 待审队列初始内容（审核面板用）。 */
+  cloudSubmissions?: readonly CloudPackSummary[]
+  /** `B5` 投稿全文替身：点"看全文"时返回这份。 */
+  cloudSubmission?: CloudSkillSubmissionView
+  /** `B5` 审核 / 晋升替身的失败注入。 */
+  cloudReviewError?: string
+  cloudPromoteError?: string
 } = {}) {
   const projects: ProjectRecord[] = []
   const assets: AssetRecord[] = [...(options.assets ?? [])]
@@ -138,6 +145,11 @@ export function fakeApi(options: {
   let skillSequence = skillRecords.length
   /** `B5`：投稿请求留档，用例据此断言"投了什么、投给哪个团队"。 */
   const submittedPacks: { readonly teamId: number; readonly path?: string; readonly base64?: string }[] = []
+  /** `B5`：待审队列（内存态）——审核通过后从队列里消失，与真实服务端同语义。 */
+  let cloudSubmissions: readonly CloudPackSummary[] = [...(options.cloudSubmissions ?? [])]
+  /** `B5`：审核与晋升请求留档。 */
+  const reviewedPacks: { readonly packId: string; readonly decision: 'approve' | 'reject'; readonly note?: string }[] = []
+  const promotedPacks: string[] = []
   /** `B4` 订阅清单（内存态）：导入成功后追加，模拟服务端记下"我手上有这一版"。 */
   let cloudSubscriptions: readonly CloudSubscription[] = [...(options.cloudSubscriptions ?? [])]
   /** 技能包（`P2-2`）：替身里是一份 JSON + 最近一次导出的路径。测试可拿它验导入流程。 */
@@ -1161,6 +1173,56 @@ export function fakeApi(options: {
         rejected: [],
       }
     },
+    listCloudSkillSubmissions: async input => {
+      calls.push('skills/cloud-submissions')
+      if (options.cloudError !== undefined) throw new Error(options.cloudError)
+      // 与真实服务端一致：默认只回待审 + 已驳回，已通过的包在团队库里。
+      return cloudSubmissions.filter(item => item.status !== 'approved')
+        .filter(() => input.teamId > 0)
+    },
+    getCloudSkillSubmission: async id => {
+      calls.push('skills/cloud-submission')
+      const found = options.cloudSubmission
+      if (found === undefined || found.pack.id !== id) throw new Error(`投稿不存在：${id}`)
+      return found
+    },
+    reviewCloudSkillSubmission: async input => {
+      calls.push('skills/cloud-review')
+      if (options.cloudReviewError !== undefined) throw new Error(options.cloudReviewError)
+      reviewedPacks.push(input)
+      const target = cloudSubmissions.find(item => item.id === input.packId)
+      const status = input.decision === 'approve' ? 'approved' : 'rejected'
+      cloudSubmissions = cloudSubmissions.map(item => item.id === input.packId
+        ? { ...item, status, ...input.note === undefined ? {} : { reviewNote: input.note } }
+        : item)
+      return {
+        pack: {
+          id: input.packId,
+          slug: target?.slug ?? input.packId,
+          name: target?.name ?? '投稿包',
+          version: target?.version ?? '1.0',
+          visibility: input.decision === 'approve' ? 'team' : 'private',
+          status,
+          ...input.note === undefined ? {} : { reviewNote: input.note },
+        },
+      }
+    },
+    promoteCloudSkillPack: async input => {
+      calls.push('skills/cloud-promote')
+      if (options.cloudPromoteError !== undefined) throw new Error(options.cloudPromoteError)
+      promotedPacks.push(input.packId)
+      const target = (options.cloudPacks ?? []).find(item => item.id === input.packId)
+      return {
+        pack: {
+          id: input.packId,
+          slug: target?.slug ?? input.packId,
+          name: target?.name ?? '技能包',
+          version: target?.version ?? '1.0',
+          visibility: 'official',
+          status: 'approved',
+        },
+      }
+    },
     syncCloudSkillPack: async input => {
       calls.push('skills/cloud-sync')
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
@@ -1638,7 +1700,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

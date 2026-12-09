@@ -14,7 +14,8 @@ import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
 import type {
-  CloudSkillPackSyncView, CloudSkillSubmitView, SkillPackExportView, SkillPackImportView,
+  CloudSkillPackSyncView, CloudSkillReviewView, CloudSkillSubmissionView, CloudSkillSubmitView,
+  SkillPackExportView, SkillPackImportView,
 } from '../api.ts'
 import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
 import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../../workbench/skill-cloud.ts'
@@ -71,6 +72,14 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [submitSource, setSubmitSource] = useState('')
   const [submitBusy, setSubmitBusy] = useState(false)
   const [submitted, setSubmitted] = useState<CloudSkillSubmitView | undefined>(undefined)
+  /** 审核（B5）：待审列表 + 展开的全文 + 审核意见。 */
+  const [submissions, setSubmissions] = useState<readonly CloudPackSummary[]>([])
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewError, setReviewError] = useState<string | undefined>(undefined)
+  const [reviewBusyId, setReviewBusyId] = useState<string | undefined>(undefined)
+  const [detailId, setDetailId] = useState<string | undefined>(undefined)
+  const [detail, setDetail] = useState<CloudSkillSubmissionView | undefined>(undefined)
+  const [reviewNote, setReviewNote] = useState('')
 
   /** 读取当前库；失败保留旧列表并在顶部报原因。 */
   const load = async (target: SkillKind): Promise<void> => {
@@ -113,18 +122,118 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   }
 
   /**
-   * 团队列表：投稿要选目标团队。
+   * 待审投稿列表：按团队拉。
    *
-   * 单独一趟请求、单独 catch：团队接口挂了不该把"列包"一起拖死，
-   * 用户还能正常导入，只是暂时投不了稿。
+   * 单独 catch：待审区挂了不该影响列包与导入——用户还能正常用云端库，
+   * 只是暂时看不到审核队列。
+   */
+  const loadSubmissions = async (target?: number): Promise<void> => {
+    const wanted = target ?? teamId
+    if (wanted === undefined) {
+      setSubmissions([])
+      return
+    }
+    setReviewLoading(true)
+    setReviewError(undefined)
+    try {
+      setSubmissions(await api.listCloudSkillSubmissions({ teamId: wanted }))
+    } catch (thrown) {
+      setReviewError(`${t('skillCloudReviewFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
+  /**
+   * 团队列表：投稿与审核都要选目标团队。
+   *
+   * 拿到团队后顺手拉一次待审列表——两个动作共用同一个 teamId，分成两次点击没必要。
    */
   const loadTeams = async (): Promise<void> => {
     try {
       const list = await api.listCloudSkillTeams()
       setTeams(list)
+      const chosen = teamId ?? list[0]?.id
       setTeamId(current => current ?? list[0]?.id)
+      await loadSubmissions(chosen)
     } catch {
       setTeams([])
+      setSubmissions([])
+    }
+  }
+
+  /** 展开 / 收起一份投稿的全文；收起时清掉审核意见，避免串到下一条。 */
+  const toggleDetail = async (item: CloudPackSummary): Promise<void> => {
+    if (detailId === item.id) {
+      setDetailId(undefined)
+      setDetail(undefined)
+      setReviewNote('')
+      return
+    }
+    setDetailId(item.id)
+    setDetail(undefined)
+    setReviewNote('')
+    try {
+      setDetail(await api.getCloudSkillSubmission(item.id))
+    } catch (thrown) {
+      setDetailId(undefined)
+      onNotice(`${t('skillCloudReviewFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    }
+  }
+
+  /**
+   * 通过 / 驳回。
+   *
+   * 驳回必须写意见——服务端也挡这道，这里提前挡是为了不让用户白点一次再看到报错。
+   */
+  const decide = async (item: CloudPackSummary, decision: 'approve' | 'reject'): Promise<void> => {
+    const note = reviewNote.trim()
+    if (decision === 'reject' && note === '') {
+      onNotice(t('skillCloudReviewNoteRequired'), 'error')
+      return
+    }
+    setReviewBusyId(item.id)
+    try {
+      const result: CloudSkillReviewView = await api.reviewCloudSkillSubmission({
+        packId: item.id,
+        decision,
+        ...note === '' ? {} : { note },
+      })
+      onNotice(
+        t(decision === 'approve' ? 'skillCloudReviewApproved' : 'skillCloudReviewRejectedDone')
+          .replace('{name}', result.pack.name)
+          .replace('{version}', result.pack.version),
+        'info',
+      )
+      setDetailId(undefined)
+      setDetail(undefined)
+      setReviewNote('')
+      await loadSubmissions()
+      // 通过之后包进了团队库，云端列表要跟着变（驳回不进列表，不用刷）。
+      if (decision === 'approve') await loadCloud()
+    } catch (thrown) {
+      onNotice(`${t('skillCloudReviewFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setReviewBusyId(undefined)
+    }
+  }
+
+  /** 晋升官方库：只有平台管理员能成，其他人由服务端 403，界面如实显示。 */
+  const promotePack = async (item: CloudPackSummary): Promise<void> => {
+    setCloudBusy(item.id)
+    try {
+      const result = await api.promoteCloudSkillPack({ packId: item.id })
+      onNotice(
+        t('skillCloudPromoted')
+          .replace('{name}', result.pack.name)
+          .replace('{version}', result.pack.version),
+        'info',
+      )
+      await loadCloud()
+    } catch (thrown) {
+      onNotice(`${t('skillCloudPromoteFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setCloudBusy(undefined)
     }
   }
 
@@ -425,6 +534,20 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                       >
                         {t('skillCloudSync')}
                       </button>
+                      {/* 已通过的团队包才能晋升；是不是管理员由服务端说了算 */}
+                      {item.status === 'approved' && item.visibility === 'team'
+                        ? (
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--ghost iv-btn--sm"
+                              data-skill-cloud-promote={item.id}
+                              disabled={cloudBusy !== undefined}
+                              onClick={() => { void promotePack(item) }}
+                            >
+                              {t('skillCloudPromote')}
+                            </button>
+                          )
+                        : null}
                     </div>
                   )
                 })}
@@ -456,7 +579,15 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                     data-skill-cloud-team="true"
                     aria-label={t('skillCloudSubmitLabel')}
                     value={teamId === undefined ? '' : String(teamId)}
-                    onChange={event => { setTeamId(Number(event.target.value)) }}
+                    onChange={event => {
+                      const next = Number(event.target.value)
+                      setTeamId(next)
+                      // 换团队就把展开的稿子与意见清掉：那是上一个团队的上下文。
+                      setDetailId(undefined)
+                      setDetail(undefined)
+                      setReviewNote('')
+                      void loadSubmissions(next)
+                    }}
                   >
                     {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
                   </select>
@@ -506,6 +637,139 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                       )}
                 </div>
               )}
+          {/* 待审投稿（B5）：团队成员在这里读全文、通过或驳回；决定都写回云端 */}
+          <div className="iv-skill-review" data-skill-cloud-review="true">
+            <div className="iv-skill-review-head">
+              <span className="iv-meta">{t('skillCloudReviewTitle')}</span>
+              <button
+                type="button"
+                className="iv-btn iv-btn--ghost iv-btn--sm"
+                data-skill-cloud-review-refresh="true"
+                disabled={reviewLoading || teamId === undefined}
+                onClick={() => { void loadSubmissions() }}
+              >
+                {t('skillCloudReviewRefresh')}
+              </button>
+            </div>
+            {reviewError === undefined
+              ? null
+              : (
+                  <div className="iv-alert" data-skill-cloud-review-error="true" role="alert">
+                    <Icon name="alert" size={12} />
+                    <span>{reviewError}</span>
+                  </div>
+                )}
+            {teamId === undefined
+              ? null
+              : reviewLoading
+                ? <span className="iv-meta" data-skill-cloud-review-loading="true">{t('skillCloudReviewRefresh')}…</span>
+                : submissions.length === 0
+                  ? <span className="iv-meta" data-skill-cloud-review-empty="true">{t('skillCloudReviewEmpty')}</span>
+                  : (
+                      <div className="iv-prompt-lib" data-skill-cloud-review-list="true">
+                        {submissions.map(item => {
+                          const expanded = detailId === item.id
+                          return (
+                            <div key={item.id} data-skill-cloud-submission={item.id}>
+                              <div className="iv-prompt-row">
+                                <span className="iv-ellipsis" title={item.name}>{item.name} v{item.version}</span>
+                                <span className="iv-chip" data-skill-cloud-submission-state={item.status ?? 'pending'}>
+                                  {t(item.status === 'rejected' ? 'skillCloudReviewRejectedState' : 'skillCloudReviewPending')}
+                                </span>
+                                {item.selfReviewed === true
+                                  ? <span className="iv-chip iv-chip--warn">{t('skillCloudReviewSelf')}</span>
+                                  : null}
+                                <button
+                                  type="button"
+                                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                                  data-skill-cloud-submission-open={item.id}
+                                  onClick={() => { void toggleDetail(item) }}
+                                >
+                                  {t(expanded ? 'skillCloudReviewClose' : 'skillCloudReviewOpen')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="iv-btn iv-btn--acc iv-btn--sm"
+                                  data-skill-cloud-submission-approve={item.id}
+                                  disabled={reviewBusyId !== undefined}
+                                  onClick={() => { void decide(item, 'approve') }}
+                                >
+                                  {t('skillCloudReviewApprove')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                                  data-skill-cloud-submission-reject={item.id}
+                                  disabled={reviewBusyId !== undefined}
+                                  onClick={() => { void decide(item, 'reject') }}
+                                >
+                                  {t('skillCloudReviewReject')}
+                                </button>
+                              </div>
+                              {!expanded ? null : (
+                                <div className="iv-skill-pack-preview" data-skill-cloud-submission-detail={item.id}>
+                                  {detail === undefined
+                                    ? <span className="iv-meta">{t('skillsRefresh')}…</span>
+                                    : (
+                                        <>
+                                          <span className="iv-meta">
+                                            {t('skillPackSummary')
+                                              .replace('{skills}', String(detail.counts.skills))
+                                              .replace('{prompts}', String(detail.counts.prompts))
+                                              .replace('{workflows}', String(detail.counts.workflows))}
+                                          </span>
+                                          {item.reviewNote === undefined
+                                            ? null
+                                            : (
+                                                <span className="iv-meta" data-skill-cloud-submission-note="true">
+                                                  {t('skillCloudReviewAuthorNote')}：{item.reviewNote}
+                                                </span>
+                                              )}
+                                          {detail.skills.map((entry, index) => (
+                                            <details className="iv-disclosure" key={`skill:${index}:${entry.name}`}>
+                                              <summary className="iv-disclosure-head">
+                                                <span className="iv-ellipsis">{entry.name}</span>
+                                                <Icon name="chevron" size={10} className="iv-caret" />
+                                              </summary>
+                                              <div className="iv-disclosure-body">
+                                                <pre className="iv-skill-review-text">{entry.prompt}</pre>
+                                              </div>
+                                            </details>
+                                          ))}
+                                          {detail.prompts.map((entry, index) => (
+                                            <details className="iv-disclosure" key={`prompt:${index}:${entry.name}`}>
+                                              <summary className="iv-disclosure-head">
+                                                <span className="iv-ellipsis">{entry.name}</span>
+                                                <Icon name="chevron" size={10} className="iv-caret" />
+                                              </summary>
+                                              <div className="iv-disclosure-body">
+                                                <pre className="iv-skill-review-text">{entry.text}</pre>
+                                              </div>
+                                            </details>
+                                          ))}
+                                          {detail.workflows.map((entry, index) => (
+                                            <span className="iv-meta" key={`workflow:${index}:${entry.name}`}>
+                                              {entry.name}：{entry.nodes} 节点 / {entry.edges} 连线
+                                            </span>
+                                          ))}
+                                        </>
+                                      )}
+                                  <input
+                                    className="iv-input iv-skill-review-note"
+                                    value={reviewNote}
+                                    data-skill-cloud-review-note="true"
+                                    placeholder={t('skillCloudReviewNote')}
+                                    aria-label={t('skillCloudReviewNote')}
+                                    onChange={event => { setReviewNote(event.target.value) }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+          </div>
         </div>
       ) : (
         <>

@@ -1,3 +1,14 @@
+## 插件侧投稿审核界面（2026-12-09）
+
+B5 的服务端三条边（submit → pending、review → approved/rejected、promote → official）已经上线，但插件里只有"投稿"一个入口——待审队列、全文审阅、通过/驳回、晋升都还只能手搓 HTTP。本轮补齐界面侧，让审核闭环在面板里走完。
+
+- **协议层**（`src/workbench/skill-cloud.ts`）：新增 `listCloudSubmissions` / `getCloudSubmission` / `reviewCloudSubmission` / `promoteCloudPack`。顺手把 `/packs/:id` 与 `/submissions/:id` 的响应解析抽成同一个 `bundleFrom`——服务端两条端点共用一份 `writeBundle`，解析也该只有一份，否则迟早对不齐。`CloudPackSummary` 加可选 `status` / `reviewNote` / `selfReviewed`：老服务端不下发就保持 `undefined`，界面不补默认值。
+- **宿主端点**：`skills/cloud-submissions`（按 teamId 拉待审+已驳回）、`skills/cloud-submission`（全文，收窄成"够审的"：技能与提示词带正文，工作流只给节点/连线数）、`skills/cloud-review`、`skills/cloud-promote`。驳回必须写 note 在宿主层提前挡一道，省一次往返；权限仍由服务端现查，插件不猜自己是不是审核人。
+- **界面**（`SkillLibraryPanel`）：云端库页签底部加「待审投稿」区。列表行给状态 chip（待审/已驳回）+ 自审标记 + 看全文/通过/驳回；展开后逐条 `<details>` 折叠显示正文，底部是审核意见输入。通过后自动刷云端列表（包进了团队库），驳回则留在队列里翻成"已驳回"。已通过且 `visibility=team` 的包在包列表里多一个「晋升官方」按钮，非管理员点下去由服务端 403，界面如实显示。
+- **样式**：`modern-theme.ts` 加 `.iv-skill-review*` 三条规则（正文块等宽、限高 160px 可滚动），版本戳 `2026-12-09.2`。
+- **验证**：`typecheck` 通过；定向 `skill-cloud` 20 / `host-skill-cloud` 13 / `client-skill-cloud` 11 / `rpc-contract-drift` + `manifest-contract` 6 全通过。
+- **未做**：B5 全链路带登录态仍未实跑（需要在面板里点一次真实投稿拿到 JWT）。
+
 ## 技能包作者署名（2026-12-09）
 
 包是一个 `.json` 文件，换机器后包里没有任何账号信息，"这个包是谁整理的"就丢了；B5 验收里「作者字段随包导出」这条一直挂着，因为包格式里根本没有这个字段。

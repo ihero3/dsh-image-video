@@ -22,6 +22,16 @@ export interface CloudPackSummary {
   readonly visibility: string
   readonly origin: string
   readonly updatedAt: string
+  /**
+   * 审核状态（B5：pending / approved / rejected）。
+   *
+   * 老服务端不下发这个字段——缺省表示"没有审核概念"，界面别自己补默认值。
+   */
+  readonly status?: string
+  /** 最近一次审核意见（驳回时必有）。 */
+  readonly reviewNote?: string
+  /** 审核人就是作者本人：单人团队自审，把事实标出来而不是假装有第三方把关。 */
+  readonly selfReviewed?: boolean
 }
 
 /** 云端包详情：成员形状与本地 skill-pack 的入参一致。 */
@@ -143,46 +153,45 @@ function base(req: SkillCloudRequest): string {
   return req.baseUrl.replace(/\/+$/, '')
 }
 
+/** 解析一条包元数据；审核字段只在下发时出现，缺失就不塞默认值。 */
+function packSummary(raw: unknown, path: string): CloudPackSummary {
+  const item = record(raw, path)
+  const summary: CloudPackSummary = {
+    id: text(item.id, `${path}.id`),
+    slug: text(item.slug, `${path}.slug`),
+    name: text(item.name, `${path}.name`),
+    description: optionalText(item.description, `${path}.description`) ?? '',
+    version: text(item.version, `${path}.version`),
+    visibility: text(item.visibility, `${path}.visibility`),
+    origin: optionalText(item.origin, `${path}.origin`) ?? '',
+    updatedAt: optionalText(item.updatedAt, `${path}.updatedAt`) ?? '',
+  }
+  const status = optionalText(item.status, `${path}.status`)
+  const reviewNote = optionalText(item.reviewNote, `${path}.reviewNote`)
+  return {
+    ...summary,
+    ...status === undefined ? {} : { status },
+    ...reviewNote === undefined ? {} : { reviewNote },
+    // 只有明确 true 才标：服务端只在 reviewedBy==author 时才发这个键。
+    ...item.selfReviewed === true ? { selfReviewed: true } : {},
+  }
+}
+
 /** `GET /api/v1/skills/packs`：列出当前登录用户可见的包。 */
 export async function listCloudPacks(req: SkillCloudRequest): Promise<readonly CloudPackSummary[]> {
   const body = record(await getJson(`${base(req)}/api/v1/skills/packs`, req), 'packs 响应')
-  return array(body.packs, 'packs').map((raw, index) => {
-    const item = record(raw, `packs[${index}]`)
-    const path = `packs[${index}]`
-    return {
-      id: text(item.id, `${path}.id`),
-      slug: text(item.slug, `${path}.slug`),
-      name: text(item.name, `${path}.name`),
-      description: optionalText(item.description, `${path}.description`) ?? '',
-      version: text(item.version, `${path}.version`),
-      visibility: text(item.visibility, `${path}.visibility`),
-      origin: optionalText(item.origin, `${path}.origin`) ?? '',
-      updatedAt: optionalText(item.updatedAt, `${path}.updatedAt`) ?? '',
-    }
-  })
+  return array(body.packs, 'packs').map((raw, index) => packSummary(raw, `packs[${index}]`))
 }
 
-/** `GET /api/v1/skills/packs/:id?id=...`：取一份包的全部原料。 */
-export async function getCloudPackBundle(req: SkillCloudRequest & {
-  readonly id: string
-  readonly version?: string
-}): Promise<CloudPackBundle> {
-  const id = text(req.id, '包 id')
-  const query = req.version === undefined || req.version === ''
-    ? ''
-    : `?version=${encodeURIComponent(req.version)}`
-  const body = record(await getJson(`${base(req)}/api/v1/skills/packs/${encodeURIComponent(id)}${query}`, req), 'pack 响应')
-  const packEntry = record(body.pack, 'pack')
-  const pack: CloudPackSummary = {
-    id: text(packEntry.id, 'pack.id'),
-    slug: text(packEntry.slug, 'pack.slug'),
-    name: text(packEntry.name, 'pack.name'),
-    description: optionalText(packEntry.description, 'pack.description') ?? '',
-    version: text(packEntry.version, 'pack.version'),
-    visibility: text(packEntry.visibility, 'pack.visibility'),
-    origin: optionalText(packEntry.origin, 'pack.origin') ?? '',
-    updatedAt: optionalText(packEntry.updatedAt, 'pack.updatedAt') ?? '',
-  }
+/**
+ * 包全文（`/packs/:id` 与 `/submissions/:id` 同一个响应形状）。
+ *
+ * 抽出来是因为审核路径必须能读到"作者私有条目"的正文，而这两条端点的装配逻辑
+ * 在服务端是同一份 `writeBundle`——解析也该只有一份，否则迟早对不齐。
+ */
+function bundleFrom(value: unknown, label: string): CloudPackBundle {
+  const body = record(value, label)
+  const pack = packSummary(body.pack, 'pack')
   const skills = array(body.skills, 'skills').map((raw, index): SkillPackSkillEntry => {
     const item = record(raw, `skills[${index}]`)
     const path = `skills[${index}]`
@@ -231,6 +240,21 @@ export async function getCloudPackBundle(req: SkillCloudRequest & {
     version: optionalText(body.version, 'version') ?? pack.version,
     skills, prompts, workflows,
   }
+}
+
+/** `GET /api/v1/skills/packs/:id?id=...`：取一份包的全部原料。 */
+export async function getCloudPackBundle(req: SkillCloudRequest & {
+  readonly id: string
+  readonly version?: string
+}): Promise<CloudPackBundle> {
+  const id = text(req.id, '包 id')
+  const query = req.version === undefined || req.version === ''
+    ? ''
+    : `?version=${encodeURIComponent(req.version)}`
+  return bundleFrom(
+    await getJson(`${base(req)}/api/v1/skills/packs/${encodeURIComponent(id)}${query}`, req),
+    'pack 响应',
+  )
 }
 
 /** 把云端原料拼成本地技能包：排序、校验和、逐条拒收都沿用 `buildSkillPack`。 */
@@ -395,4 +419,83 @@ export async function submitCloudPack(req: SkillCloudRequest & {
       workflows: number(counts.workflows, 'submit.counts.workflows'),
     },
   }
+}
+
+/**
+ * `GET /api/v1/skills/submissions?teamId=&status=`：某团队的待审 / 已驳回投稿。
+ *
+ * 只有团队成员能看（viewer 也能看，但不能审）。默认由服务端取 pending+rejected；
+ * 显式传 `statuses` 才覆盖。
+ */
+export async function listCloudSubmissions(req: SkillCloudRequest & {
+  readonly teamId: number
+  readonly statuses?: readonly string[]
+}): Promise<readonly CloudPackSummary[]> {
+  if (!Number.isFinite(req.teamId) || req.teamId <= 0) throw new Error('看待审投稿需要先选一个团队')
+  const query = new URLSearchParams({ teamId: String(req.teamId) })
+  for (const status of req.statuses ?? []) {
+    if (status.trim() !== '') query.append('status', status.trim())
+  }
+  const body = record(
+    await getJson(`${base(req)}/api/v1/skills/submissions?${query.toString()}`, req),
+    'submissions 响应',
+  )
+  return array(body.submissions, 'submissions').map((raw, index) => packSummary(raw, `submissions[${index}]`))
+}
+
+/**
+ * `GET /api/v1/skills/submissions/:id`：取一份投稿的全文供审核。
+ *
+ * 待审包的条目是作者的私有内容——按正常可见性审核人看不见，但"审这份投稿"必须
+ * 能读全文，所以服务端单独开了这条路径。返回形状与 `/packs/:id` 一致。
+ */
+export async function getCloudSubmission(req: SkillCloudRequest & {
+  readonly id: string
+}): Promise<CloudPackBundle> {
+  const id = text(req.id, '投稿 id')
+  return bundleFrom(
+    await getJson(`${base(req)}/api/v1/skills/submissions/${encodeURIComponent(id)}`, req),
+    'submission 响应',
+  )
+}
+
+/** 审核决定：只有通过 / 驳回两个值，不做"打回修改"之外的中间态。 */
+export type CloudReviewDecision = 'approve' | 'reject'
+
+/**
+ * `POST /api/v1/skills/review`：通过或驳回一份投稿。
+ *
+ * 权限由服务端现查（member 及以上，viewer 只能看）。驳回时 note 必填，这是服务端的
+ * 硬约束；这里提前挡一道，省一次往返。
+ */
+export async function reviewCloudSubmission(req: SkillCloudRequest & {
+  readonly packId: string
+  readonly decision: CloudReviewDecision
+  readonly note?: string
+}): Promise<CloudPackSummary> {
+  const packId = text(req.packId, '包 id')
+  if (req.decision !== 'approve' && req.decision !== 'reject') {
+    throw new Error('审核决定只能是 approve 或 reject')
+  }
+  const note = req.note?.trim() ?? ''
+  if (req.decision === 'reject' && note === '') throw new Error('驳回需要写审核意见：作者要据此改稿')
+  const body = record(await postJson(`${base(req)}/api/v1/skills/review`, {
+    packId,
+    decision: req.decision,
+    ...note === '' ? {} : { note },
+  }, req), 'review 响应')
+  return packSummary(body.pack, 'review.pack')
+}
+
+/**
+ * `POST /api/v1/skills/promote`：把已通过的团队包晋升进官方库（仅平台管理员）。
+ *
+ * 插件不猜自己是不是管理员：按钮给了，服务端 403 就如实显示——权限口径只有服务端一份。
+ */
+export async function promoteCloudPack(req: SkillCloudRequest & {
+  readonly packId: string
+}): Promise<CloudPackSummary> {
+  const packId = text(req.packId, '包 id')
+  const body = record(await postJson(`${base(req)}/api/v1/skills/promote`, { packId }, req), 'promote 响应')
+  return packSummary(body.pack, 'promote.pack')
 }
