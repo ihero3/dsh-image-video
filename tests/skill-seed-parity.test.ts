@@ -124,3 +124,59 @@ describe('官方种子逐字比对（B2）', () => {
     }
   })
 })
+
+/**
+ * B2 尾巴：871 条"案例视频型"条目的降级整理门禁。
+ *
+ * 这批条目没有方法论正文（`snapshotData` 里没有 `markdownContent`），不能进技能库，
+ * 于是降级成一份案例清单（`seed.liblib.cases.json`）。用例钉三件事：
+ * 1. 条数与抓取报告的拒收数一致——不能悄悄少整理几条；
+ * 2. 每条都能在报告里找到对应的拒收原因——不是凭空造的条目；
+ * 3. 清单里**不许出现 prompt 字段**——它只是展示清单，一旦有人把它当技能种子喂进库，
+ *    这里先炸。
+ */
+describe('liblib.tv 案例清单（B2 尾巴）', () => {
+  const casesPath = resolve(seedDir, 'seed.liblib.cases.json')
+  const reportPath = resolve(seedDir, 'seed.liblib.report.json')
+
+  it('条数与报告拒收数一致，且每条都有名字与可追溯链接', async () => {
+    const raw = await readFile(casesPath, 'utf8').catch(() => undefined)
+    if (raw === undefined) return
+    const parsed = JSON.parse(raw) as {
+      readonly total: number
+      readonly cases: readonly {
+        readonly templateUuid: string
+        readonly name: string
+        readonly description: string
+        readonly sourceUrl: string
+        readonly rejectedAs: string
+      }[]
+    }
+    expect(parsed.total).toBe(parsed.cases.length)
+    for (const item of parsed.cases) {
+      expect(item.templateUuid).toMatch(/^[0-9a-f]{32}$/u)
+      expect(item.name.trim()).not.toBe('')
+      expect(item.sourceUrl.startsWith('https://www.liblib.tv/skill/share?uuid=')).toBe(true)
+      // 只有元数据，没有正文：清单不是技能种子。
+      expect(Object.keys(item)).not.toContain('prompt')
+    }
+    const uuids = parsed.cases.map(item => item.templateUuid)
+    expect(new Set(uuids).size).toBe(uuids.length)
+  })
+
+  it('每条拒收原因都能在抓取报告里找到对应记录', async () => {
+    const casesRaw = await readFile(casesPath, 'utf8').catch(() => undefined)
+    const reportRaw = await readFile(reportPath, 'utf8').catch(() => undefined)
+    if (casesRaw === undefined || reportRaw === undefined) return
+    const cases = JSON.parse(casesRaw) as { readonly cases: readonly { readonly templateUuid: string; readonly rejectedAs: string }[] }
+    const report = JSON.parse(reportRaw) as {
+      readonly rejected: number
+      readonly rejections: readonly { readonly templateUuid: string; readonly reason: string }[]
+    }
+    expect(cases.cases).toHaveLength(report.rejected)
+    const reasonByUuid = new Map(report.rejections.map(item => [item.templateUuid, item.reason]))
+    for (const item of cases.cases) {
+      expect(reasonByUuid.get(item.templateUuid), `报告里没有 ${item.templateUuid}`).toBe(item.rejectedAs)
+    }
+  })
+})

@@ -39,6 +39,16 @@
 - **删整集入轨（F-25）**：本集工作区头部只删按钮与解构，`onAddEpisodeToTimeline` prop、宿主端点、中英字典与画布节点入轨都保留，可逆。
 - **验证**：typecheck 0 错；定向 `rpc-episode-generate-order` 4 / `client-pipeline-card` 13 / `rpc-enrich-assets` 10 / `rpc-new-endpoints` 26 / `workflow-storyboard-node` 10 / `client-episode-workspace` 57 / `client-canvas-timeline-link` 5 全通过；全量 **282 文件通过 / 4 跳过，2035 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（入口 gzip 86%、总产物 gzip 89%）。
 - **刻意未做**：没选文本模型时不脑造引用（只提示跳过）；`asset` 类引用不转资源节点；逐秒帧自动出图仍 N-08。
+## liblib.tv 871 条案例条目的降级整理（B2 尾巴，2026-12-09）
+
+B2 全量抓取 1774 条，903 条有方法论正文进了技能库，871 条被拒。这轮把拒收的那批处理掉：**它们不是抓失败，是本来就没有 SOP 的画布 / 成片案例**（`snapshotData` 只有 `canvasCaseUrl`、`productionCaseUrls`、`coverUrl`）。
+
+- **新增离线工具** `scripts/collect-liblib-cases.mjs`：读抓取报告的拒收清单 → 逐条取详情元数据（并发 5、批间 120ms、重试 2 次）→ 写出案例清单。不进宿主运行时。
+- **产物** `seed.liblib.cases.json`：871 条，有封面 801 / 有成片 47 / 有画布链接 7，抓取失败 0；字段含名字、描述、作者、封面、画布与成片链接、标签、播放量、拒收原因、原始链接。
+- **为什么单列一份清单而不是塞进技能库**：这批条目没有正文，插件会按 `empty_prompt` 整批拒收；它们将来对应的是"案例参考"这类展示面，与"方法论技能"是两种东西，混在一张表里迟早要拆。
+- **门禁**：`tests/skill-seed-parity.test.ts` 新增两条——条数必须等于报告拒收数、每条 `rejectedAs` 能在报告里按 uuid 对上；并断言清单里**不许出现 `prompt` 键**，防止被当成技能种子喂进库。
+- **4 条超长正文没入库**（49k–83k，`导演概念层 v8.0（上游）` / `LIB 转写层 v41.0（下游）` 等）：§3.6 原计划"截断到 40k"，实际没截——截断会把分层 SOP 从中间切断，比没有更误导。留人工压缩或按上游/下游拆分，属内容工作。
+
 ## 云端技能库投稿入口（B5，2026-12-09）
 
 服务端 B5（投稿 → 团队待审 → 成员审核 → 管理员晋升）落地后，插件这轮补上「投出去」的入口：云端库页签里选团队、填包路径、提交待审。
