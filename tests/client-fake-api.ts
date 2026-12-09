@@ -351,6 +351,7 @@ export function fakeApi(options: {
       source: 'llm' as const,
       warnings: [],
     }
+  },
   // 快速创建：按导演技能改写提示词（测试替身）。返回带标记的改写文本，
   // 让测试能确认生成请求拿到的是改写结果而不是原始输入。
   rewriteMediaPrompt: async input => {
