@@ -172,3 +172,45 @@ describe('skill pack host round trip (P2-2)', () => {
     expect(exported.pack.path).not.toContain('..')
   })
 })
+
+describe('技能包署名（作者字段随包导出）', () => {
+  it('署名落进文件、回执带署名，换机器预检能读出来', async () => {
+    const source = await machine()
+    const { project } = await seed(source)
+    const exported = await source.ok<{ pack: { path: string; author?: string } }>('skills/export-pack', {
+      projectId: project.id, name: '署名包', version: '1.0.0', author: '  张三  ',
+    })
+    // 前后空白在宿主侧就削掉：署名是"一行字"，不是自由文本
+    expect(exported.pack.author).toBe('张三')
+    const raw = JSON.parse(await readFile(exported.pack.path, 'utf8')) as Record<string, unknown>
+    expect(raw.author).toBe('张三')
+    // 署名进校验和：文件里的哈希对得上自己
+    expect(skillPackChecksum(raw)).toBe(exported.pack.checksum)
+
+    const target = await machine()
+    const inspection = await target.ok<{ inspection: { compatible: boolean; author?: string } }>(
+      'skills/inspect-pack', { path: exported.pack.path },
+    )
+    expect(inspection.inspection.compatible).toBe(true)
+    expect(inspection.inspection.author).toBe('张三')
+  })
+
+  it('不填署名时文件里没有这个键（老包形状不变）', async () => {
+    const source = await machine()
+    const { project } = await seed(source)
+    const exported = await source.ok<{ pack: { path: string; author?: string } }>('skills/export-pack', {
+      projectId: project.id, name: '匿名包', version: '1.0.0', author: '   ',
+    })
+    expect(exported.pack.author).toBeUndefined()
+    const raw = JSON.parse(await readFile(exported.pack.path, 'utf8')) as Record<string, unknown>
+    expect(Object.keys(raw)).not.toContain('author')
+  })
+
+  it('署名超长在宿主就拒，不产出坏包', async () => {
+    const source = await machine()
+    const { project } = await seed(source)
+    await expect(source.ok('skills/export-pack', {
+      projectId: project.id, name: '超长包', version: '1.0.0', author: 'x'.repeat(61),
+    })).rejects.toThrow(/最多 60/u)
+  })
+})

@@ -2218,6 +2218,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         })),
         ...optionalText(payload, 'name') === undefined ? {} : { name: optionalText(payload, 'name') },
         ...optionalText(payload, 'version') === undefined ? {} : { version: optionalText(payload, 'version') },
+        // 署名随包走：换机器后包里没有任何账号信息，这是"谁整理的"唯一线索
+        ...optionalText(payload, 'author') === undefined ? {} : { author: optionalText(payload, 'author') },
       })
       // 安全边界：导出是写盘动作，只落在 packages/skill-packs/ 之下
       const base = resolve(deps.outputsDir, '..', 'packages', 'skill-packs')
@@ -2230,6 +2232,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         pack: {
           path: target, bytes: Buffer.byteLength(body, 'utf8'), checksum: pack.checksum,
           name: pack.name, version: pack.version,
+          ...pack.author === undefined ? {} : { author: pack.author },
           skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
         },
       }

@@ -50,6 +50,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   /** 技能包：导出参数、导出结果、导入源、预检结果与导入结果。 */
   const [packName, setPackName] = useState('技能包')
   const [packVersion, setPackVersion] = useState('1.0.0')
+  const [packAuthor, setPackAuthor] = useState('')
   const [packBuiltins, setPackBuiltins] = useState(false)
   const [packSource, setPackSource] = useState('')
   const [packExport, setPackExport] = useState<SkillPackExportView | undefined>(undefined)
@@ -258,6 +259,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
         includeBuiltins: packBuiltins,
         name: packName.trim() === '' ? undefined : packName.trim(),
         version: packVersion.trim() === '' ? undefined : packVersion.trim(),
+        ...packAuthor.trim() === '' ? {} : { author: packAuthor.trim() },
         ...projectId === undefined ? {} : { projectId },
       })
       setPackExport(pack)
@@ -611,6 +613,16 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                 onChange={event => { setPackVersion(event.target.value) }}
               />
             </label>
+            <label className="iv-sb-field">
+              <span className="iv-meta">{t('skillPackAuthor')}</span>
+              <input
+                className="iv-input"
+                value={packAuthor}
+                data-skill-pack-author="true"
+                placeholder={t('skillPackAuthor')}
+                onChange={event => { setPackAuthor(event.target.value) }}
+              />
+            </label>
           </div>
           <label className="iv-inline-check">
             <input
@@ -641,6 +653,13 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                       .replace('{prompts}', String(packExport.prompts))
                       .replace('{workflows}', String(packExport.workflows))}
                   </span>
+                  {packExport.author === undefined
+                    ? null
+                    : (
+                        <span className="iv-chip" data-skill-pack-export-author="true">
+                          {t('skillPackAuthorLine').replace('{author}', packExport.author)}
+                        </span>
+                      )}
                 </div>
               )}
 
@@ -685,6 +704,9 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                       .replace('{prompts}', String(packInspection.counts.prompts))
                       .replace('{workflows}', String(packInspection.counts.workflows))}
                     {` · ${packInspection.name} v${packInspection.version}`}
+                    {packInspection.author === undefined
+                      ? ''
+                      : ` · ${t('skillPackAuthorLine').replace('{author}', packInspection.author)}`}
                   </span>
                   {packInspection.compatible ? null : (
                     <div className="iv-alert" data-skill-pack-incompatible="true" role="alert">

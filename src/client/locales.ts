@@ -643,6 +643,8 @@ export type WorkbenchLocaleKey =
   | 'skillPackDesc'
   | 'skillPackName'
   | 'skillPackVersion'
+  | 'skillPackAuthor'
+  | 'skillPackAuthorLine'
   | 'skillPackIncludeBuiltins'
   | 'skillPackExport'
   | 'skillPackExported'
@@ -2358,6 +2360,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillPackDesc: 'Bundle skills, prompts and workflow templates into one .json, then import it on another machine.',
   skillPackName: 'Pack name',
   skillPackVersion: 'Version',
+  skillPackAuthor: 'Author (optional)',
+  skillPackAuthorLine: 'by {author}',
   skillPackIncludeBuiltins: 'Include built-in skills (self-contained pack)',
   skillPackExport: 'Export pack',
   skillPackExported: 'Saved to {path}',
@@ -4045,6 +4049,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillPackDesc: '把技能、提示词、工作流模板打成一个 .json，换机器导进来就能用。',
   skillPackName: '包名',
   skillPackVersion: '版本',
+  skillPackAuthor: '作者署名（可选）',
+  skillPackAuthorLine: '来自 {author}',
   skillPackIncludeBuiltins: '连内置技能一起打包（自包含）',
   skillPackExport: '打包导出',
   skillPackExported: '已保存到 {path}',

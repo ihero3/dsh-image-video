@@ -1074,12 +1074,14 @@ export function fakeApi(options: {
         workflows: chosenWorkflows.map(workflow => ({ name: workflow.name, nodes: workflow.nodes, edges: workflow.edges })),
         ...input.name === undefined ? {} : { name: input.name },
         ...input.version === undefined ? {} : { version: input.version },
+        ...input.author === undefined ? {} : { author: input.author },
       })
       skillPack = pack
       skillPackPath = `/tmp/skill-packs/${pack.name}-v${pack.version}.json`
       return {
         path: skillPackPath, bytes: JSON.stringify(pack).length, checksum: pack.checksum,
         name: pack.name, version: pack.version,
+        ...pack.author === undefined ? {} : { author: pack.author },
         skills: pack.skills.length, prompts: 0, workflows: pack.workflows.length,
       }
     },

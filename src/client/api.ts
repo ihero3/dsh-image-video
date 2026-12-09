@@ -765,6 +765,8 @@ export interface SkillPackExportInput {
   readonly projectId?: string
   readonly name?: string
   readonly version?: string
+  /** 作者署名（可选）：写进包里随文件走，导入方能看到"谁整理的"。 */
+  readonly author?: string
 }
 
 /** 技能包的输入源：桌面壳给路径，网页给 base64。 */
@@ -782,6 +784,8 @@ export interface SkillPackExportView {
   readonly checksum: string
   readonly name: string
   readonly version: string
+  /** 实际写进包的署名（没填就没有这个字段）。 */
+  readonly author?: string
   readonly skills: number
   readonly prompts: number
   readonly workflows: number
