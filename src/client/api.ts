@@ -1150,6 +1150,17 @@ export interface WorkbenchApi {
     readonly source: 'llm' | 'rule'
     readonly warnings: readonly string[]
   }>
+  /**
+   * 快速创建：按导演技能把提示词改写一遍。只返回纯文本，
+   * 真正的生成仍由调用方另发 generateMedia。
+   */
+  rewriteMediaPrompt: (input: {
+    readonly prompt: string
+    readonly skillId: string
+    readonly mediaMode: 'image' | 'video'
+    readonly provider?: string
+    readonly model?: string
+  }) => Promise<{ readonly text: string }>
   /** 剧本 → 分镜表（`A-7`）。传 `provider`+`model` 时走文本模型四步拆解（`B-20`）。 */
   planStoryboard: (input: {
     projectId: string
@@ -1632,6 +1643,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       source: 'llm' | 'rule'
       warnings: string[]
     }>('storyboard/frame-prompts', input),
+    rewriteMediaPrompt: input => call<{ text: string }>('media/rewrite-prompt', input),
     planStoryboard: async input => {
       const plan = await call<StoryboardPlan>('storyboard/plan', input)
       return { ...plan, shots: plan.shots.map(shot => withShotFieldFallback(shot)) }

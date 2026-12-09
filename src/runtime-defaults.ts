@@ -243,6 +243,14 @@ export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * 视频分辨率档位白名单（与工作流视频节点的 `VIDEO_RESOLUTION_OPTIONS` 同源）。
+ *
+ * 只列上游实际接受的档位：现场曾传 `720P` 被 minimax-h3 以 HTTP 400 拒绝。
+ * 档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
+ */
+export const VIDEO_RESOLUTIONS = ['480P', '768P', '2K'] as const
+
+/**
  * 未显式指定 resolution 时的模型默认档位：Threevideo 的 MiniMax 系要求请求携带
  * resolution（缺失时上游 400），注入默认档位避免默认路径失败；wan 系上游按模型
  * 默认处理，无需注入。

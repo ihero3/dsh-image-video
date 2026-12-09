@@ -179,6 +179,8 @@ export interface WorkbenchUiState {
   readonly generateImageModel: string
   /** 单条生成表单：视频模型覆盖。 */
   readonly generateVideoModel: string
+  /** 单条生成表单：视频分辨率档位（空 = 跟随模型默认，L1）。 */
+  readonly generateVideoResolution: string
   /** 一键成片表单当前归属的项目（切换项目时按它保存/恢复）。 */
   readonly pipelineProjectId: string
   /** 共享剧本输入当前归属的剧集（切换剧集时按它保存/恢复）。 */
@@ -244,6 +246,7 @@ const INITIAL: WorkbenchUiState = {
   generateDuration: '',
   generateImageModel: '',
   generateVideoModel: '',
+  generateVideoResolution: '',
   pipelineProjectId: '',
   pipelineEpisodeId: '',
   roleCards: [],

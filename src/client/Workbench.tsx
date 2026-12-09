@@ -1159,6 +1159,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   // `A149`：快速创作里直接生成（图片同步；视频 wait:false + 轮询任务；可取消）
   const [generatePrompt, setGeneratePrompt] = useWorkbenchField(api, 'generatePrompt')
+  // 导演技能按生成方式各记一份：生图与生视频可以分别调教，互不覆盖。
+  const [generateImageSkillId, setGenerateImageSkillId] = useState('')
+  const [generateVideoSkillId, setGenerateVideoSkillId] = useState('')
+  /** 提交前的文本改写阶段：这期间按钮禁用，避免同一份创意重复提交。 */
+  const [rewritingPrompt, setRewritingPrompt] = useState(false)
   const [generating, setGenerating] = useState<'image' | 'video' | undefined>(undefined)
   const [generateTaskId, setGenerateTaskId] = useState<string | undefined>(undefined)
   // 取消是异步的：宿主收到中断后要等工具真正退出才落 `cancelled`，
@@ -1187,6 +1192,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [generateSize, setGenerateSize] = useWorkbenchField(api, 'generateSize')
   const [generateAspect, setGenerateAspect] = useWorkbenchField(api, 'generateAspect')
   const [generateDuration, setGenerateDuration] = useWorkbenchField(api, 'generateDuration')
+  // `L1`：生视频分辨率档位（空 = 跟随模型默认）；只有当前模型在宿主下发的名单里才显示。
+  const [generateVideoResolution, setGenerateVideoResolution] = useWorkbenchField(api, 'generateVideoResolution')
   // `T2`：单次生成可指定模型（空 = 宿主默认）；图片/视频各记一份，互不覆盖。
   const [generateImageModel, setGenerateImageModel] = useWorkbenchField(api, 'generateImageModel')
   const [generateVideoModel, setGenerateVideoModel] = useWorkbenchField(api, 'generateVideoModel')
@@ -1279,6 +1286,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }, [])
 
   useEffect(() => { void loadAuthLabel() }, [loadAuthLabel])
+
+  // `L1`：分辨率下拉要按「当前生效视频模型」决定显隐。模型名不在浏览器包里硬编码，
+  // 名单由宿主下发；自动模式（generateVideoModel 为空）时用宿主解析出的默认模型名。
+  const [defaultVideoModel, setDefaultVideoModel] = useState<string>('')
+  useEffect(() => {
+    let alive = true
+    api.modelsCatalog()
+      .then(view => { if (alive) setDefaultVideoModel(view.defaults?.video ?? '') })
+      .catch(() => { if (alive) setDefaultVideoModel('') })
+    return () => { alive = false }
+  }, [api])
   /** 剧本分区 tab 的 roving 键盘模型：←/→/Home/End 切换并把焦点跟过去。 */
   const onScriptTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
     const last = SCRIPT_TABS.length - 1
@@ -1537,11 +1555,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   /** 发一次生成（图片同步等待；视频立刻拿 taskId 交给轮询）。 */
   const runGenerate = async (mediaMode: 'image' | 'video'): Promise<void> => {
-    const prompt = generatePrompt.trim()
+    let prompt = generatePrompt.trim()
     if (prompt === '') return
     if (activeId === undefined) {
       setNotice({ text: t('generateNeedsProject'), tone: 'error' })
       return
+    }
+    // 选了导演技能就先让文本模型改写；失败时如实报错并停住，
+    // 绝不拿原提示词悄悄生成——否则用户会以为技能已经生效。
+    const skillId = mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId
+    if (skillId !== '') {
+      setRewritingPrompt(true)
+      try {
+        const rewritten = await apiRef.current.rewriteMediaPrompt({ prompt, skillId, mediaMode })
+        prompt = rewritten.text.trim()
+        if (prompt === '') throw new Error(t('generateRewriteEmpty'))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setNotice({ text: `${t('generateRewriteFailed')}：${message}`, tone: 'error' })
+        return
+      } finally {
+        setRewritingPrompt(false)
+      }
     }
     setGenerating(mediaMode)
     setCancelling(false)
@@ -1585,6 +1620,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           : {
               ...generateAspect.trim() === '' ? {} : { aspectRatio: generateAspect.trim() },
               ...Number(generateDuration) > 0 ? { duration: Number(generateDuration) } : {},
+              // `L1`：分辨率只在选中档位时下发；空串表示跟随模型默认，不覆盖宿主注入。
+              ...generateVideoResolution.trim() === '' ? {} : { resolution: generateVideoResolution.trim() },
             },
         // 图片与视频**都**走非阻塞：只有立刻拿到 `taskId`，「生成中」的取消按钮才有 id 可发。
         // 图片以前是同步等待（wait 缺省 true），取消按钮点了只能空转（2026-11-26 真机反馈）。
@@ -3992,6 +4029,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         return [unset, ...(options?.imageStyles ?? []).map(id => ({ value: id, label: t(styleLabelKeys[id] ?? 'optStylePhoto') }))]
       case 'videoAspectRatio':
         return [unset, ...(options?.videoAspectRatios ?? []).map(ratio => ({ value: ratio, label: ratio }))]
+      case 'videoResolution':
+        return [unset, ...(options?.videoResolutions ?? []).map(value => ({ value, label: value }))]
       case 'videoDuration': {
         const duration = options?.videoDuration
         if (duration === undefined) return [unset]
@@ -4009,10 +4048,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 快速生成的参数候选（`T1`）：复用默认值那套宿主白名单，只把首项语义从「未设置」改成
    * 「自动（跟随当前生效值）」——生成面板里空值是有含义的，不是"没配"。
    */
-  const generateParameterOptions = (field: 'imageSize' | 'videoAspectRatio' | 'videoDuration') =>
+  const generateParameterOptions = (field: 'imageSize' | 'videoAspectRatio' | 'videoDuration' | 'videoResolution') =>
     defaultsOptions(field).map(option => option.value === ''
       ? { value: '', label: t('generateParamAuto') }
       : option)
+
+  // `L1`：只有当前生效视频模型在宿主下发的名单里，才显示分辨率下拉。
+  // 自动模式用宿主解析出的默认模型名；名单或默认缺失时一律不显示，不猜。
+  const effectiveVideoModel = generateVideoModel.trim() === '' ? defaultVideoModel : generateVideoModel.trim()
+  const resolutionModelList = options?.videoResolutionModels ?? []
+  const showVideoResolution = effectiveVideoModel !== ''
+    && resolutionModelList.includes(effectiveVideoModel)
+    && (options?.videoResolutions ?? []).length > 0
 
   // 非本机宿主：`/outputs` 只在回环注册，预览会打不开——先告诉用户怎么办（`T2-9`）
   const hostIsLoopback = (() => {
@@ -4948,6 +4995,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           }}
                         />
                       </div>
+                      {/* 导演技能：提交前先让文本模型按技能正文改写提示词 */}
+                      <div className="iv-qc-field iv-qc-field--skill">
+                        <div className="iv-qc-field-head">
+                          <label className="iv-qc-field-label" htmlFor="iv-quick-skill-image">{t('quickSkillLabel')}</label>
+                          <span className="iv-qc-field-hint">{t('quickSkillHint')}</span>
+                        </div>
+                        <select
+                          id="iv-quick-skill-image"
+                          className="iv-select"
+                          data-generate-skill="image"
+                          value={generateImageSkillId}
+                          disabled={generating !== undefined || rewritingPrompt}
+                          onChange={event => setGenerateImageSkillId(event.target.value)}
+                        >
+                          <option value="">{t('quickSkillNone')}</option>
+                          {directorSkills.map(skill => (
+                            <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
+                          ))}
+                        </select>
+                      </div>
                       {/* `F2` 多参考图：缩略图网格；首图即底图，上移/下移按钮已移除，排序走拖拽 */}
                       <div className="iv-qc-field">
                         <div className="iv-qc-field-head">
@@ -5107,13 +5174,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           className={`iv-btn iv-btn--lg iv-gen-btn${generating === 'image' ? ' iv-btn--danger' : ' iv-btn--acc'}`}
                           aria-busy={generating === 'image' ? true : undefined}
                           data-generate-image="true"
-                          disabled={generating === 'video' || activeId === undefined || (generating === 'image' && cancelling) || (generating !== 'image' && generatePrompt.trim() === '')}
+                          disabled={rewritingPrompt || generating === 'video' || activeId === undefined || (generating === 'image' && cancelling) || (generating !== 'image' && generatePrompt.trim() === '')}
                           onClick={() => {
                             if (generating === 'image') { cancelGenerate(); return }
                             void runGenerate('image')
                           }}
                         >
-                          {generating === 'image' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : t('generateImage')}
+                          {generating === 'image' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateImage')}
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
@@ -5143,6 +5210,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             if (generating === undefined && activeId !== undefined) void runGenerate('video')
                           }}
                         />
+                      </div>
+                      {/* 导演技能：与生图各自独立，提交前先改写提示词 */}
+                      <div className="iv-qc-field iv-qc-field--skill">
+                        <div className="iv-qc-field-head">
+                          <label className="iv-qc-field-label" htmlFor="iv-quick-skill-video">{t('quickSkillLabel')}</label>
+                          <span className="iv-qc-field-hint">{t('quickSkillHint')}</span>
+                        </div>
+                        <select
+                          id="iv-quick-skill-video"
+                          className="iv-select"
+                          data-generate-skill="video"
+                          value={generateVideoSkillId}
+                          disabled={generating !== undefined || rewritingPrompt}
+                          onChange={event => setGenerateVideoSkillId(event.target.value)}
+                        >
+                          <option value="">{t('quickSkillNone')}</option>
+                          {directorSkills.map(skill => (
+                            <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
+                          ))}
+                        </select>
                       </div>
                       {/* `G4` 视频槽：首帧 / 尾帧 / 参考视频 + 真人、续写；都支持素材库拖入 */}
                       <div className="iv-refs" data-video-slots="true">
@@ -5372,6 +5459,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 ))}
                               </select>
                             </div>
+                            {/* `L1`：仅当前生效模型在宿主名单里时显示；档位与工作流同源 */}
+                            {showVideoResolution
+                              ? <div className="iv-qc-field">
+                                  <label className="iv-qc-field-label">{t('generateVideoResolution')}</label>
+                                  <select
+                                    className="iv-select"
+                                    aria-label={t('generateVideoResolution')}
+                                    data-generate-resolution="true"
+                                    value={generateVideoResolution}
+                                    disabled={generating !== undefined}
+                                    onChange={event => setGenerateVideoResolution(event.target.value)}
+                                  >
+                                    {generateParameterOptions('videoResolution').map(option => (
+                                      <option key={option.value} value={option.value}>{option.label}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              : null}
                             <div className="iv-qc-field iv-qc-field--wide">
                               <label className="iv-qc-field-label">{t('generateVideoModel')}</label>
                               <ModelPicker
@@ -5390,13 +5495,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           className={`iv-btn iv-btn--lg iv-gen-btn${generating === 'video' ? ' iv-btn--danger' : ' iv-btn--acc'}`}
                           aria-busy={generating === 'video' ? true : undefined}
                           data-generate-video="true"
-                          disabled={generating === 'image' || activeId === undefined || (generating === 'video' && cancelling) || (generating !== 'video' && generatePrompt.trim() === '')}
+                          disabled={rewritingPrompt || generating === 'image' || activeId === undefined || (generating === 'video' && cancelling) || (generating !== 'video' && generatePrompt.trim() === '')}
                           onClick={() => {
                             if (generating === 'video') { cancelGenerate(); return }
                             void runGenerate('video')
                           }}
                         >
-                          {generating === 'video' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : t('generateVideo')}
+                          {generating === 'video' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateVideo')}
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>

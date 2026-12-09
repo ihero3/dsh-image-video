@@ -13,6 +13,7 @@ import { planStoryboard } from '../workbench/storyboard.ts'
 import { DEFAULT_SHOT_DURATION, planPipeline, type PipelineOptions, type PipelineShot } from '../workbench/pipeline.ts'
 import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
+import { buildMediaRewritePrompt } from '../workbench/media-prompt.ts'
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
 import {
@@ -76,6 +77,7 @@ import { checkForUpdate } from './update-check.ts'
 import type { RevealResult } from './reveal.ts'
 import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION, MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
+  VIDEO_MODEL_DEFAULT_RESOLUTION, VIDEO_RESOLUTIONS,
 } from '../runtime-defaults.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
 import {
@@ -277,6 +279,12 @@ export function workbenchOptions(): WorkbenchOptions {
     imageStyles: IMAGE_STYLE_OPTIONS.filter(option => option.id !== '').map(option => option.id),
     videoAspectRatios: [...VIDEO_ASPECT_RATIOS],
     videoDuration: { min: MIN_VIDEO_DURATION, max: MAX_VIDEO_DURATION },
+    // 分辨率档位 + 当前开放选择的视频模型：都从宿主事实推导，
+    // 浏览器包不内置模型名（T2-11）。界面只在当前模型命中名单时才显示分辨率下拉。
+    // 名单取「必须显式携带 resolution」的模型（目前只有 threevideo 的 minimax-h3 系），
+    // 与本次范围一致；补登记了 resolutions 的 wan 系不开放，避免无谓的 400 风险。
+    videoResolutions: [...VIDEO_RESOLUTIONS],
+    videoResolutionModels: Object.keys(VIDEO_MODEL_DEFAULT_RESOLUTION),
   }
 }
 
@@ -1434,6 +1442,89 @@ function optionalModelChoice(payload: unknown): { provider: string; model: strin
   const model = optionalText(payload, 'model')
   if (provider === undefined || provider === '' || model === undefined || model === '') return undefined
   return { provider, model }
+}
+
+/** 快速创建改写的输出上限：一段提示词远低于该预算。 */
+const MEDIA_REWRITE_MAX_TOKENS = 2048
+
+/**
+ * 从宿主文本模型目录里挑第一个可用模型。
+ *
+ * 快速创建只让用户选技能，不再多摆一个文本模型下拉；
+ * 单个服务商目录失败不影响其余服务商，全部失败时返回 undefined 由调用方报错。
+ * @param llm - 宿主注入的文本模型服务。
+ * @returns 成对的 provider / model，或 undefined。
+ */
+async function pickDefaultTextModel(
+  llm: LlmRuntime,
+): Promise<{ provider: string; model: string } | undefined> {
+  for (const provider of llm.listProviders()) {
+    try {
+      for (const entry of await llm.listModels(provider.id)) {
+        if (!isTextModelEntry({ ...entry, provider: provider.id })) continue
+        return { provider: provider.id, model: entry.id }
+      }
+    } catch {
+      // 目录不可用的服务商直接跳过，不把原因抛给正在生成的用户
+    }
+  }
+  return undefined
+}
+
+/**
+ * 按导演技能把快速创建的提示词改写一遍。
+ *
+ * 这是文本模型步骤，不写盘、不调生成接口；改写结果由客户端再交给 media/generate。
+ * 技能不可用、没有文本模型、模型空返回都响亮报错，不静默退回原提示词——
+ * 否则用户会以为技能已经生效。
+ * @param deps - RPC 依赖（技能库与文本模型服务）。
+ * @param payload - 载荷：prompt / skillId / mediaMode / provider / model。
+ * @param signal - 取消信号，透传给模型调用。
+ * @returns 改写后的纯文本提示词。
+ */
+async function rewriteMediaPrompt(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{ text: string }> {
+  const rawPrompt = optionalText(payload, 'prompt')?.trim() ?? ''
+  if (rawPrompt === '') throw new Error('先写提示词，再按技能改写')
+  if ((optionalText(payload, 'skillId')?.trim() ?? '') === '') throw new Error('请先选择一个导演技能')
+  const llm = deps.llm
+  if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法按技能改写提示词')
+  const skill = await resolveSkillPrompt(deps, payload)
+  if (skill.prompt === undefined) throw new Error(skill.warning ?? '技能不可用，无法改写提示词')
+  const choice = optionalModelChoice(payload) ?? await pickDefaultTextModel(llm)
+  if (choice === undefined) throw new Error('当前没有可用的文本模型，无法按技能改写提示词')
+
+  // 客户端文本区可能还留着技能标记，改写前去掉，避免标记混进结果
+  const prompt = rawPrompt.replace(/【@[^】]+】/gu, '').trim()
+  const built = buildMediaRewritePrompt({
+    prompt,
+    skillPrompt: skill.prompt,
+    mediaMode: optionalText(payload, 'mediaMode') === 'video' ? 'video' : 'image',
+  })
+  const prepared = await llm.prepareCall(
+    { provider: choice.provider, model: choice.model, maxTokens: MEDIA_REWRITE_MAX_TOKENS },
+    signal,
+  )
+  const options: GenerateOptions = {
+    ...prepared.config,
+    messages: [createUserMessage({ content: [{ type: 'text', text: built.input }], source: { kind: 'user' } })],
+    system: built.system,
+    ...signal === undefined ? {} : { signal },
+  }
+  const assembler = new BlockAssembler()
+  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+  const text = assembler.blocks()
+    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('')
+    .replace(/^```[a-zA-Z]*\s*\n?/u, '')
+    .replace(/\n?```\s*$/u, '')
+    .trim()
+  if (text === '') throw new Error('模型没有返回改写后的提示词')
+  return { text }
 }
 
 /** 提示词提取的输出上限：一段提示词远低于该预算。 */
@@ -3159,6 +3250,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       return await generatePromptText(deps, payload, signal)
     case 'storyboard/frame-prompts':
       return await generateFramePrompts(deps, payload, signal)
+    // 快速创建：按导演技能改写生图 / 生视频提示词（纯文本步骤，不写盘）。
+    case 'media/rewrite-prompt':
+      return await rewriteMediaPrompt(deps, payload, signal)
     case 'media/ffmpeg': {
       // 允许带一个 path 做"检查指定副本"的诊断（UI 的重新检查按钮用默认路径）
       const candidate = optionalText(payload, 'path')

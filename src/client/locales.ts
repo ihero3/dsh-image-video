@@ -685,6 +685,12 @@ export type WorkbenchLocaleKey =
   | 'quickAdvancedDefaults'
   | 'quickAdvancedHint'
   | 'quickGenShortcut'
+  | 'quickSkillLabel'
+  | 'quickSkillHint'
+  | 'quickSkillNone'
+  | 'generateRewriteFailed'
+  | 'generateRewriteEmpty'
+  | 'generateRewriting'
   | 'studioTitle'
   | 'studioDesc'
   | 'studioSkillLabel'
@@ -849,6 +855,7 @@ export type WorkbenchLocaleKey =
   | 'generateParamAuto'
   | 'generateImageModel'
   | 'generateVideoModel'
+  | 'generateVideoResolution'
   | 'generateModelCatalogUnavailable'
   | 'generateResultTitle'
   | 'generateResultView'
@@ -2393,6 +2400,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickAdvancedDefaults: 'Current: {model} · {size}',
   quickAdvancedHint: 'Follows host defaults',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
+  quickSkillLabel: 'Director skill',
+  quickSkillHint: 'Rewrites the prompt first',
+  quickSkillNone: 'None (use prompt as is)',
+  generateRewriteFailed: 'Skill rewrite failed',
+  generateRewriteEmpty: 'The rewritten prompt is empty',
+  generateRewriting: 'Rewriting...',
   studioTitle: 'Extract prompts',
   studioDesc: 'Turn each reference into a prompt with your key points, then save it to this episode.',
   studioSkillLabel: 'Reverse skill',
@@ -2563,6 +2576,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateParamAuto: 'Auto (use current defaults)',
   generateImageModel: 'Image model',
   generateVideoModel: 'Video model',
+  generateVideoResolution: 'Resolution',
   generateModelCatalogUnavailable: 'Model catalog unavailable — falling back to the host default',
   generateResultTitle: 'This result',
   generateResultView: 'View',
@@ -4073,6 +4087,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickAdvancedDefaults: '当前：{model} · {size}',
   quickAdvancedHint: '跟随宿主默认',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
+  quickSkillLabel: '导演技能',
+  quickSkillHint: '生成前先改写提示词',
+  quickSkillNone: '不使用（直接生成）',
+  generateRewriteFailed: '技能改写失败',
+  generateRewriteEmpty: '改写后的提示词为空',
+  generateRewriting: '改写中…',
   studioTitle: '提取提示词',
   studioDesc: '按提取要点把每一份引用转成提示词，再存入本集提示词库。',
   studioSkillLabel: '逆向 Skill',
@@ -4243,6 +4263,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateParamAuto: '自动（跟随当前生效值）',
   generateImageModel: '图像模型',
   generateVideoModel: '视频模型',
+  generateVideoResolution: '分辨率',
   generateModelCatalogUnavailable: '模型目录不可用，已回退到宿主默认模型',
   generateResultTitle: '本次结果',
   generateResultView: '查看',

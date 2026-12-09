@@ -16,7 +16,7 @@
  * @module dsh-image-video/media/model-catalog
  */
 import {
-  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, VIDEO_DURATION_UNSUPPORTED,
+  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, VIDEO_DURATION_UNSUPPORTED, VIDEO_RESOLUTIONS,
 } from '../runtime-defaults.ts'
 
 /** 卡片描述的一个能力项：支持/不支持 + 人话说明。 */
@@ -178,6 +178,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'low',
     duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片：传 duration 会被拒绝（工具会自动丢弃）' },
     aspectRatios: VIDEO_RATIOS,
+    resolutions: [...VIDEO_RESOLUTIONS],
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },
@@ -197,6 +198,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'medium',
     duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片（工具会自动丢弃 duration）' },
     aspectRatios: VIDEO_RATIOS,
+    resolutions: [...VIDEO_RESOLUTIONS],
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },

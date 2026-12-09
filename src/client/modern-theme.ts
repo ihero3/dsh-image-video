@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-05.3'
+export const MODERN_THEME_VERSION = '2026-12-09.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -538,6 +538,10 @@ font-size:13px;line-height:1.55;
 .iv .iv-btn--acc:not(.iv-btn--sm):not(.iv-btn--lg){height:36px}
 .ivg-mask .ivg-modal{padding:18px;border-radius:14px}
 }
+/* 快速创建：导演技能选择 */
+.iv .iv-qc-field--skill .iv-select{width:100%;max-width:100%}
+.iv .iv-qc-field--skill .iv-select:disabled{opacity:.6;cursor:not-allowed}
+.iv .iv-qc-field--skill .iv-qc-field-hint{font-size:10.5px;color:var(--iv-tx3)}
 `
 
 /**

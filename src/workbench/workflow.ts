@@ -139,6 +139,8 @@ const VIDEO_RATIO_OPTIONS = [
 // 分辨率：owner 指定（2026-10-16）视频模型只提供 **480P / 768P / 2K** 三档，
 // 第一项留空表示"用模型默认"——现场曾因发 720P 被上游拒（HTTP 400:
 // resolution "720P" is not supported by model minimax-h3）。
+// 档位与 `runtime-defaults.ts` 的 VIDEO_RESOLUTIONS 同源；本文件刻意零依赖，
+// 故在此重述一份，改动档位时两处需同步。
 const VIDEO_RESOLUTION_OPTIONS = [
   { value: '', labelKey: 'resolutionDefault' },
   { value: '480P', labelKey: 'resolution480' },

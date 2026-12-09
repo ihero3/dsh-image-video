@@ -43,6 +43,8 @@ export const OPTIONS = {
   imageStyles: ['photo', 'illustration', '3d', 'anime', 'ink'],
   videoAspectRatios: ['16:9', '9:16', '1:1'],
   videoDuration: { min: 1, max: 30 },
+  videoResolutions: ['480P', '768P', '2K'],
+  videoResolutionModels: ['minimax-h3'],
 }
 
 export const HEALTH = {
@@ -79,8 +81,10 @@ export function fakeApi(options: {
   omitHealthOptions?: boolean
   /** `B-6`：`modelsCatalog` 返回的实时段（测试替身；给了就带上，用于断言"刷新真的重探"）。 */
   modelLive?: { probe: { attemptedAt: string; ok: boolean; ids: readonly string[]; reason?: string }, targets: Record<string, { status: 'available' | 'missing' | 'unknown'; detail?: string }> }
+  /** 生效默认视频模型（L1 分辨率下拉显隐判断用）；缺省 minimax-h3。 */
+  modelDefaultVideo?: string
   /** 默认值白名单（测试替身）；不给时 `defaults/options` 返回最小白名单。 */
-  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number } }
+  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[] }
   /** `A-5` 提示词库初始内容（B-10 测试替身）。 */
   prompts?: PromptRecord[]
   /** `B-11` 体检三端点的返回（测试替身）。 */
@@ -183,6 +187,8 @@ export function fakeApi(options: {
     shotId?: string
     model?: string
     size?: string
+    /** `L1`：生视频分辨率档位。 */
+    resolution?: string
     /** `P1-4` 补全：引用解析出来的参考图（按序，首图=底图）。 */
     images?: readonly string[]
   }> = []
@@ -275,6 +281,7 @@ export function fakeApi(options: {
       ...input.shotId === undefined ? {} : { shotId: input.shotId },
       ...input.model === undefined ? {} : { model: input.model },
       ...input.size === undefined ? {} : { size: input.size },
+      ...input.resolution === undefined ? {} : { resolution: input.resolution },
       ...input.images === undefined ? {} : { images: input.images },
     })
     if (input.mediaMode === 'video') {
@@ -344,6 +351,11 @@ export function fakeApi(options: {
       source: 'llm' as const,
       warnings: [],
     }
+  // 快速创建：按导演技能改写提示词（测试替身）。返回带标记的改写文本，
+  // 让测试能确认生成请求拿到的是改写结果而不是原始输入。
+  rewriteMediaPrompt: async input => {
+    calls.push('media/rewrite-prompt')
+    return { text: `${input.prompt}（已按技能改写）` }
   },
   listPrompts: async filter => {
     calls.push('prompts/list')
@@ -1532,6 +1544,7 @@ export function fakeApi(options: {
           promptTips: ['keep prompts short'], verified: true,
         })),
         consistencyIssues: [],
+        defaults: { video: options.modelDefaultVideo ?? 'minimax-h3' },
         ...options.modelLive === undefined ? {} : { live: options.modelLive },
       }
     },
@@ -1545,6 +1558,8 @@ export function fakeApi(options: {
         imageStyles: ['photo'],
         videoAspectRatios: ['16:9'],
         videoDuration: { min: 1, max: 30 },
+        videoResolutions: ['480P', '768P', '2K'],
+        videoResolutionModels: ['minimax-h3'],
       }
     },
     // `B-6`：提示词风控（测试替身）：含 'block' 判拦截，含 'warn' 判提醒，否则 ok。

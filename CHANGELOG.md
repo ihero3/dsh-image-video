@@ -1,3 +1,21 @@
+## 实施第三十二轮：生视频分辨率选择（2026-12-09）
+
+- **做了什么**：快速创建的生视频参数区新增「分辨率」下拉（`data-generate-resolution="true"`），档位为自动 / 480P / 768P / 2K，选中后随 `media/generate` 的 `resolution` 字段下发；空档位不发送，跟随模型默认。后端链路（协议→宿主→生成工具→四个适配器）本就支持 `resolution`，本轮补齐前端入口。
+- **按模型显隐**：下拉只在「当前生效视频模型」命中宿主下发的 `videoResolutionModels` 名单时显示。名单取 `VIDEO_MODEL_DEFAULT_RESOLUTION` 的键（当前仅 threevideo 的 minimax-h3 系必须显式携带 resolution），因此本次只对 minimax-h3 生效；模型名不在浏览器包硬编码（守 T2-11）。自动模式下用 `models/catalog` 的 `defaults.video` 判断，名单或默认缺失时一律不显示，不猜。
+- **档位单一事实源**：`runtime-defaults.ts` 新增 `VIDEO_RESOLUTIONS = ['480P','768P','2K']`；`workflow.ts` 的工作流视频节点档位与之同源（该文件刻意零依赖，重述一份并注明同步要求）。只列上游接受的三档——现场曾传 `720P` 被 minimax-h3 以 HTTP 400 拒绝。
+- **能力卡补登记**：`model-catalog.ts` 给 wan2.2-t2v-plus 与 wan2.7-t2v 补上 `resolutions`；这两张卡按用户选定口径登记，但快速创建 UI 本轮不向 wan 系开放（名单仍只含 minimax-h3），避免无谓的 400 风险。
+- **改动面**：`src/runtime-defaults.ts`、`src/media/model-catalog.ts`、`src/workbench/workflow.ts`、`src/host/rpc.ts`、`src/workbench-contract.ts`、`src/client/Workbench.tsx`、`src/client/workbench-store.ts`、`src/client/locales.ts`；`tests/client-fake-api.ts` 补替身，`docs/API-SURFACE.md` 同步。
+- **测试**：新增 `tests/client-video-resolution.test.tsx`（三例：自动模式下命中名单显示且首项为自动、选中档位进 `resolution` 载荷、名单外模型隐藏且不下发）。`typecheck` 通过、定向 16/16 通过。全量测试与真机付费调用另记。
+
+## 实施第三十一轮：快速创建接入导演技能（2026-12-09）
+
+- **做了什么**：快速创建的生图与生视频面板各加一个导演技能下拉（`data-generate-skill="image|video"`），候选只取启用中的导演库技能，两页各记一份选择。选中技能后不再直接生成：客户端先调新端点 `media/rewrite-prompt`，宿主读取技能正文作为创作口径，让文本模型把用户提示词改写成对应媒体类型的纯文本，再把改写结果交给 `media/generate`。
+- **为什么不让技能正文直接进提示词**：内置导演技能正文要求模型输出分镜 JSON，原样拼进生图提示词会把生成模型带偏。新增纯模块 `workbench/media-prompt.ts` 负责组装改写口径，显式压住技能自带的输出格式要求；生图只写静态画面，生视频只写动作与运镜。
+- **失败口径**：技能不可用、没有文本模型、模型空返回都响亮报错并中断本次生成，绝不拿原始提示词悄悄顶上；改写期间主按钮禁用并显示「改写中…」。宿主在客户端未指定文本模型时自动挑第一个可用文本模型，不为这个功能再加一个模型下拉。
+- **改动面**：`src/host/rpc.ts`（新端点 + 自动选模型）、`src/workbench/media-prompt.ts`（新建）、`src/client/api.ts`、`src/client/Workbench.tsx`、`src/client/locales.ts`（6 个中英文案键）、`src/client/modern-theme.ts`（版本戳 `2026-12-09.1`）；`tests/client-fake-api.ts` 补替身；`docs/API-SURFACE.md` 与 `project_overview.md` 同步。没有改动技能库 schema 与磁盘清单。
+- **测试**：新增 `tests/client-quick-skill.test.tsx`（三例：只列启用导演技能且改写结果进入生成载荷、两页选择互不覆盖、改写失败停住生成）与 `tests/media-prompt.test.ts`（三例：生图/视频口径与格式压制）。
+- **验证**：`typecheck` 通过；`pnpm run build` 通过（入口 30.92 kB / gzip 10.29 kB，工作台 chunk 2.14 MB）；定向 13/13（4 个文件）通过。全量测试与真机付费调用未跑，改写模型选型与提示词质量需要真机确认。
+
 ## 分镜视频首尾帧链接（2026-12-09）
 
 用户带截图要求：「本集导入工作流时，考虑一下每个段、每个分镜的视频链接问题，就是按照顺序，让视频链接起来，视频链接这个目的是尾帧是下一个视频的首帧」。三项口径经确认：**尾帧优先（强连续）**、**整集按顺序全链（跨段连续）**、**抽不到尾帧回落到该镜首帧图**。
