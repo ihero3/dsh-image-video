@@ -83,11 +83,16 @@ describe('官方种子逐字比对（B2）', () => {
       description: entry.description,
       prompt: entry.prompt,
     })) satisfies readonly SkillPackSkillEntry[]
-    const pack = buildSkillPack({ skills: entries, name: '云端种子核验', version: '1.0.0' })
-    const check = inspectSkillPack(pack)
-    expect(check.compatible, JSON.stringify(check.rejected)).toBe(true)
-    expect(check.rejected).toHaveLength(0)
-    expect(buildSkillPack({ skills: entries, name: '云端种子核验', version: '1.0.0' }).checksum).toBe(pack.checksum)
+    // 一份包最多 200 条（本地 MAX_PACK_SKILLS 与云端同源）；全量种子分批核验，
+    // 每批都走完整的 buildSkillPack → inspectSkillPack → 二次拼包 checksum 比较。
+    for (let index = 0; index < entries.length; index += 200) {
+      const batch = entries.slice(index, index + 200)
+      const pack = buildSkillPack({ skills: batch, name: `云端种子核验-${index / 200}`, version: '1.0.0' })
+      const check = inspectSkillPack(pack)
+      expect(check.compatible, `批次 ${index / 200}: ${JSON.stringify(check.rejected)}`).toBe(true)
+      expect(check.rejected, `批次 ${index / 200}`).toHaveLength(0)
+      expect(buildSkillPack({ skills: batch, name: `云端种子核验-${index / 200}`, version: '1.0.0' }).checksum).toBe(pack.checksum)
+    }
   })
 
   it('liblib.tv 条目逐条带来源标记与原始链接', async () => {

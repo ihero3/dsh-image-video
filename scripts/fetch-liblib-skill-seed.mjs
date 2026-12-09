@@ -29,6 +29,8 @@ const { values } = parseArgs({
   options: {
     limit: { type: 'string', default: '60' },
     pageSize: { type: 'string', default: '20' },
+    concurrency: { type: 'string', default: '5' },
+    delay: { type: 'string', default: '120' },
     out: { type: 'string', default: '../threerouter-sub2api/backend/cmd/skill-library-seed/seed.liblib.json' },
     report: { type: 'string', default: '../threerouter-sub2api/backend/cmd/skill-library-seed/seed.liblib.report.json' },
   },
@@ -37,27 +39,51 @@ const { values } = parseArgs({
 
 const limit = Number(values.limit)
 const pageSize = Number(values.pageSize)
-if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error('--limit 需在 1..500')
+const concurrency = Number(values.concurrency)
+const delay = Number(values.delay)
+if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error('--limit 需在 1..2000')
 if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) throw new Error('--pageSize 需在 1..50')
+if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 10) throw new Error('--concurrency 需在 1..10')
+if (!Number.isInteger(delay) || delay < 0 || delay > 5000) throw new Error('--delay 需在 0..5000（毫秒）')
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+/** 公开接口偶发 5xx / 超时，重试 2 次；仍失败才当作拒收，不让单条拖垮整批。 */
+async function withRetry(task, path) {
+  let lastError
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await task()
+    } catch (error) {
+      lastError = error
+      await sleep(delay * (attempt + 1))
+    }
+  }
+  throw new Error(`${path}: ${String(lastError?.message ?? lastError)}`)
+}
 
 async function postJSON(path, body) {
-  const response = await fetch(`${API}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://www.liblib.tv' },
-    body: JSON.stringify(body),
-  })
-  if (!response.ok) throw new Error(`${path} HTTP ${response.status}`)
-  const parsed = await response.json()
-  if (parsed.code !== 0) throw new Error(`${path} code=${parsed.code} msg=${parsed.msg ?? ''}`)
-  return parsed.data
+  return withRetry(async () => {
+    const response = await fetch(`${API}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://www.liblib.tv' },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const parsed = await response.json()
+    if (parsed.code !== 0) throw new Error(`code=${parsed.code} msg=${parsed.msg ?? ''}`)
+    return parsed.data
+  }, path)
 }
 
 async function getJSON(path) {
-  const response = await fetch(`${API}${path}`, { headers: { Origin: 'https://www.liblib.tv' } })
-  if (!response.ok) throw new Error(`${path} HTTP ${response.status}`)
-  const parsed = await response.json()
-  if (parsed.code !== 0) throw new Error(`${path} code=${parsed.code} msg=${parsed.msg ?? ''}`)
-  return parsed.data
+  return withRetry(async () => {
+    const response = await fetch(`${API}${path}`, { headers: { Origin: 'https://www.liblib.tv' } })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const parsed = await response.json()
+    if (parsed.code !== 0) throw new Error(`code=${parsed.code} msg=${parsed.msg ?? ''}`)
+    return parsed.data
+  }, path)
 }
 
 /** 拉 feed 直到拿够 limit 条（或没有更多）。 */
@@ -68,7 +94,9 @@ async function collectMeta() {
     const list = data?.list ?? []
     if (list.length === 0) break
     out.push(...list.slice(0, limit - out.length))
+    if (page % 10 === 0) process.stderr.write(`目录 ${page} 页，已收 ${out.length} 条元数据\n`)
     if (data.hasMore !== true) break
+    await sleep(delay)
   }
   return out
 }
@@ -132,9 +160,10 @@ const definitions = []
 const rejected = []
 const errors = []
 
-// 串行 + 小并发抓取：公开接口，别把站点打疼。每 5 条一批。
-for (let index = 0; index < meta.length; index += 5) {
-  const batch = meta.slice(index, index + 5)
+// 小并发 + 批间节流：公开接口，别把站点打疼。
+let fetchedCount = 0
+for (let index = 0; index < meta.length; index += concurrency) {
+  const batch = meta.slice(index, index + concurrency)
   const results = await Promise.allSettled(batch.map(async item => {
     try {
       return normalize(item, await fetchPrompt(item))
@@ -144,6 +173,7 @@ for (let index = 0; index < meta.length; index += 5) {
   }))
   results.forEach((result, offset) => {
     const item = batch[offset]
+    fetchedCount++
     if (result.status === 'fulfilled' && result.value.entry !== undefined) {
       definitions.push(result.value.entry)
     } else {
@@ -151,7 +181,10 @@ for (let index = 0; index < meta.length; index += 5) {
       rejected.push({ templateUuid: item.templateUuid, name: item.name ?? '', reason })
     }
   })
-  process.stderr.write(`抓取 ${Math.min(index + 5, meta.length)}/${meta.length}，已收 ${definitions.length}\n`)
+  if (fetchedCount % 100 < concurrency || fetchedCount === meta.length) {
+    process.stderr.write(`详情 ${fetchedCount}/${meta.length}，已收 ${definitions.length}\n`)
+  }
+  await sleep(delay)
 }
 
 const seed = { schemaVersion: 1, source: 'liblib.tv', version: VERSION, definitions }
@@ -159,6 +192,8 @@ const report = {
   collectedAt,
   api: API,
   requested: limit,
+  concurrency,
+  delayMs: delay,
   fetched: meta.length,
   accepted: definitions.length,
   rejected: rejected.length,
