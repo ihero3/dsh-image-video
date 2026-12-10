@@ -321,23 +321,31 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(view.container.querySelector('[data-shot-final-prompt]')).toBeNull()
   })
 
-  it('逐秒提示词默认按规则拆分（不传模型），选了文本模型才走 AI', async () => {
+  it('逐秒提示词下拉只有真实模型，选中后把 provider/model 交给宿主', async () => {
     const { host, view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
     })
     const select = view.container.querySelector('[data-shot-frames-text-model="shot-1"]') as HTMLSelectElement
     expect(select).toBeTruthy()
-    // 默认规则项：不传 provider/model，宿主按规则拆分
-    expect(select.value).toBe('rules')
-    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
-    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(1) })
-    expect(host.framePromptInputs[0]).toEqual({ durationSec: 3 })
+    // 已移除「默认规则」：下拉里不应有 rules / 空值选项
+    expect([...select.options].map(option => option.value)).not.toContain('rules')
+    expect([...select.options].map(option => option.value)).not.toContain('')
 
-    // 选了文本模型：provider/model 原样传给宿主
     fireEvent.change(select, { target: { value: 'fake::fake-text' } })
     fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
-    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(2) })
-    expect(host.framePromptInputs[1]).toEqual({ durationSec: 3, provider: 'fake', model: 'fake-text' })
+    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(1) })
+    expect(host.framePromptInputs[0]).toEqual({ durationSec: 3, provider: 'fake', model: 'fake-text' })
+  })
+
+  it('逐秒下拉不手动选时也带首个模型，不再空 state 导致宿主报错', async () => {
+    // 回归：删掉空值选项后 React 会显示首个 option，但 state 仍是 ''；
+    // 若不同步 state，请求不带 provider/model，宿主会抛「请先配置文本模型」。
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-frames="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.framePromptInputs).toHaveLength(1) })
+    expect(host.framePromptInputs[0]).toMatchObject({ provider: 'fake', model: 'fake-text' })
   })
 
   it('saves a shot prompt edit on blur', async () => {
@@ -513,11 +521,11 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     const { host, view } = await renderWorkspace({ segments: [] })
     const auto = () => view.container.querySelector('[data-segment-auto]') as HTMLButtonElement
     expect(auto().disabled).toBe(true)
-    // 分段方式和文本模型合并成一个下拉：默认规则不调 AI，选真实模型才调模型。
+    // 分段方式和文本模型合并成一个下拉；已移除「默认规则」，只列真实模型。
     expect(view.container.querySelector('[data-script-split-mode]')).toBeNull()
     const modelSelect = view.container.querySelector('[data-script-text-model]') as HTMLSelectElement
-    expect([...modelSelect.options].map(option => option.value)).toContain('rules')
     await waitFor(() => { expect([...modelSelect.options].map(option => option.value)).toContain('fake::fake-text') })
+    expect([...modelSelect.options].map(option => option.value)).not.toContain('rules')
 
     fireEvent.change(view.container.querySelector('[data-episode-script]') as HTMLTextAreaElement, {
       target: { value: '第一场：雨夜街头\n\n第二场：清晨客厅' },
@@ -530,7 +538,9 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(view.container.textContent).toContain(en.scriptSplitDone.replace('{n}', '2'))
   })
 
-  it('rebuilds into a custom segment count in rule mode', async () => {
+  it('有模型时即使未手动选，自定义段数也走模型而非本地规则切段', async () => {
+    // 已移除「默认规则」与「无模型走规则」：目录里有模型时自动选中首个，
+    // 「开始分段」一律走模型，不再按标点在本地合并句子。
     const { host, view } = await renderWorkspace({ segments: [] })
     fireEvent.change(view.container.querySelector('[data-episode-script]') as HTMLTextAreaElement, {
       target: { value: '第一场：雨夜街头\n\n第二场：清晨客厅\n\n第三场：天台\n\n第四场：地铁' },
@@ -541,12 +551,12 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.click(view.container.querySelector('[data-segment-auto]') as HTMLButtonElement)
 
     await waitFor(() => { expect(host.episodes[0]?.segments).toHaveLength(2) })
+    // 走模型路径：段正文按模型拆分，不再是规则模式那种「两两拼接」
     expect(host.episodes[0]?.segments?.map(segment => segment.promptText)).toEqual([
-      '第一场：雨夜街头第二场：清晨客厅',
-      '第三场：天台第四场：地铁',
+      '第一场：雨夜街头',
+      '第二场：清晨客厅',
     ])
     expect(view.container.textContent).toContain(en.scriptSplitDone.replace('{n}', '2'))
-    // 规则模式同样顺带出分镜，不必再点「生成分镜脚本」
     expect(host.episodes[0]?.storyboards).toHaveLength(2)
     expect(host.episodes[0]?.storyboards.every(board => board.shots.some(shot => shot.finalPrompt !== undefined))).toBe(true)
   })
@@ -747,14 +757,14 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
 
   it('collapses a segment to a prompt preview and expands it back, keeping delete last', async () => {
     const { view } = await renderWorkspace()
-    // 行内动作顺序：上移、下移、折叠切换，删除在最右
+    // 行内动作只剩折叠切换与删除，删除在最右；分段排序入口已移除
     const actions = view.container.querySelector('.iv-sb-seg-actions') as HTMLElement
     const order = [...actions.querySelectorAll('button')].map(button => {
       if (button.getAttribute('data-segment-toggle') !== null) return 'toggle'
       if (button.getAttribute('data-segment-remove') !== null) return 'remove'
-      return 'move'
+      return 'other'
     })
-    expect(order).toEqual(['move', 'move', 'toggle', 'remove'])
+    expect(order).toEqual(['toggle', 'remove'])
 
     fireEvent.click(view.container.querySelector('[data-segment-toggle="seg-1"]') as HTMLElement)
     await waitFor(() => {
@@ -1033,9 +1043,14 @@ describe('镜头卡片折叠与操作按钮排布', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-shot-preview="shot-1"]')).toBeTruthy()
       expect(view.container.querySelector('[data-shot-image-prompt="shot-1"]')).toBeNull()
+      // 景别/光照/对白/音效/运镜这行也要收进去，不能留在折叠卡外面
+      expect(view.container.querySelector('[data-shot-details="shot-1"]')).toBeNull()
     })
     fireEvent.click(head)
-    await waitFor(() => { expect(view.container.querySelector('[data-shot-image-prompt="shot-1"]')).toBeTruthy() })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-shot-image-prompt="shot-1"]')).toBeTruthy()
+      expect(view.container.querySelector('[data-shot-details="shot-1"]')).toBeTruthy()
+    })
     fireEvent.click(view.container.querySelector('[data-shot-toggle="shot-1"]') as HTMLElement)
     await waitFor(() => { expect(view.container.querySelector('[data-shot-preview="shot-1"]')).toBeTruthy() })
   })
@@ -1053,9 +1068,13 @@ describe('镜头卡片折叠与操作按钮排布', () => {
     ))
     expect(order).toEqual(['index', 'name', 'duration', 'actions'])
     const actions = head.querySelector('[data-shot-actions="shot-1"]') as HTMLElement
-    for (const selector of ['[data-shot-up]', '[data-shot-down]', '[data-shot-toggle]', '[data-shot-remove]']) {
-      expect(actions.querySelector(selector), selector).toBeTruthy()
-    }
+    // 镜头上下移箭头已移除；行内动作只剩折叠切换与删除，删除在最右
+    expect([...actions.querySelectorAll('button')].map(button => (
+      button.getAttribute('data-shot-toggle') !== null ? 'toggle'
+        : button.getAttribute('data-shot-remove') !== null ? 'remove' : 'other'
+    ))).toEqual(['toggle', 'remove'])
+    expect(actions.querySelector('[data-shot-up]')).toBeNull()
+    expect(actions.querySelector('[data-shot-down]')).toBeNull()
 
     const duration = head.querySelector('.iv-shot-duration') as HTMLElement
     expect((duration.children[0] as HTMLElement).matches('[data-shot-duration]')).toBe(true)

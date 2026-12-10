@@ -10,10 +10,11 @@ export type WorkbenchLocaleKey =
   | 'resourceReference'
   | 'resourceUseSelected'
   | 'resourceClear'
-  | 'skippedCount'
   | 'importFiles'
   | 'importDone'
   | 'importUnsupported'
+  | 'importNoProject'
+  | 'importSkippedDetail'
   | 'generateReferenceNone'
   | 'generateUseSelected'
   | 'generateClearReference'
@@ -203,7 +204,6 @@ export type WorkbenchLocaleKey =
   | 'scriptSplitting'
   | 'scriptSplitHint'
   | 'scriptSplitMode'
-  | 'scriptSplitModeRule'
   | 'scriptSplitModeModel'
   | 'episodeScriptJump'
   | 'episodeScriptAll'
@@ -1243,8 +1243,6 @@ export type WorkbenchLocaleKey =
   | 'storyboardPlanDone'
   | 'storyboardAddShot'
   | 'storyboardRemoveShot'
-  | 'storyboardMoveUp'
-  | 'storyboardMoveDown'
   | 'storyboardShotLabel'
   | 'storyboardCharactersLabel'
   | 'storyboardCharactersEmpty'
@@ -1303,7 +1301,6 @@ export type WorkbenchLocaleKey =
   | 'exampleProjectDone'
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   | 'pipelineTextModel'
-  | 'pipelineTextModelRules'
   | 'pipelineTextModelHint'
   | 'pipelineTextModelMissing'
   | 'pipelineImportScript'
@@ -1871,7 +1868,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptSplitting: 'Splitting…',
   scriptSplitHint: 'Split the script into segments with rules or the selected text model',
   scriptSplitMode: 'Split by',
-  scriptSplitModeRule: 'Default rules',
   scriptSplitModeModel: 'Text model',
   episodeScriptJump: 'Jump to segment',
   episodeScriptAll: 'All segments',
@@ -1906,10 +1902,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   resourceClear: 'Clear',
 
-  skippedCount: 'skipped',
   importFiles: 'Import files…',
   importDone: 'Imported',
   importUnsupported: 'Cannot read file paths here — importing needs the desktop app.',
+  importNoProject: 'Select a series before importing files.',
+  importSkippedDetail: 'Skipped {count}: {detail}',
 
   generateReferenceNone: 'None (text-to-image / text-to-video)',
   generateUseSelected: 'Use selected asset',
@@ -2855,8 +2852,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardPlanDone: 'Planned {n} shots.',
   storyboardAddShot: 'Add shot',
   storyboardRemoveShot: 'Remove shot',
-  storyboardMoveUp: 'Move up',
-  storyboardMoveDown: 'Move down',
   storyboardShotLabel: 'Shot',
   storyboardCharactersLabel: 'Characters',
   storyboardCharactersEmpty: 'none detected',
@@ -3032,7 +3027,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   exampleProjectDone: 'Example series created — try the Quick image template on the canvas.',
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: 'Script model',
-  pipelineTextModelRules: 'Rules only (no model)',
   pipelineTextModelHint: 'Turns a one-line idea into a script and suggests the three counts; falls back to rules when the model fails.',
   pipelineTextModelMissing: 'No text model available in this host — rules only.',
   pipelineImportScript: 'Import local file',
@@ -3558,7 +3552,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptSplitting: '分段中…',
   scriptSplitHint: '用默认规则或所选文本模型把剧本拆成分段',
   scriptSplitMode: '分段方式',
-  scriptSplitModeRule: '默认规则',
   scriptSplitModeModel: '调用大模型',
   episodeScriptJump: '跳到分段',
   episodeScriptAll: '全部内容',
@@ -3593,10 +3586,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   resourceClear: '清除',
 
-  skippedCount: '跳过',
   importFiles: '导入文件…',
   importDone: '已导入',
   importUnsupported: '这里拿不到文件路径——批量导入需在桌面应用里使用。',
+  importNoProject: '请先选择一个剧集，再导入文件。',
+  importSkippedDetail: '跳过 {count} 个：{detail}',
 
   generateReferenceNone: '未指定（纯文生图 / 文生视频）',
   generateUseSelected: '用选中素材',
@@ -4542,8 +4536,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardPlanDone: '已拆出 {n} 个镜头。',
   storyboardAddShot: '添加镜头',
   storyboardRemoveShot: '删除镜头',
-  storyboardMoveUp: '上移',
-  storyboardMoveDown: '下移',
   storyboardShotLabel: '镜头描述',
   storyboardCharactersLabel: '角色',
   storyboardCharactersEmpty: '未识别到角色',
@@ -4602,7 +4594,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exampleProjectDone: '示例剧集已建好——去画布试试「快速图片」模板。',
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: '剧本模型',
-  pipelineTextModelRules: '只用规则（不调模型）',
   pipelineTextModelHint: '一句话创意由模型扩写成剧本，并推荐三级数量；模型失败时回落到内置规则。',
   pipelineTextModelMissing: '当前宿主没有可用的文本模型——只能走规则拆解。',
   pipelineImportScript: '导入本地文件',

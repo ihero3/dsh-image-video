@@ -884,10 +884,9 @@ async function draftEpisodePlan(
   )
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
-  // 没有模型就只能拆已有剧本；只有一句话创意时没有可拆的内容
+  // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
   if (choice === undefined || llm === undefined) {
-    if (request.script.trim() === '') throw new Error('请选择文本模型后再用一句话创意生成剧本')
-    return rules()
+    throw new Error('请先配置文本模型，再生成剧本')
   }
   try {
     const prepared = await llm.prepareCall(
@@ -921,8 +920,8 @@ async function draftEpisodePlan(
  *
  * 顺序是产品硬要求：先按剧本文本跑角色 / 场景 / 服装 / 道具提取并建资源（只产文本），
  * 再落分镜，这样 `materializeEpisodePlan` 里的 `prepareShotDefaults` 读到的资源库已经
- * 有新资产，分镜一落库就带引用。没选文本模型时跳过富化并如实提示，不脑造引用。
- * 富化失败不阻断剧本落库，错误进 warnings。
+ * 有新资产，分镜一落库就带引用。已移除「无模型走规则」：没配文本模型时 draftEpisodePlan
+ * 直接报错，因此走到这里的必然有模型。富化失败不阻断剧本落库，错误进 warnings。
  * @param deps - RPC 依赖（store / llm）。
  * @param payload - 载荷：projectId / script / brief / 模型 / 三级数量等。
  * @param signal - 取消信号，透传给所有模型调用。
@@ -953,9 +952,6 @@ async function generateEpisodesWithAssets(
         warnings.push(`资产自动富化失败：${messageOf(error)}`)
       }
     }
-  } else {
-    // 没选文本模型：明确告知用户为什么分镜没有自动引用，不凭空造资源
-    warnings.push('未选择文本模型，已跳过角色 / 场景 / 服装 / 道具自动提取与分镜引用')
   }
   return { episodes: await materializeEpisodePlan(deps, payload, plan), warnings }
 }
@@ -1400,8 +1396,9 @@ async function generateFramePrompts(
   }
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
+  // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
   if (choice === undefined || llm === undefined) {
-    return fallbackFramePrompts(input, '没有可用文本模型，已按规则逐秒拆分')
+    throw new Error('请先配置文本模型，再生成逐秒关键帧')
   }
   const skill = await resolveSkillPrompt(deps, payload)
   const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
@@ -2055,8 +2052,6 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       return { segment: await deps.store.updateSegment(text(payload, 'id'), segmentInput(payload)) }
     case 'segments/remove':
       return { removed: await deps.store.deleteSegment(text(payload, 'id')) }
-    case 'segments/reorder':
-      return { segments: await deps.store.reorderSegments(text(payload, 'episodeId'), stringArray(payload, 'order')) }
     // 剧本自动拆段：交给所选文本模型按剧情/场景切分，并逐段落库。
     case 'episodes/split':
       return await splitEpisode(deps, payload, signal)
@@ -2734,6 +2729,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (sources.length === 0) throw new Error('没有可导入的文件')
       if (sources.length > MAX_BULK_ATTACH) throw new Error(`一次最多导入 ${String(MAX_BULK_ATTACH)} 个文件`)
       const root = resolve(deps.outputsDir)
+      // 输出目录可能还没建（插件只在导入项目包时创建过）：复制前先确保它存在，
+      // 否则 copyFile 会因目标目录缺失报 ENOENT，表现为「导入文件加不进去」。
+      await mkdir(root, { recursive: true })
       const imported: unknown[] = []
       const skipped: Array<{ path: string; reason: string }> = []
       for (const source of sources) {
@@ -3108,22 +3106,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           }
         }
       }
-      return {
-        ...planStoryboard({
-          script,
-          ...target === undefined ? {} : { shots: target },
-          resources: resources.map(resource => ({
-            id: resource.id, kind: resource.kind, name: resource.name,
-            ...resource.note === undefined ? {} : { note: resource.note },
-          })),
-        }),
-        source: 'rules' as const,
-        warnings: [
-          ...skillWarnings,
-          ...skill.prompt === undefined ? [] : ['技能只在文本模型拆解时生效：本次用规则拆解，技能未应用'],
-          '未选择文本模型：本次用规则拆解',
-        ],
-      }
+      // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
+      // 模型调用失败的规则回落（上方 catch）保留，那是异常兜底，不是「没配置模型」。
+      throw new Error('请先配置文本模型，再生成分镜表')
     }
     // `B-20`：剧本文件导入（txt / md / docx / pdf，宿主侧解析后回纯文本）
     case 'scripts/import': {

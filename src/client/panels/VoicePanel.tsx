@@ -96,6 +96,8 @@ export interface VoicePanelProps {
   /** 回退用的分段文本模型。 */
   readonly model?: { readonly provider: string, readonly model: string }
   readonly textModels: readonly TextModelOption[]
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
   readonly skills: readonly SkillRecord[]
   readonly existing: readonly ResourceRecord[]
   readonly onCreated: () => void | Promise<void>
@@ -104,7 +106,7 @@ export interface VoicePanelProps {
 
 /** 音色分区：共享输入 + 提取配置 + 音色卡列表。 */
 export function VoicePanel(props: VoicePanelProps) {
-  const { api, t, projectId, episodeId, script, model, textModels, skills, existing, onCreated, onNotice } = props
+  const { api, t, projectId, episodeId, script, model, textModels, skills, existing, onCreated, onNotice, onNeedAuth } = props
   const [cards, setCards] = useWorkbenchField(api, 'voiceCards')
   const [extractPrompt, setExtractPrompt] = useWorkbenchField(api, 'voiceExtractPrompt')
   const [extractModel, setExtractModel] = useWorkbenchField(api, 'voiceExtractModel')
@@ -148,6 +150,7 @@ export function VoicePanel(props: VoicePanelProps) {
   const ready = projectId !== undefined && source.trim() !== '' && chosen !== undefined
 
   const run = async (): Promise<void> => {
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (!ready || chosen === undefined) return
     setBusy(true); setError(undefined)
     try {
@@ -379,7 +382,6 @@ export function VoicePanel(props: VoicePanelProps) {
               value={extractModel}
               onChange={event => { setExtractModel(event.target.value) }}
             >
-              <option value="">{t('generateParamAuto')}</option>
               {textModels.map(item => (
                 <option key={`${item.provider}::${item.id}`} value={`${item.provider}::${item.id}`}>
                   {item.providerName} · {item.name}

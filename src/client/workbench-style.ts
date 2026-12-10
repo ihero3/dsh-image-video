@@ -1537,7 +1537,6 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-plan-result{padding:var(--iv-sp-3);border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
 .iv-plan-runs .iv-meta{display:flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-plan-run-actions{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
-.iv-ico--up{transform:rotate(-90deg)}
 .iv-ico--down{transform:rotate(90deg)}
 /* B-16 导出历史面板 */
 .iv-exports{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-height:0}

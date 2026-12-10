@@ -59,6 +59,8 @@ export interface ScriptExtractPanelProps {
   readonly model?: { readonly provider: string, readonly model: string }
   /** 文本模型目录：角色提取专用下拉。 */
   readonly textModels: readonly TextModelOption[]
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
   /** 导演 / 全局技能：角色提取与角色卡的 Skill 选择。 */
   readonly skills: readonly SkillRecord[]
   /** 生图模型 / 尺寸 / 风格白名单。 */
@@ -90,7 +92,7 @@ function parseModelKey(key: string): { readonly provider: string, readonly model
  */
 export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
   const { api, t, category: controlled, onCategoryChange, projectId, episodeId, script, model, textModels, skills, options,
-    existing, onCreated, onMediaGenerated, onPreviewAsset, onNotice } = props
+    existing, onCreated, onMediaGenerated, onPreviewAsset, onNotice, onNeedAuth } = props
   const [internalCategory, setInternalCategory] = useState<MaterialCategory>('role')
   const category = controlled ?? internalCategory
   const selectCategory = (next: MaterialCategory): void => {
@@ -123,6 +125,8 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
   const ready = projectId !== undefined && source.trim() !== '' && extractModel !== undefined
 
   const run = async (): Promise<void> => {
+    // 没有可用文本模型就弹出登录框。
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (!ready || extractModel === undefined) return
     setBusy(true); setError(undefined)
     try {
@@ -263,7 +267,6 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
                 value={roleExtractModel}
                 onChange={event => { setRoleExtractModel(event.target.value) }}
               >
-                <option value="">{t('generateParamAuto')}</option>
                 {textModels.map(item => (
                   <option key={`${item.provider}::${item.id}`} value={`${item.provider}::${item.id}`}>
                     {item.providerName} · {item.name}

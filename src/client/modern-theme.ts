@@ -516,7 +516,6 @@ font-size:13px;line-height:1.55;
 .iv .iv-sc-script .iv-sc-adv-body,.iv .iv-sc-script>.iv-disclosure-body{max-height:40vh;overflow:auto}
 .iv .iv-sc-sum{font-size:var(--iv-fs-micro);color:var(--iv-tx2);white-space:nowrap}
 .iv .iv-sc-sum-text{flex:1;min-width:0;font-size:var(--iv-fs-meta);color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.iv .iv-sc-caret{flex:none;transition:transform var(--iv-dur-2) ease}
 .iv .iv-sb-seg-head--clickable{min-height:32px}
 .iv .iv-sb-seg-head--clickable:hover{background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}
 @container iv-panel (max-width:560px){
@@ -527,7 +526,6 @@ font-size:13px;line-height:1.55;
 .iv .iv-sc-more>summary,.iv .iv-sc-more-body .iv-btn{min-width:44px;min-height:44px}
 .iv .iv-sb-seg-head--clickable{min-height:44px}
 }
-@media (prefers-reduced-motion:reduce){.iv .iv-sc-caret{transition:none}}
 @media (max-height:640px){
 .iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{min-height:96px;max-height:160px}
 .iv .iv-clips{height:38px}

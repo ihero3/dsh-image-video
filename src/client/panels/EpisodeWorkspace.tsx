@@ -56,10 +56,12 @@ export interface EpisodeWorkspaceProps {
   readonly options: WorkbenchOptions | undefined
   /** 导演库里启用中的技能（分段的 Skill 选择器）。 */
   readonly skills: readonly SkillRecord[]
-  /** 文本模型目录：默认规则 + 各文本模型共用同一个选择（`provider::model` 作为值）。 */
+  /** 文本模型目录：只有真实文本模型（`provider::model` 作为值）。 */
   readonly textModels: readonly TextModelOption[]
-  /** 分段模型选择：`rules` = 内置默认规则，其余是 `provider::model`。 */
+  /** 分段模型选择：`provider::model`；空值表示没选。 */
   readonly textModelKey: string
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
   /** 当前选中的文本模型（规则模式为 undefined）。 */
   readonly textModel: { readonly provider: string; readonly model: string } | undefined
   /**
@@ -174,17 +176,6 @@ function moveRef(refs: readonly SegmentRef[], index: number, delta: number): Seg
   if (moved === undefined) return [...refs]
   next.splice(target, 0, moved)
   return next.map((ref, position) => ({ ...ref, order: position + 1 }))
-}
-
-/** 镜头重排：移动一项并重编号 1..n。 */
-function moveShot(shots: readonly ShotRecord[], index: number, delta: number): ShotRecord[] {
-  const target = index + delta
-  if (target < 0 || target >= shots.length) return [...shots]
-  const next = [...shots]
-  const [moved] = next.splice(index, 1)
-  if (moved === undefined) return [...shots]
-  next.splice(target, 0, moved)
-  return next.map((shot, position) => ({ ...shot, order: position + 1 }))
 }
 
 /** 一排引用 chips：顺序号 + `[@n]` 插入按钮 + 上移/下移/移除。 */
@@ -479,14 +470,15 @@ function RefPicker(props: RefPickerProps) {
 }
 
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
-  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onSkillChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice } = props
+  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onSkillChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
 
-  // 目录由宿主过滤成纯文本模型；旧持久化值不在目录里时一律按「默认规则」处理
-  const activeTextModelKey = textModels.some(model => `${model.provider}::${model.id}` === textModelKey) ? textModelKey : 'rules'
-  const activeTextModel = activeTextModelKey === 'rules' ? undefined : textModel
-  const modelMode = activeTextModelKey !== 'rules'
+  // 目录由宿主过滤成纯文本模型；已移除「默认规则」，旧持久化值失效时清空
+  const activeTextModelKey = textModels.some(model => `${model.provider}::${model.id}` === textModelKey) ? textModelKey : ''
+  const activeTextModel = activeTextModelKey === '' ? undefined : textModel
+  const modelMode = activeTextModelKey !== ''
+  // 段没选模型时跟随全局选中项；不再回落到空值（select 会显示首项但 state 为空，导致请求不带模型）
   const validSegmentTextModel = (key: string | undefined): string =>
-    key !== undefined && textModels.some(model => `${model.provider}::${model.id}` === key) ? key : ''
+    key !== undefined && textModels.some(model => `${model.provider}::${model.id}` === key) ? key : activeTextModelKey
 
   const [scriptDraft, setScriptDraft] = useState(() => scriptSourceText(episode.script.text, episode.segments))
   const [scriptSavedText, setScriptSavedText] = useState(() => scriptSourceText(episode.script.text, episode.segments))
@@ -541,8 +533,14 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const [shotViews, setShotViews] = useState<Readonly<Record<string, 'card' | 'table'>>>({})
   /** 后端 `storyboard/replan` 已在跑的镜头（只重写这一镜）。 */
   const [generatingFramesShotId, setGeneratingFramesShotId] = useState<string | undefined>(undefined)
-  /** 逐秒提示词专用文本模型：默认规则拆分，与全局剧本模型互不影响。 */
-  const [framesTextModelKey, setFramesTextModelKey] = useState('rules')
+  /** 逐秒提示词专用文本模型：独立于全局剧本模型。 */
+  const [framesTextModelKey, setFramesTextModelKey] = useState('')
+  // 已移除「默认规则」：空值/失效值落到第一个真实模型，保证显示、state、请求三者一致
+  useEffect(() => {
+    if (textModels.length === 0) return
+    if (textModels.some(model => `${model.provider}::${model.id}` === framesTextModelKey)) return
+    setFramesTextModelKey(`${textModels[0]!.provider}::${textModels[0]!.id}`)
+  }, [textModels, framesTextModelKey])
   /** 折叠的分段 id：收起后只留标题行 + 提示词预览。 */
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set())
   /** 分集剧本默认折叠；分段为空（只有长剧本这一处编辑面）时自动展开。 */
@@ -767,6 +765,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
    * 造成同一段内容被复制、分段凭空多出来。失败时先刷新再报，避免界面与宿主脱节。
    */
   const autoSplit = async (): Promise<void> => {
+    // 已移除「默认规则」：没有可用文本模型就弹出登录框，不再本地规则切段。
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     const cleanScript = stripSkillTokens(scriptDraft, skills)
     if (cleanScript.trim() === '') {
       onNotice(t('scriptSplitNeedsScript'), 'error')
@@ -851,26 +851,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     }
   }
 
-  /** 按上下移一格：提交整组顺序，宿主重编号。 */
-  const moveSegment = async (segment: SegmentRecord, delta: number): Promise<void> => {
-    const index = segments.findIndex(candidate => candidate.id === segment.id)
-    const target = index + delta
-    if (index < 0 || target < 0 || target >= segments.length) return
-    const order = [...segments]
-    const [moved] = order.splice(index, 1)
-    if (moved === undefined) return
-    order.splice(target, 0, moved)
-    setBusy(true)
-    try {
-      await api.reorderSegments(episode.id, order.map(candidate => candidate.id))
-      await onEpisodeChanged()
-    } catch (error) {
-      onNotice(`${t('segmentSaveFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   /** 删除分段（宿主会级联删掉它的分镜）。 */
   const removeSegment = async (segment: SegmentRecord): Promise<void> => {
     setBusy(true)
@@ -937,8 +917,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     void commitSegment(next)
   }
 
-  /** 分镜生成：本段提示词 → 拆镜 → 落库（段选了文本模型就调它，否则走默认规则）。 */
+  /** 分镜生成：本段提示词 → 拆镜 → 落库。已移除「默认规则」，没有文本模型就弹登录框。 */
   const planSegment = async (segment: SegmentRecord): Promise<void> => {
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     const cleanPrompt = stripSkillTokens(segment.promptText, skills)
     if (cleanPrompt.trim() === '') {
       onNotice(t('storyboardNeedsScript'), 'error')
@@ -1078,9 +1059,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
 
   /** 逐秒提示词生成：只产出文本，图片留空由用户/下游决定；手改过的秒数保留。 */
   const generateFrames = async (segmentId: string, shot: ShotRecord): Promise<void> => {
+    // 已移除「默认规则」：没有可用文本模型就弹出登录框。
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     const storyboard = storyboards.find(candidate => candidate.segmentId === segmentId)
     if (storyboard === undefined) return
-    // 逐秒模型独立于全局剧本模型：默认 rules 不传 provider/model，宿主按规则拆分。
+    // 逐秒模型独立于全局剧本模型。
     const framesModel = textModels.find(model => `${model.provider}::${model.id}` === framesTextModelKey)
     setGeneratingFramesShotId(shot.id)
     try {
@@ -1419,29 +1402,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           </span>
           <span className="iv-sc-sum">{segment.durationSec}s · {storyboard?.shots.length ?? 0} {t('segmentShotUnit')}</span>
           <span className="iv-ellipsis iv-sc-sum-text">{segment.promptText || t('segmentPromptPlaceholder')}</span>
-          <Icon name="chevron" size={11} className={`iv-sc-caret${collapsed ? '' : ' iv-sc-caret--on'}`} />
         </button>
           <span className="iv-sb-seg-actions" onClick={() => { toggleCollapsed(segment.id) }}>
-            <button
-              type="button"
-              className="iv-btn iv-btn--ghost iv-btn--sm"
-              data-segment-up={segment.id}
-              aria-label={t('moveUp')}
-              disabled={busy || segment.order <= 1}
-              onClick={event => { event.stopPropagation(); void moveSegment(segment, -1) }}
-            >
-              <Icon name="chevron" size={11} className="iv-ico--up" />
-            </button>
-            <button
-              type="button"
-              className="iv-btn iv-btn--ghost iv-btn--sm"
-              data-segment-down={segment.id}
-              aria-label={t('moveDown')}
-              disabled={busy || segment.order >= segments.length}
-              onClick={event => { event.stopPropagation(); void moveSegment(segment, 1) }}
-            >
-              <Icon name="chevron" size={11} className="iv-ico--down" />
-            </button>
             <button
               type="button"
               className="iv-btn iv-btn--icon iv-btn--sm"
@@ -1610,7 +1572,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                 void commitSegment(next)
               }}
             >
-              <option value="">{t('scriptSplitModeRule')}</option>
               {textModels.map(model => (
                 <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                   {model.providerName} · {model.name}
@@ -1754,7 +1715,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {storyboard.shots.map((shot, index) => (
+                  {storyboard.shots.map(shot => (
                     <tr key={shot.id} data-shot-table-row={shot.id}>
                       <td><span className="iv-sb-shot-index">{shot.order}</span></td>
                       <td>
@@ -1798,26 +1759,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                       </td>
                       <td>
                         <div className="iv-shot-tool-row iv-shot-table-actions">
-                          <button
-                            type="button"
-                            className="iv-btn iv-btn--icon iv-btn--sm"
-                            aria-label={t('storyboardMoveUp')}
-                            data-shot-table-up={shot.id}
-                            disabled={index === 0}
-                            onClick={() => { updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, -1) })) }}
-                          >
-                            <Icon name="chevron" size={11} className="iv-ico--up" />
-                          </button>
-                          <button
-                            type="button"
-                            className="iv-btn iv-btn--icon iv-btn--sm"
-                            aria-label={t('storyboardMoveDown')}
-                            data-shot-table-down={shot.id}
-                            disabled={index === storyboard.shots.length - 1}
-                            onClick={() => { updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, 1) })) }}
-                          >
-                            <Icon name="chevron" size={11} className="iv-ico--down" />
-                          </button>
                           <button
                             type="button"
                             className="iv-btn iv-btn--icon iv-btn--sm"
@@ -1869,7 +1810,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             )
             : (
             <div className="iv-sb-list" data-segment-storyboard={segment.id}>
-              {storyboard.shots.map((shot, index) => {
+              {storyboard.shots.map(shot => {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
                 // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
                 const shotRefImages = resolveRefImages({ refs: shot.refs, resources, assets })
@@ -1936,32 +1877,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                     </span>
                     {/* 编号、镜头名、秒数与操作按钮同处标题行 */}
                     <span className="iv-sb-seg-actions iv-shot-actions" data-shot-actions={shot.id}>
-                      <button
-                        type="button"
-                        className="iv-btn iv-btn--icon iv-btn--sm"
-                        aria-label={t('storyboardMoveUp')}
-                        data-shot-up={shot.id}
-                        disabled={index === 0}
-                        onClick={event => {
-                          event.stopPropagation()
-                          updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, -1) }))
-                        }}
-                      >
-                        <Icon name="chevron" size={11} className="iv-ico--up" />
-                      </button>
-                      <button
-                        type="button"
-                        className="iv-btn iv-btn--icon iv-btn--sm"
-                        aria-label={t('storyboardMoveDown')}
-                        data-shot-down={shot.id}
-                        disabled={index === storyboard.shots.length - 1}
-                        onClick={event => {
-                          event.stopPropagation()
-                          updateStoryboard(segment.id, current => ({ ...current, shots: moveShot(current.shots, index, 1) }))
-                        }}
-                      >
-                        <Icon name="chevron" size={11} className="iv-ico--down" />
-                      </button>
                       <button
                         type="button"
                         className="iv-btn iv-btn--icon iv-btn--sm"
@@ -2058,7 +1973,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                               disabled={busy || generatingFramesShotId === shot.id}
                               onChange={event => { setFramesTextModelKey(event.target.value) }}
                             >
-                              <option value="rules">{t('scriptSplitModeRule')}</option>
                               {textModels.map(model => (
                                 <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                                   {model.providerName} · {model.name}
@@ -2188,23 +2102,26 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           : null}
                       </div>
                     </div>
-                    {/* LiblibTV 分镜表字段单独成行：不污染 .iv-shot-prompt-main 的「提示词/模型行」交替结构 */}
-                    <div className="iv-shot-details" data-shot-details={shot.id}>
-                      <div className="iv-shot-meta-grid">
-                        {SHOT_META_FIELDS.map(field => (
-                          <label className="iv-sb-field" key={field.key}>
-                            <span className="iv-meta">{t(field.labelKey)}</span>
-                            <input
-                              className="iv-input"
-                              value={shot[field.key] ?? ''}
-                              data-shot-meta={`${field.key}:${shot.id}`}
-                              onChange={event => { patchShotLocal(segment.id, shot.id, { [field.key]: event.target.value }) }}
-                              onBlur={() => { flushStoryboard(segment.id) }}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
+                    {/* LiblibTV 分镜表字段单独成行：不污染 .iv-shot-prompt-main 的「提示词/模型行」交替结构。
+                        折叠时随提示词一起收起，避免「收起后五字段还挂在外面」。 */}
+                    {shotCollapsed
+                      ? null
+                      : <div className="iv-shot-details" data-shot-details={shot.id}>
+                          <div className="iv-shot-meta-grid">
+                            {SHOT_META_FIELDS.map(field => (
+                              <label className="iv-sb-field" key={field.key}>
+                                <span className="iv-meta">{t(field.labelKey)}</span>
+                                <input
+                                  className="iv-input"
+                                  value={shot[field.key] ?? ''}
+                                  data-shot-meta={`${field.key}:${shot.id}`}
+                                  onChange={event => { patchShotLocal(segment.id, shot.id, { [field.key]: event.target.value }) }}
+                                  onBlur={() => { flushStoryboard(segment.id) }}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>}
                   </div>
                 </div>
                 )
@@ -2452,7 +2369,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             disabled={busy || splitting}
             onChange={event => { onTextModelChange(event.target.value) }}
           >
-            <option value="rules">{t('scriptSplitModeRule')}</option>
             {textModels.map(model => (
               <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                 {model.providerName} · {model.name}

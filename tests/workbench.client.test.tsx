@@ -168,6 +168,45 @@ describe('workbench project and asset flow', () => {
     expect(await screen.findByText(new RegExp(en.importDone), { selector: '.iv-notice span' })).toBeTruthy()
   })
 
+  it('reports the file name when the desktop path bridge returns nothing', async () => {
+    // Windows 上如果壳没把路径放出来，旧实现静默过滤文件，用户只看到一句笼统提示。
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: () => '' })
+    const host = fakeApi()
+    const importSpy = vi.fn(host.api.importMedia)
+    host.api.importMedia = importSpy
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await screen.findByText(en.projectNone)
+    await createProject(host, '诊断项目')
+    await refreshAssets(view.container)
+
+    const input = view.container.querySelector<HTMLInputElement>('[data-workbench-pane=paneAssets] input[type=file]')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], '无法导入.png', { type: 'image/png' })], configurable: true })
+    fireEvent.change(input!)
+
+    expect(await screen.findByText(new RegExp('无法导入.png'), { selector: '.iv-notice span' })).toBeTruthy()
+    expect(importSpy).not.toHaveBeenCalled()
+  })
+
+  it('shows the host skip reason instead of only a count', async () => {
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: () => 'C:/pics/bad.bmp' })
+    const host = fakeApi()
+    host.api.importMedia = vi.fn(async () => ({
+      imported: 0,
+      assets: [],
+      skipped: [{ path: 'C:/pics/bad.bmp', reason: '不支持的扩展名 .bmp' }],
+    }))
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await screen.findByText(en.projectNone)
+    await createProject(host, '诊断项目2')
+    await refreshAssets(view.container)
+
+    const input = view.container.querySelector<HTMLInputElement>('[data-workbench-pane=paneAssets] input[type=file]')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'bad.bmp', { type: 'image/bmp' })], configurable: true })
+    fireEvent.change(input!)
+
+    expect(await screen.findByText(new RegExp('不支持的扩展名'), { selector: '.iv-notice span' })).toBeTruthy()
+  })
+
   it('removes an asset only after the confirmation click', async () => {
     const host = fakeApi()
     const view = render(<Workbench {...clientProps({ api: host.api })} />)

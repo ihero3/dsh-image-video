@@ -959,8 +959,6 @@ export interface WorkbenchApi {
   updateSegment: (id: string, patch: SegmentPatch) => Promise<SegmentRecord>
   /** 删除分段（同段分镜一并删除）。 */
   removeSegment: (id: string) => Promise<SegmentRecord>
-  /** 重排分段。 */
-  reorderSegments: (episodeId: string, order: readonly string[]) => Promise<SegmentRecord[]>
   /** 可用的文本模型（剧本模块的「模型」选择器）；宿主未装配文本模型服务时如实报错。 */
   listTextModels: () => Promise<TextModelCatalog>
   /** 调文本模型把剧本拆成分段并落库（新建，不覆盖已有分段）。 */
@@ -1502,8 +1500,6 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ segment: SegmentRecord }>('segments/create', { episodeId, ...(input ?? {}) })).segment,
     updateSegment: async (id, patch) => (await call<{ segment: SegmentRecord }>('segments/update', { id, ...patch })).segment,
     removeSegment: async id => (await call<{ removed: SegmentRecord }>('segments/remove', { id })).removed,
-    reorderSegments: async (episodeId, order) =>
-      (await call<{ segments: SegmentRecord[] }>('segments/reorder', { episodeId, order })).segments,
     listTextModels: () => call<TextModelCatalog>('llm/models'),
     splitEpisode: async input => {
       const result = await call<SplitEpisodeResult>('episodes/split', input)

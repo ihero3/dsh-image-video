@@ -351,6 +351,7 @@ export function fakeApi(options: {
       source: 'llm' as const,
       warnings: [],
     }
+  },
   // 快速创建：按导演技能改写提示词（测试替身）。返回带标记的改写文本，
   // 让测试能确认生成请求拿到的是改写结果而不是原始输入。
   rewriteMediaPrompt: async input => {
@@ -792,16 +793,6 @@ export function fakeApi(options: {
         return segment
       }
       throw new Error(`未知的分段：${id}`)
-    },
-    reorderSegments: async (episodeId, order) => {
-      const episode = await api.getEpisode(episodeId)
-      const segments = order.map((id, index) => {
-        const found = episode.segments.find(segment => segment.id === id)
-        if (found === undefined) throw new Error(`未知的分段：${id}`)
-        return { ...found, order: index + 1 }
-      })
-      episodeRecords[episodeRecords.indexOf(episode)] = { ...episode, segments }
-      return segments
     },
     // 文本模型目录恒有一条：让剧本模块的「模型」下拉在测试里可选，不依赖宿主 llm。
     listTextModels: async () => ({

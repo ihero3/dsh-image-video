@@ -44,6 +44,8 @@ export interface PromptStudioPanelProps {
   /** 引用列表点选 → 右侧预览面板展示对应素材。 */
   readonly onPreviewAsset: (path: string, kind: MediaKind) => void
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
   /** 把提示词带进内容生产页的输入框。 */
   readonly onApplyPrompt: (text: string) => void
   /** 把当前草稿存进全局提示词库（其它入口也能存）。 */
@@ -70,7 +72,7 @@ function SourceThumb(props: { readonly kind: AssetRecord['kind'] | undefined, re
 }
 
 export function PromptStudioPanel(props: PromptStudioPanelProps) {
-  const { api, t, projectId, episode, assets, outputs, onPreviewAsset, onNotice, onApplyPrompt, onAddToLibrary } = props
+  const { api, t, projectId, episode, assets, outputs, onPreviewAsset, onNotice, onNeedAuth, onApplyPrompt, onAddToLibrary } = props
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   const [models, setModels] = useState<readonly TextModelOption[]>([])
   const [modelChoice, setModelChoice] = useState('')
@@ -180,6 +182,8 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
 
   /** 逐条调用提取适配器；单个素材失败不影响其余，结束后如实汇报成功与失败。 */
   const extract = async (): Promise<void> => {
+    // 没有可用模型（含视觉模型）就弹出登录框，引导用户配置。
+    if (models.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (selected.length === 0 || busy) return
     const paths = [...selected]
     cancelRef.current = false

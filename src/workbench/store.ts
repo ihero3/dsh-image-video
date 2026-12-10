@@ -1430,24 +1430,6 @@ export class WorkbenchStore {
   }
 
   /**
-   * 重排集内分段，顺序重编为 1..n。
-   * @param episodeId - 集 id。
-   * @param order - 目标分段 id 顺序。
-   * @returns 重排后的分段。
-   * @throws {Error} 集不存在、顺序不完整或含未知 id 时。
-   */
-  async reorderSegments(episodeId: string, order: readonly string[]): Promise<SegmentRecord[]> {
-    const document = await this.load()
-    const current = this.findEpisode(document, episodeId)
-    const reordered = applyReorder(sortByOrder(current.segments), order, '分段')
-    const segments = reordered.map((segment, index) => ({ ...segment, order: index + 1 }))
-    const updated: EpisodeRecord = { ...current, segments, updatedAt: this.now().toISOString() }
-    this.replaceEpisode(document, updated)
-    await this.save(document)
-    return segments
-  }
-
-  /**
    * 列出集内分镜。
    * @param episodeId - 集 id。
    * @returns 分镜列表。

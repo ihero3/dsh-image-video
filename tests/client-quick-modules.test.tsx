@@ -189,9 +189,10 @@ describe('页面 · 模块化分区', () => {
     const { view } = await renderScriptWithEpisode()
     await waitFor(() => { expect(view.container.querySelector('[data-workbench-text-model]')).toBeTruthy() })
     const top = view.container.querySelector('[data-workbench-text-model]') as HTMLSelectElement
-    expect([...top.options].map(option => option.value)).toEqual(expect.arrayContaining(['rules', 'fake::fake-text']))
+    // 已移除「默认规则」：下拉只有真实模型，首项自动成为当前值
+    expect([...top.options].map(option => option.value)).toEqual(['fake::fake-text'])
     const moduleSelect = () => view.container.querySelector('[data-script-text-model]') as HTMLSelectElement
-    expect(moduleSelect().value).toBe('rules')
+    expect(moduleSelect().value).toBe('fake::fake-text')
     fireEvent.change(top, { target: { value: 'fake::fake-text' } })
     await waitFor(() => { expect(moduleSelect().value).toBe('fake::fake-text') })
   })

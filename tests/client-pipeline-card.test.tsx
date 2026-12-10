@@ -94,7 +94,7 @@ describe('PipelineCard · 只生成剧本', () => {
     const zhT = (key: WorkbenchLocaleKey): string => zh[key]
     const { container } = render(<PipelineCard api={makeApi()} t={zhT} projectId="prj-1" />)
     const summary = container.querySelector('[data-pipeline-settings-summary]') as HTMLElement
-    expect(summary.textContent).toContain('（自动）集 · （自动）段 · （自动）镜 · 只用规则（不调模型）')
+    expect(summary.textContent).toContain('（自动）集 · （自动）段 · （自动）镜 · 未选择')
     expect(summary.textContent).not.toMatch(/（\d+）集/)
 
     for (const [attr, value] of [
@@ -104,7 +104,7 @@ describe('PipelineCard · 只生成剧本', () => {
     ] as const) {
       fireEvent.change(container.querySelector(`[${attr}]`) as HTMLInputElement, { target: { value } })
     }
-    expect(summary.textContent).toContain('（6）集 · （7）段 · （8）镜 · 只用规则（不调模型）')
+    expect(summary.textContent).toContain('（6）集 · （7）段 · （8）镜 · 未选择')
   })
 
   it('生成剧本按钮是独占一行的主按钮，点击后把全文交给宿主并交回集', async () => {
@@ -149,7 +149,7 @@ describe('PipelineCard · 只生成剧本', () => {
     const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
     fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。林夏抬头。' } })
     await waitFor(() => {
-      expect(container.querySelectorAll('[data-pipeline-text-model] option')).toHaveLength(2)
+      expect(container.querySelectorAll('[data-pipeline-text-model] option')).toHaveLength(1)
     })
     fireEvent.change(container.querySelector('[data-pipeline-text-model]') as HTMLSelectElement, {
       target: { value: 'deepseek::deepseek-chat' },

@@ -16,10 +16,11 @@ import { WorkflowRunner } from '../src/workbench/runner.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { RenderService } from '../src/media/render.ts'
 
-async function harness(options: { llm?: unknown } = {}) {
+async function harness(options: { llm?: unknown; outputsDir?: string } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-cov-rpc-'))
-  const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-cov-out-'))
-  await writeFile(join(outputsDir, 'clip.mp4'), 'mp4')
+  const outputsDir = options.outputsDir ?? await mkdtemp(join(tmpdir(), 'dsh-cov-out-'))
+  // 指定不存在的 outputsDir 时不要提前写文件——那正是要测的「导入时自动建目录」场景
+  if (options.outputsDir === undefined) await writeFile(join(outputsDir, 'clip.mp4'), 'mp4')
   const store = new WorkbenchStore({ directory: dataDir, now: () => new Date('2026-10-20T00:00:00.000Z') })
   const registry = new GenerationRegistry()
   let runSequence = 0
@@ -51,6 +52,19 @@ async function harness(options: { llm?: unknown } = {}) {
   }
   const project = await store.createProject('覆盖测试')
   return { handler, ok, store, outputsDir, project }
+}
+
+/**
+ * 让「选了模型但模型不可用」的用例走 B 类回落（模型调用失败 → 规则拆解）。
+ * 移除「无模型走规则」后，仍想验证落库/资源/默认值等规则产物的测试需要先过模型检查；
+ * 提供一个必然失败的 llm + provider/model 即可，回落路径保留，测试语义不变。
+ */
+const failingLlm = {
+  prepareCall: async () => { throw new Error('测试用模型不可用') },
+}
+const withFallbackModel = {
+  provider: 'deepseek',
+  model: 'deepseek-chat',
 }
 
 describe('new endpoint coverage (A136)', () => {
@@ -113,11 +127,12 @@ describe('new endpoint coverage (A136)', () => {
   })
 
   it('generates episodes → segments → shots in one call (rules fallback)', async () => {
-    const { ok, store, project } = await harness()
+    const { ok, store, project } = await harness({ llm: failingLlm })
     const result = await ok<{
       episodes: Array<{ id: string; no: number; script: { text: string }; segments: Array<{ id: string; order: number; storyboardId?: string }>; storyboards: Array<{ shots: Array<{ order: number }> }> }>
     }>('episodes/generate', {
       projectId: project.id,
+      ...withFallbackModel,
       script: '第一场 雨夜。第二场 天台。第三场 地铁。第四场 片场。',
       episodes: 2,
       segments: 2,
@@ -139,7 +154,7 @@ describe('new endpoint coverage (A136)', () => {
   })
 
   it('pre-fills unambiguous refs and rule-based per-second frames on generation', async () => {
-    const { ok, store, project } = await harness()
+    const { ok, store, project } = await harness({ llm: failingLlm })
     await store.createResource({ projectId: project.id, kind: 'role', name: '林夏' })
     await store.createResource({ projectId: project.id, kind: 'scene', name: '雨夜街道' })
     const result = await ok<{
@@ -150,6 +165,7 @@ describe('new endpoint coverage (A136)', () => {
       }> }> }>
     }>('episodes/generate', {
       projectId: project.id,
+      ...withFallbackModel,
       script: '林夏走进雨夜街道。她停下脚步。远处传来脚步声。',
       episodes: 1,
       segments: 1,
@@ -172,10 +188,11 @@ describe('new endpoint coverage (A136)', () => {
   })
 
   it('fills the target episode first, then creates siblings', async () => {
-    const { ok, store, project } = await harness()
+    const { ok, store, project } = await harness({ llm: failingLlm })
     const target = await store.createEpisode(project.id, {})
     const result = await ok<{ episodes: Array<{ id: string; no: number; segments: unknown[] }> }>('episodes/generate', {
       projectId: project.id,
+      ...withFallbackModel,
       episodeId: target.id,
       script: '第一场。第二场。',
       episodes: 2,
@@ -198,7 +215,8 @@ describe('new endpoint coverage (A136)', () => {
     const { handler, project } = await harness()
     const result = await handler('episodes/generate', { projectId: project.id, brief: '雨夜追逐' }, new AbortController().signal, {} as never)
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error.message).toContain('请选择文本模型')
+    // 已移除「无模型走规则」：一句话创意没有模型就无法生成剧本
+    if (!result.ok) expect(result.error.message).toContain('请先配置文本模型')
   })
 
   it('lets the text model write the script and the whole hierarchy', async () => {
@@ -270,7 +288,7 @@ describe('new endpoint coverage (A136)', () => {
   })
 
   it('inherits image / video / skill defaults and matches project resources', async () => {
-    const { ok, store, project } = await harness()
+    const { ok, store, project } = await harness({ llm: failingLlm })
     // 资源带备注：规则拆分把角色 / 场景提示带进分镜；无备注的资源同样可用
     await store.createResource({ projectId: project.id, kind: 'role', name: '林夏', note: '红围巾' })
     await store.createResource({ projectId: project.id, kind: 'scene', name: '天台' })
@@ -278,6 +296,7 @@ describe('new endpoint coverage (A136)', () => {
       'episodes/generate',
       {
         projectId: project.id,
+        ...withFallbackModel,
         script: '林夏走在雨里。她抬头看霓虹。',
         episodes: 1,
         segments: 1,
@@ -294,15 +313,15 @@ describe('new endpoint coverage (A136)', () => {
     expect(segment.promptText).toContain('林夏')
     // 空串表示"不指定"，不落成空字段
     const bare = await ok<{ episodes: Array<{ segments: Array<{ imageModel?: string }> }> }>('episodes/generate', {
-      projectId: project.id, script: '一句。', episodes: 1, segments: 1, shots: 1, imageModel: '',
+      projectId: project.id, ...withFallbackModel, script: '一句。', episodes: 1, segments: 1, shots: 1, imageModel: '',
     })
     expect(bare.episodes[0]!.segments[0]!.imageModel).toBeUndefined()
   })
 
-  it('reports a missing project id after drafting by rules', async () => {
-    const { handler } = await harness()
-    // 不传取消信号同样可用（signal 可选）
-    const result = await handler('episodes/generate', { script: '一句。' }, undefined as never, {} as never)
+  it('reports a missing project id after drafting', async () => {
+    const { handler } = await harness({ llm: failingLlm })
+    // 不传取消信号同样可用（signal 可选）；模型检查通过后走规则回落，再到落库阶段报缺 projectId
+    const result = await handler('episodes/generate', { ...withFallbackModel, script: '一句。' }, undefined as never, {} as never)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.message).toMatch(/projectId|项目|缺少/)
   })
@@ -402,6 +421,21 @@ describe('new endpoint coverage (A136)', () => {
     )
     expect(audio.imported).toBe(1)
     expect(audio.assets[0]?.kind).toBe('audio')
+  })
+
+  it('creates the outputs directory on import when it does not exist yet', async () => {
+    // 复现 Windows 上的真实故障：outputsDir 父级存在、outputs 子目录缺失，
+    // 旧实现 copyFile 直接 ENOENT。导入前应先 mkdir。
+    const base = await mkdtemp(join(tmpdir(), 'dsh-cov-nodir-'))
+    const outputsDir = join(base, 'nested', 'outputs') // 故意不存在
+    const { ok } = await harness({ outputsDir })
+    const source = join(base, 'outside.png')
+    await writeFile(source, 'png-bytes')
+    const imported = await ok<{ imported: number; assets: Array<{ path: string }> }>(
+      'media/import', { projectId: (await ok<{ project: { id: string } }>('projects/create', { name: '建目录项目' })).project.id, paths: [source] },
+    )
+    expect(imported.imported).toBe(1)
+    expect(imported.assets[0]?.path.startsWith(outputsDir)).toBe(true)
   })
 
   it('keeps a reference image on resources (A153)', async () => {

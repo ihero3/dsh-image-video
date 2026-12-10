@@ -40,13 +40,15 @@ export interface PipelineCardProps {
   readonly emphasis?: 'primary' | 'soft'
   /** 生成后把受影响的集交回外层：刷新集列表并选中最先新建的一集。 */
   readonly onEpisodesGenerated?: (episodes: readonly EpisodeRecord[]) => void | Promise<void>
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
 }
 
 /** 三级数量输入值：'auto' = 生成时让文本模型按剧本决定，数字 = 用户手填。 */
 type PlanCount = number | 'auto'
 
 export function PipelineCard(props: PipelineCardProps) {
-  const { api, t, projectId, injectScript, emphasis = 'primary' } = props
+  const { api, t, projectId, injectScript, emphasis = 'primary', onNeedAuth } = props
   /**
    * 剧本是**本剧（项目）一份**：按项目存草稿，切换剧集不换内容。
    * 不做「切集兜底」——那会把某一集的正文塞进本剧剧本框，也会让用户清空剧本时清不掉。
@@ -95,10 +97,11 @@ export function PipelineCard(props: PipelineCardProps) {
     })()
     return () => { stale = true }
   }, [api])
-  // 目录不再包含生图/生视频模型；旧持久化值若已失效，回到「只用规则」而不是暗中沿用
+  // 已移除「只用规则」：空值/失效值落到第一个真实模型，保证下拉显示与 selectedModel 一致
   useEffect(() => {
-    if (textModelKey === '' || textModels.some(model => `${model.provider}::${model.id}` === textModelKey)) return
-    setTextModelKey('')
+    if (textModels.length === 0) return
+    if (textModels.some(model => `${model.provider}::${model.id}` === textModelKey)) return
+    setTextModelKey(`${textModels[0]!.provider}::${textModels[0]!.id}`)
   }, [textModelKey, textModels, setTextModelKey])
   useEffect(() => {
     let stale = false
@@ -192,6 +195,8 @@ export function PipelineCard(props: PipelineCardProps) {
    * 剧本框是唯一入口：写整段剧本，或只写一句话创意（选了文本模型时由模型补全）。
    */
   const generateScript = async (): Promise<void> => {
+    // 已移除「无模型走规则」：没有可用文本模型就弹出登录框。
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '') { setError(t('pipelineGenerateNeedsSource')); return }
     const controller = new AbortController()
@@ -232,7 +237,7 @@ export function PipelineCard(props: PipelineCardProps) {
     `${summaryCount(planEpisodes === 'auto' ? t('pipelineAuto') : planEpisodes)}${t('planEpisodeUnit')}`,
     `${summaryCount(planSegments === 'auto' ? t('pipelineAuto') : planSegments)}${t('planSegmentUnit')}`,
     `${summaryCount(planShots === 'auto' ? t('pipelineAuto') : planShots)}${t('segmentShotUnit')}`,
-    selectedModel?.model ?? t('pipelineTextModelRules'),
+    selectedModel?.model ?? t('scriptTextModelEmpty'),
   ].join(' · ')
 
   return (
@@ -292,7 +297,6 @@ export function PipelineCard(props: PipelineCardProps) {
               disabled={generatingScript}
               onChange={event => setTextModelKey(event.target.value)}
             >
-              <option value="">{t('pipelineTextModelRules')}</option>
               {textModels.map(model => (
                 <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                   {model.providerName} · {model.name}

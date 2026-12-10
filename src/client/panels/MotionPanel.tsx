@@ -65,6 +65,8 @@ export interface MotionPanelProps {
   readonly script: string
   readonly model?: { readonly provider: string, readonly model: string }
   readonly textModels: readonly TextModelOption[]
+  /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
+  readonly onNeedAuth?: () => boolean
   readonly skills: readonly SkillRecord[]
   readonly existing: readonly ResourceRecord[]
   readonly onCreated: () => void | Promise<void>
@@ -73,7 +75,7 @@ export interface MotionPanelProps {
 
 /** 轨迹分区：共享输入 + 提取配置 + 轨迹卡列表。 */
 export function MotionPanel(props: MotionPanelProps) {
-  const { api, t, projectId, episodeId, script, model, textModels, skills, existing, onCreated, onNotice } = props
+  const { api, t, projectId, episodeId, script, model, textModels, skills, existing, onCreated, onNotice, onNeedAuth } = props
   const [cards, setCards] = useWorkbenchField(api, 'motionCards')
   const [extractPrompt, setExtractPrompt] = useWorkbenchField(api, 'motionExtractPrompt')
   const [extractModel, setExtractModel] = useWorkbenchField(api, 'motionExtractModel')
@@ -94,6 +96,7 @@ export function MotionPanel(props: MotionPanelProps) {
   const ready = projectId !== undefined && source.trim() !== '' && chosen !== undefined
 
   const run = async (): Promise<void> => {
+    if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (!ready || chosen === undefined) return
     setBusy(true); setError(undefined)
     try {
@@ -218,7 +221,6 @@ export function MotionPanel(props: MotionPanelProps) {
             <span className="iv-meta">{t('extractModelLabel')}</span>
             <select className="iv-select iv-select--sm" data-motion-extract-model="true" value={extractModel}
               onChange={event => { setExtractModel(event.target.value) }}>
-              <option value="">{t('generateParamAuto')}</option>
               {textModels.map(item => (
                 <option key={`${item.provider}::${item.id}`} value={`${item.provider}::${item.id}`}>
                   {item.providerName} · {item.name}

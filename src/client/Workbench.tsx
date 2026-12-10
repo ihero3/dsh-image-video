@@ -1382,7 +1382,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 剧本模块：文本模型目录、分段方式与导演 Skill（都服务于本集工作区的「开始分段」）。
   // 目录按需拉一次；宿主没装配文本模型时接口会报错，这里只提示不阻断规则分段。
   const [scriptModels, setScriptModels] = useState<readonly TextModelOption[]>([])
-  const [scriptTextModel, setScriptTextModel] = useState('rules')
+  const [scriptTextModel, setScriptTextModel] = useState('')
   const [scriptSkillId, setScriptSkillId] = useState('')
   const scriptModelsLoaded = useRef(false)
 
@@ -1400,12 +1400,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       })
   }, [t])
 
-  // 文本模型目录只含文本模型；旧选中项若已不在目录里（例如之前选过生图模型），回到默认规则
+  // 文本模型目录只含文本模型；已移除「默认规则」，空值/失效值一律落到第一个真实模型。
+  // 关键：select 在无匹配项时 DOM 会显示第一个 option，但 state 仍是空——必须同步 state，
+  // 否则界面看着选了模型、请求却不带 provider/model。
   useEffect(() => {
-    if (scriptTextModel === '' || scriptTextModel === 'rules') return
+    if (scriptModels.length === 0) return
     if (scriptModels.some(model => `${model.provider}::${model.id}` === scriptTextModel)) return
-    setScriptTextModel('rules')
+    setScriptTextModel(`${scriptModels[0]!.provider}::${scriptModels[0]!.id}`)
   }, [scriptModels, scriptTextModel])
+
+  /**
+   * 没有可用文本模型时弹出登录框，引导用户配置。
+   * 各需要模型的功能面板在用户点动作前调用它；模型可用时返回 true 继续执行。
+   */
+  const needTextModel = useCallback((): boolean => {
+    if (scriptModels.length > 0) return true
+    setConnectOpen(true)
+    return false
+  }, [scriptModels.length])
 
   /** 文本模型下拉值 `provider::id` → 拆段入参；`rules` / 空值走内置默认规则。 */
   const scriptTextModelChoice = ((): { provider: string; model: string } | undefined => {
@@ -4701,7 +4713,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           value={scriptTextModel}
                           onChange={event => { setScriptTextModel(event.target.value) }}
                         >
-                          <option value="rules">{t('scriptSplitModeRule')}</option>
                           {scriptModels.map(model => (
                             <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                               {model.providerName} · {model.name}
@@ -4801,7 +4812,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               value={scriptTextModel}
                               onChange={event => { setScriptTextModel(event.target.value) }}
                             >
-                              <option value="rules">{t('scriptSplitModeRule')}</option>
                               {scriptModels.map(model => (
                                 <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
                                   {model.providerName} · {model.name}
@@ -5605,6 +5615,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       outputs={outputs}
                       onPreviewAsset={previewAsset}
                       onNotice={(text, tone) => { setNotice({ text, tone }) }}
+                      onNeedAuth={needTextModel}
                       onApplyPrompt={(text) => {
                         applyPrompt(text)
                         // 带入后切回内容生产页的生图页签：提示词落在生图表单里，
@@ -5710,6 +5721,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     emphasis={scriptStep.next === 1 ? 'primary' : 'soft'}
                     // `B-20`：分镜卡片自带剧本导入/编辑/落库，不再需要外部注入剧本
                     episodeId={activeEpisodeId}
+                    onNeedAuth={needTextModel}
                     // `B-22`：生成剧本会新建 / 更新集记录，刷新后选中第一集，用户接着逐级增删
                     onEpisodesGenerated={async created => {
                       if (activeId !== undefined) await loadEpisodes(activeId)
@@ -5765,6 +5777,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             textModels={scriptModels}
                             textModelKey={scriptTextModel}
                             textModel={scriptTextModelChoice}
+                            onNeedAuth={needTextModel}
                             defaults={{ skillId: scriptSkillId }}
                             onTextModelChange={setScriptTextModel}
                             onSkillChange={setScriptSkillId}
@@ -5807,6 +5820,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           script={activeEpisode?.script.text ?? ''}
                           model={scriptTextModelChoice}
                           textModels={scriptModels}
+                          onNeedAuth={needTextModel}
                           skills={directorSkills}
                           options={options}
                           existing={resources.filter(item => item.kind === extractCategory
@@ -5832,6 +5846,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             script={activeEpisode?.script.text ?? ''}
                             model={scriptTextModelChoice}
                             textModels={scriptModels}
+                            onNeedAuth={needTextModel}
                             skills={directorSkills}
                             existing={resources.filter(item => item.kind === 'voice')}
                             onCreated={async () => {
@@ -5867,6 +5882,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             script={activeEpisode?.script.text ?? ''}
                             model={scriptTextModelChoice}
                             textModels={scriptModels}
+                            onNeedAuth={needTextModel}
                             skills={directorSkills}
                             existing={resources.filter(item => item.kind === 'motion-track')}
                             onCreated={async () => {
@@ -7792,24 +7808,42 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       const files = [...(event.target.files ?? [])] as Array<File & { path?: string }>
                       // Electron 32+ 的 File 上没有 path，桌面壳把真实路径放在 __DSH_HOST_PATHS__ 里
                       const bridge = (globalThis as { __DSH_HOST_PATHS__?: { pathFor(file: File): string } }).__DSH_HOST_PATHS__
-                      const paths = files
-                        .map(file => bridge?.pathFor(file) ?? file.path ?? '')
-                        .filter(entry => entry !== '')
+                      // 逐文件取路径，保留取不到的文件名，便于在 Windows 上定位桥是否生效
+                      const resolved = files.map(file => ({
+                        name: file.name,
+                        path: bridge?.pathFor(file) ?? file.path ?? '',
+                      }))
+                      const paths = resolved.map(entry => entry.path).filter(entry => entry !== '')
                       event.target.value = ''
                       if (paths.length === 0) {
-                        setNotice({ text: t('importUnsupported'), tone: 'error' })
+                        const names = resolved.map(entry => entry.name).filter(name => name !== '').join('、')
+                        setNotice({
+                          text: `${t('importUnsupported')}${names === '' ? '' : `（${names}）`}`,
+                          tone: 'error',
+                        })
                         return
                       }
                       void run(async () => {
                         const project = activeProject
-                        if (project === undefined) return
+                        if (project === undefined) {
+                          setNotice({ text: t('importNoProject'), tone: 'error' })
+                          return
+                        }
                         // 宿主把文件复制进 outputs 目录并登记成素材，返回后本地列表立刻刷新
                         const result = await apiRef.current.importMedia({ projectId: project.id, paths })
                         setAssets(await apiRef.current.listAssets(project.id))
                         setOutputs(await apiRef.current.listOutputs())
+                        // 把宿主给出的每条跳过原因显示出来，避免「跳过了但不知道为什么」
+                        const detail = result.skipped
+                          .map(entry => `${baseName(entry.path)}：${entry.reason}`)
+                          .join('；')
                         setNotice({
-                          text: `${t('importDone')}：${result.imported}${result.skipped.length > 0 ? ` · ${t('skippedCount')} ${result.skipped.length}` : ''}`,
-                          tone: 'info',
+                          text: detail === ''
+                            ? `${t('importDone')}：${result.imported}`
+                            : t('importSkippedDetail')
+                              .replace('{count}', String(result.skipped.length))
+                              .replace('{detail}', detail),
+                          tone: detail === '' ? 'info' : 'error',
                         })
                       })
                     }}
