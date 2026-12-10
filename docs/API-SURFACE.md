@@ -273,14 +273,18 @@
 | `skills/toggle` | `{id,enabled}` | `{skill}`（内置技能也可禁用） |
 | `skills/remove` | `{id}` | `{removed}`（先备份；内置技能拒绝） |
 | `skills/reveal` | `{id}` | `{reveal}`（在文件管理器里打开技能目录） |
-| `skills/export-pack` | `{skillIds?,includeBuiltins?,projectId?,name?,version?}` | `{pack:{path,bytes,checksum,name,version,skills,prompts,workflows}}`（写成 `packages/skill-packs/<包名>-v<版本>.json`；`includeBuiltins` 默认关——内置技能是插件自带的；给了 `projectId` 才带该项目的提示词与工作流模板，否则只带全局提示词、不带模板） |
-| `skills/inspect-pack` | `{path?,base64?,projectId?}` | `{inspection}`（**只读**；识别不了的文件不抛错而是 `compatible:false` + `reason`，界面能直接把原因摆在按钮旁。`checksum.matches:false` 只警告不拦——包被改过要告知，但拦不拦由用户判断） |
+| `skills/export-pack` | `{skillIds?,includeBuiltins?,projectId?,name?,version?,author?}` | `{pack:{path,bytes,checksum,name,version,author?,skills,prompts,workflows}}`（写成 `packages/skill-packs/<包名>-v<版本>.json`；`includeBuiltins` 默认关——内置技能是插件自带的；给了 `projectId` 才带该项目的提示词与工作流模板，否则只带全局提示词、不带模板；`author` 是可选署名，≤60 字、控制字符折空格，**不填就不写这个键**，填了进校验和） |
+| `skills/inspect-pack` | `{path?,base64?,projectId?}` | `{inspection}`（**只读**；识别不了的文件不抛错而是 `compatible:false` + `reason`，界面能直接把原因摆在按钮旁。`checksum.matches:false` 只警告不拦——包被改过要告知，但拦不拦由用户判断。包里有 `author` 时回带（脏署名只截断+警告，不拒整包）） |
 | `skills/import-pack` | `{path?,base64?,projectId?}` | `{imported:{skills,prompts,workflows,copied,rejected}}`（同 id 一律**生成副本**，内置 id 永不占用；没有 `projectId` 时包里的工作流模板进 `rejected` 并说明原因，不静默丢弃） |
 | `skills/cloud-list` | — | `{packs:[{id,slug,name,description,version,visibility,origin,updatedAt}]}`（B3：GET `/api/v1/skills/packs`，复用 www 登录态；未登录明确报错，不发匿名请求） |
 | `skills/cloud-sync` | `{id,version?,projectId?}` | `{imported,pack:{name,version,checksum,skills,prompts,workflows},subscribed,subscribeError?}`（B3：GET `/api/v1/skills/packs/:id` 取原料 → 插件 `buildSkillPack` 拼包 → 复用 `skills/import-pack`，同 id 生成副本。B4：导入成功后 `POST /api/v1/skills/subscribe` 记下「我手上有这一版」；订阅失败**不推翻导入结果**，只回 `subscribed:false` + 原因） |
 | `skills/cloud-subscriptions` | — | `{subscriptions:[{packSlug,available,name?,version?,lockedVersion?,visibility?,fingerprint?,outdated,counts?}]}`（B4：GET `/api/v1/skills/sync`；只回版本与内容指纹，包内容按需再取。`available:false` 表示包已删除或对我不可见，记录仍在。老服务端 404 时降级为空清单） |
 | `skills/cloud-teams` | — | `{teams:[{id,name}]}`（B5：GET `/api/v1/teams`，读 www 的 `{data:{items}}` 分页壳；投稿时选目标团队） |
 | `skills/cloud-submit` | `{teamId,path?,base64?,slug?}` | `{submission:{id,slug,name,version,status,counts},rejected}`（B5：POST `/api/v1/skills/submit`。用 `planSkillPackImport` 规范化三段条目，**不落本地库**；包里被拒收的条目原样带回。投出去的是 `status=pending` 的待审包，团队成员审核通过前只有作者可见） |
+| `skills/cloud-submissions` | `{teamId}` | `{submissions:[{id,slug,name,version,visibility,status?,reviewNote?,selfReviewed?,updatedAt}]}`（B5：GET `/api/v1/skills/submissions?teamId=`，默认取 pending+rejected；已通过的包在团队库里，不重复列） |
+| `skills/cloud-submission` | `{id}` | `{submission:{pack:{id,slug,name,version,visibility,status?,reviewNote?,selfReviewed?},counts,skills:[{kind,name,description,prompt}],prompts:[{name,text}],workflows:[{name,nodes,edges}]}}`（B5：GET `/api/v1/skills/submissions/:id`。待审包的条目是作者私有内容，只有这条路径能读到全文；工作流只回节点/连线数，画布 JSON 不下发） |
+| `skills/cloud-review` | `{packId,decision:'approve'\|'reject',note?}` | `{pack:{id,slug,name,version,visibility,status?,reviewNote?}}`（B5：POST `/api/v1/skills/review`。驳回必须写 note，宿主层提前挡一道；权限由服务端现查——member 及以上，viewer 只能看） |
+| `skills/cloud-promote` | `{packId}` | `{pack:{id,slug,name,version,visibility,status?,reviewNote?}}`（B5：POST `/api/v1/skills/promote`。仅平台管理员；非管理员由服务端 403，界面如实显示，插件不猜自己是不是管理员） |
 
 ### 技能包（`P2-2`）
 

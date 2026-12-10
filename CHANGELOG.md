@@ -1,3 +1,50 @@
+## 团队列表容错：空团队名不该挡死投稿（2026-12-10）
+
+第一次带真实登录态实跑 B5，投稿区显示「你还没有加入任何团队」。查下去发现两件事叠在一起：
+
+- **服务端返回的团队名是空串**（历史团队数据；`ensureDefaultTeam` 会用用户名/邮箱兜底，但更早的数据没填过）。`listCloudTeams` 用 `text()` 严格校验，空名直接抛错——整个团队列表报废。
+- **面板把异常吞了**：`loadTeams` 的 `catch {}` 只做 `setTeams([])`，于是"拉取失败"被显示成"没有团队"。这个误导比 bug 本身更贵——它会把人引去 www 后台建团队，而真正的问题在数据或网络。
+
+改动：
+
+- `listCloudTeams` 对展示字段改用 `looseText`（取不到就 `undefined`，不抛），团队名按 `name → slug → #<id>` 依次兜底。**id 仍然是硬校验**：投稿与审核认的是 id，展示名脏了不该让功能不可用。
+- 面板新增 `teamError`：团队列表失败时在投稿区显示 `团队列表拉取失败：<原因>`，与"真的没有团队"分开说。`data-skill-cloud-teams-error` 可断言。
+- 投稿成功后自动刷一次待审队列：之前投完看不到自己刚投的那条，得手动点「重新拉取」，容易以为没投上。
+- 文案 `skillCloudTeamsFailed`（中英各一）。
+
+**带真实登录态实跑通过**（2026-12-10，DSH 宿主 + www.threevideo.com）：
+
+1. 云端库列包 → `official-starter` 可见（登录态有效）；
+2. 导出 4 条技能成 `B5 冒烟包 v1.0.0` → 投稿到 `team_6` → 待审队列立刻出现；
+3. 「看全文」读到 4 条技能的完整 prompt（待审包的条目是作者私有内容，只有 `/submissions/:id` 这条路能读到）；
+4. 「通过」→ 待审队列清空，云端包列表出现 `sub-b1c99043-B5`（`sub-<包短id>-` 命名空间生效），并带上「晋升官方」按钮；
+5. 再投一版 → 「驳回」+ 意见 → 状态翻「已驳回」并打「自审」标记（单人团队自审，服务端按 `reviewedBy == authorUserId` 算）。
+
+遗留：两个冒烟包留在 `team_6`（`b1c99043…` 已通过进团队库、`ca2b571b…` 已驳回），B5 刻意不开删除端点，要清得走 www 后台或直接改库。
+
+验证：`typecheck` 通过；定向 46/46（协议 21 + 宿主 13 + 界面 12）；全量 **286 文件通过 / 4 跳过，2089 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（总 gzip 501,515 B / 90%）。
+
+## 插件侧投稿审核界面（2026-12-09）
+
+B5 的服务端三条边（submit → pending、review → approved/rejected、promote → official）已经上线，但插件里只有"投稿"一个入口——待审队列、全文审阅、通过/驳回、晋升都还只能手搓 HTTP。本轮补齐界面侧，让审核闭环在面板里走完。
+
+- **协议层**（`src/workbench/skill-cloud.ts`）：新增 `listCloudSubmissions` / `getCloudSubmission` / `reviewCloudSubmission` / `promoteCloudPack`。顺手把 `/packs/:id` 与 `/submissions/:id` 的响应解析抽成同一个 `bundleFrom`——服务端两条端点共用一份 `writeBundle`，解析也该只有一份，否则迟早对不齐。`CloudPackSummary` 加可选 `status` / `reviewNote` / `selfReviewed`：老服务端不下发就保持 `undefined`，界面不补默认值。
+- **宿主端点**：`skills/cloud-submissions`（按 teamId 拉待审+已驳回）、`skills/cloud-submission`（全文，收窄成"够审的"：技能与提示词带正文，工作流只给节点/连线数）、`skills/cloud-review`、`skills/cloud-promote`。驳回必须写 note 在宿主层提前挡一道，省一次往返；权限仍由服务端现查，插件不猜自己是不是审核人。
+- **界面**（`SkillLibraryPanel`）：云端库页签底部加「待审投稿」区。列表行给状态 chip（待审/已驳回）+ 自审标记 + 看全文/通过/驳回；展开后逐条 `<details>` 折叠显示正文，底部是审核意见输入。通过后自动刷云端列表（包进了团队库），驳回则留在队列里翻成"已驳回"。已通过且 `visibility=team` 的包在包列表里多一个「晋升官方」按钮，非管理员点下去由服务端 403，界面如实显示。
+- **样式**：`modern-theme.ts` 加 `.iv-skill-review*` 三条规则（正文块等宽、限高 160px 可滚动），版本戳 `2026-12-09.2`。
+- **验证**：`typecheck` 通过；定向 `skill-cloud` 20 / `host-skill-cloud` 13 / `client-skill-cloud` 11 / `rpc-contract-drift` + `manifest-contract` 6 全通过。
+- **未做**：B5 全链路带登录态仍未实跑（需要在面板里点一次真实投稿拿到 JWT）。
+
+## 技能包作者署名（2026-12-09）
+
+包是一个 `.json` 文件，换机器后包里没有任何账号信息，"这个包是谁整理的"就丢了；B5 验收里「作者字段随包导出」这条一直挂着，因为包格式里根本没有这个字段。
+
+- **格式**：`SkillPack.author?: string`，上限 60 字（与审片评论作者名同口径）。**加法字段，不 bump `formatVersion`**——`buildSkillPack` 只在有值时插入该键，`stableStringify` 会把 `undefined` 整键丢掉，所以存量包的 checksum 与加字段之前逐字节相同，不会让老包一律报"内容被改过"。
+- **进校验和**：`checksumPayload` 增加 `author`。改署名 = 改内容，预检会亮 `checksum.matches:false`。署名是信任线索不是装饰，故意让它参与哈希。
+- **两头口径不同**：导出侧严格（非字符串 / 超长直接拒，不产出坏包）；导入侧宽松（脏署名只截断 + `warnings`，`compatible` 仍 `true`）——一个 200 字的署名不该让 200 条技能导不进来。控制字符一律折成空格再折叠空白，否则带换行的署名能在提示里伪造"第二条消息"。
+- **界面**：导出表单加「作者署名（可选）」；导出结果与预检预览显示 `来自 {author}`。
+- **验证**：`skill-pack` +5 / `host-skill-pack` +3 / `client-skill-pack` +2；种子一致性门禁仍过（种子导出不传 `author`，产出与既有 `seed*.json` 逐字节一致）。
+
 ## 实施第三十二轮：生视频分辨率选择（2026-12-09）
 
 - **做了什么**：快速创建的生视频参数区新增「分辨率」下拉（`data-generate-resolution="true"`），档位为自动 / 480P / 768P / 2K，选中后随 `media/generate` 的 `resolution` 字段下发；空档位不发送，跟随模型默认。后端链路（协议→宿主→生成工具→四个适配器）本就支持 `resolution`，本轮补齐前端入口。
@@ -58,7 +105,7 @@ B2 全量抓取 1774 条，903 条有方法论正文进了技能库，871 条被
 - **界面**：云端库页签底部新增「投稿到团队」一行（团队下拉 + 包路径 + 提交待审），结果行显示投出去的名字/版本/条数；被拒条目逐条列出。没有团队时按钮禁用并说明原因（投稿需要团队来审）。
 - **为什么不做「投稿成功就进团队库」的乐观显示**：待审状态的真源在云端，审核通过前只有作者可见；本地不记任何投稿状态，避免两处口径打架。
 - **验证**：typecheck 0 错；定向 `skill-cloud` 14 / `host-skill-cloud` 8 / `client-skill-cloud` 6 全通过；全量见下。
-- **未做**：`buildSkillPack` 的作者署名（包格式还没有 author 字段，"作者字段随包导出"这条验收要等格式加字段）；待审区 / 审核动作仍只在服务端，插件没有「审别人的投稿」界面。
+- **未做**：待审区 / 审核动作仍只在服务端，插件没有「审别人的投稿」界面（作者署名已在后续一轮补上）。
 
 ## 剧本改为本剧一份：切集不变（2026-12-09）
 

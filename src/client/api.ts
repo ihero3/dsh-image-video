@@ -765,6 +765,8 @@ export interface SkillPackExportInput {
   readonly projectId?: string
   readonly name?: string
   readonly version?: string
+  /** 作者署名（可选）：写进包里随文件走，导入方能看到"谁整理的"。 */
+  readonly author?: string
 }
 
 /** 技能包的输入源：桌面壳给路径，网页给 base64。 */
@@ -782,6 +784,8 @@ export interface SkillPackExportView {
   readonly checksum: string
   readonly name: string
   readonly version: string
+  /** 实际写进包的署名（没填就没有这个字段）。 */
+  readonly author?: string
   readonly skills: number
   readonly prompts: number
   readonly workflows: number
@@ -824,6 +828,47 @@ export interface CloudSkillSubmitView {
   }
   /** 包里被拒收的条目（不拦整包，原样带回来告诉用户）。 */
   readonly rejected: readonly { readonly path: string; readonly reason: string }[]
+}
+
+/**
+ * 一份投稿的全文（B5 审核用）。
+ *
+ * 技能与提示词带正文（审核人要判断内容质量），工作流只给规模——画布 JSON 太大，
+ * 面板里也看不出好坏，真要看得去 www 后台。
+ */
+export interface CloudSkillSubmissionView {
+  readonly pack: {
+    readonly id: string
+    readonly slug: string
+    readonly name: string
+    readonly version: string
+    readonly visibility: string
+    readonly status?: string
+    readonly reviewNote?: string
+    readonly selfReviewed?: boolean
+  }
+  readonly counts: { readonly skills: number; readonly prompts: number; readonly workflows: number }
+  readonly skills: readonly {
+    readonly kind: string
+    readonly name: string
+    readonly description: string
+    readonly prompt: string
+  }[]
+  readonly prompts: readonly { readonly name: string; readonly text: string }[]
+  readonly workflows: readonly { readonly name: string; readonly nodes: number; readonly edges: number }[]
+}
+
+/** 审核 / 晋升之后的包状态回执（只带变了的字段）。 */
+export interface CloudSkillReviewView {
+  readonly pack: {
+    readonly id: string
+    readonly slug: string
+    readonly name: string
+    readonly version: string
+    readonly visibility: string
+    readonly status?: string
+    readonly reviewNote?: string
+  }
 }
 
 export interface WorkbenchApi {
@@ -1024,6 +1069,18 @@ export interface WorkbenchApi {
     readonly base64?: string
     readonly slug?: string
   }) => Promise<CloudSkillSubmitView>
+  /** 某团队的待审 / 已驳回投稿（B5）：团队成员才看得到。 */
+  listCloudSkillSubmissions: (input: { readonly teamId: number }) => Promise<readonly CloudPackSummary[]>
+  /** 取一份投稿的全文供审核（B5）：待审包的条目是作者私有内容，只有这条路径读得到。 */
+  getCloudSkillSubmission: (id: string) => Promise<CloudSkillSubmissionView>
+  /** 通过 / 驳回一份投稿（B5）：驳回必须写意见。 */
+  reviewCloudSkillSubmission: (input: {
+    readonly packId: string
+    readonly decision: 'approve' | 'reject'
+    readonly note?: string
+  }) => Promise<CloudSkillReviewView>
+  /** 把已通过的团队包晋升进官方库（B5）：仅平台管理员，其他人由服务端拒绝。 */
+  promoteCloudSkillPack: (input: { readonly packId: string }) => Promise<CloudSkillReviewView>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
@@ -1553,6 +1610,12 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,
     listCloudSkillTeams: async () => (await call<{ teams: readonly CloudTeam[] }>('skills/cloud-teams', {})).teams,
     submitCloudSkillPack: async input => call<CloudSkillSubmitView>('skills/cloud-submit', input),
+    listCloudSkillSubmissions: async input =>
+      (await call<{ submissions: readonly CloudPackSummary[] }>('skills/cloud-submissions', input)).submissions,
+    getCloudSkillSubmission: async id =>
+      (await call<{ submission: CloudSkillSubmissionView }>('skills/cloud-submission', { id })).submission,
+    reviewCloudSkillSubmission: async input => call<CloudSkillReviewView>('skills/cloud-review', input),
+    promoteCloudSkillPack: async input => call<CloudSkillReviewView>('skills/cloud-promote', input),
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,

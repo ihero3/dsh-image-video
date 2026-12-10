@@ -239,3 +239,100 @@ describe('投稿与团队（B5）', () => {
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/teams')
   })
 })
+
+describe('投稿审核与晋升（B5）', () => {
+  it('cloud-submissions 按 teamId 拉待审队列；没团队不发请求', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      submissions: [
+        {
+          id: 'pack-a', slug: 'sub-abcd1234-a', name: '待审包', version: '1.0',
+          visibility: 'private', status: 'pending', authorUserId: 12,
+          updatedAt: '2026-12-09T10:00:00Z',
+        },
+      ],
+      total: 1,
+    }))
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{ submissions: { id: string; status?: string }[] }>('skills/cloud-submissions', { teamId: 7 })
+    expect(result.submissions).toEqual([expect.objectContaining({ id: 'pack-a', status: 'pending' })])
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/skills/submissions?teamId=7')
+
+    const idle = vi.fn()
+    const bare = await machine({ cloudFetch: idle as unknown as typeof fetch, bearer: 'tok-1' })
+    await expect(bare.ok('skills/cloud-submissions', {})).rejects.toThrow('选一个团队')
+    expect(idle).not.toHaveBeenCalled()
+  })
+
+  it('cloud-submission 取全文：技能与提示词带正文，工作流只给规模', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: { ...PACK, status: 'pending', visibility: 'private' },
+      name: '待审包', version: '1.0.0',
+      skills: [{ kind: 'director', id: 'sub-1-a', name: '分镜拆解', description: '按场次', prompt: '按场次拆镜头' }],
+      prompts: [{ id: 'sub-1-b', name: '开场钩子', text: '三秒内给冲突' }],
+      workflows: [{ name: '模板', nodes: [{ id: 'n1' }, { id: 'n2' }], edges: [{ id: 'e1' }] }],
+      counts: { skills: 1, prompts: 1, workflows: 1 },
+    }))
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{
+      submission: {
+        pack: { id: string; status?: string }
+        counts: { skills: number; prompts: number; workflows: number }
+        skills: { name: string; prompt: string }[]
+        prompts: { name: string; text: string }[]
+        workflows: { name: string; nodes: number; edges: number }[]
+      }
+    }>('skills/cloud-submission', { id: 'pack-uuid-1' })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/skills/submissions/pack-uuid-1')
+    expect(result.submission.pack).toMatchObject({ id: 'pack-uuid-1', status: 'pending' })
+    expect(result.submission.counts).toEqual({ skills: 1, prompts: 1, workflows: 1 })
+    expect(result.submission.skills[0]).toMatchObject({ name: '分镜拆解', prompt: '按场次拆镜头' })
+    expect(result.submission.prompts[0]).toMatchObject({ text: '三秒内给冲突' })
+    // 画布 JSON 不下发到界面，只留节点/连线数
+    expect(result.submission.workflows).toEqual([{ name: '模板', nodes: 2, edges: 1 }])
+  })
+
+  it('cloud-review 通过时不占 note 键，驳回把意见上行', async () => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { decision: string }
+      return response({
+        pack: {
+          ...PACK,
+          status: body.decision === 'approve' ? 'approved' : 'rejected',
+          visibility: body.decision === 'approve' ? 'team' : 'private',
+        },
+      })
+    })
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const approved = await ok<{ pack: { status?: string; visibility: string } }>('skills/cloud-review', {
+      packId: 'pack-uuid-1', decision: 'approve',
+    })
+    expect(approved.pack).toMatchObject({ status: 'approved', visibility: 'team' })
+    expect(JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body))).toEqual({
+      packId: 'pack-uuid-1', decision: 'approve',
+    })
+
+    await ok('skills/cloud-review', { packId: 'pack-uuid-1', decision: 'reject', note: '镜头表太粗' })
+    expect(JSON.parse(String((fetchImpl.mock.calls[1]?.[1] as RequestInit).body))).toEqual({
+      packId: 'pack-uuid-1', decision: 'reject', note: '镜头表太粗',
+    })
+  })
+
+  it('非法审核决定在宿主层就拒，不发请求', async () => {
+    const fetchImpl = vi.fn()
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    await expect(ok('skills/cloud-review', { packId: 'pack-uuid-1', decision: 'maybe' }))
+      .rejects.toThrow('approve 或 reject')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('cloud-promote 打 /skills/promote，把可见性变化带回来', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      pack: { ...PACK, status: 'approved', visibility: 'official' },
+    }))
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{ pack: { visibility: string } }>('skills/cloud-promote', { packId: 'pack-uuid-1' })
+    expect(result.pack.visibility).toBe('official')
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/skills/promote')
+    expect(JSON.parse(String((fetchImpl.mock.calls[0]?.[1] as RequestInit).body))).toEqual({ packId: 'pack-uuid-1' })
+  })
+})

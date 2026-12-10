@@ -39,8 +39,9 @@ import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
 import {
-  buildCloudPack, getCloudPackBundle, listCloudPacks, listCloudSubscriptions, listCloudTeams,
-  submitCloudPack, subscribeCloudPack,
+  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudPacks, listCloudSubmissions,
+  listCloudSubscriptions, listCloudTeams, promoteCloudPack, reviewCloudSubmission, submitCloudPack,
+  subscribeCloudPack,
   type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
@@ -493,6 +494,31 @@ async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
     throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
   }
   return bearer
+}
+
+/**
+ * 审核 / 晋升之后回给界面的包状态。
+ *
+ * 只带"状态变了没"这一组字段：审核不改名字与版本，界面上要更新的只有状态 chip。
+ */
+function reviewResultView(pack: CloudPackSummary): {
+  id: string
+  slug: string
+  name: string
+  version: string
+  visibility: string
+  status?: string
+  reviewNote?: string
+} {
+  return {
+    id: pack.id,
+    slug: pack.slug,
+    name: pack.name,
+    version: pack.version,
+    visibility: pack.visibility,
+    ...pack.status === undefined ? {} : { status: pack.status },
+    ...pack.reviewNote === undefined ? {} : { reviewNote: pack.reviewNote },
+  }
 }
 
 /** 评论文件体积上限：正常一包评论几百 KB 就够，8 MB 之外基本是拿错文件了。 */
@@ -2213,6 +2239,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         })),
         ...optionalText(payload, 'name') === undefined ? {} : { name: optionalText(payload, 'name') },
         ...optionalText(payload, 'version') === undefined ? {} : { version: optionalText(payload, 'version') },
+        // 署名随包走：换机器后包里没有任何账号信息，这是"谁整理的"唯一线索
+        ...optionalText(payload, 'author') === undefined ? {} : { author: optionalText(payload, 'author') },
       })
       // 安全边界：导出是写盘动作，只落在 packages/skill-packs/ 之下
       const base = resolve(deps.outputsDir, '..', 'packages', 'skill-packs')
@@ -2225,6 +2253,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         pack: {
           path: target, bytes: Buffer.byteLength(body, 'utf8'), checksum: pack.checksum,
           name: pack.name, version: pack.version,
+          ...pack.author === undefined ? {} : { author: pack.author },
           skills: pack.skills.length, prompts: pack.prompts.length, workflows: pack.workflows.length,
         },
       }
@@ -2395,6 +2424,95 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...signal === undefined ? {} : { signal },
       })
       return { teams }
+    }
+    // 待审投稿（B5）：团队成员看别人投上来的包；观察者也能看，只是审不了。
+    //
+    // 不传 status：服务端默认给 pending + rejected——"已通过"的包已经在团队库里，
+    // 走 cloud-list 看就行，不必在待审区重复列一遍。
+    case 'skills/cloud-submissions': {
+      const teamId = Number(field(payload, 'teamId'))
+      if (!Number.isFinite(teamId) || teamId <= 0) throw new Error('看待审投稿需要先选一个团队')
+      const submissions = await listCloudSubmissions({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        teamId,
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { submissions }
+    }
+    // 投稿全文：审核人要能读到作者私有条目的正文，所以单独走一条端点。
+    //
+    // 回给界面的形状收窄成"够审的"：技能与提示词带正文，工作流只给节点与连线数
+    // （画布 JSON 太大，面板里也看不出好坏）。
+    case 'skills/cloud-submission': {
+      const bundle = await getCloudSubmission({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        id: text(payload, 'id'),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return {
+        submission: {
+          pack: {
+            id: bundle.pack.id,
+            slug: bundle.pack.slug,
+            name: bundle.pack.name,
+            version: bundle.pack.version,
+            visibility: bundle.pack.visibility,
+            ...bundle.pack.status === undefined ? {} : { status: bundle.pack.status },
+            ...bundle.pack.reviewNote === undefined ? {} : { reviewNote: bundle.pack.reviewNote },
+            ...bundle.pack.selfReviewed === undefined ? {} : { selfReviewed: bundle.pack.selfReviewed },
+          },
+          counts: {
+            skills: bundle.skills.length,
+            prompts: bundle.prompts.length,
+            workflows: bundle.workflows.length,
+          },
+          skills: bundle.skills.map(entry => ({
+            kind: entry.kind,
+            name: entry.name,
+            description: entry.description,
+            prompt: entry.prompt,
+          })),
+          prompts: bundle.prompts.map(entry => ({ name: entry.name, text: entry.text })),
+          workflows: bundle.workflows.map(entry => ({
+            name: entry.name,
+            nodes: entry.nodes.length,
+            edges: entry.edges.length,
+          })),
+        },
+      }
+    }
+    // 审核（B5）：通过 / 驳回。权限由服务端现查，插件不猜自己是不是审核人。
+    case 'skills/cloud-review': {
+      const decision = text(payload, 'decision')
+      if (decision !== 'approve' && decision !== 'reject') {
+        throw new Error('审核决定只能是 approve 或 reject')
+      }
+      const note = optionalText(payload, 'note')
+      const pack = await reviewCloudSubmission({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        packId: text(payload, 'packId'),
+        decision,
+        ...note === undefined ? {} : { note },
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { pack: reviewResultView(pack) }
+    }
+    // 晋升官方库（B5）：仅平台管理员，非管理员由服务端回 403，界面如实显示。
+    case 'skills/cloud-promote': {
+      const pack = await promoteCloudPack({
+        baseUrl: cloudBaseUrl(deps),
+        bearer: await cloudBearer(deps),
+        packId: text(payload, 'packId'),
+        ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+        ...signal === undefined ? {} : { signal },
+      })
+      return { pack: reviewResultView(pack) }
     }
     // ---- 工作流文档（阶段 4）----------------------------------------------------
     case 'workflows/list':

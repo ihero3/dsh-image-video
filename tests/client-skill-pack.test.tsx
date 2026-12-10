@@ -112,3 +112,35 @@ describe('技能包（P2-2）', () => {
     expect(host.skills).toHaveLength(0)
   })
 })
+
+describe('技能包署名', () => {
+  it('填了署名就随包导出，预检时能看到这个包是谁整理的', async () => {
+    const host = fakeApi({ skills: [skill('fox', { name: '狐狸导演' })] })
+    const view = await renderWorkbench(host)
+
+    fireEvent.change(view.container.querySelector('[data-skill-pack-name="true"]') as HTMLInputElement, { target: { value: '狐狸包' } })
+    fireEvent.change(view.container.querySelector('[data-skill-pack-author="true"]') as HTMLInputElement, { target: { value: '张三' } })
+    fireEvent.click(view.container.querySelector('[data-skill-pack-export="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(view.container.querySelector('[data-skill-pack-export-result="true"]')).toBeTruthy() })
+    const result = view.container.querySelector('[data-skill-pack-export-result="true"]')!
+    expect(result.querySelector('[data-skill-pack-export-author="true"]')?.textContent)
+      .toBe(en.skillPackAuthorLine.replace('{author}', '张三'))
+
+    const path = result.querySelector('span')?.getAttribute('title') ?? ''
+    fireEvent.change(view.container.querySelector('[data-skill-pack-source="true"]') as HTMLInputElement, { target: { value: path } })
+    fireEvent.click(view.container.querySelector('[data-skill-pack-inspect="true"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-skill-pack-preview="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-skill-pack-preview="true"]')?.textContent)
+      .toContain(en.skillPackAuthorLine.replace('{author}', '张三'))
+  })
+
+  it('不填署名时结果行不显示作者', async () => {
+    const host = fakeApi({ skills: [skill('fox', { name: '狐狸导演' })] })
+    const view = await renderWorkbench(host)
+
+    fireEvent.click(view.container.querySelector('[data-skill-pack-export="true"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-skill-pack-export-result="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-skill-pack-export-author="true"]')).toBeNull()
+  })
+})

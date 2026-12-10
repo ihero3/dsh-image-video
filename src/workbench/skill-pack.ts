@@ -44,6 +44,14 @@ export const MAX_PACK_PROMPT_TEXT = 40_000
 export const MAX_PACK_NAME_LENGTH = 80
 export const MAX_PACK_VERSION_LENGTH = 20
 
+/**
+ * 作者署名的长度上限（与审片评论的作者名同口径：都是"一个人名"，60 字够长了）。
+ *
+ * 署名是**可选的**：老包没有这个字段，导入侧不能因此拒收；导出侧不填就不写这个键，
+ * 保证同一批技能在"没填署名"时仍然逐字节复现旧包。
+ */
+export const MAX_PACK_AUTHOR_LENGTH = 60
+
 /** 版本号形状：`1` / `1.0` / `2026.12.04` / `1.0.0-beta`。 */
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/u
 
@@ -82,6 +90,12 @@ export interface SkillPack {
   readonly pack: typeof SKILL_PACK_KIND
   readonly name: string
   readonly version: string
+  /**
+   * 作者署名（可选）。包是文件，换机器后没有任何账号信息，署名只能随包走——
+   * 这是"这个包是谁整理的"唯一的线索，也是导入时决定要不要信任内容的提示。
+   * 它进校验和：改了署名就算包被改过。
+   */
+  readonly author?: string
   readonly exportedAt: string
   readonly skills: readonly SkillPackSkillEntry[]
   readonly prompts: readonly SkillPackPromptEntry[]
@@ -118,6 +132,8 @@ export interface SkillPackInspection {
   readonly formatVersion: number
   readonly name: string
   readonly version: string
+  /** 作者署名（包里有才给）：面板据此显示"这个包是谁整理的"。 */
+  readonly author?: string
   readonly exportedAt?: string
   readonly checksum: { readonly declared?: string; readonly actual: string; readonly matches: boolean }
   readonly counts: {
@@ -168,6 +184,7 @@ function checksumPayload(input: {
   readonly pack?: unknown
   readonly name?: unknown
   readonly version?: unknown
+  readonly author?: unknown
   readonly skills?: unknown
   readonly prompts?: unknown
   readonly workflows?: unknown
@@ -178,6 +195,9 @@ function checksumPayload(input: {
     pack: input.pack,
     name: input.name,
     version: input.version,
+    // `undefined` 会被 `stableStringify` 整键丢掉：老包（没有 author）算出来的哈希
+    // 与加字段之前完全一致，不需要 bump 格式版本。
+    author: input.author,
     skills: input.skills ?? [],
     prompts: input.prompts ?? [],
     workflows: input.workflows ?? [],
@@ -195,6 +215,7 @@ export function skillPackChecksum(input: {
   readonly pack?: unknown
   readonly name?: unknown
   readonly version?: unknown
+  readonly author?: unknown
   readonly skills?: unknown
   readonly prompts?: unknown
   readonly workflows?: unknown
@@ -240,6 +261,50 @@ function normalizePackVersion(value: unknown): string {
 }
 
 /**
+ * 校验作者署名（导出侧口径：给了就必须是干净的一行字）。
+ *
+ * 空串 / 纯空白视为"没填"，返回 `undefined`——导出侧据此**不写这个键**，
+ * 这样"没填署名"的包与加字段之前的包逐字节相同。
+ * @param value - 原始值。
+ * @returns 规整后的署名，或 `undefined`。
+ * @throws {Error} 类型不对或超长时（导出侧应当直接失败）。
+ */
+function normalizePackAuthor(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new Error('技能包作者署名必须是字符串')
+  // 控制字符会把"一行署名"变成多行，落到日志和提示里就是伪造第二条消息
+  const author = value.replace(/[\u0000-\u001f\u007f]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+  if (author === '') return undefined
+  if (author.length > MAX_PACK_AUTHOR_LENGTH) {
+    throw new Error(`作者署名最多 ${MAX_PACK_AUTHOR_LENGTH} 个字符（收到 ${author.length}）`)
+  }
+  return author
+}
+
+/**
+ * 读作者署名（导入侧口径：脏了只警告，绝不因此拒整包）。
+ *
+ * 署名是给人看的元数据，不是内容；一个 80 字的署名不该让 200 条技能导不进来。
+ * @param value - 包里的原始值。
+ * @returns 署名与警告（都可能没有）。
+ */
+function readPackAuthor(value: unknown): { readonly author?: string; readonly warning?: string } {
+  if (value === undefined || value === null) return {}
+  try {
+    const author = normalizePackAuthor(value)
+    return author === undefined ? {} : { author }
+  } catch (error) {
+    const raw = typeof value === 'string' ? value : ''
+    const author = normalizePackAuthor(raw.slice(0, MAX_PACK_AUTHOR_LENGTH))
+    const reason = error instanceof Error ? error.message : String(error)
+    return {
+      ...author === undefined ? {} : { author },
+      warning: `作者署名不合法（${reason}）：已按截断处理，内容不受影响`,
+    }
+  }
+}
+
+/**
  * 组装一份技能包（导出侧）。
  *
  * 条目会按 `kind` → `id` / `id` / `name` 排序，校验和也据此计算：同一批输入两次打包
@@ -254,10 +319,13 @@ export function buildSkillPack(input: {
   readonly workflows?: readonly SkillPackWorkflowEntry[]
   readonly name?: unknown
   readonly version?: unknown
+  /** 作者署名（可选）：换机器后没有账号信息，署名只能随包走。 */
+  readonly author?: unknown
   readonly now?: Date
 }): SkillPack {
   const name = normalizePackName(input.name)
   const version = normalizePackVersion(input.version)
+  const author = normalizePackAuthor(input.author)
   const rawPrompts = input.prompts ?? []
   const rawWorkflows = input.workflows ?? []
   if (input.skills.length > MAX_PACK_SKILLS) throw new Error(`技能包最多 ${MAX_PACK_SKILLS} 条技能（收到 ${input.skills.length}）`)
@@ -293,6 +361,7 @@ export function buildSkillPack(input: {
     pack: SKILL_PACK_KIND,
     name,
     version,
+    ...author === undefined ? {} : { author },
     exportedAt: (input.now ?? new Date()).toISOString(),
     skills: sortedSkills,
     prompts: sortedPrompts,
@@ -306,6 +375,7 @@ interface ParsedPack {
   readonly formatVersion: number
   readonly name: string
   readonly version: string
+  readonly author?: string
   readonly exportedAt?: string
   readonly skills: readonly SkillPackSkillEntry[]
   readonly prompts: readonly SkillPackPromptEntry[]
@@ -352,6 +422,8 @@ function parsePack(raw: unknown): ParsedPack {
   const rawSkills = entry.skills
   const rawPrompts = entry.prompts
   const rawWorkflows = entry.workflows
+  const authorField = readPackAuthor(entry.author)
+  if (authorField.warning !== undefined) warnings.push(authorField.warning)
   if (rawSkills !== undefined && !Array.isArray(rawSkills)) throw new Error('技能包的 skills 必须是数组')
   if (rawPrompts !== undefined && !Array.isArray(rawPrompts)) throw new Error('技能包的 prompts 必须是数组')
   if (rawWorkflows !== undefined && !Array.isArray(rawWorkflows)) throw new Error('技能包的 workflows 必须是数组')
@@ -422,6 +494,7 @@ function parsePack(raw: unknown): ParsedPack {
     formatVersion,
     name: typeof entry.name === 'string' && entry.name.trim() !== '' ? entry.name.trim() : '技能包',
     version: typeof entry.version === 'string' && entry.version.trim() !== '' ? entry.version.trim() : '1.0.0',
+    ...authorField.author === undefined ? {} : { author: authorField.author },
     ...typeof entry.exportedAt === 'string' ? { exportedAt: entry.exportedAt } : {},
     skills, prompts, workflows, rejected, warnings,
   }
@@ -478,6 +551,7 @@ export function inspectSkillPack(raw: unknown, existing: SkillPackExisting = {})
     formatVersion: parsed.formatVersion,
     name: parsed.name,
     version: parsed.version,
+    ...parsed.author === undefined ? {} : { author: parsed.author },
     ...parsed.exportedAt === undefined ? {} : { exportedAt: parsed.exportedAt },
     checksum: { ...declared === undefined ? {} : { declared }, actual, matches: declared === actual },
     counts: {
