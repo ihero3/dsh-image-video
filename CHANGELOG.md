@@ -1,3 +1,17 @@
+## L2-B 服务端数据层：3 张表 + 迁移 283 + 乐观锁（2026-12-10）
+
+按 owner 确认的 L2 详细设计（`docs/P2-3-L2-云端同步详细设计.md`）开工，先做 www 仓的数据层地基。落点是 www Go 仓而非独立 Node 服务（审片与技能库均已并入），账号复用现成 www 用户/JWT，端点前缀定为根 `/v1/projects`（下一工单 L2-C）。
+
+- 三张 ent schema + 迁移 `283_create_project_sync.sql`：`projects`（只存当前版本指针）、`project_revisions`（syncJson 正文只在此处一份，保留最近 10 版）、`project_members`（owner/editor/viewer）。复合唯一键分别是 `(owner,clientKey)` 建项目幂等、`(project,revision)` 版本唯一、`(project,user)` 权限唯一。
+- `revision` 单调性用**条件 UPDATE 乐观锁**：`UPDATE projects SET revision=revision+1 WHERE id=$1 AND revision=$base`，`RowsAffected==0` 即冲突（区分 404 项目不存在与 409 版本冲突）。不做"先 SELECT 再比对"的两步读——并发下会双通过。
+- `clientKey` = 本地 `ProjectRecord.id`（`prj-<base36时间>-<6位随机>`），非全局唯一；设计里已写明兜法（提交前比对、绝不把它当权限边界）。
+- 实作时单测抓出一处设计笔误：`pj_` + uuid = 39 字符，超了 schema 的 `MaxLen(36)`；三表 id/外键统一放宽到 varchar(40)，迁移、schema、设计文档同步改。
+- `account_name` 由服务端从登录态填，不采信客户端自报（防冒名），已在 service 接口注释钉死，L2-C 实现时落实。
+- 门禁：迁移测试加 283 case（逐列一致 + 三个唯一索引 + LF）；domain 常量对齐本地 `MAX_PROJECT_NAME_LENGTH=60`；repository 三例覆盖「相等接受 / 不等拒绝且重放 3 次不变 / 幂等建项目 / 非成员查不到」。
+- 验证：迁移门禁、domain 与 repository 定向测试全过；相关包 `go build` 通过；**未跑全量 `go test ./...`**（本机 link 阶段 OOM errno=1455，留 CI 分包跑）。
+
+**下一步**：L2-C 把 §3.2 六个端点挂到根 `/v1/projects`（含 409 带远端 syncJson、错误响应体 `{error:{code,message}}`），可与 L2-A token 复用并行。
+
 ## L2 数据层地基：sync.json 单函数 + 缺素材占位（2026-12-10）
 
 P2-3 的 L1（审片链接 / 评论回收 / www 协作）已交付，按 owner 确认开始 L2。先做数据层地基，不动服务端与界面流程：
