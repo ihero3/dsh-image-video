@@ -726,15 +726,12 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => {
       expect((view.container.querySelector('[data-segment-prompt="seg-1"]') as HTMLTextAreaElement).value).toContain('[@1]')
     })
-    // 视频上移成第 1 个引用，顺序号重新编号并落库
-    fireEvent.click(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-up="1"]') as HTMLElement)
-    await waitFor(() => {
-      const firstChip = view.container.querySelector('[data-ref-owner="segment:seg-1"]')
-      expect(firstChip?.getAttribute('data-ref-chip')).toBe('ast-2')
-      expect(host.episodes[0]?.segments[0]?.refs[0]?.id).toBe('ast-2')
-      expect(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-token="1"]')?.textContent).toBe('[@1]')
-      expect(view.container.querySelector('[data-ref-chip="ast-1"] [data-ref-token="2"]')?.textContent).toBe('[@2]')
-    })
+    // 引用上下移箭头已移除：chip 行内只剩 [@n]、名称与删除
+    expect(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-up]')).toBeNull()
+    expect(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-down]')).toBeNull()
+    // 添加顺序即顺序号：ast-1 是 [@1]、ast-2 是 [@2]
+    expect(view.container.querySelector('[data-ref-chip="ast-1"] [data-ref-token="1"]')?.textContent).toBe('[@1]')
+    expect(view.container.querySelector('[data-ref-chip="ast-2"] [data-ref-token="2"]')?.textContent).toBe('[@2]')
   })
 
   it('引用剧集资源后落库、chip 显示资源名，并计入 [@n] 顺序号（F13）', async () => {
@@ -753,6 +750,31 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(chip.textContent).toContain('[@1]')
     // 已引用的资源从候选消失
     expect(view.container.querySelector('[data-ref-option="resource:res-1"]')).toBeNull()
+  })
+
+  it('引用按资源类型分节展示，空节不出现，序号沿用 ref.order', async () => {
+    // 混合引用：角色(res-1)/场景(res-2)/道具(res-3)，添加顺序打乱以验证按类型而非添加顺序分组
+    const { view } = await renderWorkspace({
+      segments: [segment('seg-1', 1, {
+        refs: [
+          { kind: 'resource', id: 'res-3', order: 1 },
+          { kind: 'resource', id: 'res-1', order: 2 },
+          { kind: 'resource', id: 'res-2', order: 3 },
+        ],
+      })],
+      resources: [
+        resource('res-1', '父亲', { kind: 'role' }),
+        resource('res-2', '娘家', { kind: 'scene' }),
+        resource('res-3', '碗', { kind: 'prop' }),
+      ],
+    })
+    const groups = [...view.container.querySelectorAll('[data-ref-group]')].map(node => node.getAttribute('data-ref-group'))
+    // 有引用的三个类型出现，且顺序为角色→场景→道具；服装/其他为空不渲染
+    expect(groups).toEqual([en.segmentRefRoles, en.segmentRefScenes, en.segmentRefProps])
+    // 序号用 ref.order：碗是 1、父亲是 2、娘家是 3，不随分组重排改变
+    expect(view.container.querySelector('[data-ref-chip="res-3"]')?.textContent).toContain('[@1]')
+    expect(view.container.querySelector('[data-ref-chip="res-1"]')?.textContent).toContain('[@2]')
+    expect(view.container.querySelector('[data-ref-chip="res-2"]')?.textContent).toContain('[@3]')
   })
 
   it('collapses a segment to a prompt preview and expands it back, keeping delete last', async () => {
