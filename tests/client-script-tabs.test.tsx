@@ -103,8 +103,10 @@ describe('剧本生成页 · 五个分区', () => {
     const run = (): HTMLButtonElement => view.container.querySelector('[data-extract-run]') as HTMLButtonElement
 
     fireEvent.click(view.container.querySelector('[data-script-tab="extract"]') as HTMLElement)
-    await waitFor(() => { expect(view.container.querySelector('[data-extract-needs-model]')).toBeTruthy() })
-    expect(run().disabled).toBe(true)
+    // 已移除「默认规则」：全局模型自动落到首个真实模型，提取分区直接可用，
+    // 不再出现「需要选模型」提示。
+    await waitFor(() => { expect(run().disabled).toBe(false) })
+    expect(view.container.querySelector('[data-extract-needs-model]')).toBeNull()
 
     await pickTextModel(view)
 

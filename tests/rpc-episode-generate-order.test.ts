@@ -5,7 +5,8 @@
  * 这样分镜就有可以引用的角色服化道了，要不然引用功能一直没看到。」
  *
  * 所以生成端点必须：有文本模型时先跑资产富化（提取 + 建资源 + 写提示词），再落分镜；
- * 分镜一落库就带引用。没选模型时跳过富化并如实提示，不脑造引用。富化失败不阻断剧本落库。
+ * 分镜一落库就带引用。已移除「无模型走规则」：没配文本模型时如实报错（界面弹登录框），
+ * 不脑造引用。富化失败不阻断剧本落库。
  */
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -142,17 +143,19 @@ describe('episodes/generate · 先富化再落分镜', () => {
     expect(result.warnings).toEqual([])
   })
 
-  it('没选模型时跳过富化：资源库空、分镜无引用，warnings 说明跳过原因', async () => {
-    const { ok, store, project } = await harness()
-    const result = await ok<GenerateResult>('episodes/generate', {
+  it('没选模型时如实报错，不脑造资源与分镜引用', async () => {
+    // 已移除「无模型走规则」：没配文本模型时直接报错，由界面弹登录框引导配置，
+    // 不再静默跳过富化产出一份没有引用的剧本。
+    const { call, store, project } = await harness()
+    const result = await call('episodes/generate', {
       projectId: project.id,
       script: '林夏在天台撑伞。',
       episodes: 1, segments: 1, shots: 1,
     })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.message).toContain('请先配置文本模型')
+    // 失败路径不落任何资源，避免界面出现「有分镜但没引用」的中间态
     expect(await store.listResources(project.id)).toEqual([])
-    const episode = await store.getEpisode(result.episodes[0]!.id)
-    expect(episode.storyboards[0]!.shots[0]!.refs).toEqual([])
-    expect(result.warnings.some(item => item.includes('未选择文本模型'))).toBe(true)
   })
 
   it('多集生成：每集都落分镜，每集都能各自同步工作流（不再只有第 0 集有图）', async () => {
