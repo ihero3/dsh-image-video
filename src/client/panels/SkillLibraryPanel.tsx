@@ -69,6 +69,8 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   /** 投稿（B5）：选团队 + 本地包路径；投出去的是待审包，本地库一个字节都不改。 */
   const [teams, setTeams] = useState<readonly CloudTeam[]>([])
   const [teamId, setTeamId] = useState<number | undefined>(undefined)
+  /** 团队列表拉取失败的原因：与"真的没有团队"分开说，否则会把人引去建团队而不是查网络。 */
+  const [teamError, setTeamError] = useState<string | undefined>(undefined)
   const [submitSource, setSubmitSource] = useState('')
   const [submitBusy, setSubmitBusy] = useState(false)
   const [submitted, setSubmitted] = useState<CloudSkillSubmitView | undefined>(undefined)
@@ -153,12 +155,16 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     try {
       const list = await api.listCloudSkillTeams()
       setTeams(list)
+      setTeamError(undefined)
       const chosen = teamId ?? list[0]?.id
       setTeamId(current => current ?? list[0]?.id)
       await loadSubmissions(chosen)
-    } catch {
+    } catch (thrown) {
+      // 团队接口失败要如实说：空列表和"拉取失败"是两件事。混成一句
+      // "你还没有加入任何团队"会把人引去建团队，而真正的问题是网络或服务端。
       setTeams([])
       setSubmissions([])
+      setTeamError(`${t('skillCloudTeamsFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
     }
   }
 
@@ -571,27 +577,35 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               )}
           <div className="iv-skill-import" data-skill-cloud-submit-row="true">
             <span className="iv-meta">{t('skillCloudSubmitLabel')}</span>
-            {teams.length === 0
-              ? <span className="iv-meta" data-skill-cloud-no-teams="true">{t('skillCloudSubmitNoTeams')}</span>
-              : (
-                  <select
-                    className="iv-input"
-                    data-skill-cloud-team="true"
-                    aria-label={t('skillCloudSubmitLabel')}
-                    value={teamId === undefined ? '' : String(teamId)}
-                    onChange={event => {
-                      const next = Number(event.target.value)
-                      setTeamId(next)
-                      // 换团队就把展开的稿子与意见清掉：那是上一个团队的上下文。
-                      setDetailId(undefined)
-                      setDetail(undefined)
-                      setReviewNote('')
-                      void loadSubmissions(next)
-                    }}
-                  >
-                    {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
-                  </select>
-                )}
+            {teamError === undefined ? null : (
+              <div className="iv-alert" data-skill-cloud-teams-error="true" role="alert">
+                <Icon name="alert" size={12} />
+                <span>{teamError}</span>
+              </div>
+            )}
+            {teamError !== undefined
+              ? null
+              : teams.length === 0
+                ? <span className="iv-meta" data-skill-cloud-no-teams="true">{t('skillCloudSubmitNoTeams')}</span>
+                : (
+                    <select
+                      className="iv-input"
+                      data-skill-cloud-team="true"
+                      aria-label={t('skillCloudSubmitLabel')}
+                      value={teamId === undefined ? '' : String(teamId)}
+                      onChange={event => {
+                        const next = Number(event.target.value)
+                        setTeamId(next)
+                        // 换团队就把展开的稿子与意见清掉：那是上一个团队的上下文。
+                        setDetailId(undefined)
+                        setDetail(undefined)
+                        setReviewNote('')
+                        void loadSubmissions(next)
+                      }}
+                    >
+                      {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+                    </select>
+                  )}
             <input
               className="iv-input"
               value={submitSource}

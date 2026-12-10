@@ -671,6 +671,7 @@ export type WorkbenchLocaleKey =
   | 'skillCloudSubmitAction'
   | 'skillCloudSubmitDone'
   | 'skillCloudSubmitNoTeams'
+  | 'skillCloudTeamsFailed'
   | 'skillCloudSubmitRejected'
   | 'skillCloudReviewTitle'
   | 'skillCloudReviewEmpty'
@@ -2407,6 +2408,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubmitAction: 'Submit for review',
   skillCloudSubmitDone: 'Submitted {name} v{version} for review ({skills} skills / {prompts} prompts / {workflows} templates). It stays private until a teammate approves it.',
   skillCloudSubmitNoTeams: 'You are not in any team yet: submissions need a team to review them.',
+  skillCloudTeamsFailed: 'Could not load your teams',
   skillCloudSubmitRejected: 'These entries were not submitted',
   skillCloudReviewTitle: 'Submissions waiting for review',
   skillCloudReviewEmpty: 'Nothing is waiting for review in this team.',
@@ -4115,6 +4117,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubmitAction: '提交待审',
   skillCloudSubmitDone: '已提交 {name} v{version} 待审（{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板）。团队成员审核通过前，只有你自己能看到。',
   skillCloudSubmitNoTeams: '你还没有加入任何团队：投稿需要团队来审核。',
+  skillCloudTeamsFailed: '团队列表拉取失败',
   skillCloudSubmitRejected: '以下条目没有投上去',
   skillCloudReviewTitle: '待审投稿',
   skillCloudReviewEmpty: '这个团队暂时没有待审投稿。',

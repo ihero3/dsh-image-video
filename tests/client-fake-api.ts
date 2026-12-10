@@ -124,6 +124,8 @@ export function fakeApi(options: {
   cloudSubscriptions?: readonly CloudSubscription[]
   /** `B5` 团队列表替身（投稿要选目标团队）。 */
   cloudTeams?: readonly { readonly id: number; readonly name: string }[]
+  /** `B5` 团队列表失败注入：用来区分"没有团队"与"拉取失败"。 */
+  cloudTeamsError?: string
   /** `B5` 投稿替身：缺省按成功返回一个 pending 包。 */
   cloudSubmitError?: string
   /** `B5` 待审队列初始内容（审核面板用）。 */
@@ -1157,6 +1159,7 @@ export function fakeApi(options: {
     },
     listCloudSkillTeams: async () => {
       calls.push('skills/cloud-teams')
+      if (options.cloudTeamsError !== undefined) throw new Error(options.cloudTeamsError)
       return options.cloudTeams ?? []
     },
     submitCloudSkillPack: async input => {

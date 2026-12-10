@@ -133,6 +133,25 @@ describe('投稿到团队（B5）', () => {
     expect(button.disabled).toBe(true)
   })
 
+  // 线上踩过：团队接口返回了脏数据（name 空串），旧代码 catch 掉后显示成
+  // "你还没有加入任何团队"，把人引去建团队。失败要如实说。
+  it('团队列表拉取失败时说明原因，不伪装成"没有团队"', async () => {
+    const host = fakeApi({
+      cloudPacks: [SUMMARY],
+      cloudTeamsError: '云端技能库返回的 teams[0].name 不是非空字符串',
+    })
+    const view = await openCloud(host)
+
+    const alert = await waitFor(() => {
+      const found = view.container.querySelector('[data-skill-cloud-teams-error="true"]')
+      expect(found).toBeTruthy()
+      return found as HTMLElement
+    })
+    expect(alert.textContent).toContain(en.skillCloudTeamsFailed)
+    expect(alert.textContent).toContain('teams[0].name')
+    expect(view.container.querySelector('[data-skill-cloud-no-teams="true"]')).toBeNull()
+  })
+
   it('投稿失败把服务端原因摆在页内', async () => {
     const host = fakeApi({
       cloudPacks: [SUMMARY],

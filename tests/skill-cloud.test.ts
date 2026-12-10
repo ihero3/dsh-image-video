@@ -190,6 +190,29 @@ describe('投稿与团队（B5）', () => {
     })).rejects.toThrow('teams[0].id')
   })
 
+  // 线上真实存在 name 为空串的历史团队：一条脏数据不该把投稿与审核整块挡死。
+  it('团队名为空时退到 slug，再退到 #id，不因为展示字段脏就拒绝整个列表', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      code: 0,
+      data: {
+        items: [
+          { id: 7, name: '', slug: 'studio' },
+          { id: 9, name: '   ' },
+          { id: 11, name: '外包组' },
+        ],
+        total: 3, page: 1, page_size: 3, pages: 1,
+      },
+    }))
+    const teams = await listCloudTeams({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(teams).toEqual([
+      { id: 7, name: 'studio' },
+      { id: 9, name: '#9' },
+      { id: 11, name: '外包组' },
+    ])
+  })
+
   it('投稿打 POST /skills/submit，三段条目原样上行，空可选字段不占位', async () => {
     const fetchImpl = vi.fn(async () => response({
       pack: {

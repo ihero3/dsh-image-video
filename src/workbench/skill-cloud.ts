@@ -93,6 +93,16 @@ function optionalText(value: unknown, path: string): string | undefined {
   return text(value, path)
 }
 
+/**
+ * 只取非空字符串，取不到就 `undefined`，**不抛**。
+ *
+ * 给纯展示字段用：团队名是脏的（空串 / 纯空白 / 类型不对）不该让整条记录报废——
+ * 记录的主键（id）没问题，投稿与审核就还能正常走。
+ */
+function looseText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
 function array(value: unknown, path: string): readonly unknown[] {
   if (!Array.isArray(value)) throw new Error(`云端技能库返回的 ${path} 不是数组`)
   return value
@@ -354,6 +364,11 @@ export interface CloudTeam {
  * 团队端点是 www 的老接口，响应是 `{code,data:{items:[...]}}` 的分页壳，
  * 与技能库那套 `{error:{code,message}}` 不同——两种形状都在这里消化掉，
  * 上层只看到 `CloudTeam[]`。
+ *
+ * **团队名允许为空**：线上确实存在 `name` 为空串的历史团队（`ensureDefaultTeam`
+ * 用用户名兜底，但更早的数据不一定填过）。团队名只是展示用，`id` 才是投稿与审核
+ * 认的那个键——为一条脏数据把整个投稿/审核功能挡死是错的。空名兜底成 `#<id>`，
+ * 让用户至少能选、能投，再回 www 后台把名字补上。
  */
 export async function listCloudTeams(req: SkillCloudRequest): Promise<readonly CloudTeam[]> {
   const body = record(await getJson(`${base(req)}/api/v1/teams`, req), 'teams 响应')
@@ -364,7 +379,8 @@ export async function listCloudTeams(req: SkillCloudRequest): Promise<readonly C
     if (typeof id !== 'number' || !Number.isFinite(id) || id <= 0) {
       throw new Error(`云端技能库返回的 teams[${index}].id 不是正整数`)
     }
-    return { id, name: text(item.name, `teams[${index}].name`) }
+    const name = looseText(item.name) ?? looseText(item.slug) ?? `#${id}`
+    return { id, name }
   })
 }
 
