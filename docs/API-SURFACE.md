@@ -138,6 +138,12 @@
 | `projects/create` | `{name}` | `{project}` |
 | `projects/rename` | `{projectId,name}` | `{project}` |
 | `projects/remove` | `{projectId}` | `{removed}` |
+| `projects/cloud-list` | — | `{projects:[{id,clientKey,name,role,latestRevision,updatedAt?}]}`（P2-3 L2：GET 根 `/v1/projects`，复用 www 登录态；未登录明确报错，不发匿名请求。列表必须带 `clientKey` 才能反查远端 id） |
+| `projects/cloud-create` | `{name,clientKey}` | `{project:{id,clientKey,name,role,latestRevision}}`（P2-3 L2：POST `/v1/projects`，按 (owner,clientKey) 幂等；新建 201、命中既有 200，客户端不区分） |
+| `projects/cloud-pull` | `{projectId,revision?}` | `{modified:true,snapshot}` / `{modified:false}`（P2-3 L2：GET `/v1/projects/:id/sync?revision=`，带 revision 且相同 → 宿主回 `modified:false`（HTTP 304），**不等于**远端是空项目） |
+| `projects/cloud-push` | `{projectId,baseRevision,contentHash,summary,syncJson}` | `{revision}`（P2-3 L2：PUT `/v1/projects/:id/sync`。`baseRevision` 冲突抛 `WorkbenchRpcError('SYNC_CONFLICT')`，`details.conflict.current` 带远端 `syncJson`、`details.conflict.yours.summary` 带本地摘要；只读差异展示用，绝不自动合并） |
+| `projects/cloud-revisions` | `{projectId}` | `{revisions:[{revision,summary,accountName,createdAt}]}`（P2-3 L2：GET `/v1/projects/:id/revisions`，最近 10 条，不下发正文） |
+| `projects/cloud-members` | `{projectId,email,role}` | `{member:{projectId,userId,email,role}}`（P2-3 L2：POST `/v1/projects/:id/members`，仅 owner；邮箱须是已注册 www 用户，否则 404） |
 | `assets/list` | `{projectId?,kind?}` | `{assets}`（缺省 `projectId` 返回全局素材库；所有剧集都能选） |
 | `assets/attach` | `{projectId,path,kind?,prompt?}` | `{asset,created}` |
 | `assets/quick-add` | `{projectId,path?}` | `{asset,created}`（自动推断种类） |

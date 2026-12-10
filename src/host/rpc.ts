@@ -44,6 +44,11 @@ import {
   subscribeCloudPack,
   type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
+import {
+  addCloudMember, createCloudProject, listCloudProjects, listCloudRevisions,
+  ProjectCloudError, pullCloudSync, pushCloudSync,
+  type CloudProjectMember, type CloudProjectRevision, type CloudProject, type CloudSyncSnapshot,
+} from '../workbench/project-cloud.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -496,6 +501,25 @@ async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
   return bearer
 }
 
+/** 云项目复用同一登录态，但文案要说清是项目同步，不能报成技能库。 */
+async function projectCloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
+  const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
+  if (bearer === undefined || bearer.trim() === '') {
+    throw new Error('还没登录 www.threevideo.com：先登录再同步云端项目')
+  }
+  return bearer
+}
+
+/** 云项目的注入边界：baseUrl/fetch 与技能库共用，token 走同一份登录态。 */
+async function projectCloudRequest(deps: WorkbenchRpcDeps, signal?: AbortSignal) {
+  return {
+    baseUrl: cloudBaseUrl(deps),
+    bearer: await projectCloudBearer(deps),
+    ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+    ...signal === undefined ? {} : { signal },
+  }
+}
+
 /**
  * 审核 / 晋升之后回给界面的包状态。
  *
@@ -688,6 +712,18 @@ async function resolveSkillPrompt(
   }
 }
 
+/** 需要让浏览器半边按 code 分支（如 409 冲突三选一）时，用这个错误保留 code 与附加数据。 */
+class WorkbenchEndpointError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message)
+    this.name = 'WorkbenchEndpointError'
+  }
+}
+
 export function createWorkbenchHandler(deps: WorkbenchRpcDeps): ConnectionRpcHandler {
   return async (endpoint, payload, signal) => {
     try {
@@ -695,14 +731,15 @@ export function createWorkbenchHandler(deps: WorkbenchRpcDeps): ConnectionRpcHan
       return { ok: true, value }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      const explicit = error instanceof WorkbenchEndpointError ? error : undefined
       return {
         ok: false,
         error: {
-          code: message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
+          code: explicit?.code ?? (message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
             : message.startsWith('invalid workbench payload') ? 'workbench/invalid-payload'
-            : 'workbench/failed',
+            : 'workbench/failed'),
           message,
-          details: {},
+          details: explicit?.details ?? {},
         },
       }
     }
@@ -1834,6 +1871,76 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'projects/create':
       // 校验放在 handler 这层，错误码才能准确报成 invalid-payload（store 仍持有规则本身）
       return { project: await deps.store.createProject(validated(() => normalizeProjectName(field(payload, 'name')))) }
+    // ---- P2-3 L2：云端项目镜像（根 /v1/projects，走 www 登录态） -------------------
+    // 这一组只转发协议层，不碰本地项目库：本地目录仍是唯一真源，云端只是元数据镜像。
+    case 'projects/cloud-list': {
+      const projects: readonly CloudProject[] = await listCloudProjects(await projectCloudRequest(deps, signal))
+      return { projects }
+    }
+    case 'projects/cloud-create': {
+      const project = await createCloudProject({
+        ...await projectCloudRequest(deps, signal),
+        name: text(payload, 'name'),
+        clientKey: text(payload, 'clientKey'),
+      })
+      return { project }
+    }
+    case 'projects/cloud-pull': {
+      const projectId = text(payload, 'projectId')
+      const raw = field(payload, 'revision')
+      const revision = raw === undefined || raw === null ? undefined : Number(raw)
+      if (revision !== undefined && (!Number.isInteger(revision) || revision < 0)) {
+        throw new Error('revision 必须是非负整数')
+      }
+      const snapshot: CloudSyncSnapshot | undefined = await pullCloudSync({
+        ...await projectCloudRequest(deps, signal),
+        projectId,
+        ...revision === undefined ? {} : { revision },
+      })
+      // 304 必须和「远端是空项目」分开：前者不改本地，后者会真的拿到 revision=0 空壳。
+      return snapshot === undefined ? { modified: false } : { modified: true, snapshot }
+    }
+    case 'projects/cloud-push': {
+      const projectId = text(payload, 'projectId')
+      const baseRevision = Number(field(payload, 'baseRevision'))
+      if (!Number.isInteger(baseRevision) || baseRevision < 0) throw new Error('baseRevision 必须是非负整数')
+      const summary = field(payload, 'summary')
+      if (summary === undefined) throw new Error('summary 必填')
+      try {
+        const revision = await pushCloudSync({
+          ...await projectCloudRequest(deps, signal),
+          projectId,
+          baseRevision,
+          contentHash: optionalText(payload, 'contentHash') ?? '',
+          summary,
+          syncJson: text(payload, 'syncJson'),
+        })
+        return { revision }
+      } catch (error) {
+        // 冲突要带远端 syncJson 和双方 summary，浏览器才做得出只读的差异面板。
+        if (error instanceof ProjectCloudError && error.code === 'SYNC_CONFLICT') {
+          throw new WorkbenchEndpointError('SYNC_CONFLICT', error.message,
+            error.conflict === undefined ? {} : { conflict: error.conflict })
+        }
+        throw error
+      }
+    }
+    case 'projects/cloud-revisions': {
+      const revisions: readonly CloudProjectRevision[] = await listCloudRevisions({
+        ...await projectCloudRequest(deps, signal),
+        projectId: text(payload, 'projectId'),
+      })
+      return { revisions }
+    }
+    case 'projects/cloud-members': {
+      const member: CloudProjectMember = await addCloudMember({
+        ...await projectCloudRequest(deps, signal),
+        projectId: text(payload, 'projectId'),
+        email: text(payload, 'email'),
+        role: text(payload, 'role'),
+      })
+      return { member }
+    }
     case 'projects/remove':
       return { removed: await deps.store.removeProject(text(payload, 'id')) }
     case 'assets/list':

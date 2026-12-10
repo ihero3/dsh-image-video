@@ -528,6 +528,22 @@ export function fakeApi(options: {
     authReset: async input => ({ success: true, provider: input?.provider ?? 'threevideo', configured: false }),
     authInviteLink: async () => ({ url: 'https://example.com/register' }),
     listProjects: async () => { calls.push('projects/list'); return [...projects] },
+    // `P2-3 L2-D`：云同步替身（默认空远端；需要具体形状时用 api 覆写的用例自己包一层）。
+    listCloudProjects: async () => { calls.push('projects/cloud-list'); return [] },
+    createCloudProject: async input => {
+      calls.push('projects/cloud-create')
+      return { id: 'pj_fake', clientKey: input.clientKey, name: input.name, role: 'owner', latestRevision: 0 }
+    },
+    pullCloudProjectSync: async () => { calls.push('projects/cloud-pull'); return { modified: false } },
+    pushCloudProjectSync: async input => {
+      calls.push('projects/cloud-push')
+      return { revision: input.baseRevision + 1 }
+    },
+    listCloudProjectRevisions: async () => { calls.push('projects/cloud-revisions'); return [] },
+    addCloudProjectMember: async input => {
+      calls.push('projects/cloud-members')
+      return { projectId: input.projectId, userId: 2, email: input.email, role: input.role }
+    },
     createProject: async (name) => {
       calls.push('projects/create')
       counter += 1

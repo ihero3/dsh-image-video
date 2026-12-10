@@ -18,6 +18,9 @@ import { withShotFieldFallback } from './shot-fields.ts'
 import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { SkillPackInspection } from '../workbench/skill-pack.ts'
 import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../workbench/skill-cloud.ts'
+import type {
+  CloudProject, CloudProjectMember, CloudProjectRevision, CloudSyncSnapshot, ProjectSyncConflictView,
+} from '../workbench/project-cloud.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -900,6 +903,28 @@ export interface WorkbenchApi {
   listProjects: () => Promise<ProjectRecord[]>
   /** Create a project from a user-supplied name. */
   createProject: (name: string) => Promise<ProjectRecord>
+  /** `projects/cloud-list`：云端项目列表（带 clientKey，可反查远端 id）。 */
+  listCloudProjects: () => Promise<readonly CloudProject[]>
+  /** `projects/cloud-create`：按 (owner, clientKey) 幂等建云端项目。 */
+  createCloudProject: (input: { readonly name: string; readonly clientKey: string }) => Promise<CloudProject>
+  /** `projects/cloud-pull`：拉最新 syncJson；modified=false 表示 304。 */
+  pullCloudProjectSync: (input: { readonly projectId: string; readonly revision?: number }) => Promise<ProjectCloudPullView>
+  /** `projects/cloud-push`：提交 syncJson；冲突抛 `WorkbenchRpcError('SYNC_CONFLICT')`。 */
+  pushCloudProjectSync: (input: {
+    readonly projectId: string
+    readonly baseRevision: number
+    readonly contentHash: string
+    readonly summary: unknown
+    readonly syncJson: string
+  }) => Promise<ProjectCloudPushView>
+  /** `projects/cloud-revisions`：最近 10 条版本摘要（不含正文）。 */
+  listCloudProjectRevisions: (projectId: string) => Promise<readonly CloudProjectRevision[]>
+  /** `projects/cloud-members`：owner 添加 editor/viewer。 */
+  addCloudProjectMember: (input: {
+    readonly projectId: string
+    readonly email: string
+    readonly role: string
+  }) => Promise<CloudProjectMember>
   /** Remove a project (records only; media files stay on disk). */
   removeProject: (id: string) => Promise<boolean>
   /** 全局素材库（缺省）或某个来源剧集的素材，最新在前。 */
@@ -1448,6 +1473,36 @@ export interface WorkbenchApi {
 }
 
 /**
+ * 宿主返回的失败不再只剩一句 message：云同步的 409 要靠 code 分支，
+ * details 里带的是只读差异素材（current.syncJson + yours.summary）。
+ */
+export class WorkbenchRpcError extends Error {
+  readonly code?: string
+  readonly details?: Record<string, unknown>
+
+  constructor(message: string, code?: string, details?: Record<string, unknown>) {
+    super(message)
+    this.name = 'WorkbenchRpcError'
+    if (code !== undefined) this.code = code
+    if (details !== undefined) this.details = details
+  }
+}
+
+/** `projects/cloud-pull`：304 与「远端空项目」必须分开表达。 */
+export interface ProjectCloudPullView {
+  readonly modified: boolean
+  readonly snapshot?: CloudSyncSnapshot
+}
+
+/** `projects/cloud-push`：服务端递增后的 revision。 */
+export interface ProjectCloudPushView {
+  readonly revision: number
+}
+
+/** 409 的 details 形状由宿主钉死，这里只声明，不重复解析。 */
+export type ProjectCloudConflictDetails = { readonly conflict: ProjectSyncConflictView }
+
+/**
  * Build the API over a client connection.
  * @param connection - the client connection handle (`ctx.get('connection')`).
  * @returns the typed API.
@@ -1456,7 +1511,10 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
   /** Call one endpoint and unwrap the connection result envelope. */
   async function call<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
     const result = await connection.rpc.call(WORKBENCH_RPC_CHANNEL, endpoint, payload, signal)
-    if (!result.ok) throw new Error(result.error?.message ?? `workbench ${endpoint} failed`)
+    if (!result.ok) {
+      const error = result.error as { code?: string; message?: string; details?: Record<string, unknown> } | undefined
+      throw new WorkbenchRpcError(error?.message ?? `workbench ${endpoint} failed`, error?.code, error?.details)
+    }
     return result.value as T
   }
 
@@ -1506,6 +1564,15 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     authInviteLink: () => call<AuthInviteValue>('auth/invite-link', {}),
     listProjects: async () => (await call<{ projects: ProjectRecord[] }>('projects/list')).projects,
     createProject: async name => (await call<{ project: ProjectRecord }>('projects/create', { name })).project,
+    listCloudProjects: async () => (await call<{ projects: readonly CloudProject[] }>('projects/cloud-list', {})).projects,
+    createCloudProject: async input =>
+      (await call<{ project: CloudProject }>('projects/cloud-create', input)).project,
+    pullCloudProjectSync: input => call<ProjectCloudPullView>('projects/cloud-pull', input),
+    pushCloudProjectSync: input => call<ProjectCloudPushView>('projects/cloud-push', input),
+    listCloudProjectRevisions: async projectId =>
+      (await call<{ revisions: readonly CloudProjectRevision[] }>('projects/cloud-revisions', { projectId })).revisions,
+    addCloudProjectMember: async input =>
+      (await call<{ member: CloudProjectMember }>('projects/cloud-members', input)).member,
     removeProject: async id => (await call<{ removed: boolean }>('projects/remove', { id })).removed,
     listAssets: async projectId => (await call<{ assets: AssetRecord[] }>(
       'assets/list', projectId === undefined ? {} : { projectId },

@@ -1,3 +1,13 @@
+## L2-D 协议层与只读差异（2026-12-10）
+
+在 L2-C 的六个服务端端点之上补齐插件侧协议，界面仍未动（入口属 L2-E）：
+
+- `src/workbench/project-cloud.ts`：六端点纯协议层（根 `/v1/projects`），注入 baseUrl/bearer/fetch/signal；`304` 明确返回 `undefined` 而不是空快照，409 只有服务端 `code === 'SYNC_CONFLICT'` 才解析冲突素材，不靠状态码猜。
+- `src/workbench/project-sync-diff.ts`：字段级差异**只读**纯函数（`base`/`yours`/`theirs` 三方）。数组优先按 shotId/clipId/assetId 对齐，无 id 用内容哈希兜底；`baseMissing` 提示"没有基线，不能声称完整三方比对"，`truncated` 提示差异过多；`displayDiffValue` 截断超长文本。不输出合并结果、不标哪边对（P.3 红线，≠L3）。
+- `rpc.ts` 六个 `projects/cloud-*` 分支，与审片共用 www token 与 fetch 注入；`WorkbenchEndpointError` 让 409 的 code 与 `current.syncJson`/`yours.summary` 穿过 RPC 信封，其他失败仍是既有 `workbench/failed`。
+- `client/api.ts` 同步六个方法与 `WorkbenchRpcError`；`docs/API-SURFACE.md` + rpc 契约漂移门禁保持四处一致。
+- 验证：diff 纯函数 8 例、宿主 fetch 注入 5 例、`createWorkbenchApi` + 假 rpc 端点映射 5 例，定向 24/24；typecheck 通过；全量 **291 文件通过 / 4 跳过（295），2116 通过 / 6 跳过 / 0 失败**；tsdown 与 check:bundle 通过（入口 raw 32,854 B 91% / gzip 10,793 B 89%，总产物 raw 2,186,319 B 90% / gzip 501,822 B 90%）。链路串行跑，避免与 Go 验收并发 OOM。
+
 ## L2-C 服务端端点：根 `/v1/projects` 六个端点（2026-12-10）
 
 按 `docs/P2-3-L2-云端同步详细设计.md` 的冻结契约，在 www 仓把 L2 的六个端点全部落地（本仓只改设计文档与 CHANGELOG，插件代码未动）：
