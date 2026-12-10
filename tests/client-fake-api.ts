@@ -1166,9 +1166,19 @@ export function fakeApi(options: {
       calls.push('skills/cloud-submit')
       if (options.cloudSubmitError !== undefined) throw new Error(options.cloudSubmitError)
       submittedPacks.push(input)
+      // 与真实服务端一致：投出去的包立刻进本团队待审队列（作者自己看得到）。
+      const submittedId = `pack-sub-${submittedPacks.length}`
+      cloudSubmissions = [
+        ...cloudSubmissions,
+        {
+          id: submittedId, slug: `sub-abcd1234-${input.teamId}`, name: '投稿包', description: '',
+          version: '1.0', visibility: 'private', origin: '', status: 'pending',
+          updatedAt: '2026-12-10T00:00:00Z',
+        },
+      ]
       return {
         submission: {
-          id: `pack-sub-${submittedPacks.length}`,
+          id: submittedId,
           slug: `sub-abcd1234-${input.teamId}`,
           name: '投稿包', version: '1.0', status: 'pending',
           counts: { skills: 1, prompts: 0, workflows: 0 },

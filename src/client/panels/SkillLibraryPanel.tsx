@@ -263,6 +263,8 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           .replace('{workflows}', String(result.submission.counts.workflows)),
         'info',
       )
+      // 投完立刻刷一次待审队列：否则刚投的那条不在列表里，用户会以为没投上。
+      await loadSubmissions()
     } catch (thrown) {
       onNotice(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
     } finally {

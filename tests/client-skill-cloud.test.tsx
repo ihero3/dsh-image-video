@@ -121,6 +121,10 @@ describe('投稿到团队（B5）', () => {
     expect(view.container.querySelector('[data-skill-cloud-submitted="true"]')?.textContent)
       .toContain(en.skillCloudSubmitDone.replace('{name}', '投稿包').replace('{version}', '1.0')
         .replace('{skills}', '1').replace('{prompts}', '0').replace('{workflows}', '0'))
+    // 投完立刻能在待审队列里看到自己刚投的那条（不用手动刷新）。
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-submission="pack-sub-1"]')).toBeTruthy()
+    })
   })
 
   it('没有团队时按钮不可用并说明原因', async () => {
