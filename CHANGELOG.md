@@ -1,3 +1,13 @@
+## L2-C 服务端端点：根 `/v1/projects` 六个端点（2026-12-10）
+
+按 `docs/P2-3-L2-云端同步详细设计.md` 的冻结契约，在 www 仓把 L2 的六个端点全部落地（本仓只改设计文档与 CHANGELOG，插件代码未动）：
+
+- `internal/service/project_sync_service.go` 增加 `ProjectSyncService`：建项目/列表/拉取/提交/版本列表/成员管理。权限现查 membership，viewer 提交 403、非成员一律 404；`baseRevision` 缺失不当 0，`summary` 缺失或非法 JSON 422，`syncJson` 超 2 MB 413。
+- `internal/handler/project_sync_handler.go` + `internal/server/routes/project_sync.go`：挂根 `/v1/projects`，组级 `jwtAuth`；失败体统一 `{"error":{"code","message"}}`。409 顶层带 `current`（含远端 `syncJson`）与 `yours.summary`，供 L2-D 的字段级差异面板消费；拉取命中版本返回 304。
+- 署名只从登录用户取（`Username → Email → user-<id>`），请求体没有署名字段，堵住冒名。邮箱查不到注册用户返回 `404 USER_NOT_FOUND`（新错误码，仅此一例）。
+- wire 链按审片同款手工同步（`wire.go`/`wire_gen.go`/`http.go`/`router.go`），并加静态装配门禁防止漏改后静默失效。
+- 验证：6 个 HTTP 用例覆盖 L2-1~L2-6（幂等、304、冲突重放 3 次不变、403/404、422/413/401、版本保留 10）；`handler`/`service`/`repository`/`domain`/`routes`/`server`/`migrations` 相关包全绿，`go build ./cmd/server` 通过。真机 curl 与公网 401 留 L2-F（需部署）。
+
 ## L2-B 服务端数据层：3 张表 + 迁移 283 + 乐观锁（2026-12-10）
 
 按 owner 确认的 L2 详细设计（`docs/P2-3-L2-云端同步详细设计.md`）开工，先做 www 仓的数据层地基。落点是 www Go 仓而非独立 Node 服务（审片与技能库均已并入），账号复用现成 www 用户/JWT，端点前缀定为根 `/v1/projects`（下一工单 L2-C）。
