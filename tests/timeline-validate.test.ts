@@ -57,4 +57,13 @@ describe('validateTimeline (A34)', () => {
       ] },
     ]))).toEqual(expect.arrayContaining(['empty-subtitle', 'gapped-crossfade']))
   })
+
+  it('flags structure-import placeholders as missing assets before export', () => {
+    const issues = validateTimeline(timeline([video([
+      { id: 'placeholder', startMs: 0, durationMs: 1000, missingAsset: true },
+    ])]))
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({ code: 'missing-asset', clipId: 'placeholder' })
+    expect(issues[0]?.message).toContain('补齐素材后再导出')
+  })
 })

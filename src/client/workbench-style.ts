@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-05.3'
+export const WORKBENCH_STYLE_VERSION = '2026-12-10.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -866,6 +866,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-clip-notes{display:inline-flex;align-items:center;padding:0 var(--iv-sp-1);height:14px;
   border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn);
   font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* P2-3 L2：结构导入的缺素材片段——虚线框 + 标记，别画成空轨道 */
+.iv-clip--missing{border-style:dashed;border-color:var(--iv-warn);background:var(--iv-warn-soft)}
+.iv-clip-missing{display:inline-flex;align-items:center;padding:0 var(--iv-sp-1);height:14px;
+  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn);
+  font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);white-space:nowrap}
 .iv-clip .iv-input{height:18px;font-size:var(--iv-fs-meta);width:56px;padding:0 4px}
 .iv-clip .iv-select{height:18px;font-size:var(--iv-fs-meta);width:74px;padding:0 16px 0 5px}
 .iv-clip .iv-color{width:22px;height:18px}

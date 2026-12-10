@@ -1,3 +1,18 @@
+## L2 数据层地基：sync.json 单函数 + 缺素材占位（2026-12-10）
+
+P2-3 的 L1（审片链接 / 评论回收 / www 协作）已交付，按 owner 确认开始 L2。先做数据层地基，不动服务端与界面流程：
+
+- `src/workbench/package.ts` 新增 `toSyncSlice(manifest)` —— **唯一**的 `sync.json` 产出口。用 `withoutKeys` 从 manifest 派生，素材去掉包内 `file`/`sha256`、加 `localOnly: true`，顶层去掉 `missing`（导出机本地绝对路径）。manifest 以后加字段会自动流进切片；反向断言用例保证「切片字段都是 manifest 子集」，堵住两套序列化漂移。
+- 保留素材 `originPath`：它是 manifest 原有的"仅作线索"字段，`structure-only` 导入正是靠它给片段挂占位。去掉就打不开项目，只剩空轨道。
+- `TimelineClip` 加 `missingAsset?: true`：`normalizeTimelineTracks` 只对带标记的片段放行空 `assetPath`，不带标记的空串、内联字节照旧拒。这是 §5.2.3 点名的"最容易翻车处"。
+- `importProjectPackage` 认 `localOnly`：切片直接当 `manifest.json` 导入时即使不传 `mode:'structure-only'`，也按占位挂素材并给引用片段打 `missingAsset`；导出前 `validateTimeline` 点名「素材不在本机，补齐后再导出」，不让 ffmpeg 报看不懂的错。
+- 界面最小占位：片段虚线框 + 「素材不在本机」标记（`data-timeline-clip-missing`），缺文件片段不再发缩略图/波形请求。样式戳 `2026-12-10.1`。
+- 顺带记录：B5 冒烟包已从生产库清理，54 个空团队名已回填（备份 `/opt/backups/b5-cleanup-20261210_130155/`）。
+
+**仍未做**：服务端同步端点、magic link 账号、`revision` 冲突三选一界面、打开项目时的远端版本提示——L2 只完成数据层地基，不算可同步。
+
+验证：`typecheck` 通过；新增 4 例（切片字段反向断言 / 占位校验两条 / 切片导入 + 界面占位）；定向 17/17；全量 **288 文件通过 / 4 跳过（292），2094 通过 / 6 跳过 / 0 失败**；`tsdown` + `check:bundle` 通过（raw 2,190,445 B 90%，gzip 501,667 B 90%）。
+
 ## 团队列表容错：空团队名不该挡死投稿（2026-12-10）
 
 第一次带真实登录态实跑 B5，投稿区显示「你还没有加入任何团队」。查下去发现两件事叠在一起：

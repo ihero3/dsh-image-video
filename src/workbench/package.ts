@@ -25,6 +25,17 @@ import { safeName } from './file-names.ts'
 /** 当前包格式版本。 */
 export const PACKAGE_FORMAT_VERSION = 3
 
+/**
+ * 摘掉对象上的若干键，不改原对象。
+ * `toSyncSlice` 用它保证「切片字段 = manifest 字段减去本地字段」——
+ * 以后 manifest 加字段会自动流进切片，不需要再改一份字段清单。
+ */
+function withoutKeys<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Omit<T, K> {
+  const copy: Record<string, unknown> = { ...(source as Record<string, unknown>) }
+  for (const key of keys) delete copy[key as string]
+  return copy as Omit<T, K>
+}
+
 /** 清单里的一条资产（文件已复制进 `files/` 时带校验和）。 */
 export interface PackageAssetEntry {
   readonly id: string
@@ -72,6 +83,47 @@ export interface ProjectPackageManifest {
   }
   /** 导出时找不到的源文件（导入时会进"缺失清单"）。 */
   readonly missing: readonly string[]
+}
+
+/**
+ * L2 同步切片里的素材条目（P2-3 §5.2.1）：只有元数据，字节不随切片走。
+ *
+ * `originPath` 保留是有意的：它本来就是 manifest 的字段（"仅作线索，导入不依赖它"），
+ * 而 `importProjectPackage` 的 `structure-only` 模式正是靠它给片段挂占位素材。
+ * 把它去掉，切片导进新机器就没有可打开的占位，只能得到空轨道。
+ */
+export interface SyncAssetEntry {
+  readonly id: string
+  readonly kind: AssetRecord['kind']
+  readonly bytes: number
+  readonly originPath: string
+  readonly prompt?: string
+  /** 明确告诉使用者：文件不在这份切片里，别拿它当"文件丢了"。 */
+  readonly localOnly: true
+}
+
+/**
+ * `sync.json` 的形状：manifest 去掉 `missing`（本机绝对路径清单），
+ * `assets[]` 去掉包内 `file`/`sha256` 并加 `localOnly`。不另造 schema。
+ */
+export type ProjectSyncSlice = Omit<ProjectPackageManifest, 'assets' | 'missing'> & {
+  readonly assets: readonly SyncAssetEntry[]
+}
+
+/**
+ * 由项目包清单产出 L2 同步切片——**唯一**的产出口，服务端与界面都用它。
+ *
+ * 用 `withoutKeys` 而不是手写字段清单：manifest 以后加字段会自动进切片，
+ * 反向断言（切片字段必须都是 manifest 的子集）保证不会有人另写一份序列化。
+ */
+export function toSyncSlice(manifest: ProjectPackageManifest): ProjectSyncSlice {
+  return {
+    ...withoutKeys(manifest, ['assets', 'missing']),
+    assets: manifest.assets.map(asset => ({
+      ...withoutKeys(asset, ['file', 'sha256']),
+      localOnly: true as const,
+    })),
+  }
 }
 
 /** 计算一个文件的 sha256。 */
@@ -246,14 +298,19 @@ export async function importProjectPackage(input: {
 
   const missing: string[] = []
   const mapping = new Map<string, string>()
+  /** `sync.json` 里的 localOnly 素材：即使没指定 structure-only 也按占位导入 */
+  const localOnlyPaths = new Set<string>()
   let assetCount = 0
   for (const entry of raw.assets ?? []) {
-    if (structureOnly || entry.file === undefined) {
+    // `localOnly` 是 L2 切片新增的键（普通项目包没有），用局部类型接，不污染包格式
+    const localOnly = (entry as PackageAssetEntry & { localOnly?: boolean }).localOnly === true
+    if (structureOnly || localOnly || entry.file === undefined) {
       missing.push(entry.originPath)
-      // 仅结构：记录指向原路径（本机大概率没有），让用户自己补
-      if (structureOnly) {
+      // 占位素材：记录指向原路径（本机大概率没有），让用户自己补
+      if (structureOnly || localOnly) {
         await store.attachAsset({ projectId: project.id, path: entry.originPath, kind: entry.kind, bytes: entry.bytes })
         mapping.set(entry.originPath, entry.originPath)
+        if (localOnly) localOnlyPaths.add(entry.originPath)
         assetCount += 1
       }
       continue
@@ -351,7 +408,16 @@ export async function importProjectPackage(input: {
       ...timeline.normalizeLoudness === undefined ? {} : { normalizeLoudness: timeline.normalizeLoudness },
       // `A53` 修：`A42` 的 burnLanguage 之前没随包恢复（导入后语言设置会丢）
       ...timeline.burnLanguage === undefined ? {} : { burnLanguage: timeline.burnLanguage },
-      tracks: rewritePaths(timeline.tracks, mapping),
+      // 结构导入的缺文件片段必须带占位标记，界面才不会把它画成空轨道；
+      // 标记只给确实指向 localOnly 素材的片段，普通素材照旧。
+      tracks: rewritePaths(timeline.tracks, mapping).map(track => ({
+        ...track,
+        clips: track.clips.map(clip =>
+          clip.assetPath !== undefined && localOnlyPaths.has(clip.assetPath)
+            ? { ...clip, missingAsset: true as const }
+            : clip,
+        ),
+      })),
     })
   }
   for (const workflow of raw.workflows ?? []) {

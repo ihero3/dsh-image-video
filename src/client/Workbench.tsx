@@ -6355,10 +6355,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     return (
                                       <div
                                         key={clip.id}
-                                        className={`iv-clip iv-clip--${track.kind}${selectedClipId === clip.id ? ' iv-clip--sel' : ''}`}
+                                        className={`iv-clip iv-clip--${track.kind}${selectedClipId === clip.id ? ' iv-clip--sel' : ''}${clip.missingAsset === true ? ' iv-clip--missing' : ''}`}
                                         data-timeline-clip={clip.id}
                                         data-timeline-clip-kind={track.kind}
                                         data-timeline-clip-selected={selectedClipId === clip.id ? 'true' : 'false'}
+                                        data-timeline-clip-missing={clip.missingAsset === true ? 'true' : undefined}
                                         role="group"
                                         tabIndex={0}
                                         aria-current={selectedClipId === clip.id ? 'true' : undefined}
@@ -6408,6 +6409,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                           <span className="iv-ellipsis" title={clip.assetPath ?? clip.text ?? ''}>
                                             {track.kind === 'subtitle' ? (clip.text ?? '') : baseName(clip.assetPath ?? '')}
                                           </span>
+                                          {clip.missingAsset === true
+                                            ? <span className="iv-clip-missing" title={t('timelineClipMissingAsset')}>{t('timelineClipMissingAsset')}</span>
+                                            : null}
                                           {clipNotes.length === 0
                                             ? null
                                             : (
@@ -6426,9 +6430,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         {track.kind === 'subtitle'
                                           ? null
                                           /* 图片片段给缩略底；音频/视频片段给波形（P1-3：视频取内嵌音轨，解码失败就静默不画） */
-                                          : clip.assetPath !== undefined && /\.(png|jpe?g|webp|gif)$/i.test(clip.assetPath)
+                                          : clip.assetPath !== undefined && clip.missingAsset !== true && /\.(png|jpe?g|webp|gif)$/i.test(clip.assetPath)
                                             ? <span className="iv-clip-thumb-wrap"><img className="iv-clip-thumb" alt="" src={`/outputs/${encodeURIComponent(baseName(clip.assetPath))}`} /></span>
-                                            : (track.kind === 'audio' || track.kind === 'video') && clip.assetPath !== undefined
+                                            : (track.kind === 'audio' || track.kind === 'video') && clip.assetPath !== undefined && clip.missingAsset !== true
                                               ? <ClipWaveform assetPath={clip.assetPath} inMs={clip.inMs} durationMs={clip.durationMs} />
                                               : null}
                                         <button type="button" className="iv-clip-split"
