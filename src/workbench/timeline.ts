@@ -77,6 +77,12 @@ export interface TimelineClip {
   readonly shotId?: string
   /** 素材引用：宿主 outputs 里的文件路径（视频/音频轨必填）。 */
   readonly assetPath?: string
+  /**
+   * 结构导入（L2 元数据同步）的缺文件占位：允许 `assetPath` 为空，
+   * 片段结构/时长/分镜回链都保留，界面必须显示占位卡而不是空轨道。
+   * 普通片段一律不带这个字段；空路径没有它仍然被拒。
+   */
+  readonly missingAsset?: true
   /** 字幕文本（字幕轨必填）。 */
   readonly text?: string
   /** 时间轴上的起点（毫秒）。 */
@@ -388,11 +394,21 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       }
 
       const assetPath = typeof clip.assetPath === 'string' ? clip.assetPath : ''
-      if (assetPath.trim() === '') throw new Error(`${kind} clip ${id} needs an assetPath`)
+      // L2 结构导入：只有显式标记 missingAsset 的占位片段才允许没有路径。
+      // 不带标记的片段（包括手滑传空串）照旧拒——不能让校验口子变成"空轨道也能过"。
+      const missingAsset = clip.missingAsset === true
+      if (assetPath.trim() === '' && !missingAsset) throw new Error(`${kind} clip ${id} needs an assetPath`)
       if (looksInlinedBytes(assetPath)) {
         throw new Error(`${kind} clip ${id} must reference a file path, not inlined bytes (R-TML-1)`)
       }
-      return { id, assetPath, startMs, durationMs, ...inMs === undefined ? {} : { inMs }, ...extras }
+      return {
+        id,
+        ...assetPath === '' ? {} : { assetPath },
+        startMs, durationMs,
+        ...inMs === undefined ? {} : { inMs },
+        ...missingAsset ? { missingAsset: true as const } : {},
+        ...extras,
+      }
     })
     // 音量：缺省不写（= 1）；给非法值一律拒，不做静默截断
     let volume: number | undefined

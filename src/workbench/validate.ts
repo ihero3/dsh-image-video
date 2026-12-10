@@ -167,7 +167,13 @@ export function validateTimeline(
       if (clip.text !== undefined && clip.text.trim() === '') {
         issues.push({ code: 'empty-subtitle', trackId: track.id, clipId: clip.id, message: `字幕片段 ${clip.id} 文本为空。` })
       }
-      if (options.knownAssetPaths !== undefined && clip.assetPath !== undefined && !options.knownAssetPaths.has(clip.assetPath)) {
+      if (clip.missingAsset === true) {
+        // L2 结构导入的占位片段：结构在、文件不在，导出前必须说清楚，不能让 ffmpeg 报个看不懂的错
+        issues.push({
+          code: 'missing-asset', trackId: track.id, clipId: clip.id,
+          message: `片段 ${clip.id} 的素材不在本机（结构导入占位）：补齐素材后再导出。`,
+        })
+      } else if (options.knownAssetPaths !== undefined && clip.assetPath !== undefined && !options.knownAssetPaths.has(clip.assetPath)) {
         issues.push({
           code: 'missing-asset', trackId: track.id, clipId: clip.id,
           message: `片段 ${clip.id} 引用的素材 ${clip.assetPath} 不在素材库里：先登记素材或换成已有素材。`,

@@ -948,6 +948,7 @@ export type WorkbenchLocaleKey =
   | 'clipDuplicate'
   | 'transportPause'
   | 'clipResizeStart'
+  | 'timelineClipMissingAsset'
   | 'clipResizeEnd'
   | 'fps'
   | 'clipSpeed'
@@ -2687,6 +2688,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   clipDuplicate: 'Duplicate clip',
   transportPause: 'Pause',
   clipResizeStart: 'Drag to change clip start',
+  timelineClipMissingAsset: 'Missing asset on this machine',
   clipResizeEnd: 'Drag to change clip duration',
   fps: 'FPS',
   clipSpeed: 'Speed',
@@ -4392,6 +4394,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   clipDuplicate: '复制片段',
   transportPause: '暂停',
   clipResizeStart: '拖动改变片段起点',
+  timelineClipMissingAsset: '素材不在本机',
   clipResizeEnd: '拖动改变片段时长',
   fps: '帧率',
   clipSpeed: '变速',
