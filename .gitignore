@@ -13,3 +13,4 @@ _commit_msg.txt
 docs/ui-baseline/current/
 docs/ui-baseline/diff/
 .workbuddy/
+.tmp-cdp.mjs
