@@ -1,0 +1,220 @@
+/**
+ * P2-4 L3-A 成片上传在宿主侧的三个端点：真本地 HTTP 服务端 + 真文件流。
+ *
+ * 为什么不用替身：这条链要验的正是线路上发生的事——「申请地址 → 直传字节 → 确认」
+ * 的**顺序**、`content-length` 是不是文件真实大小、失败时待确认行有没有被删掉。
+ * 换成对象替身就只剩「调了这个函数」，而会坏的地方（漏一步确认、1 GB 空文件蒙混、
+ * 传失败的幽灵条目）全测不到。
+ */
+import { createServer, type Server } from 'node:http'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createWorkbenchHandler } from '../src/host/rpc.ts'
+import { WorkbenchStore } from '../src/workbench/store.ts'
+import { GenerationRegistry } from '../src/workbench/cancel.ts'
+import { WorkflowRunner } from '../src/workbench/runner.ts'
+import { RenderRegistry } from '../src/media/render-registry.ts'
+import { RenderService } from '../src/media/render.ts'
+
+const servers: Server[] = []
+const dirs: string[] = []
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => { server.close(() => { resolve() }) })))
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+interface Captured {
+  readonly method: string
+  readonly path: string
+  readonly headers: Record<string, string | string[] | undefined>
+  readonly bytes: number
+  readonly body: string
+}
+
+/** 假成片服务：按契约回四个响应，并记录每个请求（含 PUT 的真实字节数）。 */
+async function fakeServer(options: {
+  readonly confirmStatus?: number
+  readonly media?: readonly unknown[]
+} = {}): Promise<{ base: string; requests: Captured[] }> {
+  const requests: Captured[] = []
+  let base = ''
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
+    request.on('end', () => {
+      const body = Buffer.concat(chunks)
+      const path = new URL(request.url ?? '/', 'http://localhost').pathname
+      requests.push({
+        method: request.method ?? '', path, headers: request.headers,
+        bytes: body.byteLength, body: body.toString('utf8'),
+      })
+      const json = (status: number, payload: unknown): void => {
+        response.writeHead(status, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(payload))
+      }
+      if (request.method === 'POST' && path === '/v1/projects/pj_1/media/upload-url') {
+        json(200, { mediaId: 'md_1', uploadUrl: `${base}/upload/md_1`, expiresAt: '2026-12-11T12:00:00.000Z' })
+        return
+      }
+      if (request.method === 'PUT' && path === '/upload/md_1') {
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      if (request.method === 'POST' && path === '/v1/projects/pj_1/media') {
+        if (options.confirmStatus !== undefined) {
+          json(options.confirmStatus, { error: { code: 'MEDIA_NOT_UPLOADED', message: '对象不存在或大小为 0' } })
+          return
+        }
+        json(200, {
+          media: {
+            id: 'md_1', kind: 'video', fileName: '成片.mp4', bytes: 2048, durationMs: 0,
+            width: 0, height: 0, revision: 3, accountName: 'alice', createdAt: '2026-12-11T00:00:00.000Z',
+            url: `${base}/download/md_1`,
+          },
+        })
+        return
+      }
+      if (request.method === 'DELETE' && path === '/v1/projects/pj_1/media/md_1') {
+        json(200, { success: true })
+        return
+      }
+      if (request.method === 'GET' && path === '/v1/projects/pj_1/media') {
+        json(200, {
+          media: options.media ?? [{
+            id: 'md_1', kind: 'video', fileName: '成片.mp4', bytes: 2048, durationMs: 0,
+            width: 0, height: 0, revision: 3, accountName: 'alice', createdAt: '2026-12-11T00:00:00.000Z',
+            url: `${base}/download/md_1`,
+          }],
+        })
+        return
+      }
+      json(404, { error: { code: 'NOT_FOUND', message: `没有这个路径 ${path}` } })
+    })
+  })
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', () => { resolve() }) })
+  servers.push(server)
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('本地服务没起来')
+  base = `http://127.0.0.1:${address.port}`
+  return { base, requests }
+}
+
+async function machine(base: string) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'dsh-media-data-'))
+  const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-media-out-'))
+  dirs.push(dataDir, outputsDir)
+  const store = new WorkbenchStore({ directory: dataDir, now: () => new Date('2026-12-11T00:00:00.000Z') })
+  const handler = createWorkbenchHandler({
+    provider: 'threevideo', outputsDir, store,
+    registry: new GenerationRegistry(),
+    runner: new WorkflowRunner({
+      store,
+      generateImage: { async execute() { return { localPath: join(outputsDir, 'x.png'), bytes: 1 } } },
+      generateVideo: { async execute() { return { videoPath: join(outputsDir, 'x.mp4'), bytes: 1 } } },
+    }),
+    renders: new RenderRegistry({ render: new RenderService({ outputsDir }), registerAsset: async () => undefined }),
+    defaults: () => ({
+      mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
+      videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
+    }),
+    cloudBaseUrl: `${base}/`,
+    reviewAuth: async () => 'tk_test',
+  })
+  async function call<T>(endpoint: string, payload?: unknown): Promise<T> {
+    const result = await handler(endpoint, payload, new AbortController().signal, {} as never)
+    if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code, details: result.error.details })
+    return result.value as T
+  }
+  return { call, outputsDir }
+}
+
+describe('云端成片宿主端点（L3-A6）', () => {
+  it('上传走「申请地址 → 直传字节 → 确认」三步，字节数与文件名都对得上', async () => {
+    const server = await fakeServer()
+    const { call, outputsDir } = await machine(server.base)
+    const videoPath = join(outputsDir, '成片.mp4')
+    await writeFile(videoPath, Buffer.alloc(2048, 7))
+
+    const result = await call<{ media: { id: string; fileName: string; revision: number } }>(
+      'projects/cloud-media-upload',
+      { projectId: 'pj_1', path: videoPath, revision: 3 },
+    )
+    expect(result.media.id).toBe('md_1')
+    expect(result.media.revision).toBe(3)
+
+    // 顺序必须钉死：先申请、再 PUT、最后确认，确认之后不许再来一次 PUT
+    expect(server.requests.map(item => `${item.method} ${item.path}`)).toEqual([
+      'POST /v1/projects/pj_1/media/upload-url',
+      'PUT /upload/md_1',
+      'POST /v1/projects/pj_1/media',
+    ])
+    const put = server.requests[1]!
+    expect(put.bytes).toBe(2048)
+    expect(put.headers['content-length']).toBe('2048')
+    expect(put.headers['content-type']).toBe('video/mp4')
+    // 申请与确认都要带 www 登录态；PUT 是 presigned，不带 Authorization（带了反而可能 403）
+    expect(server.requests[0]!.headers.authorization).toBe('Bearer tk_test')
+    expect(server.requests[2]!.headers.authorization).toBe('Bearer tk_test')
+    expect(put.headers.authorization).toBeUndefined()
+    // 申请体里的 fileName 只有文件名，不能带盘符路径
+    expect(JSON.parse(server.requests[0]!.body)).toMatchObject({
+      kind: 'video', fileName: '成片.mp4', bytes: 2048, revision: 3,
+    })
+  })
+
+  it('确认被 409 拒掉时报 MEDIA_NOT_UPLOADED，并把待确认行删掉（不留幽灵条目）', async () => {
+    const server = await fakeServer({ confirmStatus: 409 })
+    const { call, outputsDir } = await machine(server.base)
+    await writeFile(join(outputsDir, '成片.mp4'), Buffer.alloc(16, 1))
+
+    const failure = await call('projects/cloud-media-upload', {
+      projectId: 'pj_1', path: join(outputsDir, '成片.mp4'),
+    }).then(() => undefined, (error: Error & { code?: string }) => error)
+    expect(failure?.code).toBe('MEDIA_NOT_UPLOADED')
+    // 回滚：409 之后必须有一次 DELETE，否则列表里留一条 bytes=0 的幽灵
+    expect(server.requests.map(item => `${item.method} ${item.path}`)).toEqual([
+      'POST /v1/projects/pj_1/media/upload-url',
+      'PUT /upload/md_1',
+      'POST /v1/projects/pj_1/media',
+      'DELETE /v1/projects/pj_1/media/md_1',
+    ])
+  })
+
+  it('空文件不发请求就失败；outputs 之外的文件进不来', async () => {
+    const server = await fakeServer()
+    const { call, outputsDir } = await machine(server.base)
+    await writeFile(join(outputsDir, '空.mp4'), '')
+    const empty = await call('projects/cloud-media-upload', {
+      projectId: 'pj_1', path: join(outputsDir, '空.mp4'),
+    }).then(() => undefined, (error: Error) => error)
+    expect(empty?.message).toContain('文件不存在或为空')
+    expect(server.requests).toHaveLength(0)
+
+    const outside = await call('projects/cloud-media-upload', {
+      projectId: 'pj_1', path: join(outputsDir, '..', '别处.mp4'),
+    }).then(() => undefined, (error: Error) => error)
+    expect(outside?.message).toContain('只能上传 outputs 目录里的成片')
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('列表回媒体条目与网页端地址，删除走 DELETE', async () => {
+    const server = await fakeServer()
+    const { call } = await machine(server.base)
+    const listed = await call<{ media: readonly { id: string; url?: string }[]; webUrl: string }>(
+      'projects/cloud-media-list', { projectId: 'pj_1' },
+    )
+    expect(listed.media).toHaveLength(1)
+    expect(listed.media[0]!.url).toContain('/download/md_1')
+    expect(listed.webUrl).toBe(`${server.base}/projects/pj_1`)
+
+    const removed = await call<{ deleted: boolean }>('projects/cloud-media-delete', {
+      projectId: 'pj_1', mediaId: 'md_1',
+    })
+    expect(removed.deleted).toBe(true)
+    expect(server.requests.at(-1)?.method).toBe('DELETE')
+  })
+})

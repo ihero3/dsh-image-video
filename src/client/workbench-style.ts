@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-11.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-11.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1676,6 +1676,9 @@ background:var(--iv-panel-3);cursor:pointer}
   background:var(--iv-panel-3);color:var(--iv-tx3);font-weight:var(--iv-fw-bold)}
 .iv-sync-diff-table td{padding:2px 6px;border-top:1px solid var(--iv-line);color:var(--iv-tx2);word-break:break-all}
 .iv-sync-diff-table td:first-child{color:var(--iv-tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+/* P2-4 L3-A 云端成片：上传列表与云端条目的分块（2026-12-11.2） */
+.iv-sync-media{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0;
+  padding-top:var(--iv-sp-3);border-top:1px solid var(--iv-line)}
 `
 
 /**

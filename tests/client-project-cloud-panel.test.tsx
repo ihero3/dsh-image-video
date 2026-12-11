@@ -197,3 +197,52 @@ describe('项目云同步面板（L2-E）', () => {
     expect((view.container.querySelector('[data-project-sync-push="true"]') as HTMLButtonElement).disabled).toBe(false)
   })
 })
+
+/**
+ * P2-4 L3-A：云端成片区。
+ *
+ * 只钉三件事，其余交给宿主用例：上传带的是**云端**项目 id 与 outputs 里的路径、
+ * 网页地址如实透出、未绑定时不给上传按钮（先提交一次再说）。
+ */
+describe('项目云同步面板 · 云端成片（L3-A）', () => {
+  const MEDIA = {
+    id: 'md_1', kind: 'video', fileName: 'clip.mp4', bytes: 4_096_000,
+    durationMs: 0, width: 0, height: 0, revision: 5,
+    accountName: 'alice', createdAt: '2026-12-11T00:00:00.000Z', url: 'https://cdn.example.test/md_1',
+  }
+
+  it('点上传把云端 id、outputs 路径与当前版本交给宿主，并在网页链接上回显', async () => {
+    const uploaded: { projectId: string; path: string; revision?: number }[] = []
+    const { api } = await linkedApi({
+      listCloudProjectMedia: async () => ({
+        media: [MEDIA], webUrl: 'https://www.example.test/projects/pj_cloud_1',
+      }),
+      uploadCloudProjectMedia: async input => { uploaded.push({ ...input }); return MEDIA },
+    })
+    const view = await openPanel(api)
+
+    const link = await waitFor(() => {
+      const found = view.container.querySelector('[data-project-media-web="true"]') as HTMLAnchorElement | null
+      expect(found).toBeTruthy()
+      return found!
+    }, { timeout: 4000 })
+    expect(link.getAttribute('href')).toBe('https://www.example.test/projects/pj_cloud_1')
+    // 云端已有一条：显示在列表里，而不是只报计数
+    expect(view.container.querySelector('[data-project-media-item="md_1"]')).toBeTruthy()
+
+    const button = view.container.querySelector('[data-project-media-upload="/tmp/outputs/clip.mp4"]') as HTMLButtonElement
+    expect(button).toBeTruthy()
+    fireEvent.click(button)
+    await waitFor(() => { expect(uploaded).toHaveLength(1) }, { timeout: 4000 })
+    expect(uploaded[0]).toEqual({ projectId: 'pj_cloud_1', path: '/tmp/outputs/clip.mp4', revision: 5 })
+  })
+
+  it('还没绑定云端项目时只提示先提交，不列上传按钮', async () => {
+    const { api } = await linkedApi({ listCloudProjects: async () => [] })
+    const view = await openPanel(api)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-project-media-need-link="true"]')).toBeTruthy()
+    }, { timeout: 4000 })
+    expect(view.container.querySelector('[data-project-media-upload]')).toBeNull()
+  })
+})

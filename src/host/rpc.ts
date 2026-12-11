@@ -45,10 +45,11 @@ import {
   type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
 import {
-  addCloudMember, createCloudProject, listCloudProjects, listCloudRevisions,
+  addCloudMember, createCloudProject, deleteCloudMedia, listCloudMedia, listCloudProjects, listCloudRevisions,
   ProjectCloudError, pullCloudSync, pushCloudSync,
   type CloudProjectMember, type CloudProjectRevision, type CloudProject, type CloudSyncSnapshot,
 } from '../workbench/project-cloud.ts'
+import { ProjectMediaUploadError, uploadCloudMedia } from '../workbench/project-media-upload.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -1941,6 +1942,49 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         role: text(payload, 'role'),
       })
       return { member }
+    }
+    // P2-4 L3-A：云端成片库。项目 id 是**云端** id；字节只从 outputs 目录出
+    // （路径边界在宿主这层校验，协议层不碰文件系统）。
+    case 'projects/cloud-media-list': {
+      const projectId = text(payload, 'projectId')
+      const media = await listCloudMedia({ ...await projectCloudRequest(deps, signal), projectId })
+      return {
+        media,
+        // 网页端只读页面地址：面板要能给出「点这里看」的真实链接，而不是让人自己拼。
+        webUrl: `${cloudBaseUrl(deps).replace(/\/+$/, '')}/projects/${encodeURIComponent(projectId)}`,
+      }
+    }
+    case 'projects/cloud-media-upload': {
+      const projectId = text(payload, 'projectId')
+      const root = resolve(deps.outputsDir)
+      const absolute = resolve(root, text(payload, 'path'))
+      if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
+        throw new Error('只能上传 outputs 目录里的成片')
+      }
+      const revision = Number(field(payload, 'revision'))
+      try {
+        const media = await uploadCloudMedia({
+          cloud: await projectCloudRequest(deps, signal),
+          projectId,
+          filePath: absolute,
+          ...Number.isInteger(revision) && revision > 0 ? { revision } : {},
+        })
+        return { media }
+      } catch (error) {
+        // code 要穿过信封（413 超限 / 409 没传上），界面才能说清楚断在哪一步。
+        if (error instanceof ProjectMediaUploadError) {
+          throw new WorkbenchEndpointError(error.code ?? 'MEDIA_UPLOAD_FAILED', error.message)
+        }
+        throw error
+      }
+    }
+    case 'projects/cloud-media-delete': {
+      await deleteCloudMedia({
+        ...await projectCloudRequest(deps, signal),
+        projectId: text(payload, 'projectId'),
+        mediaId: text(payload, 'mediaId'),
+      })
+      return { deleted: true }
     }
     // 本地快照：由 `toSyncSlice(manifest)` 产出（与导出项目包同源），不写盘、不复制素材。
     // 拆成独立端点是因为「生成在宿主、提交在协议层」：浏览器侧不该自己拼 syncJson。

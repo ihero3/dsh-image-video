@@ -144,6 +144,9 @@
 | `projects/cloud-push` | `{projectId,baseRevision,contentHash,summary,syncJson}` | `{revision}`（P2-3 L2：PUT `/v1/projects/:id/sync`。`baseRevision` 冲突抛 `WorkbenchRpcError('SYNC_CONFLICT')`，`details.conflict.current` 带远端 `syncJson`、`details.conflict.yours.summary` 带本地摘要；只读差异展示用，绝不自动合并） |
 | `projects/cloud-revisions` | `{projectId}` | `{revisions:[{revision,summary,accountName,createdAt}]}`（P2-3 L2：GET `/v1/projects/:id/revisions`，最近 10 条，不下发正文） |
 | `projects/cloud-members` | `{projectId,email,role}` | `{member:{projectId,userId,email,role}}`（P2-3 L2：POST `/v1/projects/:id/members`，仅 owner；邮箱须是已注册 www 用户，否则 404） |
+| `projects/cloud-media-list` | `{projectId}` | `{media:[{id,kind,fileName,bytes,durationMs,width,height,revision,accountName,createdAt,url?}],webUrl}`（P2-4 L3-A：GET `/v1/projects/:id/media`。`url` 是服务端现签的短过期下载地址；`webUrl` = 网页端只读页面 `https://www.threevideo.com/projects/<id>`，由宿主按 `cloudBaseUrl` 拼） |
+| `projects/cloud-media-upload` | `{projectId,path,revision?}` | `{media:{...}}`（P2-4 L3-A：宿主按 `path` 做「申请地址 → 流式直传 → 确认」三步，`path` 必须在 outputs 目录内。超 1 GB 报 `MEDIA_TOO_LARGE`(413)、确认时对象没落桶报 `MEDIA_NOT_UPLOADED`(409)，两者都已回滚掉待确认行） |
+| `projects/cloud-media-delete` | `{projectId,mediaId}` | `{deleted}`（P2-4 L3-A：DELETE `/v1/projects/:id/media/:mediaId`，DB 行与对象一起删；viewer 由服务端 403） |
 | `projects/cloud-local` | `{projectId}` | `{snapshot:{syncJson,contentHash,summary,assets,missing}}`（P2-3 L2-E：本地快照，由 `toSyncSlice(manifest)` 产出，与导出项目包同源；不复制素材、不写盘） |
 | `projects/cloud-base-read` | `{projectId}` | `{base:{revision,syncJson,contentHash,savedAt} \| null}`（P2-3 L2-E：上次同步基线，落 workbench 目录 `.sync/<projectId>.base.json`；`null` = 本机没有基线，**不是**远端版本 0） |
 | `projects/cloud-base-save` | `{projectId,revision,syncJson,contentHash?}` | `{saved}`（P2-3 L2-E：提交/拉取成功后落基线；先写 tmp 再 rename，半截写入不会变成"有基线但解析不了"） |

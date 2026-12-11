@@ -75,6 +75,20 @@ export type WorkbenchLocaleKey =
   | 'projectSyncColTheirs'
   | 'projectSyncCounts'
   | 'projectSyncBusy'
+  | 'projectMediaTitle'
+  | 'projectMediaDesc'
+  | 'projectMediaNeedLink'
+  | 'projectMediaEmpty'
+  | 'projectMediaUpload'
+  | 'projectMediaUploading'
+  | 'projectMediaUploaded'
+  | 'projectMediaCloud'
+  | 'projectMediaNone'
+  | 'projectMediaOpen'
+  | 'projectMediaCopy'
+  | 'projectMediaCopied'
+  | 'projectMediaDelete'
+  | 'projectMediaDeleted'
   | 'saveSaved'
   | 'saveSaving'
   | 'saveDirty'
@@ -1766,6 +1780,20 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncColTheirs: 'Cloud',
   projectSyncCounts: '{assets} assets · {timelines} timelines · {workflows} workflows',
   projectSyncBusy: 'Working…',
+  projectMediaTitle: 'Cloud deliverables',
+  projectMediaDesc: 'Only finished videos go up — source media stays local. The web page is read-only.',
+  projectMediaNeedLink: 'Submit the cloud project once, then videos can be uploaded.',
+  projectMediaEmpty: 'No video in outputs yet — export one first.',
+  projectMediaUpload: 'Upload',
+  projectMediaUploading: 'Uploading…',
+  projectMediaUploaded: 'Uploaded "{name}"',
+  projectMediaCloud: '{count} video(s) in the cloud',
+  projectMediaNone: 'No video in the cloud yet.',
+  projectMediaOpen: 'Open on the web',
+  projectMediaCopy: 'Copy link',
+  projectMediaCopied: 'Link copied',
+  projectMediaDelete: 'Delete',
+  projectMediaDeleted: 'Deleted {name}',
   saveSaved: 'Saved',
   saveSaving: 'Saving…',
   saveDirty: 'Unsaved changes',
@@ -3511,6 +3539,20 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncColTheirs: '云端',
   projectSyncCounts: '{assets} 素材 · {timelines} 时间轴 · {workflows} 工作流',
   projectSyncBusy: '处理中…',
+  projectMediaTitle: '云端成片',
+  projectMediaDesc: '只传成片，素材仍只在本机；网页端只读。',
+  projectMediaNeedLink: '先提交一次云端项目，才能上传成片。',
+  projectMediaEmpty: 'outputs 里还没有视频，先导出一部。',
+  projectMediaUpload: '上传',
+  projectMediaUploading: '上传中…',
+  projectMediaUploaded: '已上传「{name}」',
+  projectMediaCloud: '云端已有 {count} 个成片',
+  projectMediaNone: '云端还没有成片。',
+  projectMediaOpen: '在网页看',
+  projectMediaCopy: '复制链接',
+  projectMediaCopied: '链接已复制',
+  projectMediaDelete: '删除',
+  projectMediaDeleted: '已删除 {name}',
   saveSaved: '已保存',
   saveSaving: '保存中…',
   saveDirty: '有未保存改动',

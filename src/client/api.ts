@@ -19,7 +19,7 @@ import type { SkillKind, SkillRecord } from '../workbench/skills.ts'
 import type { SkillPackInspection } from '../workbench/skill-pack.ts'
 import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../workbench/skill-cloud.ts'
 import type {
-  CloudProject, CloudProjectMember, CloudProjectRevision, CloudSyncSnapshot, ProjectSyncConflictView,
+  CloudProject, CloudProjectMedia, CloudProjectMember, CloudProjectRevision, CloudSyncSnapshot, ProjectSyncConflictView,
 } from '../workbench/project-cloud.ts'
 import type { LocalSyncSnapshot, SyncBaseRecord } from '../workbench/project-sync-local.ts'
 import type { ImportResult as PackageImportResult, PackageInspection } from '../workbench/package.ts'
@@ -927,6 +927,19 @@ export interface WorkbenchApi {
     readonly email: string
     readonly role: string
   }) => Promise<CloudProjectMember>
+  /** `projects/cloud-media-list`：云端成片列表 + 网页端只读页面地址。 */
+  listCloudProjectMedia: (projectId: string) => Promise<ProjectCloudMediaView>
+  /** `projects/cloud-media-upload`：把 outputs 里的一个视频传成云端成片。 */
+  uploadCloudProjectMedia: (input: {
+    readonly projectId: string
+    readonly path: string
+    readonly revision?: number
+  }) => Promise<CloudProjectMedia>
+  /** `projects/cloud-media-delete`：删掉一条云端成片（DB 行 + 对象）。 */
+  deleteCloudProjectMedia: (input: {
+    readonly projectId: string
+    readonly mediaId: string
+  }) => Promise<boolean>
   /** `projects/cloud-local`：本地项目快照（syncJson/哈希/摘要），纯读、不写盘。 */
   buildCloudProjectSnapshot: (projectId: string) => Promise<LocalSyncSnapshot>
   /** `projects/cloud-base-read`：上次同步基线；`null` = 本机没有基线（≠ 远端版本 0）。 */
@@ -1526,6 +1539,13 @@ export interface ProjectCloudPushView {
   readonly revision: number
 }
 
+/** `projects/cloud-media-list`：云端成片 + 网页端只读页面地址（由宿主拼）。 */
+export interface ProjectCloudMediaView {
+  readonly media: readonly CloudProjectMedia[]
+  /** 形如 `https://www.threevideo.com/projects/<云项目id>`；空串表示宿主没给出。 */
+  readonly webUrl: string
+}
+
 /** 409 的 details 形状由宿主钉死，这里只声明，不重复解析。 */
 export type ProjectCloudConflictDetails = { readonly conflict: ProjectSyncConflictView }
 
@@ -1600,6 +1620,12 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ revisions: readonly CloudProjectRevision[] }>('projects/cloud-revisions', { projectId })).revisions,
     addCloudProjectMember: async input =>
       (await call<{ member: CloudProjectMember }>('projects/cloud-members', input)).member,
+    listCloudProjectMedia: async projectId =>
+      call<ProjectCloudMediaView>('projects/cloud-media-list', { projectId }),
+    uploadCloudProjectMedia: async input =>
+      (await call<{ media: CloudProjectMedia }>('projects/cloud-media-upload', input)).media,
+    deleteCloudProjectMedia: async input =>
+      (await call<{ deleted: boolean }>('projects/cloud-media-delete', input)).deleted,
     buildCloudProjectSnapshot: async projectId =>
       (await call<{ snapshot: LocalSyncSnapshot }>('projects/cloud-local', { projectId })).snapshot,
     readCloudProjectBase: async projectId =>

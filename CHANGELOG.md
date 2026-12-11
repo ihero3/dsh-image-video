@@ -1,3 +1,13 @@
+## P2-4 L3-A6：插件侧云端成片上传（2026-12-11）
+
+服务端（www `b97d91987`）的四个 `/v1/projects/:id/media` 端点已就绪，本次补插件这一半：同步面板能列出 `outputs/` 里的视频，一键传成云端成片，并给出网页端只读地址。
+
+- **协议层**（`src/workbench/project-cloud.ts`）：`createCloudMediaUpload` / `confirmCloudMedia` / `listCloudMedia` / `deleteCloudMedia`，与 L2 共用同一套错误体解析（顶层 `{code,message}` 与 `{error:{...}}` 都认）。
+- **上传编排**（`src/workbench/project-media-upload.ts`）：申请地址 → 流式直传（`pipeline(createReadStream, http.request)`，1 GB 不进内存）→ 确认。三步里后两步失败都会**删掉待确认行**，不留播不了的幽灵条目；超 1 GB 在本地就挡（`MEDIA_TOO_LARGE`），确认被 409 拒时把 `MEDIA_NOT_UPLOADED` 原样穿过 RPC 信封。
+- **宿主端点**：`projects/cloud-media-list`（回列表 + `webUrl`）、`projects/cloud-media-upload`（`path` 必须在 outputs 目录内，越界直接拒）、`projects/cloud-media-delete`。
+- **面板**：同步面板新增「云端成片」块——本机视频产物逐行上传、云端条目显示文件名/大小/对应版本并可按条删除、网页地址可打开或复制。未绑定云端项目时只提示「先提交一次」，不给上传按钮（`data-project-media*` 是契约）。样式戳 `2026-12-11.2`。
+- 用例：`host-project-media` 4 例（真本地 HTTP 服务端钉住三步顺序、`content-length`、PUT 不带 Authorization、409 回滚 DELETE、空文件与越界路径零请求）+ 面板 2 例（上传参数、未绑定不列按钮）。定向 21 例全绿。
+
 ## N18 覆盖率欠账收口 + 修复图片找回模式 TDZ 缺陷（2026-12-11）
 
 `ROADMAP.md` 登记的 N18 做了：`generate-image` / `generate-video` / `speech` 三块宿主生成工具此前几乎无用例（覆盖率 0% / 4.5% / 7%），全局阈值当年为此人为下调。本次补 41 条用例（11+15+15），全部用假 provider / 假 TTS，不发真实请求、零付费：

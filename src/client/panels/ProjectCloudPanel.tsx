@@ -10,10 +10,11 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import type { WorkbenchApi } from '../api.ts'
+import type { ProjectCloudMediaView, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { CloudProject, CloudProjectRevision, CloudSyncSnapshot } from '../../workbench/project-cloud.ts'
+import type { CloudProject, CloudProjectMedia, CloudProjectRevision, CloudSyncSnapshot } from '../../workbench/project-cloud.ts'
 import type { LocalSyncSnapshot, SyncBaseRecord } from '../../workbench/project-sync-local.ts'
+import type { OutputFile } from '../../workbench/outputs.ts'
 import { diffProjectSync, displayDiffValue, type ProjectSyncDiffResult } from '../../workbench/project-sync-diff.ts'
 import type { PackageInspection } from '../../workbench/package.ts'
 
@@ -77,6 +78,20 @@ function summaryCounts(summary: unknown): { assets: number; timelines: number; w
   return { assets: read('assets'), timelines: read('timelines'), workflows: read('workflows') }
 }
 
+/** 成片库只认视频产物：`outputs/` 里还有图片与音频，混进上传列表只会让人点错。 */
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv'])
+
+function isVideoOutput(file: OutputFile): boolean {
+  const dot = file.name.lastIndexOf('.')
+  return dot >= 0 && VIDEO_EXTENSIONS.has(file.name.slice(dot).toLowerCase())
+}
+
+/** 文件大小：成片以 MB 计，不足 1 MB 给 KB（界面只用来辨尺寸，不求精确）。 */
+function fileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
 /** 冲突详情（宿主已在 `details.conflict` 里钉死形状）。 */
 function conflictFrom(error: unknown): ConflictState | undefined {
   const shape = rpcErrorShape(error)
@@ -103,11 +118,29 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
   const [error, setError] = useState<string | undefined>(undefined)
   const [packageDir, setPackageDir] = useState('')
   const [inspection, setInspection] = useState<PackageInspection | undefined>(undefined)
+  /** 云端成片（含网页端只读地址）；`undefined` = 还没探到。 */
+  const [media, setMedia] = useState<ProjectCloudMediaView | undefined>(undefined)
+  /** 本机 outputs 里的视频产物：上传列表的来源，不另外扫盘。 */
+  const [outputs, setOutputs] = useState<readonly OutputFile[]>([])
+  /** 正在上传的那个文件（按绝对路径认），同时只允许传一个。 */
+  const [uploading, setUploading] = useState<string | undefined>(undefined)
+
+  /** 读云端成片列表。失败只报错，不清空上一份（避免界面闪成"空军"）。 */
+  const loadMedia = useCallback(async (cloudId: string): Promise<void> => {
+    try {
+      setMedia(await api.listCloudProjectMedia(cloudId))
+    } catch (thrown) {
+      if (isSignedOutError(thrown)) { setSignedOut(true); return }
+      setError(`${t('projectMediaTitle')}：${errorText(thrown)}`)
+    }
+  }, [api, t])
 
   /** 读本地快照 + 基线 + 云端项目；远端只探测、不落地。 */
   const refresh = useCallback(async (): Promise<void> => {
     if (projectId === undefined) return
     setError(undefined)
+    // 只有视频能传成片：列表在这里就先裁掉图片/音频，界面层不必再想一次。
+    setOutputs((await api.listOutputs(40).catch(() => [])).filter(isVideoOutput))
     const snapshot = await api.buildCloudProjectSnapshot(projectId).catch(() => undefined)
     setLocal(snapshot)
     const known = await api.readCloudProjectBase(projectId).catch(() => null)
@@ -117,7 +150,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
       listed = await api.listCloudProjects()
       setSignedOut(false)
     } catch (thrown) {
-      if (isSignedOutError(thrown)) { setSignedOut(true); setCloud(undefined); return }
+      if (isSignedOutError(thrown)) { setSignedOut(true); setCloud(undefined); setMedia(undefined); return }
       // 网络失败：不算未登录，但要如实说"探测不到云端"，同步按钮照样禁用。
       setError(`${t('projectSyncError')}：${errorText(thrown)}`)
       return
@@ -125,7 +158,13 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     const matched = listed.find(candidate => candidate.clientKey === projectId)
     setCloud(matched)
     setRemote(undefined)
-    if (matched === undefined || known === null) return
+    if (matched === undefined) {
+      setMedia(undefined)
+      return
+    }
+    // 成片与元数据各自探测：成片列表失败不该拖住版本比对，所以不 await 到阻塞 refresh 之后。
+    void loadMedia(matched.id)
+    if (known === null) return
     // 探测一次：`revision` 与远端相同 → 304（modified=false），说明本地基线就是最新。
     try {
       const pulled = await api.pullCloudProjectSync({
@@ -137,7 +176,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
       setError(`${t('projectSyncError')}：${errorText(thrown)}`)
     }
     // `authSignedIn` 进依赖：登录 / 退出那一刻要重探云端，别让人手点「刷新」。
-  }, [api, projectId, t, authSignedIn])
+  }, [api, projectId, t, authSignedIn, loadMedia])
 
   useEffect(() => {
     setConflict(undefined)
@@ -146,6 +185,8 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     setRevisions(undefined)
     setPackageDir('')
     setInspection(undefined)
+    setMedia(undefined)
+    setUploading(undefined)
     void refresh()
   }, [refresh])
 
@@ -301,8 +342,63 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     }
   }
 
-  const toggleDiff = (): void => {
-    if (diffOpen) { setDiffOpen(false); return }
+  /**
+   * 传一个成片上去。
+   *
+   * 宿主负责「申请地址 → 流式直传 → 确认」，这里只认结果；失败时宿主已经把
+   * 待确认行回滚掉了，界面只报错，不留半截状态。`revision` 记的是**当前云端版本**，
+   * 网页端才能说清"这版成片对应哪版结构"。
+   */
+  const uploadVideo = async (file: OutputFile): Promise<void> => {
+    if (cloud === undefined) return
+    setUploading(file.path)
+    setError(undefined)
+    try {
+      const uploaded = await api.uploadCloudProjectMedia({
+        projectId: cloud.id,
+        path: file.path,
+        revision: cloud.latestRevision,
+      })
+      onNotice(t('projectMediaUploaded').replace('{name}', uploaded.fileName === '' ? file.name : uploaded.fileName), 'info')
+      await loadMedia(cloud.id)
+    } catch (thrown) {
+      if (isSignedOutError(thrown)) { setSignedOut(true); return }
+      // 用成片自己的标题报错：混进「同步失败」会让人以为元数据也没提交上
+      setError(`${t('projectMediaTitle')}：${errorText(thrown)}`)
+    } finally {
+      setUploading(undefined)
+    }
+  }
+
+  const deleteVideo = async (item: CloudProjectMedia): Promise<void> => {
+    if (cloud === undefined) return
+    setBusy(`media:${item.id}`)
+    setError(undefined)
+    try {
+      await api.deleteCloudProjectMedia({ projectId: cloud.id, mediaId: item.id })
+      onNotice(t('projectMediaDeleted').replace('{name}', item.fileName), 'info')
+      await loadMedia(cloud.id)
+    } catch (thrown) {
+      if (isSignedOutError(thrown)) { setSignedOut(true); return }
+      setError(`${t('projectMediaTitle')}：${errorText(thrown)}`)
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
+  /** 复制网页地址。剪贴板不可用（无权限 / 非安全上下文）就把地址原样贴出来，别假装复制成功。 */
+  const copyMediaLink = async (): Promise<void> => {
+    const url = media?.webUrl ?? ''
+    if (url === '') return
+    try {
+      await navigator.clipboard.writeText(url)
+      onNotice(t('projectMediaCopied'), 'info')
+    } catch {
+      onNotice(url, 'info')
+    }
+  }
+
+  const toggleDiff = (): void => {    if (diffOpen) { setDiffOpen(false); return }
     if (conflict !== undefined && diff === undefined) {
       try {
         setDiff(diffProjectSync({ base: base?.syncJson, yours: conflict.mySyncJson, theirs: conflict.snapshot.syncJson }))
@@ -426,6 +522,95 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
             .replace('{workflows}', String(local.summary.workflows))}
         </span>
       )}
+
+      {/* P2-4 L3-A 云端成片：只传成片（素材仍在本机），网页端只读。 */}
+      <div className="iv-sync-media" data-project-media="true">
+        <span className="iv-micro">{t('projectMediaTitle')}</span>
+        <span className="iv-meta">{t('projectMediaDesc')}</span>
+        {cloud === undefined ? (
+          <span className="iv-meta" data-project-media-need-link="true">{t('projectMediaNeedLink')}</span>
+        ) : (
+          <>
+            <div className="iv-sync-bar">
+              <span className="iv-chip" data-project-media-count={media?.media.length ?? 0}>
+                {t('projectMediaCloud').replace('{count}', String(media?.media.length ?? 0))}
+              </span>
+              {media === undefined || media.webUrl === '' ? null : (
+                <>
+                  <a
+                    className="iv-btn iv-btn--ghost iv-btn--sm"
+                    data-project-media-web="true"
+                    href={media.webUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <Icon name="link" size={11} />{t('projectMediaOpen')}
+                  </a>
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--ghost iv-btn--sm"
+                    data-project-media-copy="true"
+                    onClick={() => { void copyMediaLink() }}
+                  >
+                    <Icon name="copy" size={11} />{t('projectMediaCopy')}
+                  </button>
+                </>
+              )}
+            </div>
+
+            {media === undefined || media.media.length === 0 ? null : (
+              <div className="iv-sync-list" data-project-media-list="true">
+                {media.media.map(item => (
+                  <div className="iv-sync-row" key={item.id} data-project-media-item={item.id}>
+                    <Icon name="film" size={12} />
+                    <span className="iv-ellipsis" title={item.fileName}>{item.fileName}</span>
+                    <span className="iv-meta">{fileSize(item.bytes)}</span>
+                    <span className="iv-mono">v{item.revision}</span>
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--icon iv-btn--ghost iv-btn--sm"
+                      data-project-media-delete={item.id}
+                      disabled={busy !== undefined || uploading !== undefined}
+                      aria-label={t('projectMediaDelete')}
+                      title={t('projectMediaDelete')}
+                      onClick={() => { void deleteVideo(item) }}
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {media !== undefined && media.media.length === 0
+              ? <span className="iv-meta" data-project-media-empty="true">{t('projectMediaNone')}</span>
+              : null}
+
+            {outputs.length === 0
+              ? <span className="iv-meta" data-project-media-no-outputs="true">{t('projectMediaEmpty')}</span>
+              : (
+                  <div className="iv-sync-list" data-project-media-outputs="true">
+                    {outputs.map(file => (
+                      <div className="iv-sync-row" key={file.path} data-project-media-output={file.path}>
+                        <Icon name="video" size={12} />
+                        <span className="iv-ellipsis" title={file.path}>{file.name}</span>
+                        <span className="iv-meta">{fileSize(file.bytes)}</span>
+                        <button
+                          type="button"
+                          className="iv-btn iv-btn--sm"
+                          data-project-media-upload={file.path}
+                          disabled={busy !== undefined || uploading !== undefined || signedOut}
+                          onClick={() => { void uploadVideo(file) }}
+                        >
+                          <Icon name="upload" size={11} />
+                          {uploading === file.path ? t('projectMediaUploading') : t('projectMediaUpload')}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+          </>
+        )}
+      </div>
 
       {missing === 0 ? null : (
         <div className="iv-alert" data-project-sync-missing={missing}>

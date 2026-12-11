@@ -544,6 +544,20 @@ export function fakeApi(options: {
       calls.push('projects/cloud-members')
       return { projectId: input.projectId, userId: 2, email: input.email, role: input.role }
     },
+    // `P2-4 L3-A`：云端成片（默认"云端空、上传直接成功"；具体形状由用例覆写）。
+    listCloudProjectMedia: async () => {
+      calls.push('projects/cloud-media-list')
+      return { media: [], webUrl: 'https://www.example.test/projects/pj_fake' }
+    },
+    uploadCloudProjectMedia: async input => {
+      calls.push('projects/cloud-media-upload')
+      return {
+        id: 'md_fake', kind: 'video', fileName: input.path.split(/[\\/]/).pop() ?? 'fake.mp4',
+        bytes: 1024, durationMs: 0, width: 0, height: 0, revision: input.revision ?? 0,
+        accountName: 'fake', createdAt: '2026-12-11T00:00:00.000Z',
+      }
+    },
+    deleteCloudProjectMedia: async () => { calls.push('projects/cloud-media-delete'); return true },
     // `P2-3 L2-E`：本地快照与基线（默认"没有基线、空快照"，具体形状由用例覆写）。
     buildCloudProjectSnapshot: async () => {
       calls.push('projects/cloud-local')

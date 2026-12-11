@@ -77,6 +77,35 @@ export interface CloudProjectMember {
   readonly role: string
 }
 
+/**
+ * 成片库条目（`GET /v1/projects/:id/media` 的一行）。
+ *
+ * `url` 是服务端现签的短过期下载地址（浏览器直接喂 `<video src>`），
+ * 列表里不带就说明对象已被清理，界面不该假装能播。
+ */
+export interface CloudProjectMedia {
+  readonly id: string
+  /** `video` | `cover` | `subtitle`（服务端枚举，客户端不自己发明值）。 */
+  readonly kind: string
+  readonly fileName: string
+  readonly bytes: number
+  readonly durationMs: number
+  readonly width: number
+  readonly height: number
+  /** 上传时对应的云端项目版本（0 = 未关联）。 */
+  readonly revision: number
+  readonly accountName: string
+  readonly createdAt: string
+  readonly url?: string
+}
+
+/** `POST /:id/media/upload-url` 的直传票据。 */
+export interface CloudMediaUploadTicket {
+  readonly mediaId: string
+  readonly uploadUrl: string
+  readonly expiresAt: string
+}
+
 function record(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`云端项目返回的 ${path} 不是对象`)
@@ -139,7 +168,7 @@ function conflictFrom(raw: unknown): ProjectSyncConflictView | undefined {
 }
 
 async function request(
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   req: ProjectCloudRequest,
   body?: unknown,
@@ -308,4 +337,93 @@ export async function addCloudMember(req: ProjectCloudRequest & {
     email: text(member.email, 'member.email'),
     role: text(member.role, 'member.role'),
   }
+}
+
+// ---- P2-4 L3-A：云端成片库（`/v1/projects/:id/media`） ------------------------------
+// 三个 JSON 端点在这里；字节直传（presigned PUT）在 `project-media-upload.ts`，
+// 因为那一步要流式读盘，不能拖进浏览器半边会误引的 node 依赖。
+
+function mediaFrom(raw: unknown, path: string): CloudProjectMedia {
+  const item = record(raw, path)
+  const url = optionalText(item.url, `${path}.url`)
+  const media: CloudProjectMedia = {
+    id: text(item.id, `${path}.id`),
+    kind: text(item.kind, `${path}.kind`),
+    fileName: optionalText(item.fileName, `${path}.fileName`) ?? '',
+    bytes: wholeNumber(item.bytes, `${path}.bytes`),
+    durationMs: wholeNumber(item.durationMs, `${path}.durationMs`),
+    width: wholeNumber(item.width, `${path}.width`),
+    height: wholeNumber(item.height, `${path}.height`),
+    revision: wholeNumber(item.revision, `${path}.revision`),
+    accountName: optionalText(item.accountName, `${path}.accountName`) ?? '',
+    createdAt: optionalText(item.createdAt, `${path}.createdAt`) ?? '',
+  }
+  return url === undefined ? media : { ...media, url }
+}
+
+/**
+ * `POST /v1/projects/:id/media/upload-url`：申请直传地址。
+ *
+ * 服务端此时就落了一行 `bytes=0` 的待确认记录——所以拿到票据却传失败时必须
+ * 显式删除（见 `project-media-upload.ts`），否则列表里会留一条永远播不了的幽灵。
+ */
+export async function createCloudMediaUpload(req: ProjectCloudRequest & {
+  readonly projectId: string
+  readonly kind: string
+  readonly fileName: string
+  readonly bytes: number
+  readonly durationMs?: number
+  readonly width?: number
+  readonly height?: number
+  readonly revision?: number
+}): Promise<CloudMediaUploadTicket> {
+  if (req.projectId.trim() === '') throw new Error('上传成片需要 projectId')
+  if (req.kind.trim() === '' || req.fileName.trim() === '') throw new Error('上传成片需要 kind 与 fileName')
+  if (!Number.isInteger(req.bytes) || req.bytes <= 0) throw new Error('上传成片需要非零字节数')
+  const body = record((await request('POST', `${base(req)}/${encodeURIComponent(req.projectId)}/media/upload-url`, req, {
+    kind: req.kind,
+    fileName: req.fileName,
+    bytes: req.bytes,
+    durationMs: req.durationMs ?? 0,
+    width: req.width ?? 0,
+    height: req.height ?? 0,
+    revision: req.revision ?? 0,
+  })).body, 'upload-url 响应')
+  return {
+    mediaId: text(body.mediaId, 'upload-url.mediaId'),
+    uploadUrl: text(body.uploadUrl, 'upload-url.uploadUrl'),
+    expiresAt: optionalText(body.expiresAt, 'upload-url.expiresAt') ?? '',
+  }
+}
+
+/** `POST /v1/projects/:id/media`：确认对象已落桶（服务端 HEAD 校验大小），回填并裁剪。 */
+export async function confirmCloudMedia(req: ProjectCloudRequest & {
+  readonly projectId: string
+  readonly mediaId: string
+}): Promise<CloudProjectMedia> {
+  if (req.projectId.trim() === '') throw new Error('确认成片需要 projectId')
+  if (req.mediaId.trim() === '') throw new Error('确认成片需要 mediaId')
+  const body = record((await request('POST', `${base(req)}/${encodeURIComponent(req.projectId)}/media`, req, {
+    mediaId: req.mediaId,
+  })).body, 'media 确认响应')
+  return mediaFrom(body.media, 'media')
+}
+
+/** `GET /v1/projects/:id/media`：列表（每条都自带现签下载地址）。 */
+export async function listCloudMedia(req: ProjectCloudRequest & {
+  readonly projectId: string
+}): Promise<readonly CloudProjectMedia[]> {
+  if (req.projectId.trim() === '') throw new Error('查看成片需要 projectId')
+  const body = record((await request('GET', `${base(req)}/${encodeURIComponent(req.projectId)}/media`, req)).body, 'media 响应')
+  return array(body.media, 'media').map((raw, index) => mediaFrom(raw, `media[${index}]`))
+}
+
+/** `DELETE /v1/projects/:id/media/:mediaId`：DB 行与对象一起删。 */
+export async function deleteCloudMedia(req: ProjectCloudRequest & {
+  readonly projectId: string
+  readonly mediaId: string
+}): Promise<void> {
+  if (req.projectId.trim() === '') throw new Error('删除成片需要 projectId')
+  if (req.mediaId.trim() === '') throw new Error('删除成片需要 mediaId')
+  await request('DELETE', `${base(req)}/${encodeURIComponent(req.projectId)}/media/${encodeURIComponent(req.mediaId)}`, req)
 }
