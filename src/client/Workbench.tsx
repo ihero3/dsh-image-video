@@ -3105,14 +3105,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     // assets 变化（登记/导入/生成完成）时刷新体积
   }, [activeProject?.id, assets])
 
-  // `F1`：拿到生效默认值后回填一次（用户改过就不覆盖）
-  useEffect(() => {
-    if (health.status !== 'ok' || health.defaults === undefined) return
-    const defaults = health.defaults as unknown as Record<string, unknown>
-    setGenerateSize(previous => previous === '' ? String(defaults.imageSize ?? '') : previous)
-    setGenerateAspect(previous => previous === '' ? String(defaults.videoAspectRatio ?? '') : previous)
-    setGenerateDuration(previous => previous === '' ? String(defaults.videoDuration ?? '') : previous)
-  }, [health])
+  // `F1`/K1-K3：字段保持两态——空串 = 自动跟随宿主当前生效默认值，非空 = 人选的具体值。
+  // 早期版本在 health 变化时把空串回填成具体值，抹掉了「自动」这个状态，导致：
+  // K1 默认值变化后已回填的值不跟随；K2 选回自动后一保存默认值又被回填吃掉；
+  // K3 回填值与人选值在界面上无法区分。现在不再回填：生成时空串不发该参数、由服务端
+  // 用最新默认值，天然跟随；字段只由用户的下拉操作改写，默认值刷新不会碰它。
 
   const previewTarget = selectedAsset === undefined
     ? previewPath
@@ -3961,6 +3958,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       return labelKey === undefined ? raw : t(labelKey)
     }
     return raw
+  }
+
+  /**
+   * `F1`/K3：参数摘要行的展示口径——一眼分清「自动跟随」与「人选」。
+   * 空串（自动）显示为「自动（跟随当前生效值）」并带出当前默认值；非空（人选）显示具体值。
+   * 字段本身不再被回填，所以这里读的是 health.defaults 的实时值，默认值一变摘要立即跟随（K1）。
+   */
+  function generateParamDisplay(field: string, value: string): string {
+    const picked = value.trim()
+    if (picked !== '') return displayDefaultValue(field, picked)
+    const current = health.status === 'ok' ? health.defaults?.[field] : undefined
+    const raw = current === undefined || current === null ? '' : String(current)
+    return raw === '' ? t('generateParamAuto') : `${t('generateParamAuto')} · ${displayDefaultValue(field, raw)}`
   }
 
   // 默认值下拉选项（`R-CFG-2`）：白名单随宿主 `health` 下发，与协议层校验同源，
@@ -5082,10 +5092,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <summary className="iv-advanced-head">
                           <Icon name="sliders" size={14} />
                           <span className="iv-advanced-title">{t('quickAdvanced')}</span>
-                          <span className="iv-advanced-defaults">
+                          <span className="iv-advanced-defaults" data-generate-size-summary="true">
                             {t('quickAdvancedDefaults')
                               .replace('{model}', generateImageModel || '—')
-                              .replace('{size}', generateSize || '—')}
+                              .replace('{size}', generateParamDisplay('imageSize', generateSize))}
                           </span>
                           <Icon className="iv-advanced-caret" name="chevron" size={10} />
                         </summary>
@@ -5371,10 +5381,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <summary className="iv-advanced-head">
                           <Icon name="sliders" size={14} />
                           <span className="iv-advanced-title">{t('quickAdvanced')}</span>
-                          <span className="iv-advanced-defaults">
+                          <span className="iv-advanced-defaults" data-generate-aspect-summary="true">
                             {t('quickAdvancedDefaults')
                               .replace('{model}', generateVideoModel || '—')
-                              .replace('{size}', generateAspect || '—')}
+                              .replace('{size}', generateParamDisplay('videoAspectRatio', generateAspect))}
                           </span>
                           <Icon className="iv-advanced-caret" name="chevron" size={10} />
                         </summary>
