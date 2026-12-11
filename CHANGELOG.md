@@ -10,6 +10,12 @@ L2 的服务端与客户端都已在 123 上线，恢复演练与多账号真机
 - **回滚闸门**：283 只建新表且全部 `IF NOT EXISTS`，旧二进制不认这三张表也不报错，回滚只需换回二进制 + 重启。
 - **未做**：L2-7 删库恢复演练；L2-1~L2-6 需要两份真实 www 登录态（A 提交 / B 拉取 / viewer 只读）。
 
+### L2-7 恢复演练（同日，已通过）
+
+`deploy/restore-drill.sh` 在 123 上真跑，把上线前备份还原到临时库 `sub2api_restore_probe`：351 M / 140 表 / **144 s** / 退出码 0 / 零错误；users 166、reviews 1、review_targets 2、review_notes 2、skill_definitions 907、skill_packs 1 与生产逐一相等；还原后停在 382（备份早于 283 共 67 秒，属正确状态），补跑 283 后三表 + 9 索引就位，临时库自检 `INSERT → UPDATE revision=1` 通过后删除、残留 0；生产库全程 383 条未受影响。
+
+脚本两个硬约束：`pg_restore` 走 unix socket（`su - postgres -c`，TCP 要密码）且必须 `-j 1`（1.6 G 内存机器并发重建索引有 OOM 风险）；首尾都 `DROP DATABASE IF EXISTS`，所有比对只读。
+
 ## L2-E 项目库同步 UI：提交 / 拉取 / 冲突三选一 / 缺素材补齐（2026-12-11）
 
 在 L2-D 的协议层之上补界面入口，四不变量逐条落到交互上：
