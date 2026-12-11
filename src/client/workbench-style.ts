@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-10.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-11.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -472,6 +472,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-page{display:flex;flex-direction:column;gap:var(--iv-sp-5);padding:10px;flex:none}
 /* 停靠区顺序按「用户动线」排：先选料（资源）→ 看效果（预览）→ 素材库 → 交付（导出历史）→ 任务；
    用 order 排而不是搬 JSX：大块 JSX 移动易错，且面板内容与顺序无关。 */
+.iv-dock > [data-dock-order="0"]{order:0}
 .iv-dock > [data-dock-order="1"]{order:1}
 .iv-dock > [data-dock-order="2"]{order:2}
 .iv-dock > [data-dock-order="3"]{order:3}
@@ -1645,6 +1646,28 @@ background:var(--iv-panel-3);cursor:pointer}
 
 /* ============ B-6 风控条 ============ */
 .iv-risk{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap;align-items:center}
+/* P2-3 L2-E 项目云同步：提交/拉取 + 冲突三选一 + 只读差异面板（2026-12-11） */
+.iv-sync{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-sync-bar{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
+.iv-sync-bar .iv-input{flex:1;min-width:120px}
+.iv-sync-list{display:flex;flex-direction:column;gap:0;min-width:0}
+.iv-sync-row{display:flex;align-items:center;gap:var(--iv-sp-3);padding:2px 0;border-top:1px solid var(--iv-line);font-size:var(--iv-fs-meta)}
+.iv-sync-row:first-of-type{border-top:0}
+.iv-sync-row .iv-ellipsis{flex:1;min-width:0}
+.iv-sync-conflict{display:flex;flex-direction:column;gap:var(--iv-sp-2);padding:var(--iv-sp-3);
+  border:1px solid var(--iv-warn,var(--iv-line));border-radius:var(--iv-r-lg);background:var(--iv-panel-3)}
+.iv-sync-conflict-head{display:flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx)}
+.iv-sync-conflict-head .iv-btn{margin-left:auto}
+.iv-sync-conflict-cols{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap}
+.iv-sync-conflict-col{flex:1;min-width:130px;display:flex;flex-direction:column;gap:var(--iv-sp-1);
+  padding:var(--iv-sp-2);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-sync-conflict-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end}
+.iv-sync-diff{max-height:220px;overflow:auto;border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-sync-diff-table{width:100%;border-collapse:collapse;font-size:var(--iv-fs-micro);font-family:var(--iv-mono)}
+.iv-sync-diff-table th{position:sticky;top:0;z-index:var(--iv-z-sticky);text-align:left;padding:2px 6px;
+  background:var(--iv-panel-3);color:var(--iv-tx3);font-weight:var(--iv-fw-bold)}
+.iv-sync-diff-table td{padding:2px 6px;border-top:1px solid var(--iv-line);color:var(--iv-tx2);word-break:break-all}
+.iv-sync-diff-table td:first-child{color:var(--iv-tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
 `
 
 /**

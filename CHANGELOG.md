@@ -1,3 +1,15 @@
+## L2-E 项目库同步 UI：提交 / 拉取 / 冲突三选一 / 缺素材补齐（2026-12-11）
+
+在 L2-D 的协议层之上补界面入口，四不变量逐条落到交互上：
+
+- `src/client/panels/ProjectCloudPanel.tsx`（新面板，dock 最前 `data-dock-order="0"`）：绑定/首次提交自动建云端项目、提交、探测远端版本、最近 10 版、缺素材计数与项目包补齐入口。**远端有新版只提示不自动拉**（`I-1`）；未登录/断网只禁用同步按钮，本地编辑照常（`I-3`）；文案不把「已同步」写成「已备份」。
+- 冲突 409 弹窗：并列双方 `summary` 条目计数 + 可折叠的**只读**字段级差异（`project-sync-diff.ts`），三选一常驻且「另存为新项目」一定在——覆盖云端用远端 revision 重放、拉取后重做（导入成新项目）、另存（复制本地 + 提交成新云端项目）。差异面板没有可勾选控件（P.3 红线，≠L3）。
+- 本地侧新增 `src/workbench/project-sync-local.ts`：`buildLocalSyncSnapshot` 走 `toSyncSlice(manifest)`（与导出项目包同源），基线落 `<workbench>/.sync/<projectId>.base.json`（几百 KB 不进 localStorage），先写 tmp 再 rename；读不到一律 `null`（本机无基线 ≠ 远端版本 0）。
+- `package.ts` 抽出 `buildProjectManifest`（`filesDir` 可选：给了才复制素材），并让切片剔除 `exportedAt`（顶层与 summary 里各一处）——导出时刻不是项目内容，留着会让没改过的项目每次提交都算新哈希。
+- 新端点四处同步：`projects/cloud-local`（本地快照）、`projects/cloud-base-read` / `cloud-base-save`（基线往返）、`projects/duplicate`（复制记录不复制媒体，集/时间轴/工作流/资源换新 id 并改引用）、`projects/cloud-import`（远端 syncJson 结构导入为新项目）；`store.duplicateProject` 同步落地。
+- 验证：`client-project-cloud-panel` 4 例（不自动拉、提交带基线、409 三选一 + 只读差异、未登录禁用但本地可用）、`host-project-sync-local` 4 例（哈希只随内容变、基线往返 + 路径穿越拒绝、复制独立性、拉取落占位），设计令牌门禁抓到一处裸 `gap:2px` 已改用令牌。typecheck 通过；全量 **293 文件通过 / 4 跳过（297），2124 通过 / 6 跳过 / 0 失败**；tsdown + check:bundle 通过（入口 raw 33,648 B 93% / gzip 10,941 B 90%，chunk 2,194,172 B，总产物 raw 2,227,820 B 91% / gzip 510,018 B 92%）。
+- 过程中撞到一个真门禁：面板若 **运行期** import `WorkbenchRpcError`（`client/api.ts` 的值），`client/plugin.js` 会同步 require `client.api.js` 而被 `dsh-image-video-client-async-chunk` 拒构建。改为面板只取类型、按 `code`/`details` 结构认错，与其余面板一致。
+
 ## L2-D 协议层与只读差异（2026-12-10）
 
 在 L2-C 的六个服务端端点之上补齐插件侧协议，界面仍未动（入口属 L2-E）：

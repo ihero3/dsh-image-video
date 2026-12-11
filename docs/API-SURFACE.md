@@ -144,6 +144,11 @@
 | `projects/cloud-push` | `{projectId,baseRevision,contentHash,summary,syncJson}` | `{revision}`（P2-3 L2：PUT `/v1/projects/:id/sync`。`baseRevision` 冲突抛 `WorkbenchRpcError('SYNC_CONFLICT')`，`details.conflict.current` 带远端 `syncJson`、`details.conflict.yours.summary` 带本地摘要；只读差异展示用，绝不自动合并） |
 | `projects/cloud-revisions` | `{projectId}` | `{revisions:[{revision,summary,accountName,createdAt}]}`（P2-3 L2：GET `/v1/projects/:id/revisions`，最近 10 条，不下发正文） |
 | `projects/cloud-members` | `{projectId,email,role}` | `{member:{projectId,userId,email,role}}`（P2-3 L2：POST `/v1/projects/:id/members`，仅 owner；邮箱须是已注册 www 用户，否则 404） |
+| `projects/cloud-local` | `{projectId}` | `{snapshot:{syncJson,contentHash,summary,assets,missing}}`（P2-3 L2-E：本地快照，由 `toSyncSlice(manifest)` 产出，与导出项目包同源；不复制素材、不写盘） |
+| `projects/cloud-base-read` | `{projectId}` | `{base:{revision,syncJson,contentHash,savedAt} \| null}`（P2-3 L2-E：上次同步基线，落 workbench 目录 `.sync/<projectId>.base.json`；`null` = 本机没有基线，**不是**远端版本 0） |
+| `projects/cloud-base-save` | `{projectId,revision,syncJson,contentHash?}` | `{saved}`（P2-3 L2-E：提交/拉取成功后落基线；先写 tmp 再 rename，半截写入不会变成"有基线但解析不了"） |
+| `projects/duplicate` | `{projectId,name?}` | `{project}`（P2-3 L2-E：冲突「另存为新项目」；只复制记录、不复制媒体文件，时间轴/集/工作流/资源换新 id 并同步改引用） |
+| `projects/cloud-import` | `{syncJson,nameSuffix?}` | `{imported:ImportResult}`（P2-3 L2-E：把远端 `syncJson` 导入为**新项目**，structure-only + 缺素材占位；首次拉取与冲突「拉取后重做」共用，原项目不改） |
 | `assets/list` | `{projectId?,kind?}` | `{assets}`（缺省 `projectId` 返回全局素材库；所有剧集都能选） |
 | `assets/attach` | `{projectId,path,kind?,prompt?}` | `{asset,created}` |
 | `assets/quick-add` | `{projectId,path?}` | `{asset,created}`（自动推断种类） |

@@ -21,6 +21,8 @@ import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../workbenc
 import type {
   CloudProject, CloudProjectMember, CloudProjectRevision, CloudSyncSnapshot, ProjectSyncConflictView,
 } from '../workbench/project-cloud.ts'
+import type { LocalSyncSnapshot, SyncBaseRecord } from '../workbench/project-sync-local.ts'
+import type { ImportResult as PackageImportResult, PackageInspection } from '../workbench/package.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -925,6 +927,31 @@ export interface WorkbenchApi {
     readonly email: string
     readonly role: string
   }) => Promise<CloudProjectMember>
+  /** `projects/cloud-local`：本地项目快照（syncJson/哈希/摘要），纯读、不写盘。 */
+  buildCloudProjectSnapshot: (projectId: string) => Promise<LocalSyncSnapshot>
+  /** `projects/cloud-base-read`：上次同步基线；`null` = 本机没有基线（≠ 远端版本 0）。 */
+  readCloudProjectBase: (projectId: string) => Promise<SyncBaseRecord | null>
+  /** `projects/cloud-base-save`：提交/拉取成功后落基线。 */
+  saveCloudProjectBase: (input: {
+    readonly projectId: string
+    readonly revision: number
+    readonly syncJson: string
+    readonly contentHash?: string
+  }) => Promise<boolean>
+  /** `projects/duplicate`：本地复制项目（冲突「另存为新项目」，媒体文件不复制）。 */
+  duplicateProject: (input: { readonly projectId: string; readonly name?: string }) => Promise<ProjectRecord>
+  /** `projects/cloud-import`：把远端 syncJson 导入为新项目（结构导入，缺素材留占位）。 */
+  importCloudProjectSync: (input: {
+    readonly syncJson: string
+    readonly nameSuffix?: string
+  }) => Promise<PackageImportResult>
+  /** `packages/inspect`：项目包只读预检（`A96`，不落地任何数据）。 */
+  inspectProjectPackage: (packageDir: string, verifyFiles?: boolean) => Promise<PackageInspection>
+  /** `packages/import`：导入项目包；`structure-only` 只导结构。 */
+  importProjectPackage: (input: {
+    readonly packageDir: string
+    readonly mode?: 'merge' | 'structure-only'
+  }) => Promise<PackageImportResult>
   /** Remove a project (records only; media files stay on disk). */
   removeProject: (id: string) => Promise<boolean>
   /** 全局素材库（缺省）或某个来源剧集的素材，最新在前。 */
@@ -1573,6 +1600,22 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ revisions: readonly CloudProjectRevision[] }>('projects/cloud-revisions', { projectId })).revisions,
     addCloudProjectMember: async input =>
       (await call<{ member: CloudProjectMember }>('projects/cloud-members', input)).member,
+    buildCloudProjectSnapshot: async projectId =>
+      (await call<{ snapshot: LocalSyncSnapshot }>('projects/cloud-local', { projectId })).snapshot,
+    readCloudProjectBase: async projectId =>
+      (await call<{ base: SyncBaseRecord | null }>('projects/cloud-base-read', { projectId })).base,
+    saveCloudProjectBase: async input =>
+      (await call<{ saved: boolean }>('projects/cloud-base-save', input)).saved,
+    duplicateProject: async input =>
+      (await call<{ project: ProjectRecord }>('projects/duplicate', input)).project,
+    importCloudProjectSync: async input =>
+      (await call<{ imported: PackageImportResult }>('projects/cloud-import', input)).imported,
+    inspectProjectPackage: async (packageDir, verifyFiles) =>
+      (await call<{ inspection: PackageInspection }>(
+        'packages/inspect', { packageDir, ...verifyFiles === true ? { verifyFiles: true } : {} },
+      )).inspection,
+    importProjectPackage: async input =>
+      (await call<{ imported: PackageImportResult }>('packages/import', input)).imported,
     removeProject: async id => (await call<{ removed: boolean }>('projects/remove', { id })).removed,
     listAssets: async projectId => (await call<{ assets: AssetRecord[] }>(
       'assets/list', projectId === undefined ? {} : { projectId },

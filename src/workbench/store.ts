@@ -195,6 +195,92 @@ export class WorkbenchStore {
   }
 
   /**
+   * 复制一个项目（`P2-3` L2-E「冲突 → 另存为新项目」用）。
+   *
+   * 只复制**记录**，不复制媒体文件：素材仍指向原路径（store 管记录不管文件，`D2`）。
+   * 时间轴 / 集 / 工作流 / 资源都换新 id，跨记录引用（分段的 `refs`、集对素材/资源的
+   * 引用、使用记录里的 `resourceId`）同步改到新 id，否则副本会指回原项目。
+   * 任务账本与审片评论不复制：前者是历史，后者是「那一版画面」的意见，副本没发过片。
+   *
+   * @param id - 源项目 id。
+   * @param name - 新项目名（缺省「原名（副本）」）。
+   * @returns 新项目记录。
+   * @throws {Error} 源项目不存在、或名字非法时。
+   */
+  async duplicateProject(id: string, name?: unknown): Promise<ProjectRecord> {
+    const document = await this.load()
+    const source = document.projects.find(candidate => candidate.id === id)
+    if (source === undefined) throw new Error(`unknown project: ${id}`)
+    const stamp = this.now().toISOString()
+    const project: ProjectRecord = {
+      schemaVersion: WORKBENCH_SCHEMA_VERSION,
+      id: newWorkbenchId('prj'),
+      name: normalizeProjectName(name ?? `${source.name}（副本）`),
+      createdAt: stamp,
+      updatedAt: stamp,
+    }
+    const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+    const assetIds = new Map<string, string>()
+    const resourceIds = new Map<string, string>()
+    const remap = (kind: 'resource' | 'asset', refId: string): string =>
+      (kind === 'resource' ? resourceIds.get(refId) : assetIds.get(refId)) ?? refId
+
+    for (const asset of document.assets.filter(candidate => candidate.projectId === id)) {
+      const copy: AssetRecord = { ...clone(asset), id: newWorkbenchId('ast'), projectId: project.id }
+      assetIds.set(asset.id, copy.id)
+      document.assets.push(copy)
+    }
+    for (const resource of document.resources.filter(candidate => candidate.projectId === id)) {
+      const copy: ResourceRecord = { ...clone(resource), id: newWorkbenchId('res'), projectId: project.id }
+      resourceIds.set(resource.id, copy.id)
+      document.resources.push(copy)
+    }
+    // 时间轴片段靠 `shotId` 指回分镜；集的 id 变了但分镜 id 保留，所以这里不用改片段。
+    for (const timeline of document.timelines.filter(candidate => candidate.projectId === id)) {
+      document.timelines.push({ ...clone(timeline), id: newWorkbenchId('tml'), projectId: project.id })
+    }
+    for (const workflow of document.workflows.filter(candidate => candidate.projectId === id)) {
+      document.workflows.push({ ...clone(workflow), id: newWorkbenchId('wfl'), projectId: project.id })
+    }
+    for (const episode of document.episodes.filter(candidate => candidate.projectId === id)) {
+      const copy = clone(episode)
+      const episodeId = newWorkbenchId('ep')
+      document.episodes.push({
+        ...copy,
+        id: episodeId,
+        projectId: project.id,
+        createdAt: stamp,
+        updatedAt: stamp,
+        segments: copy.segments.map(segment => ({
+          ...segment,
+          episodeId,
+          refs: segment.refs.map(ref => ({ ...ref, id: remap(ref.kind, ref.id) })),
+        })),
+        storyboards: copy.storyboards.map(storyboard => ({
+          ...storyboard,
+          episodeId,
+          shots: storyboard.shots.map(shot => ({
+            ...shot,
+            refs: shot.refs.map(ref => ({ ...ref, id: remap(ref.kind, ref.id) })),
+          })),
+        })),
+        resourceRefs: copy.resourceRefs.map(ref => ({ ...ref, resourceId: resourceIds.get(ref.resourceId) ?? ref.resourceId })),
+        assetRefs: copy.assetRefs.map(ref => ({ ...ref, assetId: assetIds.get(ref.assetId) ?? ref.assetId })),
+      })
+    }
+    for (const usage of document.resourceUsage.filter(candidate => candidate.projectId === id)) {
+      document.resourceUsage.push({
+        ...clone(usage),
+        projectId: project.id,
+        resourceId: resourceIds.get(usage.resourceId) ?? usage.resourceId,
+      })
+    }
+    document.projects.push(project)
+    await this.save(document)
+    return project
+  }
+
+  /**
    * Remove a project and its asset records (never the media files themselves).
    * @param id - project id.
    * @returns `true` when a project was removed.

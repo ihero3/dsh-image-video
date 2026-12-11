@@ -105,6 +105,7 @@ import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { RenderJob } from '../media/render-registry.ts'
 import { timelineDurationMs } from '../workbench/timeline.ts'
 import { exportProjectPackage, exportResourcePackage, importProjectPackage, importResourcePackage } from '../workbench/package.ts'
+import { buildLocalSyncSnapshot, readSyncBase, writeSyncBase } from '../workbench/project-sync-local.ts'
 import type { GenerationRegistry } from '../workbench/cancel.ts'
 import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
 import type { RenderRegistry } from '../media/render-registry.ts'
@@ -1940,6 +1941,64 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         role: text(payload, 'role'),
       })
       return { member }
+    }
+    // 本地快照：由 `toSyncSlice(manifest)` 产出（与导出项目包同源），不写盘、不复制素材。
+    // 拆成独立端点是因为「生成在宿主、提交在协议层」：浏览器侧不该自己拼 syncJson。
+    case 'projects/cloud-local': {
+      const snapshot = await buildLocalSyncSnapshot({
+        store: deps.store,
+        projectId: text(payload, 'projectId'),
+      })
+      return { snapshot }
+    }
+    // 同步基线（上次成功提交/拉取的完整 syncJson）：几百 KB，落 workbench 目录而不是 localStorage。
+    // 读不到返回 `null` 而不是 `{}`——"没有基线"必须与"基线是空的"分开。
+    case 'projects/cloud-base-read':
+      return { base: await readSyncBase(deps.store, text(payload, 'projectId')) ?? null }
+    case 'projects/cloud-base-save': {
+      const revision = Number(field(payload, 'revision'))
+      if (!Number.isInteger(revision) || revision < 0) throw new Error('revision 必须是非负整数')
+      await writeSyncBase(deps.store, text(payload, 'projectId'), {
+        revision,
+        syncJson: text(payload, 'syncJson'),
+        contentHash: optionalText(payload, 'contentHash') ?? '',
+        savedAt: new Date().toISOString(),
+      })
+      return { saved: true }
+    }
+    // 冲突三选一的「另存为新项目」：本地复制一份（记录复制、媒体文件不复制）。
+    case 'projects/duplicate':
+      return {
+        project: await deps.store.duplicateProject(
+          text(payload, 'projectId'),
+          optionalText(payload, 'name'),
+        ),
+      }
+    // 拉取落地：把远端 syncJson 导入为**新项目**（结构导入），原项目一个字不动。
+    // 首次拉取与冲突里的「拉取后重做」同一条路：宁可多一个副本，也不静默覆盖本地编辑。
+    case 'projects/cloud-import': {
+      const syncJson = text(payload, 'syncJson')
+      let parsed: Record<string, unknown>
+      try {
+        parsed = JSON.parse(syncJson) as Record<string, unknown>
+      } catch {
+        throw new Error('syncJson 不是合法 JSON，不能导入')
+      }
+      const projectSection = parsed.project as { name?: unknown } | undefined
+      if (typeof projectSection?.name !== 'string') throw new Error('syncJson 缺少 project.name，不能导入')
+      const directory = await mkdtemp(join(tmpdir(), 'dsh-cloud-sync-'))
+      try {
+        // 复用项目包导入器：写一份 manifest.json，structure-only 让缺素材片段保留占位。
+        await writeFile(join(directory, 'manifest.json'), `${JSON.stringify(parsed, null, 2)}\n`, 'utf8')
+        const imported = await importProjectPackage({
+          store: deps.store, packageDir: directory, outputsDir: deps.outputsDir, promptLibrary: promptLibraryFor(deps),
+          mode: 'structure-only',
+          nameSuffix: optionalText(payload, 'nameSuffix') ?? '（云端）',
+        })
+        return { imported }
+      } finally {
+        await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+      }
     }
     case 'projects/remove':
       return { removed: await deps.store.removeProject(text(payload, 'id')) }

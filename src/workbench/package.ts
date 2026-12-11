@@ -103,11 +103,27 @@ export interface SyncAssetEntry {
 }
 
 /**
- * `sync.json` 的形状：manifest 去掉 `missing`（本机绝对路径清单），
- * `assets[]` 去掉包内 `file`/`sha256` 并加 `localOnly`。不另造 schema。
+ * `sync.json` 里的摘要：与 `manifest.summary` 同形，但去掉 `exportedAt`。
+ * 摘要的用途是「条目计数」，导出时刻不是项目内容。
  */
-export type ProjectSyncSlice = Omit<ProjectPackageManifest, 'assets' | 'missing'> & {
+export interface SyncSummary {
+  readonly projectName: string
+  readonly assets: number
+  readonly timelines: number
+  readonly workflows: number
+  readonly totalDurationMs: number
+  readonly missing: number
+  readonly pluginVersion: string
+}
+
+/**
+ * `sync.json` 的形状：manifest 去掉 `missing`（本机绝对路径清单）与 `exportedAt`
+ * （导出时刻不属于项目内容），`assets[]` 去掉包内 `file`/`sha256` 并加 `localOnly`。
+ * 不另造 schema。
+ */
+export type ProjectSyncSlice = Omit<ProjectPackageManifest, 'assets' | 'missing' | 'exportedAt' | 'summary'> & {
   readonly assets: readonly SyncAssetEntry[]
+  readonly summary?: SyncSummary
 }
 
 /**
@@ -115,11 +131,16 @@ export type ProjectSyncSlice = Omit<ProjectPackageManifest, 'assets' | 'missing'
  *
  * 用 `withoutKeys` 而不是手写字段清单：manifest 以后加字段会自动进切片，
  * 反向断言（切片字段必须都是 manifest 的子集）保证不会有人另写一份序列化。
+ *
+ * `exportedAt`（顶层与 summary 里各一处）必须去掉：它是"这次导出发生在什么时候"，
+ * 留在切片里会让一个字都没改的项目每次提交都算出新哈希，冲突面板也多一行噪音。
  */
 export function toSyncSlice(manifest: ProjectPackageManifest): ProjectSyncSlice {
+  const { exportedAt: _exportedAt, summary, assets, ...content } = manifest
   return {
-    ...withoutKeys(manifest, ['assets', 'missing']),
-    assets: manifest.assets.map(asset => ({
+    ...withoutKeys(content, ['missing']),
+    ...summary === undefined ? {} : { summary: withoutKeys(summary, ['exportedAt']) },
+    assets: assets.map(asset => ({
       ...withoutKeys(asset, ['file', 'sha256']),
       localOnly: true as const,
     })),
@@ -153,6 +174,86 @@ async function promptsForPackage(library: PromptLibrary, projectId: string): Pro
 }
 
 /**
+ * 构建项目清单（**唯一**的清单构造路径）。
+ *
+ * `filesDir` 给了才复制素材并填 `file`/`sha256`（导出项目包）；不给就只列
+ * `originPath` 线索（L2 云同步快照——媒体字节本来就不进切片，复制文件纯属浪费）。
+ * 两条路走同一段代码，字段才不会哪天悄悄漂开。
+ *
+ * @param input.store - 工作台存储。
+ * @param input.projectId - 要导出的项目。
+ * @param input.now - 时钟（测试注入）。
+ * @param input.filesDir - 素材落地目录；给了才复制文件。
+ * @returns 清单内容。
+ * @throws {Error} 项目不存在时。
+ */
+export async function buildProjectManifest(input: {
+  store: WorkbenchStore
+  projectId: string
+  now?: () => Date
+  /** 测试可注入；正常路径用 store 同目录下的 prompts.json。 */
+  promptLibrary?: PromptLibrary
+  filesDir?: string
+}): Promise<ProjectPackageManifest> {
+  const { store, projectId, filesDir } = input
+  const projects = await store.listProjects()
+  const project = projects.find(candidate => candidate.id === projectId)
+  if (project === undefined) throw new Error(`unknown project: ${projectId}`)
+
+  const sourceAssets = await store.listAssets(projectId)
+  const timelines = await store.listTimelines(projectId)
+  const workflows = await store.listWorkflows(projectId)
+  if (filesDir !== undefined) await mkdir(join(filesDir, 'files'), { recursive: true })
+  const assets: PackageAssetEntry[] = []
+  const missing: string[] = []
+
+  for (const asset of sourceAssets) {
+    const info = await stat(asset.path).catch(() => undefined)
+    const present = info !== undefined && info.isFile()
+    if (!present) missing.push(asset.path)
+    const entry: PackageAssetEntry = {
+      id: asset.id, kind: asset.kind, bytes: present ? info.size : asset.bytes, originPath: asset.path,
+      ...asset.prompt === undefined ? {} : { prompt: asset.prompt },
+    }
+    if (!present || filesDir === undefined) { assets.push(entry); continue }
+    // 用 asset id 前缀命名，避免不同目录里的同名文件互相覆盖
+    const file = `files/${asset.id}-${basename(asset.path)}`
+    await copyFile(asset.path, join(filesDir, file))
+    assets.push({ ...entry, file, sha256: await sha256File(asset.path) })
+  }
+
+  const stamp = (input.now?.() ?? new Date()).toISOString()
+  return {
+    formatVersion: PACKAGE_FORMAT_VERSION,
+    plugin: 'dsh-image-video',
+    exportedAt: stamp,
+    project: { id: project.id, name: project.name, createdAt: project.createdAt, updatedAt: project.updatedAt },
+    assets,
+    resources: await store.listResources(projectId) as readonly ResourceRecord[],
+    timelines,
+    resourceUsage: (await store.listResourceUsage({ projectId })).map(entry => ({ ...entry })),
+    // `A106`：自描述摘要（离线可读；与实测扫描结果对照能发现缺件）
+    summary: {
+      projectName: project.name,
+      assets: sourceAssets.length,
+      timelines: timelines.length,
+      workflows: workflows.length,
+      totalDurationMs: timelines.reduce((longest, timeline) => Math.max(longest, timeline.tracks.reduce((end, track) => Math.max(end, track.clips.reduce((inner, clip) => Math.max(inner, clip.startMs + clip.durationMs), 0)), 0)), 0),
+      missing: missing.length,
+      exportedAt: stamp,
+      pluginVersion: PLUGIN_VERSION,
+    },
+    // `A53`：自定义导出预设随包走（全局库，导入侧按名称去重合并）
+    exportPresets: await store.listExportPresets(),
+    // 提示词：本项目 + 全局 + 默认补齐 10 条，导入后可直接选一条使用
+    prompts: await promptsForPackage(input.promptLibrary ?? new PromptLibrary({ directory: store.directory }), projectId),
+    workflows,
+    tasks: await store.listTasks(100, projectId),
+    missing,
+  }
+}
+
+/**
  * 把一个项目导出成包。
  * @param input.store - 工作台存储。
  * @param input.projectId - 要导出的项目。
@@ -169,64 +270,8 @@ export async function exportProjectPackage(input: {
   /** 测试可注入；正常路径用 store 同目录下的 prompts.json。 */
   promptLibrary?: PromptLibrary
 }): Promise<{ manifestPath: string; manifest: ProjectPackageManifest }> {
-  const { store, projectId, targetDir } = input
-  const projects = await store.listProjects()
-  const project = projects.find(candidate => candidate.id === projectId)
-  if (project === undefined) throw new Error(`unknown project: ${projectId}`)
-
-  await mkdir(join(targetDir, 'files'), { recursive: true })
-  const assets: PackageAssetEntry[] = []
-  const missing: string[] = []
-
-  for (const asset of await store.listAssets(projectId)) {
-    const info = await stat(asset.path).catch(() => undefined)
-    if (info === undefined || !info.isFile()) {
-      missing.push(asset.path)
-      assets.push({
-        id: asset.id, kind: asset.kind, bytes: asset.bytes, originPath: asset.path,
-        ...asset.prompt === undefined ? {} : { prompt: asset.prompt },
-      })
-      continue
-    }
-    // 用 asset id 前缀命名，避免不同目录里的同名文件互相覆盖
-    const file = `files/${asset.id}-${basename(asset.path)}`
-    await copyFile(asset.path, join(targetDir, file))
-    assets.push({
-      id: asset.id, kind: asset.kind, file, bytes: info.size, sha256: await sha256File(asset.path),
-      originPath: asset.path,
-      ...asset.prompt === undefined ? {} : { prompt: asset.prompt },
-    })
-  }
-
-  const manifest: ProjectPackageManifest = {
-    formatVersion: PACKAGE_FORMAT_VERSION,
-    plugin: 'dsh-image-video',
-    exportedAt: (input.now?.() ?? new Date()).toISOString(),
-    project: { id: project.id, name: project.name, createdAt: project.createdAt, updatedAt: project.updatedAt },
-    assets,
-    resources: await store.listResources(projectId) as readonly ResourceRecord[],
-    timelines: await store.listTimelines(projectId),
-    resourceUsage: (await store.listResourceUsage({ projectId })).map(entry => ({ ...entry })),
-    // `A106`：自描述摘要（离线可读；与实测扫描结果对照能发现缺件）
-    summary: {
-      projectName: project.name,
-      assets: (await store.listAssets(projectId)).length,
-      timelines: (await store.listTimelines(projectId)).length,
-      workflows: (await store.listWorkflows(projectId)).length,
-      totalDurationMs: (await store.listTimelines(projectId)).reduce((longest, timeline) => Math.max(longest, timeline.tracks.reduce((end, track) => Math.max(end, track.clips.reduce((inner, clip) => Math.max(inner, clip.startMs + clip.durationMs), 0)), 0)), 0),
-      missing: missing.length,
-      exportedAt: (input.now?.() ?? new Date()).toISOString(),
-      pluginVersion: PLUGIN_VERSION,
-    },
-    // `A53`：自定义导出预设随包走（全局库，导入侧按名称去重合并）
-    exportPresets: await store.listExportPresets(),
-    // 提示词：本项目 + 全局 + 默认补齐 10 条，导入后可直接选一条使用
-    prompts: await promptsForPackage(input.promptLibrary ?? new PromptLibrary({ directory: store.directory }), projectId),
-    workflows: await store.listWorkflows(projectId),
-    tasks: await store.listTasks(100, projectId),
-    missing,
-  }
-  const manifestPath = join(targetDir, 'manifest.json')
+  const manifest = await buildProjectManifest({ ...input, filesDir: input.targetDir })
+  const manifestPath = join(input.targetDir, 'manifest.json')
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   return { manifestPath, manifest }
 }

@@ -562,9 +562,10 @@ describe('workbench project and asset flow', () => {
     await waitFor(() => { expect(view.container.querySelector('.iv-dock')).toBeTruthy() })
     const panes = [...view.container.querySelectorAll('.iv-dock [data-workbench-pane]')]
     // DOM 顺序不动，视觉顺序由 data-dock-order 决定（改顺序不用搬大块 JSX）
+    // `paneSync`（P2-3 L2-E 云端同步）排最前：它是「项目发到云端了没」的唯一入口。
     expect(panes.map(pane => pane.getAttribute('data-workbench-pane')))
-      .toEqual(['paneExports', 'paneAssets', 'paneSkills', 'panePromptLibrary', 'panePreview', 'paneResources', 'paneTasks'])
-    expect(panes.map(pane => pane.getAttribute('data-dock-order'))).toEqual(['6', '3', '4', '5', '2', '1', '7'])
+      .toEqual(['paneExports', 'paneAssets', 'paneSync', 'paneSkills', 'panePromptLibrary', 'panePreview', 'paneResources', 'paneTasks'])
+    expect(panes.map(pane => pane.getAttribute('data-dock-order'))).toEqual(['6', '3', '0', '4', '5', '2', '1', '7'])
     // 两个运维面板（素材库体检 / 诊断）默认不展示：对创作没有价值
     expect(view.container.querySelector('[data-workbench-pane="paneHealth"]')).toBeNull()
     expect(view.container.querySelector('[data-workbench-pane="paneDiagnostics"]')).toBeNull()

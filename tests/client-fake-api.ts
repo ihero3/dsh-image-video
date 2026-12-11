@@ -544,6 +544,29 @@ export function fakeApi(options: {
       calls.push('projects/cloud-members')
       return { projectId: input.projectId, userId: 2, email: input.email, role: input.role }
     },
+    // `P2-3 L2-E`：本地快照与基线（默认"没有基线、空快照"，具体形状由用例覆写）。
+    buildCloudProjectSnapshot: async () => {
+      calls.push('projects/cloud-local')
+      return {
+        syncJson: '{"assets":[],"resources":[],"timelines":[],"workflows":[],"tasks":[]}',
+        contentHash: 'hash-fake',
+        summary: { projectName: '假项目', assets: 0, timelines: 0, workflows: 0, totalDurationMs: 0, missing: 0, pluginVersion: '0.0.0' },
+        assets: 0,
+        missing: [],
+      }
+    },
+    readCloudProjectBase: async () => { calls.push('projects/cloud-base-read'); return null },
+    saveCloudProjectBase: async () => { calls.push('projects/cloud-base-save'); return true },
+    duplicateProject: async input => {
+      calls.push('projects/duplicate')
+      counter += 1
+      const project: ProjectRecord = {
+        schemaVersion: 1, id: `prj-copy-${counter}`, name: input.name ?? '副本',
+        createdAt: '2026-10-14T00:00:09.000Z', updatedAt: '2026-10-14T00:00:09.000Z',
+      }
+      projects.push(project)
+      return project
+    },
     createProject: async (name) => {
       calls.push('projects/create')
       counter += 1

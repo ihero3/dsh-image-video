@@ -109,6 +109,7 @@ import { MotionPanel } from './panels/MotionPanel.tsx'
 import { PromptStudioPanel } from './panels/PromptStudioPanel.tsx'
 import { PromptLibraryPanel } from './panels/PromptLibraryPanel.tsx'
 import { SkillLibraryPanel } from './panels/SkillLibraryPanel.tsx'
+import { ProjectCloudPanel } from './panels/ProjectCloudPanel.tsx'
 import { ExportHistoryPanel } from './panels/ExportHistoryPanel.tsx'
 import { GuideOverlay } from './screens/GuideOverlay.tsx'
 import { en as guideEn, GUIDE_NS, zh as guideZh } from './screens/guide-locales.ts'
@@ -1208,8 +1209,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 展示列开合（宽档两栏 / 窄档浮层，见样式表容器查询）
   const [dockOpen, setDockOpen] = useWorkbenchField(api, 'dockOpen')
   // 展示列各块的收起态：高频块（预览）默认展开，低频块（资源/导出/任务）默认收起。
-  const [dockFolded, setDockFolded] = useState<{ resources: boolean, preview: boolean, assets: boolean, skills: boolean, prompts: boolean, exports: boolean, tasks: boolean }>({
-    resources: true, preview: false, assets: false, skills: false, prompts: false, exports: true, tasks: true,
+  const [dockFolded, setDockFolded] = useState<{ sync: boolean, resources: boolean, preview: boolean, assets: boolean, skills: boolean, prompts: boolean, exports: boolean, tasks: boolean }>({
+    // 云端同步默认展开：它是「这个项目发到云端了没」的唯一入口，收起就没人找得到；
+    // 其余低频块照旧默认收起。
+    sync: false, resources: true, preview: false, assets: false, skills: false, prompts: false, exports: true, tasks: true,
   })
   const toggleDockFold = (key: keyof typeof dockFolded): void => {
     setDockFolded(current => ({ ...current, [key]: !current[key] }))
@@ -8071,6 +8074,54 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </li>
                   )} />
                 )}
+              </PaneBoundary>
+            </section>
+
+            {/* P2-3 L2-E 云端同步：本地是唯一真源，这里只管"镜像到云端 / 从云端取回副本"。
+                视觉上排最前（order 0）——它是「这个项目发到云端了没」的唯一入口。 */}
+            <section
+              className={`iv-pane iv-pane--quiet${dockFolded.sync ? ' iv-pane--folded' : ''}`}
+              data-workbench-pane="paneSync"
+              data-dock-order="0"
+              data-workbench-planned="false"
+            >
+              <PaneBoundary label={t('projectSyncPaneTitle')} t={t}>
+                <div className="iv-pane-head">
+                  <h3 className="iv-pane-title">
+                    <button
+                      type="button"
+                      className="iv-pane-toggle"
+                      data-pane-toggle="sync"
+                      aria-expanded={!dockFolded.sync}
+                      onClick={() => { toggleDockFold('sync') }}
+                    >
+                      <span className="iv-pane-tile"><Icon name="link" size={13} /></span>
+                      {t('projectSyncPaneTitle')}
+                    </button>
+                  </h3>
+                  <div className="iv-pane-actions">
+                    <button
+                      type="button"
+                      className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost iv-pane-fold"
+                      data-dock-fold="sync"
+                      aria-expanded={!dockFolded.sync}
+                      aria-label={dockFolded.sync ? t('moduleExpand') : t('moduleCollapse')}
+                      title={dockFolded.sync ? t('moduleExpand') : t('moduleCollapse')}
+                      onClick={() => { toggleDockFold('sync') }}
+                    >
+                      <Icon name="chevron" size={12} />
+                    </button>
+                  </div>
+                </div>
+                <ProjectCloudPanel
+                  api={apiRef.current}
+                  t={t}
+                  onNotice={(text, tone) => { setNotice({ text, tone }) }}
+                  {...activeId === undefined ? {} : { projectId: activeId }}
+                  {...activeProject === undefined ? {} : { projectName: activeProject.name }}
+                  onProjectsChanged={loadProjects}
+                  onOpenProject={setActiveId}
+                />
               </PaneBoundary>
             </section>
 

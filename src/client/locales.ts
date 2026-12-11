@@ -37,6 +37,44 @@ export type WorkbenchLocaleKey =
   | 'guideDescription'
   | 'sectionProject'
   | 'projectNone'
+  | 'projectSyncPaneTitle'
+  | 'projectSyncDesc'
+  | 'projectSyncNoProject'
+  | 'projectSyncSignedOut'
+  | 'projectSyncRefresh'
+  | 'projectSyncUnlinked'
+  | 'projectSyncRemoteAhead'
+  | 'projectSyncBase'
+  | 'projectSyncNoBase'
+  | 'projectSyncPush'
+  | 'projectSyncPull'
+  | 'projectSyncPushed'
+  | 'projectSyncPulled'
+  | 'projectSyncConflictTitle'
+  | 'projectSyncYours'
+  | 'projectSyncTheirs'
+  | 'projectSyncDiffToggle'
+  | 'projectSyncDiffMissing'
+  | 'projectSyncDiffTruncated'
+  | 'projectSyncDiffEmpty'
+  | 'projectSyncOverride'
+  | 'projectSyncPullRedo'
+  | 'projectSyncSaveAs'
+  | 'projectSyncMissing'
+  | 'projectSyncMissingHint'
+  | 'projectSyncPackageDir'
+  | 'projectSyncInspect'
+  | 'projectSyncImportPackage'
+  | 'projectSyncPackageDone'
+  | 'projectSyncRevisions'
+  | 'projectSyncRevisionsEmpty'
+  | 'projectSyncError'
+  | 'projectSyncClose'
+  | 'projectSyncColField'
+  | 'projectSyncColYours'
+  | 'projectSyncColTheirs'
+  | 'projectSyncCounts'
+  | 'projectSyncBusy'
   | 'saveSaved'
   | 'saveSaving'
   | 'saveDirty'
@@ -1690,6 +1728,44 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceClonePickFile: 'Choose sample file…',
   voiceCloneFilePicked: 'Picked: {name}',
   projectNone: 'No series yet',
+  projectSyncPaneTitle: 'Cloud sync',
+  projectSyncDesc: 'Metadata mirror only — synced is not backed up. Your local series stays the source of truth.',
+  projectSyncNoProject: 'Pick a series first.',
+  projectSyncSignedOut: 'Not signed in to www.threevideo.com — local editing keeps working, sync is disabled.',
+  projectSyncRefresh: 'Refresh',
+  projectSyncUnlinked: 'Not linked yet — the first submit creates the cloud project.',
+  projectSyncRemoteAhead: 'Cloud has v{revision}',
+  projectSyncBase: 'Local baseline v{revision}',
+  projectSyncNoBase: 'No local baseline yet',
+  projectSyncPush: 'Submit to cloud',
+  projectSyncPull: 'Pull as copy',
+  projectSyncPushed: 'Submitted as v{revision}',
+  projectSyncPulled: 'Pulled into "{name}"',
+  projectSyncConflictTitle: 'Cloud changed underneath you',
+  projectSyncYours: 'Yours',
+  projectSyncTheirs: 'Cloud v{revision}',
+  projectSyncDiffToggle: 'Field-level diff (read-only)',
+  projectSyncDiffMissing: 'No local baseline — only counts are comparable.',
+  projectSyncDiffTruncated: 'Too many differences; showing the first {count}.',
+  projectSyncDiffEmpty: 'No visible differences.',
+  projectSyncOverride: 'Overwrite cloud',
+  projectSyncPullRedo: 'Pull then redo',
+  projectSyncSaveAs: 'Save as new series',
+  projectSyncMissing: '{count} media file(s) missing locally',
+  projectSyncMissingHint: 'Media never syncs. Recover files by importing the author project package.',
+  projectSyncPackageDir: 'Project package folder',
+  projectSyncInspect: 'Inspect',
+  projectSyncImportPackage: 'Import as new series',
+  projectSyncPackageDone: 'Imported "{name}" — {missing} file(s) still missing.',
+  projectSyncRevisions: 'Recent versions',
+  projectSyncRevisionsEmpty: 'Nothing submitted yet.',
+  projectSyncError: 'Sync failed',
+  projectSyncClose: 'Close',
+  projectSyncColField: 'Field',
+  projectSyncColYours: 'Yours',
+  projectSyncColTheirs: 'Cloud',
+  projectSyncCounts: '{assets} assets · {timelines} timelines · {workflows} workflows',
+  projectSyncBusy: 'Working…',
   saveSaved: 'Saved',
   saveSaving: 'Saving…',
   saveDirty: 'Unsaved changes',
@@ -3397,6 +3473,44 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceClonePickFile: '选择样本文件…',
   voiceCloneFilePicked: '已选：{name}',
   projectNone: '还没有剧集',
+  projectSyncPaneTitle: '云端同步',
+  projectSyncDesc: '只同步元数据，不等于备份；本地项目始终是唯一真源。',
+  projectSyncNoProject: '先选一个剧集。',
+  projectSyncSignedOut: '还没登录 www.threevideo.com：本地编辑照常，同步已禁用。',
+  projectSyncRefresh: '刷新',
+  projectSyncUnlinked: '还没绑定：首次提交会自动创建云端项目。',
+  projectSyncRemoteAhead: '云端有 v{revision}',
+  projectSyncBase: '本机基线 v{revision}',
+  projectSyncNoBase: '本机还没有基线',
+  projectSyncPush: '提交到云端',
+  projectSyncPull: '拉取为副本',
+  projectSyncPushed: '已提交 v{revision}',
+  projectSyncPulled: '已拉取为「{name}」',
+  projectSyncConflictTitle: '云端已被改过',
+  projectSyncYours: '我的版本',
+  projectSyncTheirs: '云端 v{revision}',
+  projectSyncDiffToggle: '字段级差异（只读）',
+  projectSyncDiffMissing: '本机没有基线，只能比条目计数。',
+  projectSyncDiffTruncated: '差异太多，只显示前 {count} 条。',
+  projectSyncDiffEmpty: '没有可见差异。',
+  projectSyncOverride: '覆盖云端',
+  projectSyncPullRedo: '拉取后重做',
+  projectSyncSaveAs: '另存为新项目',
+  projectSyncMissing: '本机缺 {count} 个素材文件',
+  projectSyncMissingHint: '媒体文件不随云端同步；用作者的项目包补回本机。',
+  projectSyncPackageDir: '项目包目录',
+  projectSyncInspect: '预检',
+  projectSyncImportPackage: '导入为新项目',
+  projectSyncPackageDone: '已导入「{name}」，还缺 {missing} 个文件。',
+  projectSyncRevisions: '最近版本',
+  projectSyncRevisionsEmpty: '还没有提交过。',
+  projectSyncError: '同步失败',
+  projectSyncClose: '关闭',
+  projectSyncColField: '字段',
+  projectSyncColYours: '我的',
+  projectSyncColTheirs: '云端',
+  projectSyncCounts: '{assets} 素材 · {timelines} 时间轴 · {workflows} 工作流',
+  projectSyncBusy: '处理中…',
   saveSaved: '已保存',
   saveSaving: '保存中…',
   saveDirty: '有未保存改动',

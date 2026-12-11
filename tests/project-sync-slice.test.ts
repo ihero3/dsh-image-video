@@ -43,10 +43,15 @@ describe('sync.json 切片（P2-3 L2 数据层）', () => {
       expect('file' in entry).toBe(false)
       expect('sha256' in entry).toBe(false)
     }
-    // 除素材外的段原样透传：以后 manifest 加字段会自动进切片，不会漏接
-    const { assets: _manifestAssets, missing: _missing, ...manifestRest } = manifest
-    const { assets: _sliceAssets, ...sliceRest } = slice
+    // 除素材、缺件清单与导出时刻外的段原样透传：以后 manifest 加字段会自动进切片，不会漏接
+    const { assets: _manifestAssets, missing: _missing, exportedAt: _exportedAt, summary: _summary, ...manifestRest } = manifest
+    const { assets: _sliceAssets, summary: sliceSummary, ...sliceRest } = slice
     expect(sliceRest).toEqual(manifestRest)
+    // `exportedAt` 是"这次导出发生在什么时候"，不属于项目内容：
+    // 留在切片里会让一个字都没改的项目每次提交都算出新哈希。
+    expect('exportedAt' in slice).toBe(false)
+    expect(sliceSummary).toBeDefined()
+    expect(Object.keys(sliceSummary ?? {})).not.toContain('exportedAt')
   })
 
   it('normalizeTimelineTracks：缺文件占位放行，空路径仍拒', () => {
