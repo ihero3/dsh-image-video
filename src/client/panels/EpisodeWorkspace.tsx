@@ -167,21 +167,22 @@ function splitSegmentText(text: string): string[] {
   return parts
 }
 
-/** 引用项重排：移动一项并重编号 1..n。 */
-function moveRef(refs: readonly SegmentRef[], index: number, delta: number): SegmentRef[] {
-  const target = index + delta
-  if (target < 0 || target >= refs.length) return [...refs]
-  const next = [...refs]
-  const [moved] = next.splice(index, 1)
-  if (moved === undefined) return [...refs]
-  next.splice(target, 0, moved)
-  return next.map((ref, position) => ({ ...ref, order: position + 1 }))
-}
+/**
+ * 按资源类型分组的引用顺序：角色 → 场景 → 服装 → 道具 → 其他素材。
+ * 与选择器的 RESOURCE_REF_GROUPS 同口径，只是把服装排在道具前（对应画面层级）。
+ */
+const REF_DISPLAY_GROUPS: readonly { readonly kind: ResourceKind; readonly titleKey: WorkbenchLocaleKey }[] = [
+  { kind: 'role', titleKey: 'segmentRefRoles' },
+  { kind: 'scene', titleKey: 'segmentRefScenes' },
+  { kind: 'costume', titleKey: 'segmentRefCostumes' },
+  { kind: 'prop', titleKey: 'segmentRefProps' },
+]
 
-/** 一排引用 chips：顺序号 + `[@n]` 插入按钮 + 上移/下移/移除。 */
+/** 一排引用 chips：按资源类型分节（空节不显示），序号与 `[@n]` 用 ref.order 保持与提示词一致。 */
 function refChips(
   props: {
     readonly refs: readonly SegmentRef[]
+    readonly resources: readonly ResourceRecord[]
     readonly owner: string
     readonly t: (key: WorkbenchLocaleKey) => string
     readonly label: (ref: SegmentRef) => string
@@ -193,67 +194,73 @@ function refChips(
     readonly onPreview?: (ref: SegmentRef) => void
   },
 ) {
-  const { refs, owner, t, label, onChange, onInsert, thumb, onPreview } = props
+  const { refs, resources, owner, t, label, onChange, onInsert, thumb, onPreview } = props
   if (refs.length === 0) return <span className="iv-meta">{t('segmentRefsEmpty')}</span>
+
+  // 每条引用解析到展示分组；素材引用与未知/失效资源归到「其他素材」
+  const kindOf = (ref: SegmentRef): ResourceKind | 'other' => {
+    if (ref.kind !== 'resource') return 'other'
+    return resources.find(resource => resource.id === ref.id)?.kind ?? 'other'
+  }
+  const sections: Array<{ title: string; entries: readonly SegmentRef[] }> = []
+  for (const group of REF_DISPLAY_GROUPS) {
+    const entries = refs.filter(ref => kindOf(ref) === group.kind)
+    if (entries.length > 0) sections.push({ title: t(group.titleKey), entries })
+  }
+  const others = refs.filter(ref => kindOf(ref) === 'other')
+  if (others.length > 0) sections.push({ title: t('segmentRefOthers'), entries: others })
+
   return (
     <ul className="iv-ref-list">
-      {refs.map((ref, index) => (
-        <li className="iv-ref-chip" key={`${ref.kind}:${ref.id}`} data-ref-chip={ref.id} data-ref-owner={owner}>
-          <span className="iv-ref-order">{index + 1}</span>
-          {onInsert === undefined ? null : (
-            <button
-              type="button"
-              className="iv-ref-open"
-              data-ref-token={index + 1}
-              title={t('refInsertToken').replace('{n}', String(index + 1))}
-              onClick={() => { onInsert(index + 1) }}
-            >
-              [@{index + 1}]
-            </button>
-          )}
-          {thumb?.(ref)}
-          {onPreview === undefined || ref.kind !== 'asset'
-            ? <span className="iv-ellipsis" title={label(ref)}>{label(ref)}</span>
-            : (
-              <button
-                type="button"
-                className="iv-ref-name"
-                data-ref-preview={`${ref.kind}:${ref.id}`}
-                title={`${t('refPreview')} · ${label(ref)}`}
-                onClick={() => { onPreview(ref) }}
-              >
-                <span className="iv-ellipsis" title={label(ref)}>{label(ref)}</span>
-              </button>
-            )}
-          <button
-            type="button"
-            className="iv-btn iv-btn--icon iv-btn--sm iv-ref-move iv-ref-move--up"
-            aria-label={t('moveUp')}
-            data-ref-up={index}
-            disabled={index === 0}
-            onClick={() => { onChange(moveRef(refs, index, -1)) }}
-          >
-            <Icon name="chevron" size={11} />
-          </button>
-          <button
-            type="button"
-            className="iv-btn iv-btn--icon iv-btn--sm iv-ref-move iv-ref-move--down"
-            aria-label={t('moveDown')}
-            data-ref-down={index}
-            disabled={index === refs.length - 1}
-            onClick={() => { onChange(moveRef(refs, index, 1)) }}
-          >
-            <Icon name="chevron" size={11} />
-          </button>
-          <button
-            type="button"
-            className="iv-btn iv-btn--icon iv-btn--sm"
-            aria-label={`${t('segmentRemove')} ${label(ref)}`}
-            data-ref-remove={index}
-            onClick={() => { onChange(refs.filter((_, position) => position !== index)) }}
-          >
-            <Icon name="trash" size={11} />
-          </button>
+      {sections.map(section => (
+        <li className="iv-ref-group" key={section.title} data-ref-group={section.title}>
+          <span className="iv-ref-group-title">{section.title}</span>
+          <ul className="iv-ref-group-items">
+            {section.entries.map(ref => {
+              // order 是规范槽位（从 1 起），失效数据兜底为当前数组位置
+              const index = refs.indexOf(ref)
+              const order = ref.order > 0 ? ref.order : index + 1
+              return (
+                <li className="iv-ref-chip" key={`${ref.kind}:${ref.id}`} data-ref-chip={ref.id} data-ref-owner={owner} data-ref-order={order}>
+                  <span className="iv-ref-order">{order}</span>
+                  {onInsert === undefined ? null : (
+                    <button
+                      type="button"
+                      className="iv-ref-open"
+                      data-ref-token={order}
+                      title={t('refInsertToken').replace('{n}', String(order))}
+                      onClick={() => { onInsert(order) }}
+                    >
+                      [@{order}]
+                    </button>
+                  )}
+                  {thumb?.(ref)}
+                  {onPreview === undefined || ref.kind !== 'asset'
+                    ? <span className="iv-ellipsis" title={label(ref)}>{label(ref)}</span>
+                    : (
+                      <button
+                        type="button"
+                        className="iv-ref-name"
+                        data-ref-preview={`${ref.kind}:${ref.id}`}
+                        title={`${t('refPreview')} · ${label(ref)}`}
+                        onClick={() => { onPreview(ref) }}
+                      >
+                        <span className="iv-ellipsis" title={label(ref)}>{label(ref)}</span>
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--icon iv-btn--sm"
+                    aria-label={`${t('segmentRemove')} ${label(ref)}`}
+                    data-ref-remove={index}
+                    onClick={() => { onChange(refs.filter((_, position) => position !== index)) }}
+                  >
+                    <Icon name="trash" size={11} />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         </li>
       ))}
     </ul>
@@ -1470,6 +1477,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                 <div className="iv-ref-row">
                   {refChips({
                     refs: segment.refs,
+                    resources,
                     owner: segmentOwner,
                     t,
                     label: labelOf,
@@ -2053,6 +2061,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                             <div className="iv-ref-row">
                               {refChips({
                                 refs: shot.refs,
+                                resources,
                                 owner: `shot:${shot.id}`,
                                 t,
                                 label: labelOf,

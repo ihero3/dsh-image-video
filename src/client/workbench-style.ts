@@ -760,8 +760,6 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-ref-role{font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);letter-spacing:.06em;color:var(--iv-tx3);text-transform:uppercase}
 .iv-ref-chip .iv-btn{width:18px;height:18px;padding:0;border-color:transparent;background:transparent;color:var(--iv-tx3)}
 .iv-ref-chip .iv-btn:hover:not(:disabled){color:var(--iv-tx);background:var(--iv-panel-3)}
-.iv-ref-move--up .iv-ico{transform:rotate(-90deg)}
-.iv-ref-move--down .iv-ico{transform:rotate(90deg)}
 
 /* ============ F3 生成进度 ============ */
 .iv-genprog{display:flex;align-items:center;gap:var(--iv-sp-4);flex-wrap:wrap}
@@ -1405,7 +1403,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sb-shot-body{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
 /* 镜头提示词与引用列：有引用时右列展开，提示词区自动收缩 */
 .iv-shot-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--iv-sp-2);align-items:start}
-.iv-shot-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,28%,300px)}
+.iv-shot-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(240px,42%,520px)}
 .iv-shot-prompt-main{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
 /* 提示词 label 在纵向 flex 里不能被 flex-basis 撑高，否则输入框与模型行之间空一大块 */
 .iv-shot-prompt-main>.iv-sb-field{flex:0 0 auto}
@@ -1475,6 +1473,16 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-dur-row{display:flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-dur-row .iv-input{width:56px;flex:0 0 56px}
 .iv-ref-row{display:flex;gap:var(--iv-sp-2);align-items:center;flex-wrap:wrap}
+/* 引用列表占满所在栏：名称靠左、中间留白（长名字可展开）、删除按钮贴右缘无残留空隙 */
+.iv-ref-row .iv-ref-list{flex:1 1 auto;min-width:0}
+.iv-ref-chip{padding:0}
+.iv-ref-chip .iv-ref-name{flex:1 1 auto}
+.iv-ref-chip > .iv-ellipsis{flex:1 1 auto}
+.iv-ref-chip .iv-ellipsis{max-width:none}
+/* 引用按资源类型分节：角色/场景/服装/道具/其他，空节不渲染 */
+.iv-ref-list>.iv-ref-group{display:block;width:100%;padding:0}
+.iv-ref-group-title{display:block;margin-bottom:2px;font-size:var(--iv-fs-micro);color:var(--iv-tx3);letter-spacing:.04em}
+.iv-ref-group-items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--iv-sp-1)}
 .iv-ref-hint{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .iv-ref-pop{position:relative;display:inline-flex;margin-left:auto}
 .iv-ref-pop .iv-pop-panel{width:min(320px,80vw);padding:8px}

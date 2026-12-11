@@ -878,6 +878,7 @@ export type WorkbenchLocaleKey =
   | 'segmentRefScenes'
   | 'segmentRefProps'
   | 'segmentRefCostumes'
+  | 'segmentRefOthers'
   | 'segmentGenerateAllImages'
   | 'segmentGenerateAllVideos'
   | 'segmentGenerateAllImagesDone'
@@ -906,8 +907,6 @@ export type WorkbenchLocaleKey =
   | 'shotVideoQueued'
   | 'shotGenerateFailed'
   | 'refInsertToken'
-  | 'moveUp'
-  | 'moveDown'
   | 'brandName'
   | 'brandTagline'
   | 'dockTitle'
@@ -2657,6 +2656,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRefScenes: 'Scenes',
   segmentRefProps: 'Props',
   segmentRefCostumes: 'Costumes',
+  segmentRefOthers: 'Other',
   segmentGenerateAllImages: 'Generate all images',
   segmentGenerateAllVideos: 'Generate all videos',
   segmentGenerateAllImagesDone: 'Generated {done}/{total} images.',
@@ -2685,8 +2685,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotVideoQueued: 'Shot {n} video queued — follow the task list.',
   shotGenerateFailed: 'Generation failed',
   refInsertToken: 'Append [@{n}] to the prompt',
-  moveUp: 'Move up',
-  moveDown: 'Move down',
   brandName: 'Three Video',
   brandTagline: 'Media production workbench',
   dockTitle: 'Media studio',
@@ -4402,6 +4400,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRefScenes: '场景',
   segmentRefProps: '道具',
   segmentRefCostumes: '服装',
+  segmentRefOthers: '其他素材',
   segmentGenerateAllImages: '一键生成图片',
   segmentGenerateAllVideos: '一键生成视频',
   segmentGenerateAllImagesDone: '已生成 {done}/{total} 张图片。',
@@ -4430,8 +4429,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotVideoQueued: '镜头 {n} 视频已提交，去任务列表看进度。',
   shotGenerateFailed: '生成失败',
   refInsertToken: '把 [@{n}] 追加到提示词',
-  moveUp: '上移',
-  moveDown: '下移',
   brandName: 'Three Video',
   brandTagline: '三视创作工作台',
   dockTitle: '三视创作',
