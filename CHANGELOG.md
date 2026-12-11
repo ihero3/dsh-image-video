@@ -1,3 +1,11 @@
+## 修复：打开目录成功却报「操作失败」（插件，2026-12-11）
+
+用户点技能库「打开目录」后资源管理器已经弹出，界面却提示 `操作失败: 无法唤起文件管理器（explorer）：Command failed: explorer ...`。根因：Windows 的 `explorer` 唤起成功时退出码常为 1，`execFile` 折成 `Command failed` 错误；`revealFile` 早就把这个组合当成功，但 `revealDirectory` 的默认执行器与 catch 分支都没认，于是窗口开了仍报错。
+
+- `src/host/reveal.ts`：抽 `explorerExitOneIsSuccess()` 统一口径——只有 win32 + explorer + 退出码严格等于数字 1 才算成功；默认执行器的 `execFile` 分支与 spawn 分支共用它，`revealDirectory` 的 catch 与 `revealFile` 也共用，避免两边各写一份。其他退出码、ENOENT、字符串 `'1'` 仍如实报失败。
+- 用例：`tests/host-reveal.test.ts` 补注入 runner 的退出码 1 与误判护栏；新增 `tests/host-reveal-exit-code.test.ts` mock `node:child_process`，专测默认执行器（替身 runner 证明不了默认执行器的行为）。真机 `revealDirectory()` 返回 `ok:true`。
+- 验证：typecheck 0 错；定向 9/9；tsdown + check:bundle 绿（入口 raw 34,167 B / gzip 11,019 B，总产物 93%/93%）。**改动尚未提交，宿主进程需重启**才生效。
+
 ## 新增：云端技能条目浏览与单条导入（插件，2026-12-11）
 
 云端库此前只列**包**，而生产库里 903 条 liblib.tv 技能是散条（种子没有 packs），界面上一条都看不到——不是导入失败，是缺消费端。本次按「条目浏览 + 分类选择 + 单条导入」补上：
