@@ -10,6 +10,17 @@ L2 的服务端与客户端都已在 123 上线，恢复演练与多账号真机
 - **回滚闸门**：283 只建新表且全部 `IF NOT EXISTS`，旧二进制不认这三张表也不报错，回滚只需换回二进制 + 重启。
 - **未做**：L2-7 删库恢复演练；L2-1~L2-6 需要两份真实 www 登录态（A 提交 / B 拉取 / viewer 只读）。
 
+### L2-1~L2-6 服务端验收（同日，23/23 通过）
+
+`deploy/l2-acceptance.py` 在生产机本机跑，用三个 `l2drill-` 前缀的一次性测试账号，`finally` 无条件清理（实测残留 projects/users 均 0）：
+
+- 建项目 201 + 同 `clientKey` 幂等；A 连提 3 次得 revision 1/2/3，B `?revision=2` 拿 v3、`?revision=3` 得 **304**。
+- 过期 `baseRevision` → **409 SYNC_CONFLICT**，`current.revision=3`、双方 `summary` 齐全、带回远端 `syncJson`；重放 3 次远端 revision 不变。
+- 非成员 GET **404**、viewer 提交 **403 `FORBIDDEN_ROLE`**、viewer 可读；连提 12 次 `GET revisions` 只回最近 10 条且不含正文。
+- 恰好 2,097,152 字节接受、2,099,200 字节 **413 SYNC_TOO_LARGE**；未登录 401。
+
+关键手法：`TokenVersion` 不是数据库列，而是 `sha256(lower(email)+"\n"+password_hash)` 前 8 字节的指纹（`resolvedTokenVersion`），`BindingHash` 为空时会话绑定跳过——所以专用测试账号 + 自签 HS256 就能跑完整矩阵，不需要任何真实登录态。两个失败都是脚本自身 bug（忘加 B 为成员、2 MB 按字符数而非 UTF-8 字节数构造）。
+
 ### L2-7 恢复演练（同日，已通过）
 
 `deploy/restore-drill.sh` 在 123 上真跑，把上线前备份还原到临时库 `sub2api_restore_probe`：351 M / 140 表 / **144 s** / 退出码 0 / 零错误；users 166、reviews 1、review_targets 2、review_notes 2、skill_definitions 907、skill_packs 1 与生产逐一相等；还原后停在 382（备份早于 283 共 67 秒，属正确状态），补跑 283 后三表 + 9 索引就位，临时库自检 `INSERT → UPDATE revision=1` 通过后删除、残留 0；生产库全程 383 条未受影响。
