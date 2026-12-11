@@ -11,6 +11,7 @@
  * @module dsh-image-video/workbench/skill-cloud
  */
 import { buildSkillPack, type SkillPack, type SkillPackPromptEntry, type SkillPackSkillEntry, type SkillPackWorkflowEntry } from './skill-pack.ts'
+import type { SkillKind } from './skills.ts'
 
 /** 云端包列表里的一条（列表端点不返回成员，只给元数据）。 */
 export interface CloudPackSummary {
@@ -191,6 +192,65 @@ function packSummary(raw: unknown, path: string): CloudPackSummary {
 export async function listCloudPacks(req: SkillCloudRequest): Promise<readonly CloudPackSummary[]> {
   const body = record(await getJson(`${base(req)}/api/v1/skills/packs`, req), 'packs 响应')
   return array(body.packs, 'packs').map((raw, index) => packSummary(raw, `packs[${index}]`))
+}
+
+/**
+ * 云端单条技能条目（未打包的散条，B6）。
+ *
+ * `prompt` 一并取回：服务端没有「按 slug 取单条」的端点，宿主拿到整批后按 slug
+ * 建索引，单条导入时才不会为一条再拉一次 11MB 的清单。界面只收元数据摘要，
+ * 正文不进渲染进程。
+ */
+export interface CloudDefinition {
+  readonly slug: string
+  readonly kind: SkillKind
+  readonly name: string
+  readonly description: string
+  readonly prompt: string
+  readonly version: string
+  readonly origin: string
+  readonly labels: readonly string[]
+  readonly sourceUrl?: string
+}
+
+function definitionFrom(raw: unknown, path: string): CloudDefinition {
+  const item = record(raw, path)
+  const slug = text(item.slug ?? item.id, `${path}.slug`)
+  const kind = text(item.kind, `${path}.kind`)
+  if (kind !== 'director' && kind !== 'reverse') {
+    throw new Error(`云端技能库返回的 ${path}.kind 不是 director / reverse`)
+  }
+  const sourceUrl = optionalText(item.sourceUrl, `${path}.sourceUrl`)
+  const labels = item.labels === undefined || item.labels === null
+    ? []
+    : [...new Set(array(item.labels, `${path}.labels`)
+      .filter((label): label is string => typeof label === 'string' && label.trim() !== '')
+      .map(label => label.trim()))]
+  return {
+    slug,
+    kind,
+    name: text(item.name, `${path}.name`),
+    description: optionalText(item.description, `${path}.description`) ?? '',
+    prompt: text(item.prompt, `${path}.prompt`),
+    version: optionalText(item.version, `${path}.version`) ?? '',
+    origin: optionalText(item.origin, `${path}.origin`) ?? '',
+    labels,
+    ...sourceUrl === undefined ? {} : { sourceUrl },
+  }
+}
+
+/**
+ * `GET /api/v1/skills/definitions?limit=1000`：列出所有可见的散条技能（B6）。
+ *
+ * 服务端目前只有 limit 没有 offset；一次取满 1000（覆盖当前 907 条）再由界面
+ * 做分类 / 搜索 / 分页，比每次切分类都重拉一遍大 JSON 划算。上限是硬约束，
+ * 真超过 1000 条时应由服务端补分页，不能把 limit 无限放大。
+ */
+export async function listCloudDefinitions(req: SkillCloudRequest & { readonly limit?: number }): Promise<readonly CloudDefinition[]> {
+  const requested = req.limit === undefined ? 1000 : Math.floor(req.limit)
+  const limit = Number.isFinite(requested) ? Math.max(1, Math.min(1000, requested)) : 1000
+  const body = record(await getJson(`${base(req)}/api/v1/skills/definitions?limit=${limit}`, req), 'definitions 响应')
+  return array(body.skills, 'skills').map((raw, index) => definitionFrom(raw, `skills[${index}]`))
 }
 
 /**

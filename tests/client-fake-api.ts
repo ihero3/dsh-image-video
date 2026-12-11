@@ -15,7 +15,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillSubmissionView, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -118,6 +118,8 @@ export function fakeApi(options: {
   skills?: SkillRecord[]
   /** `B3` 云端库替身：可见包列表与点导入时返回的原料。 */
   cloudPacks?: readonly CloudPackSummary[]
+  /** `B6` 云端散条技能替身：`prompt` 在假宿主里可见，真宿主只留在宿主缓存。 */
+  cloudDefinitions?: readonly (CloudSkillDefinitionView & { readonly prompt?: string })[]
   cloudBundle?: CloudPackBundle
   cloudError?: string
   /** `B4` 订阅清单初始内容（测试替身）；导入成功后替身会自己追加一条。 */
@@ -145,6 +147,8 @@ export function fakeApi(options: {
   /** 双技能库（内存态）。 */
   const skillRecords: SkillRecord[] = [...(options.skills ?? [])]
   let skillSequence = skillRecords.length
+  /** `B6`：已经点过「导入此条」的 slug（断言界面确实走了单条导入）。 */
+  const importedDefinitions: string[] = []
   /** `B5`：投稿请求留档，用例据此断言"投了什么、投给哪个团队"。 */
   const submittedPacks: { readonly teamId: number; readonly path?: string; readonly base64?: string }[] = []
   /** `B5`：待审队列（内存态）——审核通过后从队列里消失，与真实服务端同语义。 */
@@ -1195,6 +1199,40 @@ export function fakeApi(options: {
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
       return options.cloudPacks ?? []
     },
+    listCloudSkillDefinitions: async () => {
+      calls.push('skills/cloud-definitions')
+      if (options.cloudError !== undefined) throw new Error(options.cloudError)
+      return (options.cloudDefinitions ?? []).map(entry => ({
+        slug: entry.slug, kind: entry.kind, name: entry.name, description: entry.description,
+        version: entry.version, origin: entry.origin, labels: entry.labels,
+        ...entry.sourceUrl === undefined ? {} : { sourceUrl: entry.sourceUrl },
+      }))
+    },
+    importCloudSkillDefinition: async input => {
+      calls.push('skills/cloud-import-definition')
+      if (options.cloudError !== undefined) throw new Error(options.cloudError)
+      importedDefinitions.push(input.slug)
+      const definition = (options.cloudDefinitions ?? []).find(entry => entry.slug === input.slug)
+      if (definition === undefined) throw new Error(`云端技能条目不存在：${input.slug}`)
+      let id = definition.slug
+      let copy = 0
+      while (skillRecords.some(skill => skill.id === id)) {
+        copy += 1
+        id = `${definition.slug}-copy-${copy}`
+      }
+      const now = new Date().toISOString()
+      const skill: SkillRecord = {
+        schemaVersion: 1, id, kind: definition.kind,
+        name: copy === 0 ? definition.name : `${definition.name}（导入${copy}）`,
+        description: definition.description,
+        prompt: definition.prompt ?? '云端提示词',
+        builtin: false, enabled: true,
+        source: definition.sourceUrl ?? `cloud:${definition.slug}`,
+        createdAt: now, updatedAt: now,
+      }
+      skillRecords.push(skill)
+      return { skill, copied: copy > 0 }
+    },
     listCloudSkillSubscriptions: async () => {
       calls.push('skills/cloud-subscriptions')
       if (options.cloudError !== undefined) throw new Error(options.cloudError)
@@ -1756,7 +1794,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

@@ -8,14 +8,14 @@
  * 域层与宿主决定——界面只把预检结果摆出来（条数、会生成副本的条目、被拒条目），
  * 用户点"确认导入"才真的写。打包是写盘动作，导出后把落盘路径如实显示出来。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '../icons.tsx'
 import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
 import type {
-  CloudSkillPackSyncView, CloudSkillReviewView, CloudSkillSubmissionView, CloudSkillSubmitView,
-  SkillPackExportView, SkillPackImportView,
+  CloudSkillDefinitionImportView, CloudSkillDefinitionView, CloudSkillPackSyncView, CloudSkillReviewView,
+  CloudSkillSubmissionView, CloudSkillSubmitView, SkillPackExportView, SkillPackImportView,
 } from '../api.ts'
 import type { SkillPackInspection } from '../../workbench/skill-pack.ts'
 import type { CloudPackSummary, CloudSubscription, CloudTeam } from '../../workbench/skill-cloud.ts'
@@ -66,6 +66,16 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [cloudError, setCloudError] = useState<string | undefined>(undefined)
   const [cloudBusy, setCloudBusy] = useState<string | undefined>(undefined)
   const [cloudImported, setCloudImported] = useState<CloudSkillPackSyncView | undefined>(undefined)
+  /** 散条技能（B6）：宿主缓存整批、界面只收元数据；分类/搜索/分页都在本地做。 */
+  const [definitions, setDefinitions] = useState<readonly CloudSkillDefinitionView[]>([])
+  const [definitionsLoading, setDefinitionsLoading] = useState(false)
+  const [definitionsError, setDefinitionsError] = useState<string | undefined>(undefined)
+  const [defKind, setDefKind] = useState<'all' | SkillKind>('all')
+  const [defLabel, setDefLabel] = useState('all')
+  const [defQuery, setDefQuery] = useState('')
+  const [defVisible, setDefVisible] = useState(30)
+  const [defBusy, setDefBusy] = useState<string | undefined>(undefined)
+  const [defImported, setDefImported] = useState<CloudSkillDefinitionImportView | undefined>(undefined)
   /** 投稿（B5）：选团队 + 本地包路径；投出去的是待审包，本地库一个字节都不改。 */
   const [teams, setTeams] = useState<readonly CloudTeam[]>([])
   const [teamId, setTeamId] = useState<number | undefined>(undefined)
@@ -106,6 +116,20 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       setCloudSubs(await api.listCloudSkillSubscriptions())
     } catch {
       setCloudSubs([])
+    }
+  }
+
+  /** 云端散条技能：失败清空列表并说明原因，不拿上一账号的缓存冒充当前可见条目。 */
+  const loadDefinitions = async (force = false): Promise<void> => {
+    setDefinitionsLoading(true)
+    setDefinitionsError(undefined)
+    try {
+      setDefinitions(await api.listCloudSkillDefinitions({ force }))
+    } catch (thrown) {
+      setDefinitions([])
+      setDefinitionsError(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+    } finally {
+      setDefinitionsLoading(false)
     }
   }
 
@@ -309,6 +333,27 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     }
   }
 
+  /** 单条导入：同 id 已被本地占用时宿主生成副本，绝不覆盖用户改过的版本。 */
+  const importDefinition = async (entry: CloudSkillDefinitionView): Promise<void> => {
+    setDefBusy(entry.slug)
+    setDefImported(undefined)
+    try {
+      const result = await api.importCloudSkillDefinition({ slug: entry.slug })
+      setDefImported(result)
+      onNotice(
+        t(result.copied ? 'skillCloudImportedOneCopy' : 'skillCloudImportedOne').replace('{name}', result.skill.name),
+        'info',
+      )
+      // 导入落在当前 kind 库；切回对应页签就能看到它。
+      await load(result.skill.kind)
+      await onSkillsChanged()
+    } catch (thrown) {
+      onNotice(`${t('skillCloudFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setDefBusy(undefined)
+    }
+  }
+
   /** 导入后刷新列表，并让依赖启用状态的界面一起更新。 */
   const importSkill = async (): Promise<void> => {
     const trimmed = source.trim()
@@ -460,6 +505,38 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     }
   }
 
+  /**
+   * 分类只取内容类标签：作者名和 director/reverse 已经分别有搜索与页签，
+   * 摆成一堆 chip 只会把真正有用的「分镜 / 通用 / 视频」挤下去。
+   */
+  const definitionCategories = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of definitions) {
+      for (const label of entry.labels) {
+        if (label.startsWith('作者:') || label === '导演库' || label === '逆向库' || label === '内置') continue
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+      }
+    }
+    return [...counts.entries()]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .slice(0, 10)
+      .map(([label, count]) => ({ label, count }))
+  }, [definitions])
+
+  const filteredDefinitions = useMemo(() => {
+    const needle = defQuery.trim().toLocaleLowerCase()
+    return definitions.filter(entry => {
+      if (defKind !== 'all' && entry.kind !== defKind) return false
+      if (defLabel !== 'all' && !entry.labels.includes(defLabel)) return false
+      if (needle === '') return true
+      return `${entry.name} ${entry.description} ${entry.slug} ${entry.labels.join(' ')}`
+        .toLocaleLowerCase().includes(needle)
+    })
+  }, [definitions, defKind, defLabel, defQuery])
+
+  // 换筛选就回到第一页，否则从 60 条切到只剩 3 条时按钮还以为自己有下一页。
+  useEffect(() => { setDefVisible(30) }, [defKind, defLabel, defQuery])
+
   return (
     <div className="iv-skill-library" data-skill-library="true">
       <span className="iv-meta">{t('skillsPaneDesc')}</span>
@@ -485,7 +562,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
             aria-selected={cloud}
             className={`iv-btn iv-btn--sm${cloud ? ' iv-btn--acc' : ''}`}
             data-skill-cloud-tab="true"
-            onClick={() => { setCloud(true); void loadCloud(); void loadTeams() }}
+            onClick={() => { setCloud(true); void loadCloud(); void loadTeams(); void loadDefinitions() }}
           >
             {t('skillCloudTab')}
           </button>
@@ -494,8 +571,13 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           type="button"
           className="iv-btn iv-btn--ghost iv-btn--sm"
           data-skills-refresh="true"
-          disabled={cloud ? cloudLoading : loading}
-          onClick={() => { void (cloud ? loadCloud() : load(kind)) }}
+          disabled={cloud ? cloudLoading || definitionsLoading : loading}
+          onClick={() => {
+            if (!cloud) { void load(kind); return }
+            void loadCloud()
+            void loadTeams()
+            void loadDefinitions(true)
+          }}
         >
           {t('skillsRefresh')}
         </button>
@@ -560,6 +642,130 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                   )
                 })}
           </div>
+
+          {/* 散条技能（B6）：903 条 liblib.tv 技能没被打进任何包，这里才是它们的入口。 */}
+          <section className="iv-skill-cloud-defs" data-skill-cloud-definitions="true">
+            <span className="iv-meta">
+              {t('skillCloudDefinitionsTitle').replace('{count}', String(definitions.length))}
+            </span>
+            <span className="iv-meta">{t('skillCloudDefinitionsDesc')}</span>
+            {definitionsError === undefined ? null : (
+              <div className="iv-alert" data-skill-cloud-definitions-error="true" role="alert">
+                <Icon name="alert" size={12} />
+                <span>{definitionsError}</span>
+              </div>
+            )}
+            <div className="iv-skill-tabs" data-skill-cloud-def-kind-filter="true" role="tablist">
+              <button
+                type="button" role="tab" aria-selected={defKind === 'all'}
+                className={`iv-btn iv-btn--sm${defKind === 'all' ? ' iv-btn--acc' : ''}`}
+                data-skill-cloud-def-kind="all"
+                onClick={() => { setDefKind('all') }}
+              >
+                {t('skillCloudCategoryAll')}
+              </button>
+              {(['director', 'reverse'] as const).map(candidate => (
+                <button
+                  key={candidate}
+                  type="button" role="tab" aria-selected={defKind === candidate}
+                  className={`iv-btn iv-btn--sm${defKind === candidate ? ' iv-btn--acc' : ''}`}
+                  data-skill-cloud-def-kind={candidate}
+                  onClick={() => { setDefKind(candidate) }}
+                >
+                  {t(KIND_META[candidate].label)}
+                </button>
+              ))}
+            </div>
+            <input
+              className="iv-input"
+              data-skill-cloud-def-search="true"
+              value={defQuery}
+              placeholder={t('skillCloudDefSearchPlaceholder')}
+              aria-label={t('skillCloudDefSearchPlaceholder')}
+              onChange={event => { setDefQuery(event.target.value) }}
+            />
+            <div className="iv-skill-tabs" data-skill-cloud-def-categories="true">
+              <button
+                type="button"
+                className={`iv-btn iv-btn--sm${defLabel === 'all' ? ' iv-btn--acc' : ''}`}
+                data-skill-cloud-def-label="all"
+                onClick={() => { setDefLabel('all') }}
+              >
+                {t('skillCloudCategoryAll')}
+              </button>
+              {definitionCategories.map(category => (
+                <button
+                  key={category.label}
+                  type="button"
+                  className={`iv-btn iv-btn--sm${defLabel === category.label ? ' iv-btn--acc' : ''}`}
+                  data-skill-cloud-def-label={category.label}
+                  onClick={() => { setDefLabel(category.label) }}
+                >
+                  {`${category.label} (${category.count})`}
+                </button>
+              ))}
+            </div>
+            <div className="iv-prompt-lib" data-skill-cloud-def-list="true">
+              {definitionsLoading
+                ? <span className="iv-meta" data-skill-cloud-def-loading="true">{t('skillsRefresh')}…</span>
+                : filteredDefinitions.length === 0
+                  ? <span className="iv-meta" data-skill-cloud-def-empty="true">{t('skillCloudDefEmpty')}</span>
+                  : filteredDefinitions.slice(0, defVisible).map(entry => {
+                      const category = entry.labels.find(label =>
+                        !label.startsWith('作者:') && label !== 'liblib.tv' && label !== '内置'
+                        && label !== '导演库' && label !== '逆向库')
+                      return (
+                        <div className="iv-prompt-row" key={entry.slug} data-skill-cloud-def-item={entry.slug}>
+                          <span
+                            className="iv-ellipsis"
+                            title={entry.description === '' ? entry.name : `${entry.name}：${entry.description}`}
+                          >
+                            {entry.name}
+                          </span>
+                          <span className="iv-chip">
+                            {t(entry.kind === 'director' ? 'skillKindDirector' : 'skillKindReverse')}
+                          </span>
+                          <span className="iv-chip">{category ?? entry.origin}</span>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--sm"
+                            data-skill-cloud-def-import={entry.slug}
+                            disabled={defBusy !== undefined}
+                            onClick={() => { void importDefinition(entry) }}
+                          >
+                            {t('skillCloudImportOne')}
+                          </button>
+                        </div>
+                      )
+                    })}
+            </div>
+            <div className="iv-meta" data-skill-cloud-def-count="true">
+              {t('skillCloudDefCount')
+                .replace('{shown}', String(Math.min(defVisible, filteredDefinitions.length)))
+                .replace('{total}', String(filteredDefinitions.length))}
+            </div>
+            {filteredDefinitions.length <= defVisible
+              ? null
+              : (
+                  <button
+                    type="button"
+                    className="iv-btn iv-btn--ghost iv-btn--sm"
+                    data-skill-cloud-def-more="true"
+                    onClick={() => { setDefVisible(count => count + 30) }}
+                  >
+                    {t('skillCloudDefMore')}
+                  </button>
+                )}
+            {defImported === undefined ? null : (
+              <div className="iv-skill-pack-preview" data-skill-cloud-def-imported="true">
+                <span className="iv-meta">
+                  {t(defImported.copied ? 'skillCloudImportedOneCopy' : 'skillCloudImportedOne')
+                    .replace('{name}', defImported.skill.name)}
+                </span>
+              </div>
+            )}
+          </section>
+
           {cloudImported === undefined
             ? null
             : (

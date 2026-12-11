@@ -39,10 +39,10 @@ import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
 import {
-  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudPacks, listCloudSubmissions,
+  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudDefinitions, listCloudPacks, listCloudSubmissions,
   listCloudSubscriptions, listCloudTeams, promoteCloudPack, reviewCloudSubmission, submitCloudPack,
   subscribeCloudPack,
-  type CloudPackSummary,
+  type CloudDefinition, type CloudPackSummary,
 } from '../workbench/skill-cloud.ts'
 import {
   addCloudMember, createCloudProject, deleteCloudMedia, listCloudMedia, listCloudProjects, listCloudRevisions,
@@ -502,6 +502,43 @@ async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
     throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
   }
   return bearer
+}
+
+/**
+ * 云端散条技能清单按登录态缓存一份（B6）。
+ *
+ * 服务端一次给回全部条目且正文很长（当前 907 条约 11MB）；切分类、搜索、单条导入
+ * 都从这份缓存取，不在宿主进程里反复拉。换账号必须重拉——旧账号可见的条目不能
+ * 借给新账号用。`force` 只用于面板的「刷新」，拉取失败时旧缓存原样留着。
+ */
+interface CloudDefinitionCache {
+  readonly bearer: string
+  readonly definitions: readonly CloudDefinition[]
+  readonly bySlug: ReadonlyMap<string, CloudDefinition>
+}
+const cloudDefinitionCaches = new WeakMap<WorkbenchRpcDeps, CloudDefinitionCache>()
+
+async function cachedCloudDefinitions(
+  deps: WorkbenchRpcDeps,
+  signal: AbortSignal | undefined,
+  force = false,
+): Promise<CloudDefinitionCache> {
+  const bearer = await cloudBearer(deps)
+  const cached = cloudDefinitionCaches.get(deps)
+  if (!force && cached?.bearer === bearer) return cached
+  const definitions = await listCloudDefinitions({
+    baseUrl: cloudBaseUrl(deps),
+    bearer,
+    ...deps.cloudFetch === undefined ? {} : { fetch: deps.cloudFetch },
+    ...signal === undefined ? {} : { signal },
+  })
+  const next: CloudDefinitionCache = {
+    bearer,
+    definitions,
+    bySlug: new Map(definitions.map(entry => [entry.slug, entry])),
+  }
+  cloudDefinitionCaches.set(deps, next)
+  return next
 }
 
 /** 云项目复用同一登录态，但文案要说清是项目同步，不能报成技能库。 */
@@ -2586,6 +2623,44 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...signal === undefined ? {} : { signal },
       })
       return { packs }
+    }
+    // ---- 云端散条技能（B6）：列条目 → 按 slug 单条导入 ----------------------------
+    // 服务端只给"整批条目"端点（没有按 slug 取单条），宿主按登录态缓存整批；
+    // 正文不回给界面，只在本地导入时从缓存里取。
+    case 'skills/cloud-definitions': {
+      const cache = await cachedCloudDefinitions(deps, signal, field(payload, 'force') === true)
+      return {
+        definitions: cache.definitions.map(entry => ({
+          slug: entry.slug, kind: entry.kind, name: entry.name, description: entry.description,
+          version: entry.version, origin: entry.origin, labels: entry.labels,
+          ...entry.sourceUrl === undefined ? {} : { sourceUrl: entry.sourceUrl },
+        })),
+        total: cache.definitions.length,
+      }
+    }
+    case 'skills/cloud-import-definition': {
+      const slug = text(payload, 'slug')
+      const cache = await cachedCloudDefinitions(deps, signal)
+      const definition = cache.bySlug.get(slug)
+      if (definition === undefined) throw new Error(`云端没有这条技能：${slug}`)
+      const library = skillLibraryFor(deps)
+      const existing = new Set((await library.list()).map(skill => skill.id))
+      let id = definition.slug
+      let copy = 0
+      while (existing.has(id)) {
+        copy += 1
+        id = `${definition.slug}-copy-${copy}`
+      }
+      // 同 id 一律生成副本：云端重导入不能把用户在本机改过的版本盖掉。
+      const skill = await library.save({
+        id,
+        kind: definition.kind,
+        name: copy === 0 ? definition.name : `${definition.name}（导入${copy}）`,
+        description: definition.description,
+        prompt: definition.prompt,
+        source: definition.sourceUrl ?? `cloud:${definition.slug}`,
+      })
+      return { skill, copied: copy > 0 }
     }
     case 'skills/cloud-sync': {
       const bearer = await cloudBearer(deps)

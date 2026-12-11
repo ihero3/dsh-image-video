@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
-  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudPacks, listCloudSubmissions,
+  buildCloudPack, getCloudPackBundle, getCloudSubmission, listCloudDefinitions, listCloudPacks, listCloudSubmissions,
   listCloudSubscriptions, listCloudTeams, promoteCloudPack, reviewCloudSubmission, submitCloudPack,
   subscribeCloudPack,
   type CloudPackBundle,
@@ -44,6 +44,37 @@ describe('云端技能库协议层（B3）', () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://example.test/api/v1/skills/packs')
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok-1')
+  })
+
+  it('散条技能打 definitions 端点，limit 封顶 1000，标签去重但正文保留', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      skills: [{
+        kind: 'director', id: 'libtv-abc', slug: 'libtv-abc', name: '分镜助手', description: '拆镜头',
+        prompt: '你是导演', version: '1.0.0', origin: 'liblib.tv',
+        sourceUrl: 'https://www.liblib.tv/skill/share?uuid=abc',
+        labels: ['liblib.tv', '分镜', '分镜', '', 42, '作者:张三'],
+      }],
+      total: 1,
+    }))
+    const entries = await listCloudDefinitions({
+      baseUrl: 'https://example.test/', bearer: 'tok-1', limit: 5000,
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://example.test/api/v1/skills/definitions?limit=1000')
+    expect(entries).toEqual([{
+      slug: 'libtv-abc', kind: 'director', name: '分镜助手', description: '拆镜头', prompt: '你是导演',
+      version: '1.0.0', origin: 'liblib.tv', labels: ['liblib.tv', '分镜', '作者:张三'],
+      sourceUrl: 'https://www.liblib.tv/skill/share?uuid=abc',
+    }])
+  })
+
+  it('散条技能的 kind 非 director/reverse 直接拒，不喂给本地技能库', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      skills: [{ kind: 'other', id: 'x', slug: 'x', name: '坏条目', prompt: '正文' }],
+    }))
+    await expect(listCloudDefinitions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('skills[0].kind')
   })
 
   it('取包时 version 走查询串，空 category / fields 不下发，nodes / edges 落成数组', async () => {

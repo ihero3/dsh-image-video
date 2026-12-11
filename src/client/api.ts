@@ -805,6 +805,24 @@ export interface SkillPackImportView {
   readonly rejected: readonly { readonly path: string; readonly reason: string }[]
 }
 
+/** 云端散条技能（B6）：宿主只回元数据，正文留在宿主缓存里供单条导入。 */
+export interface CloudSkillDefinitionView {
+  readonly slug: string
+  readonly kind: SkillKind
+  readonly name: string
+  readonly description: string
+  readonly version: string
+  readonly origin: string
+  readonly labels: readonly string[]
+  readonly sourceUrl?: string
+}
+
+/** 单条导入回执：`copied` 表示云端 id 在本地已存在，落的是副本。 */
+export interface CloudSkillDefinitionImportView {
+  readonly skill: SkillRecord
+  readonly copied: boolean
+}
+
 /** 云端包拉取结果：本地落了多少 + 远端那份包的元信息 + 是否记下了订阅。 */
 export interface CloudSkillPackSyncView {
   readonly imported: SkillPackImportView
@@ -1117,6 +1135,10 @@ export interface WorkbenchApi {
   importSkillPack: (input: SkillPackSourceInput) => Promise<SkillPackImportView>
   /** 列出 www 云端技能库里当前登录用户可见的包（B3）。 */
   listCloudSkillPacks: () => Promise<readonly CloudPackSummary[]>
+  /** 列出云端未打包的散条技能（B6）：宿主按登录态缓存，正文不进界面。 */
+  listCloudSkillDefinitions: (input?: { readonly force?: boolean }) => Promise<readonly CloudSkillDefinitionView[]>
+  /** 按 slug 导入一条云端技能（B6）：同 id 生成副本，不覆盖本地改过的版本。 */
+  importCloudSkillDefinition: (input: { readonly slug: string }) => Promise<CloudSkillDefinitionImportView>
   /** 拉取一个云端包并在本地拼包导入；同 id 生成副本，不覆盖用户改过的版本（B3）。 */
   syncCloudSkillPack: (input: {
     readonly id: string
@@ -1741,6 +1763,10 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     inspectSkillPack: async input => (await call<{ inspection: SkillPackInspection }>('skills/inspect-pack', input)).inspection,
     importSkillPack: async input => (await call<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
     listCloudSkillPacks: async () => (await call<{ packs: readonly CloudPackSummary[] }>('skills/cloud-list', {})).packs,
+    listCloudSkillDefinitions: async input => (await call<{ definitions: readonly CloudSkillDefinitionView[] }>(
+      'skills/cloud-definitions', input ?? {},
+    )).definitions,
+    importCloudSkillDefinition: async input => call<CloudSkillDefinitionImportView>('skills/cloud-import-definition', input),
     syncCloudSkillPack: async input => call<CloudSkillPackSyncView>('skills/cloud-sync', input),
     listCloudSkillSubscriptions: async () =>
       (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,

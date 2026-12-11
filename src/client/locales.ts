@@ -703,6 +703,16 @@ export type WorkbenchLocaleKey =
   | 'skillCloudFailed'
   | 'skillCloudSubscribed'
   | 'skillCloudOutdated'
+  | 'skillCloudDefinitionsTitle'
+  | 'skillCloudDefinitionsDesc'
+  | 'skillCloudCategoryAll'
+  | 'skillCloudDefSearchPlaceholder'
+  | 'skillCloudDefEmpty'
+  | 'skillCloudDefCount'
+  | 'skillCloudDefMore'
+  | 'skillCloudImportOne'
+  | 'skillCloudImportedOne'
+  | 'skillCloudImportedOneCopy'
   | 'skillCloudSubscribeFailed'
   | 'skillCloudSubmitLabel'
   | 'skillCloudSubmitPlaceholder'
@@ -2477,6 +2487,16 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudFailed: 'Cloud library failed',
   skillCloudSubscribed: 'Subscribed',
   skillCloudOutdated: 'Update available',
+  skillCloudDefinitionsTitle: 'Cloud skill entries ({count})',
+  skillCloudDefinitionsDesc: 'Filter by category and import one at a time. Entries already in your local library are imported as copies, never overwritten.',
+  skillCloudCategoryAll: 'All',
+  skillCloudDefSearchPlaceholder: 'Search name / description / tag',
+  skillCloudDefEmpty: 'No entries match these filters.',
+  skillCloudDefCount: 'Showing {shown} of {total}',
+  skillCloudDefMore: 'Show 30 more',
+  skillCloudImportOne: 'Import entry',
+  skillCloudImportedOne: 'Imported {name}',
+  skillCloudImportedOneCopy: 'Imported {name} as a copy (local version kept)',
   skillCloudSubscribeFailed: 'Imported locally, but the subscription was not recorded',
   skillCloudSubmitLabel: 'Submit to team',
   skillCloudSubmitPlaceholder: 'Path to a skill-pack .json',
@@ -4223,6 +4243,16 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudFailed: '云端技能库操作失败',
   skillCloudSubscribed: '已订阅',
   skillCloudOutdated: '有更新',
+  skillCloudDefinitionsTitle: '云端技能条目（{count} 条）',
+  skillCloudDefinitionsDesc: '按分类筛选后逐条导入；本地已有同 id 时生成副本，不覆盖你改过的版本。',
+  skillCloudCategoryAll: '全部',
+  skillCloudDefSearchPlaceholder: '搜索名称 / 说明 / 标签',
+  skillCloudDefEmpty: '没有符合条件的技能条目。',
+  skillCloudDefCount: '已显示 {shown} / {total} 条',
+  skillCloudDefMore: '再显示 30 条',
+  skillCloudImportOne: '导入此条',
+  skillCloudImportedOne: '已导入 {name}',
+  skillCloudImportedOneCopy: '已把 {name} 导成副本（本地版本保留）',
   skillCloudSubscribeFailed: '已导入到本地，但订阅没记上',
   skillCloudSubmitLabel: '投稿到团队',
   skillCloudSubmitPlaceholder: '技能包 .json 的本地路径',

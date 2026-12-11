@@ -1,3 +1,13 @@
+## 新增：云端技能条目浏览与单条导入（插件，2026-12-11）
+
+云端库此前只列**包**，而生产库里 903 条 liblib.tv 技能是散条（种子没有 packs），界面上一条都看不到——不是导入失败，是缺消费端。本次按「条目浏览 + 分类选择 + 单条导入」补上：
+
+- 协议层 `src/workbench/skill-cloud.ts` 新增 `listCloudDefinitions()`，打 `GET /api/v1/skills/definitions?limit=1000`（上限封顶，服务端目前只有 limit 没有 offset）；逐条校验 kind，标签去重，正文留在 CloudDefinition 里供宿主导入。
+- 宿主 `skills/cloud-definitions` 按登录态缓存整批（换账号必重拉、force 才刷新），**正文不下发到界面**；`skills/cloud-import-definition` 按 slug 从缓存取正文写本地库，同 id 一律生成 `<id>-copy-N`，不覆盖用户改过的版本。新增端点已同步 `docs/API-SURFACE.md`。
+- 云端库页签新增「技能条目」分区：导演/逆向切换、内容类标签 chip（分镜/通用/视频/逆向/封面/文案，按条数排序）、名称/说明/标签搜索、30 条分页、逐条「导入此条」。作者名不占分类 chip（搜索即可命中）；作者标签/director/reverse 已有专门筛选，不重复摆。
+- 用例：`skill-cloud` 协议层 2 例、`host-skill-cloud` 宿主闭环 4 例（URL/token/缓存/force、正文不进界面、单条导入与副本保护、未登录零请求）、`client-skill-cloud` 界面 4 例 + API 端点映射 1 例。中英文案 10 个 key 三处同步；未改样式表，不 bump 版本戳。
+- 验证（2026-12-11 19:45 补）：`pnpm run typecheck` 0 错；定向 61/61（skill-cloud 23 + host-skill-cloud 17 + client-skill-cloud 17 + client-i18n 4）。线上契约探针 `deploy/b6-definitions-probe.py`（www 仓）实测 `GET /api/v1/skills/definitions?limit=1000` 回 907 条 / 10.95 MB，未登录 401，`prompt` 全部非空、kind 仅 director/reverse、labels 均为数组——插件 `definitionFrom()` 的每条假设都被真服务端满足，不是替身自证。`pnpm exec tsdown` 构建成功；`pnpm run check:bundle` 入口 raw 34,167 B（95%）/ gzip 11,019 B（91%）、总产物 93%/93% 绿。全量 vitest 按用户要求本轮跳过；改动尚未提交，宿主未重启（新端点需重启才生效）。
+
 ## 修复：窄档紧凑布局改用容器查询（插件，2026-12-11）
 
 台账 §四 L4 / §五 #8：B7 紧凑排版原用整窗 `@media (max-width:768px)`，右栏被拖窄到 320px 时不触发（视口没变窄）。改为 `@container iv-panel (max-width:768px)`——`.iv` 本身是 `container-name:iv-panel` 容器，紧凑规则随**面板宽度**切换。`modern-theme.ts` 的 `.iv-advanced-grid`、`.iv-pane/.iv-btn` 同理改容器查询；引导层 `.ivg-mask`（非 `.iv` 后代、容器查询命中不了）保留整窗断点。容器查询命中不了容器自身，原 `.iv{padding;font-size}` 那条移除（字号由 `--iv-fs-root` 负责）。
