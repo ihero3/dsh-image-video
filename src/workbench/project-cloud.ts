@@ -113,9 +113,15 @@ function looseText(value: unknown): string | undefined {
 /** 读错误体里的 code：它参与分支判断，message 只用于展示。 */
 function errorParts(raw: unknown): { code: string; message: string } {
   const body = record(raw, '错误响应')
-  const err = record(body.error, '错误响应.error')
-  const code = looseText(err.code) ?? 'UNKNOWN'
-  const message = looseText(err.message) ?? `云端项目 HTTP 请求失败`
+  // /v1/projects 系列端点实测返回顶层 {code,message}（401 是
+  // {"code":"UNAUTHORIZED","message":"Authorization header is required"}），
+  // 不是网关风格 {error:{code,message}}。两种都要认：只认后者的话，401 会在
+  // 解析阶段抛"错误响应.error 不是对象"，面板永远进不了"未登录"分支。
+  const nested = typeof body.error === 'object' && body.error !== null && !Array.isArray(body.error)
+    ? body.error as Record<string, unknown>
+    : body
+  const code = looseText(nested.code) ?? 'UNKNOWN'
+  const message = looseText(nested.message) ?? `云端项目 HTTP 请求失败`
   return { code, message }
 }
 

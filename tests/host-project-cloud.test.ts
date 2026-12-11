@@ -57,6 +57,19 @@ async function machine(options: {
 const PROJECT = { id: 'pj_1', clientKey: 'prj-local-1', name: '测试项目', role: 'owner', latestRevision: 0 }
 
 describe('云项目宿主端点（L2-D）', () => {
+  it('顶层 {code,message} 的 401 要认成未登录，不能再抛"error 不是对象"', async () => {
+    // 123 实测：GET /v1/projects 匿名返回
+    // {"code":"UNAUTHORIZED","message":"Authorization header is required"}
+    const fetchImpl = vi.fn(async () => response({
+      code: 'UNAUTHORIZED', message: 'Authorization header is required',
+    }, 401))
+    const { handler } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await handler('projects/cloud-list', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.message).toContain('还没登录')
+  })
+
   it('cloud-list / cloud-create 打根 /v1/projects 并带 www token', async () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
       response(init?.method === 'POST' ? { project: PROJECT } : { projects: [PROJECT] }))
@@ -85,8 +98,9 @@ describe('云项目宿主端点（L2-D）', () => {
       revision: 3, contentHash: 'sha-remote', summary: { shots: 2 },
       syncJson: '{"timeline":{"remote":true}}', accountName: 'alice', createdAt: '2026-12-10T00:00:00Z',
     }
+    // 服务端实际返回顶层 {code,message}，不是 {error:{...}} —— 用真形状钉住。
     const fetchImpl = vi.fn(async () => response({
-      error: { code: 'SYNC_CONFLICT', message: '远端已有更新版本' },
+      code: 'SYNC_CONFLICT', message: '远端已有更新版本',
       current, yours: { summary: { shots: 9 } },
     }, 409))
     const { handler } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })

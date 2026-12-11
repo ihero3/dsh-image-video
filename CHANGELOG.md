@@ -1,3 +1,11 @@
+## 修复：云端同步面板未登录态误报"错误响应.error 不是对象"（2026-12-11）
+
+界面真机验收时发现：`/v1/projects` 匿名请求返回的是**顶层** `{"code":"UNAUTHORIZED","message":"Authorization header is required"}`（123 实测），而 `project-cloud.ts` 的 `errorParts()` 只认网关风格 `{error:{code,message}}`，于是在解析阶段就抛"错误响应.error 不是对象"，面板进不了 `signed-out` 分支，只显示红色错误。
+
+- `errorParts()` 现在两种形状都认：`body.error` 是对象时读它，否则读顶层 `code`/`message`。
+- 测试替身此前全部用 `{error:{...}}`，所以协议/面板测试全绿也漏掉了这个 bug——按真机响应形状补了 401 用例，并把 409 用例改成顶层形状（冲突码仍要穿过 RPC 信封）。
+- 真机复验：面板 `data-project-sync-state=unlinked`、文案已变成正常的"还没绑定：首次提交会自动创建云端项目"，红色错误消失。
+
 ## L2-F 生产上线：迁移 283 + 二进制切换（2026-12-11）
 
 L2 的服务端与客户端都已在 123 上线，恢复演练与多账号真机端到端留待后补：
