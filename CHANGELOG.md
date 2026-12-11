@@ -1,3 +1,14 @@
+## 修复：网页评审页 `/review/:id` 一直 404（www `af69d7523`，2026-12-11）
+
+L3-A 真机验收时顺带抓到的存量缺陷，与 L3-A 本身无关。
+
+- **现象**：评审人打开分享链接，页面报错，`<video>` 连 `src` 都没有。curl 直接打 `GET /v1/reviews/<id>` 却正常。
+- **根因**：审片并入主站后端时路由注册在**根** `/v1/reviews`，而前端 `apiClient` 的 `baseURL` 含 `/api/v1`，nginx 也没有 `/api` → `/` 的 rewrite，于是每次请求都打 `/api/v1/reviews/...`，**全部 404**。`getReview` 拿不到 `proxyUrl`，播放器自然空着。
+- **为什么插件侧没受影响**：插件一直打根路径（`src/workbench/review-upload.ts` 的 `{base}/v1/reviews`），坏的只有网页评审页——所以"插件能发审片包"不能证明"网页能看片"。
+- **改法**（`frontend/src/api/review.ts`）：与 `api/projects.ts` 同一手法，请求时显式 `baseURL: ''` 覆盖成空串直打根路径；path 收到 `publicPath()` 一处生成（`notesDownloadUrl` 是 `<a href>`，不受 axios 配置影响，必须自己拼对）。团队面板端点 `/api/v1/team/reviews` 确实在 `/api/v1` 下，未动。
+- **验证**：新增 `deploy/l3-review-play.py`（9 项：建包 → 直传 proxy → finalize → 公开端点取 `proxyUrl` → 整段 200 / Range 206 / 字幕同源），9/9 通过；无头 Chromium 探针 `readyState=4`、`duration=30`、播放中 `2.46s` → seek `13.43s`。
+- 同时修正实施方案文档里"base URL 指向 `/api`"那句错结论，并记下教训：这类"根 `/v1` vs `/api/v1`"分叉必须以**实际注册的路由组**为准。
+
 ## P2-4 L3-A6：插件侧云端成片上传（2026-12-11）
 
 服务端（www `b97d91987`）的四个 `/v1/projects/:id/media` 端点已就绪，本次补插件这一半：同步面板能列出 `outputs/` 里的视频，一键传成云端成片，并给出网页端只读地址。
