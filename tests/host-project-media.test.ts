@@ -201,8 +201,36 @@ describe('云端成片宿主端点（L3-A6）', () => {
     expect(server.requests).toHaveLength(0)
   })
 
-  it('列表回媒体条目与网页端地址，删除走 DELETE', async () => {
+  it('mkv 在本地就拒、零请求：网页播放器放不了 matroska', async () => {
     const server = await fakeServer()
+    const { call, outputsDir } = await machine(server.base)
+    await writeFile(join(outputsDir, '成片.mkv'), Buffer.alloc(64, 3))
+
+    const failure = await call('projects/cloud-media-upload', {
+      projectId: 'pj_1', path: join(outputsDir, '成片.mkv'),
+    }).then(() => undefined, (error: Error & { code?: string }) => error)
+    expect(failure?.code).toBe('MEDIA_BAD_NAME')
+    expect(failure?.message).toContain('.mkv')
+    // 本地拒的意义就在这里：不去申请地址、不落待确认行，白等一次往返
+    expect(server.requests).toHaveLength(0)
+  })
+
+  it('m4v 用 video/x-m4v；无扩展名交给服务端按 kind 兜底', async () => {
+    const server = await fakeServer()
+    const { call, outputsDir } = await machine(server.base)
+    await writeFile(join(outputsDir, '成片.m4v'), Buffer.alloc(32, 9))
+    await call('projects/cloud-media-upload', { projectId: 'pj_1', path: join(outputsDir, '成片.m4v') })
+    expect(server.requests.find(item => item.method === 'PUT')?.headers['content-type']).toBe('video/x-m4v')
+
+    server.requests.length = 0
+    await writeFile(join(outputsDir, '第01集成片'), Buffer.alloc(32, 9))
+    await call('projects/cloud-media-upload', { projectId: 'pj_1', path: join(outputsDir, '第01集成片') })
+    // 无扩展名：本地不猜 MIME，申请体里的文件名照原文发，服务端按 kind 兜底成 mp4
+    expect(server.requests[0]!.path).toBe('/v1/projects/pj_1/media/upload-url')
+    expect(JSON.parse(server.requests[0]!.body)).toMatchObject({ kind: 'video', fileName: '第01集成片' })
+  })
+
+  it('列表回媒体条目与网页端地址，删除走 DELETE', async () => {    const server = await fakeServer()
     const { call } = await machine(server.base)
     const listed = await call<{ media: readonly { id: string; url?: string }[]; webUrl: string }>(
       'projects/cloud-media-list', { projectId: 'pj_1' },

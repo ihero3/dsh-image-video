@@ -79,6 +79,7 @@ export type WorkbenchLocaleKey =
   | 'projectMediaDesc'
   | 'projectMediaNeedLink'
   | 'projectMediaEmpty'
+  | 'projectMediaUnplayable'
   | 'projectMediaUpload'
   | 'projectMediaUploading'
   | 'projectMediaUploaded'
@@ -1784,6 +1785,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectMediaDesc: 'Only finished videos go up — source media stays local. The web page is read-only.',
   projectMediaNeedLink: 'Submit the cloud project once, then videos can be uploaded.',
   projectMediaEmpty: 'No video in outputs yet — export one first.',
+  projectMediaUnplayable: '{count} mkv export(s) can\'t be uploaded — browsers can\'t play matroska. Export mp4 instead.',
   projectMediaUpload: 'Upload',
   projectMediaUploading: 'Uploading…',
   projectMediaUploaded: 'Uploaded "{name}"',
@@ -3543,6 +3545,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectMediaDesc: '只传成片，素材仍只在本机；网页端只读。',
   projectMediaNeedLink: '先提交一次云端项目，才能上传成片。',
   projectMediaEmpty: 'outputs 里还没有视频，先导出一部。',
+  projectMediaUnplayable: '{count} 个 mkv 成片不能上传：网页播放器放不了 matroska，请导出 mp4。',
   projectMediaUpload: '上传',
   projectMediaUploading: '上传中…',
   projectMediaUploaded: '已上传「{name}」',

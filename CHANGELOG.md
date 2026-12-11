@@ -6,7 +6,8 @@
 - **上传编排**（`src/workbench/project-media-upload.ts`）：申请地址 → 流式直传（`pipeline(createReadStream, http.request)`，1 GB 不进内存）→ 确认。三步里后两步失败都会**删掉待确认行**，不留播不了的幽灵条目；超 1 GB 在本地就挡（`MEDIA_TOO_LARGE`），确认被 409 拒时把 `MEDIA_NOT_UPLOADED` 原样穿过 RPC 信封。
 - **宿主端点**：`projects/cloud-media-list`（回列表 + `webUrl`）、`projects/cloud-media-upload`（`path` 必须在 outputs 目录内，越界直接拒）、`projects/cloud-media-delete`。
 - **面板**：同步面板新增「云端成片」块——本机视频产物逐行上传、云端条目显示文件名/大小/对应版本并可按条删除、网页地址可打开或复制。未绑定云端项目时只提示「先提交一次」，不给上传按钮（`data-project-media*` 是契约）。样式戳 `2026-12-11.2`。
-- 用例：`host-project-media` 4 例（真本地 HTTP 服务端钉住三步顺序、`content-length`、PUT 不带 Authorization、409 回滚 DELETE、空文件与越界路径零请求）+ 面板 2 例（上传参数、未绑定不列按钮）。定向 21 例全绿。
+- 用例：`host-project-media` 6 例（真本地 HTTP 服务端钉住三步顺序、`content-length`、PUT 不带 Authorization、409 回滚 DELETE、空文件与越界路径零请求、mkv 本地拒零请求、m4v 的 MIME 与无扩展名兜底）+ 面板 3 例（上传参数、未绑定不列按钮、mkv 只给说明不给按钮）。定向 22 例全绿。
+- **mkv 不收**（2026-12-11 追加）：网页 `<video>` 放不了 matroska，传上去只会是「列表里看得见、点了放不了」。上传编排在本地按服务端 `mediaExtsForKind('video')` 的同源白名单（mp4/mov/webm/m4v）先拒（`MEDIA_BAD_NAME`，零请求，不白等一次往返）；面板把 mkv 产物拆出来只显示一句「X 个 mkv 成片不能上传，请导出 mp4」（`data-project-media-unplayable`），**不静默隐藏**——否则用户会以为成片没导出。无扩展名仍按 kind 兜底成 mp4（照顾「第01集 成片」这类导出命名）。
 
 ## N18 覆盖率欠账收口 + 修复图片找回模式 TDZ 缺陷（2026-12-11）
 

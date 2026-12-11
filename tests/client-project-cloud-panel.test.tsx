@@ -11,7 +11,7 @@ import { fireEvent, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { WorkbenchRpcError, type WorkbenchApi } from '../src/client/api.ts'
-import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import { clientProps, cleanup, fakeApi, OUTPUT_VIDEO, render } from './client-fake-api.ts'
 import type { CloudProject, CloudSyncSnapshot } from '../src/workbench/project-cloud.ts'
 import type { SyncBaseRecord } from '../src/workbench/project-sync-local.ts'
 
@@ -244,5 +244,25 @@ describe('项目云同步面板 · 云端成片（L3-A）', () => {
       expect(view.container.querySelector('[data-project-media-need-link="true"]')).toBeTruthy()
     }, { timeout: 4000 })
     expect(view.container.querySelector('[data-project-media-upload]')).toBeNull()
+  })
+
+  it('mkv 只给一句说明、不给上传按钮（网页播放器放不了 matroska）', async () => {
+    const mkv = {
+      name: '成片.mkv', path: '/tmp/outputs/成片.mkv', kind: 'video' as const,
+      bytes: 8_000_000, modifiedAt: '2026-12-11T10:00:00.000Z',
+    }
+    const { api } = await linkedApi({
+      listCloudProjectMedia: async () => ({ media: [], webUrl: 'https://www.example.test/projects/pj_cloud_1' }),
+      listOutputs: async () => [OUTPUT_VIDEO, mkv],
+    })
+    const view = await openPanel(api)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-project-media-upload="/tmp/outputs/clip.mp4"]')).toBeTruthy()
+    }, { timeout: 4000 })
+    // mkv 不消失（否则用户以为没导出），但不给按钮：点了只会被服务端 422
+    expect(view.container.querySelector('[data-project-media-upload="/tmp/outputs/成片.mkv"]')).toBeNull()
+    const note = view.container.querySelector('[data-project-media-unplayable]')
+    expect(note?.getAttribute('data-project-media-unplayable')).toBe('1')
   })
 })

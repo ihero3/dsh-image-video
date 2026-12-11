@@ -31,8 +31,15 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
-  '.mkv': 'video/x-matroska',
+  '.m4v': 'video/x-m4v',
 }
+
+/**
+ * 服务端 `domain.mediaExtsForKind(video)` 的同源白名单。**本地先拒**：
+ * 不然要等「申请地址」打了个来回才收到 422，白等一次网络。
+ * 不含 mkv —— 浏览器 `<video>` 放不了 matroska，传上去只会是「看得见放不了」。
+ */
+const UPLOADABLE_VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'webm', 'm4v'])
 
 /** 上传失败：带阶段（申请地址/上传/确认）与服务端错误码，界面照原样说清楚。 */
 export class ProjectMediaUploadError extends Error {
@@ -140,7 +147,16 @@ export async function uploadCloudMedia(input: {
     )
   }
   const fileName = input.filePath.split(/[\\/]/).pop() ?? input.filePath
-  const contentType = CONTENT_TYPES[extname(fileName).toLowerCase()] ?? 'application/octet-stream'
+  const extension = extname(fileName).toLowerCase()
+  // 没有扩展名时服务端按 kind 兜底成 mp4（照顾「第01集 成片」这类导出命名），本地跟着放行
+  if (extension !== '' && !UPLOADABLE_VIDEO_EXTENSIONS.has(extension.slice(1))) {
+    throw new ProjectMediaUploadError(
+      '上传成片',
+      `成片格式 ${extension} 不能上传：网页播放器只支持 mp4 / mov / webm / m4v（mkv 请先导出 mp4）`,
+      { code: 'MEDIA_BAD_NAME', status: 422 },
+    )
+  }
+  const contentType = CONTENT_TYPES[extension] ?? 'application/octet-stream'
 
   let ticket: Awaited<ReturnType<typeof createCloudMediaUpload>>
   try {

@@ -78,12 +78,27 @@ function summaryCounts(summary: unknown): { assets: number; timelines: number; w
   return { assets: read('assets'), timelines: read('timelines'), workflows: read('workflows') }
 }
 
-/** 成片库只认视频产物：`outputs/` 里还有图片与音频，混进上传列表只会让人点错。 */
-const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv'])
+/**
+ * 成片库只认视频产物：`outputs/` 里还有图片与音频，混进上传列表只会让人点错。
+ * 白名单与服务端 `domain.mediaExtsForKind('video')` 同源。
+ */
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.m4v'])
+
+/** 能导出但网页端放不了的格式：列出来只给一句说明，不给上传按钮（mkv = matroska）。 */
+const UNPLAYABLE_VIDEO_EXTENSIONS = new Set(['.mkv'])
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 ? name.slice(dot).toLowerCase() : ''
+}
 
 function isVideoOutput(file: OutputFile): boolean {
-  const dot = file.name.lastIndexOf('.')
-  return dot >= 0 && VIDEO_EXTENSIONS.has(file.name.slice(dot).toLowerCase())
+  const extension = extensionOf(file.name)
+  return VIDEO_EXTENSIONS.has(extension) || UNPLAYABLE_VIDEO_EXTENSIONS.has(extension)
+}
+
+function isUnplayableVideo(file: OutputFile): boolean {
+  return UNPLAYABLE_VIDEO_EXTENSIONS.has(extensionOf(file.name))
 }
 
 /** 文件大小：成片以 MB 计，不足 1 MB 给 KB（界面只用来辨尺寸，不求精确）。 */
@@ -422,6 +437,9 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     : cloud === undefined ? 'unlinked'
     : 'linked'
   const disabled = busy !== undefined || signedOut
+  // mkv 只做说明不做上传：拆成两拨，避免"点了才被拒"和"凭空消失"两种困惑各占一半
+  const uploadable = outputs.filter(file => !isUnplayableVideo(file))
+  const unplayable = outputs.length - uploadable.length
 
   return (
     <div className="iv-sync" data-project-sync-pane="true" data-project-sync-state={state}>
@@ -585,11 +603,11 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
               ? <span className="iv-meta" data-project-media-empty="true">{t('projectMediaNone')}</span>
               : null}
 
-            {outputs.length === 0
+            {uploadable.length === 0
               ? <span className="iv-meta" data-project-media-no-outputs="true">{t('projectMediaEmpty')}</span>
               : (
                   <div className="iv-sync-list" data-project-media-outputs="true">
-                    {outputs.map(file => (
+                    {uploadable.map(file => (
                       <div className="iv-sync-row" key={file.path} data-project-media-output={file.path}>
                         <Icon name="video" size={12} />
                         <span className="iv-ellipsis" title={file.path}>{file.name}</span>
@@ -608,6 +626,11 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
                     ))}
                   </div>
                 )}
+            {unplayable === 0 ? null : (
+              <span className="iv-meta" data-project-media-unplayable={String(unplayable)}>
+                {t('projectMediaUnplayable').replace('{count}', String(unplayable))}
+              </span>
+            )}
           </>
         )}
       </div>
