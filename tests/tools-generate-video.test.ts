@@ -1,0 +1,271 @@
+/**
+ * generate_video 工具层用例（N18 覆盖率欠账）。
+ *
+ * 用假 adapter 与假 media IO 断言**编排契约**：时长上限、模型取值链、候选回退、
+ * 续写/参考视频能力校验、notes 透明告知、对比片失败降级、输出映射与渲染。
+ * 真实 HTTP/ffmpeg 由 providers.test.ts / media-*.test.ts 负责，这里不花钱、不出真片。
+ */
+import { describe, expect, it, vi } from 'vitest'
+
+// ── 隔离外部边界：四个服务商 adapter + media/compare IO ──────────────────────
+// vi.mock 工厂被提升到文件顶部，桩对象必须用 vi.hoisted 声明。
+const { adapters, media, renderComparison } = vi.hoisted(() => ({
+  adapters: {
+    threevideo: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
+    wanx: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
+    minimax: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
+    seedance: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
+  },
+  media: {
+    resolveVideoMedia: vi.fn(),
+    resolveImageReference: vi.fn(),
+    compressVideoFirstFrame: vi.fn(),
+    downloadAndSave: vi.fn(),
+    writeOutputFile: vi.fn(),
+  },
+  renderComparison: vi.fn(),
+}))
+vi.mock('../src/providers/threevideo.ts', () => ({ threevideoAdapter: adapters.threevideo }))
+vi.mock('../src/providers/wanx.ts', () => ({ wanxAdapter: adapters.wanx }))
+vi.mock('../src/providers/minimax.ts', () => ({ minimaxAdapter: adapters.minimax }))
+vi.mock('../src/providers/seedance.ts', () => ({ seedanceAdapter: adapters.seedance }))
+vi.mock('../src/media.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/media.ts')>(),
+  ...media,
+}))
+vi.mock('../src/compare.ts', () => ({ renderComparison }))
+
+import { createGenerateVideoTool } from '../src/tools/generate-video.ts'
+import type { NormalizedConfig } from '../src/config.ts'
+import type { RuntimeDefaultsStore } from '../src/runtime-defaults.ts'
+import type { TaskManager } from '../src/task-manager.ts'
+
+const exec = { signal: new AbortController().signal } as never
+
+function config(overrides: Partial<NormalizedConfig> = {}): NormalizedConfig {
+  return {
+    provider: 'threevideo',
+    threevideo: { apiKey: 'sk-test', apiKeyEnv: '', baseURL: '' },
+    wanx: { apiKey: '', apiKeyEnv: '', baseURL: '' },
+    minimax: { apiKey: '', apiKeyEnv: '', baseURL: '' },
+    seedance: { apiKey: '', apiKeyEnv: '', baseURL: '' },
+    defaultImageProvider: '', defaultVideoProvider: '',
+    defaultImageModel: '', defaultVideoModel: '', defaultImageSize: '3:4', defaultVideoDuration: 5,
+    imageTransport: 'auto', imageUnknownStatePolicy: 'fail',
+    timeoutMs: 10_000, pollIntervalMs: 1_000, pollTimeoutMs: 30_000, retryTimes: 1,
+    outputsDir: '/out',
+    watermark: {
+      enabled: false, text: '', opacity: 1, position: 'bottom-right', fontSizeRatio: 0.03,
+      marginXRatio: 0.02, marginYRatio: 0.01, glowEnabled: false, glowColor: '#fff', glowBlurRatio: 0.1,
+    },
+    tts: { provider: 'threevideo', apiKey: '', apiKeyEnv: '', baseURL: '', model: '', defaultVoice: '', voices: [], responseFormat: 'mp3', cloneModel: '', instruction: '', asyncThresholdChars: 800 },
+    asr: { apiKey: '', apiKeyEnv: '', baseURL: '', model: '', language: '' },
+    ...overrides,
+  } as NormalizedConfig
+}
+
+function harness(overrides: {
+  config?: Partial<NormalizedConfig>
+  runtime?: Partial<ReturnType<RuntimeDefaultsStore['get']>>
+  poll?: (...args: unknown[]) => Promise<{ mediaUrl: string; elapsedMs: number }>
+} = {}) {
+  const runtime = {
+    mediaMode: 'video', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
+    videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
+    ...overrides.runtime,
+  }
+  const runtimeDefaults = { get: () => runtime } as unknown as RuntimeDefaultsStore
+  const poll = vi.fn(overrides.poll ?? (async () => ({ mediaUrl: 'https://cdn/clip.mp4', elapsedMs: 1200 })))
+  const taskManager = { pollUntilDone: poll } as unknown as TaskManager
+  const resolveApiKey = vi.fn(async () => 'sk-from-ref')
+  const tool = createGenerateVideoTool({
+    config: config(overrides.config), taskManager, runtimeDefaults, outputsDir: '/out', resolveApiKey,
+  })
+  return { tool, poll, resolveApiKey }
+}
+
+function okSubmit(overrides: Record<string, unknown> = {}) {
+  return { taskId: 'vid_1', async: true, mediaType: 'video' as const, ...overrides }
+}
+
+/** 每个用例前恢复 adapter/ media 默认行为。 */
+function reset() {
+  for (const a of Object.values(adapters)) {
+    a.submitVideo.mockReset().mockResolvedValue(okSubmit())
+    a.submitImage.mockReset().mockResolvedValue(okSubmit())
+    a.queryTask.mockReset()
+  }
+  media.resolveVideoMedia.mockReset().mockImplementation(async (m: unknown) => m)
+  media.resolveImageReference.mockReset().mockImplementation(async (v: string) => `data:image/png;base64,${v}`)
+  media.compressVideoFirstFrame.mockReset().mockImplementation(async (v: string) => v)
+  media.downloadAndSave.mockReset().mockResolvedValue({ localPath: '/out/clip.mp4', sourceUrl: 'https://cdn/clip.mp4', bytes: 2048 })
+  media.writeOutputFile.mockReset().mockResolvedValue({ localPath: '/out/compare.mp4' })
+  renderComparison.mockReset().mockResolvedValue({ data: new Uint8Array(), contentType: 'video/mp4', layout: 'side-by-side', width: 1080, height: 608 })
+}
+
+describe('generate_video 参数与编排', () => {
+  it('时长超上限/低于下限在提交前响亮失败', async () => {
+    reset()
+    const { tool } = harness()
+    await expect(tool.execute({ prompt: '猫', duration: 31 }, exec)).rejects.toThrow('1-30')
+    await expect(tool.execute({ prompt: '猫', duration: 0 }, exec)).rejects.toThrow('1-30')
+    expect(adapters.threevideo.submitVideo).not.toHaveBeenCalled()
+  })
+
+  it('无凭证服务商全部跳过后报错', async () => {
+    reset()
+    const tool = createGenerateVideoTool({
+      config: config({ threevideo: { apiKey: '', apiKeyEnv: '', baseURL: '' } }),
+      taskManager: { pollUntilDone: vi.fn() } as unknown as TaskManager,
+      runtimeDefaults: { get: () => ({ videoProvider: 'threevideo', videoDuration: 5 }) } as unknown as RuntimeDefaultsStore,
+      resolveApiKey: vi.fn(async () => undefined),
+    })
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow('没有任何已配置 API Key')
+  })
+
+  it('文生视频：默认时长/比例来自 runtime，输出与渲染正确', async () => {
+    reset()
+    const { tool, poll } = harness({ runtime: { videoDuration: 7 } })
+    const value = await tool.execute({ prompt: '猫奔跑' }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(1)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({
+      prompt: '猫奔跑', duration: 7, aspectRatio: '16:9',
+    })
+    expect(poll).toHaveBeenCalledTimes(1)
+    expect(value).toMatchObject({
+      provider: 'threevideo', prompt: '猫奔跑', duration: 7, mode: 'text-to-video',
+      resolution: '', model: '', localPath: '/out/clip.mp4', bytes: 2048, elapsedMs: 1200,
+    })
+    const rendered = tool.output.render({}, value) as Array<{ type: string }>
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/clip.mp4' })
+  })
+
+  it('显式 duration/model/aspectRatio/resolution 覆盖默认值，首帧图走图生视频', async () => {
+    reset()
+    const { tool } = harness()
+    await tool.execute({ prompt: '动', duration: 3, model: 'wan2.5-i2v', aspectRatio: '9:16', resolution: '480P', image: 'frame.png' }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({
+      duration: 3, model: 'wan2.5-i2v', aspectRatio: '9:16', resolution: '480P',
+      image: 'data:image/png;base64,frame.png',
+    })
+  })
+
+  it('视频固定只走 threevideo：即使配了其他家 key 也不回退', async () => {
+    reset()
+    // 项目约定（resolveModelCandidates kind=video）：视频固定 threevideo，禁止直连回退。
+    const { tool } = harness({ config: {
+      minimax: { apiKey: 'sk-m', apiKeyEnv: '', baseURL: '' },
+      wanx: { apiKey: 'sk-w', apiKeyEnv: '', baseURL: '' },
+    } })
+    adapters.threevideo.submitVideo.mockResolvedValueOnce(okSubmit({ model: 'MiniMax-H3' }))
+    await tool.execute({ prompt: '猫', model: 'MiniMax-H3' }, exec)
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(1)
+    expect(adapters.minimax.submitVideo).not.toHaveBeenCalled()
+    expect(adapters.wanx.submitVideo).not.toHaveBeenCalled()
+  })
+
+  it('拿到 taskId 后的非「模型不接受」错误不回退，响亮失败', async () => {
+    reset()
+    const { tool } = harness({ config: { minimax: { apiKey: 'sk-m', apiKeyEnv: '', baseURL: '' } } })
+    adapters.threevideo.submitVideo.mockRejectedValueOnce(new Error('quota exceeded'))
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow('quota exceeded')
+    expect(adapters.minimax.submitVideo).not.toHaveBeenCalled()
+  })
+
+  it('提交未返回 task_id 时响亮失败，不轮询', async () => {
+    reset()
+    const { tool, poll } = harness()
+    adapters.threevideo.submitVideo.mockResolvedValue({ taskId: '', async: false, mediaType: 'video' })
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow('未返回 task_id')
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it('参考视频缺省时长 -1 与 ratio adaptive，并给出视频编辑说明', async () => {
+    reset()
+    const { tool } = harness()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const value = await tool.execute({
+      prompt: '把猫换成狗', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
+    }, exec) as Record<string, unknown>
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.duration).toBe(-1)
+    expect(params.aspectRatio).toBe('adaptive')
+    expect(value.mode).toBe('video-edit')
+    expect((value.notes as string[]).join(' ')).toContain('视频编辑')
+  })
+
+  it('续写缺参考视频时响亮报错；续写成功回报 mode 与 note', async () => {
+    reset()
+    const { tool } = harness()
+    await expect(tool.execute({ prompt: '接着拍', continuation: true }, exec)).rejects.toThrow('参考视频')
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const value = await tool.execute({
+      prompt: '接着拍', continuation: true, media: [{ video: '/out/src.mp4', type: 'reference_video' }],
+    }, exec) as Record<string, unknown>
+    expect(value.mode).toBe('video-continue')
+    expect((value.notes as string[]).join(' ')).toContain('续写')
+  })
+
+  it('参考视频配不支持的模型时响亮失败', async () => {
+    reset()
+    const { tool } = harness()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video' }])
+    await expect(tool.execute({
+      prompt: '改', model: 'wan2.5-t2v', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
+    }, exec)).rejects.toThrow('不支持参考视频')
+  })
+
+  it('多关键帧缺模型时自动补默认模型，配错模型时报错', async () => {
+    reset()
+    const { tool } = harness()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'first_frame', url: 'data:image/png;base64,A' }])
+    const frames = [{ image: '/out/a.png', type: 'first_frame' }]
+    await tool.execute({ prompt: '多帧', media: frames }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0].model).toBe('MiniMax-H3')
+    await expect(tool.execute({ prompt: '多帧', model: 'wan2.5-t2v', media: frames }, exec)).rejects.toThrow('不支持多关键帧')
+  })
+
+  it('droppedDuration 在 notes 注明；对比片失败只降级不丢结果', async () => {
+    reset()
+    const { tool } = harness()
+    adapters.threevideo.submitVideo.mockResolvedValue(okSubmit({ droppedDuration: true }))
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video' }])
+    renderComparison.mockRejectedValueOnce(new Error('ffmpeg missing'))
+    const value = await tool.execute({ prompt: '改', media: [{ video: '/out/src.mp4' }] }, exec) as Record<string, unknown>
+    const joined = (value.notes as string[]).join(' ')
+    expect(joined).toContain('不支持自定义时长')
+    expect(joined).toContain('对比片合成失败')
+    expect(value.localPath).toBe('/out/clip.mp4')
+    expect(value.comparePath).toBeUndefined()
+  })
+
+  it('对比片成功时回报路径与拼接方向', async () => {
+    reset()
+    const { tool } = harness()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video' }])
+    const value = await tool.execute({ prompt: '改', media: [{ video: '/out/src.mp4' }] }, exec) as Record<string, unknown>
+    expect(value.comparePath).toBe('/out/compare.mp4')
+    expect(value.compareLayout).toBe('side-by-side')
+    expect((value.notes as string[]).join(' ')).toContain('原片竖屏')
+  })
+
+  it('resolveApiKey 引用在提交时解析一次并透传', async () => {
+    reset()
+    const { tool, resolveApiKey } = harness({ config: { threevideo: { apiKey: '', apiKeyEnv: 'THREEVIDEO_KEY', baseURL: '' } } })
+    await tool.execute({ prompt: '猫' }, exec)
+    expect(resolveApiKey).toHaveBeenCalledWith('THREEVIDEO_KEY')
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![1].apiKey).toBe('sk-from-ref')
+  })
+
+  it('输出不含 notes 时 render 仍可用，timeout 来自配置', () => {
+    reset()
+    const { tool } = harness()
+    expect(tool.timeoutMs).toBe(30_000)
+    const rendered = tool.output.render({}, {
+      provider: 'threevideo', prompt: 'p', duration: 5, mode: 'text-to-video', resolution: '',
+      localPath: '/out/clip.mp4', sourceUrl: 'u', bytes: 1, elapsedMs: 1, model: 'm',
+    }) as Array<{ type: string }>
+    expect(rendered.length).toBeGreaterThan(0)
+  })
+})

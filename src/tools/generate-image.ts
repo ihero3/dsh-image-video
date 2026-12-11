@@ -475,8 +475,18 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       }
 
       // ── 找回模式：凭 request_id 取回已提交任务的结果，不产生任何新的生成请求 ──
+      // 找回分支在 model / candidates 尚未声明时执行，因此这两个值在函数内自行解析，
+      // 不能引用下方生成路径的 const（否则 TDZ ReferenceError，找回永远失败）。
       if (typedArgs.recoverRequestId !== undefined && typedArgs.recoverRequestId.trim() !== '') {
-        return await recoverByRequestId(typedArgs.recoverRequestId.trim())
+        const recoverRuntime = runtimeDefaults.get()
+        const recoverModel = typedArgs.model || config.defaultImageModel || undefined
+        const recoverPreferred: Provider | undefined = recoverRuntime.imageProvider
+          ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
+        const recoverCandidates = resolveModelCandidates(
+          'image', recoverModel, recoverPreferred ?? config.provider,
+          (p) => hasConfiguredCredentials(config, p),
+        )
+        return await recoverByRequestId(typedArgs.recoverRequestId.trim(), recoverModel, recoverCandidates)
       }
 
       const rawPrompt = typedArgs.prompt?.trim() ?? ''
@@ -598,7 +608,11 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
        * 逐个候选服务商的反查端点查询：只有提交时那把 key 能查到自己的任务，
        * 因此用不到的服务商会直接 404（不计费、不产生任务）。
        */
-      async function recoverByRequestId(recoverRequestId: string): Promise<GenerateImageOutput> {
+      async function recoverByRequestId(
+        recoverRequestId: string,
+        model: string | undefined,
+        candidates: Provider[],
+      ): Promise<GenerateImageOutput> {
         const recoverNotes: string[] = []
         const probeCandidates: Provider[] = candidates.includes('threevideo')
           ? candidates

@@ -47,11 +47,12 @@ export default defineConfig({
       include: ['src/**'],
       exclude: ['src/client/**', 'src/**/*.d.ts'],
       // 阈值 = 最近一次全量实测值 - 2pp（口径见 docs/UI-POLISH-PLAN.md「同步下调全局阈值」）
-      // 2026-11-27 实测：statements 79.75 / branches 67.50 / functions 81.20 / lines 82.88
-      // 相对上版（2026-10-19）的降幅集中在三块仍无用例的宿主模块：
-      // src/tools/generate-image.ts 0%、src/tools/generate-video.ts 4.5%、src/tools/speech.ts 7%。
-      // 给这三块补上用例后应把阈值抬回去，不要把这组数当新常态。
-      thresholds: { lines: 80.8, functions: 79.2, branches: 65.5, statements: 77.7 },
+      // 2026-12-11 实测（N18 补齐三块宿主模块用例后）：
+      //   statements 85.04 / branches 74.27 / functions 85.54 / lines 88.45。
+      // 三块 tools 模块覆盖率：generate-image 85.27/61.93/80/85.89、
+      //   generate-video 94.31/74.8/90/93.97、speech 91.76/85.6/78.94/91.89
+      //   （历史上是 0% / 4.5% / 7%，曾因此把全局阈值人为下调，现已抬回）。
+      thresholds: { lines: 86, functions: 83, branches: 72, statements: 83 },
     },
     resolve: {
       // vitest 4 对 workspace 包的 `exports` 遵守得更严格：`@deepseek-ai/dsh-client-connection/src/...`

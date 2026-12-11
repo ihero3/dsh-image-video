@@ -1,3 +1,17 @@
+## N18 覆盖率欠账收口 + 修复图片找回模式 TDZ 缺陷（2026-12-11）
+
+`ROADMAP.md` 登记的 N18 做了：`generate-image` / `generate-video` / `speech` 三块宿主生成工具此前几乎无用例（覆盖率 0% / 4.5% / 7%），全局阈值当年为此人为下调。本次补 41 条用例（11+15+15），全部用假 provider / 假 TTS，不发真实请求、零付费：
+
+- **generate-image（11 例）**：参数兜底链（显式 > 运行时 > settings）、风格后缀白名单、文生图/图生图模式、对话粘贴图与显式参考的优先级、水印后处理链路、`submit` 无产物响亮失败、`recoverRequestId` 找回模式（不重新提交）、渲染与 UI 附件双通道。
+- **generate-video（15 例）**：时长 1–30 双重校验、默认参数来源、显式参数覆盖、视频固定只走 threevideo（即使配了其他家 key 也不回退）、参考视频/续写/多关键帧能力校验、`droppedDuration` 与对比片失败降级、凭证引用解析、输出与渲染。
+- **speech（15 例）**：空文本/未配置凭证前置失败、sync 全参数透传与输出映射、强制 async 与 auto 长文本自动切换、`ensureSucceeded` 失败、参考音频归一、克隆样本（本地/HTTP 下载 + 扩展名推断 + finally 清理）、渲染与 UI 元数据。
+
+三块覆盖率抬到 generate-image **85.27%**、generate-video **94.31%**、speech **91.76%**（语句）；全量实测 statements 85.04 / branches 74.27 / functions 85.54 / lines 88.45，按「实测−2pp」口径把阈值抬回 **83 / 72 / 83 / 86**。
+
+**补测挖出的真实缺陷（已修）**：`generate_image` 的 `recoverRequestId` 找回模式——`execute` 在第 478 行就调用 `recoverByRequestId`，而该函数引用了下方第 507/515 行才声明的 `model` / `candidates` 两个 `const`，命中暂时性死区，**任何找回调用必然抛 `ReferenceError`**（付费结果找回功能实际不可用）。修法：`recoverByRequestId` 改为自行解析运行时候选与模型，作参数传入，不引用生成路径的局部变量。现补有用例覆盖「找回成功不重复提交」与「找不到任务响亮失败」。
+
+注意：真实网关行为仍由 `providers.test.ts` / `tts-service.test.ts` / `image-transaction.test.ts` 负责，本次新增的是工具层编排护栏，不是替身验证。
+
 ## 决策：取消「从发布包补齐」入口（2026-12-11）
 
 缺素材补齐原设想两个入口，用户拍板「先补上，没用的话就取消」。核对后确认没用，取消：
