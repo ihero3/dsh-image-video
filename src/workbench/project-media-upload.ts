@@ -26,6 +26,23 @@ import {
 /** 单文件上限，与服务端 `MaxProjectMediaBytes` 同源（1 GB）。 */
 export const MAX_CLOUD_MEDIA_BYTES = 1024 * 1024 * 1024
 
+/**
+ * 探测结果里用得上的三项。
+ *
+ * 与 `media/render.ts` 的 `probeMediaSpec` 同形（那里返回 `{width,height,fps,durationMs,hasAudio}`），
+ * 这里只声明上传需要的那部分，好让测试不必造一个完整的 spec。
+ */
+export interface MediaSpec {
+  readonly durationMs?: number
+  readonly width?: number
+  readonly height?: number
+}
+
+/** 只认正整数：0 / NaN / 负数一律当"没探到"，别把它们塞进申请体。 */
+function positiveInt(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isInteger(value) && value > 0 ? value : undefined
+}
+
 /** 扩展名 → 上传时的 `content-type`（presigned PUT 未签 content-type，写对就行）。 */
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.mp4': 'video/mp4',
@@ -125,6 +142,7 @@ async function putFileStream(
  * @param input.projectId - **云端**项目 id（不是本地项目 id）。
  * @param input.filePath - 本地成片绝对路径。
  * @param input.revision - 上传时对应的云端项目版本（0/缺省 = 未关联）。
+ * @param input.probe - 探测时长/分辨率的注入点（宿主给 ffmpeg，测试给替身）。
  * @returns 确认后的条目（带服务端现签的下载地址）。
  * @throws {ProjectMediaUploadError} 申请/上传/确认任一步失败（带阶段与 code）。
  */
@@ -133,6 +151,7 @@ export async function uploadCloudMedia(input: {
   readonly projectId: string
   readonly filePath: string
   readonly revision?: number
+  readonly probe?: (filePath: string) => Promise<MediaSpec | undefined>
 }): Promise<CloudProjectMedia> {
   const info = await stat(input.filePath).catch(() => undefined)
   if (info === undefined || !info.isFile() || info.size === 0) {
@@ -158,6 +177,16 @@ export async function uploadCloudMedia(input: {
   }
   const contentType = CONTENT_TYPES[extension] ?? 'application/octet-stream'
 
+  // 时长/分辨率**必须由客户端送**：服务端 Confirm 只做 HEAD 拿字节数，不探测媒体
+  // （2026-12-11 真机实测：不送就恒为 0，网页列表显示 0:00、详情页显示 0×0）。
+  // 探测失败不进错误路径：网页靠媒体自身的元数据也能播，只是列表少一行信息。
+  const spec = input.probe === undefined
+    ? undefined
+    : await input.probe(input.filePath).catch(() => undefined)
+  const durationMs = positiveInt(spec?.durationMs)
+  const width = positiveInt(spec?.width)
+  const height = positiveInt(spec?.height)
+
   let ticket: Awaited<ReturnType<typeof createCloudMediaUpload>>
   try {
     ticket = await createCloudMediaUpload({
@@ -167,6 +196,9 @@ export async function uploadCloudMedia(input: {
       fileName,
       bytes: info.size,
       revision: input.revision ?? 0,
+      ...durationMs === undefined ? {} : { durationMs },
+      ...width === undefined ? {} : { width },
+      ...height === undefined ? {} : { height },
     })
   } catch (error) {
     throw wrap('申请上传地址', error)

@@ -49,7 +49,7 @@ import {
   ProjectCloudError, pullCloudSync, pushCloudSync,
   type CloudProjectMember, type CloudProjectRevision, type CloudProject, type CloudSyncSnapshot,
 } from '../workbench/project-cloud.ts'
-import { ProjectMediaUploadError, uploadCloudMedia } from '../workbench/project-media-upload.ts'
+import { ProjectMediaUploadError, uploadCloudMedia, type MediaSpec } from '../workbench/project-media-upload.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
@@ -1821,6 +1821,30 @@ function readEntityLibrary(value: unknown): StoryboardEntityLibrary | undefined 
 }
 
 /**
+ * 上传成片前探一下时长与分辨率。
+ *
+ * 为什么非探不可：服务端 `Confirm` 只做 HEAD 校验字节数，**不探测媒体**，
+ * 库里那三列全来自上传申请体。客户端不送就恒为 0，网页成片列表显示 `0:00`、
+ * 详情页显示 `0×0`（2026-12-11 真机发现）。
+ *
+ * 探测失败一律回落 `undefined`（不发射这几个字段），上传照常——网页靠媒体自身
+ * 的元数据也能播，最多少一行信息，不该因此挡住上传。
+ */
+async function probedMediaSpec(path: string): Promise<MediaSpec | undefined> {
+  try {
+    const probe = await probeFfmpeg()
+    if (!probe.available) return undefined
+    const spec = await probeMediaSpec(probe.path ?? 'ffmpeg', path)
+    if (spec === undefined) return undefined
+    return { ...spec.durationMs === undefined ? {} : { durationMs: spec.durationMs },
+      ...spec.width === undefined ? {} : { width: spec.width },
+      ...spec.height === undefined ? {} : { height: spec.height } }
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * 入轨时探测素材真实时长（2026-11-29）。
  *
  * 与 `assets/probe` 同一套路径边界，但**探测失败不是错误**：ffmpeg 不可用、文件
@@ -1967,6 +1991,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           cloud: await projectCloudRequest(deps, signal),
           projectId,
           filePath: absolute,
+          // 服务端确认只做 HEAD（拿字节数），时长/分辨率得客户端送——不送网页端就是 0:00。
+          probe: path => probedMediaSpec(path),
           ...Number.isInteger(revision) && revision > 0 ? { revision } : {},
         })
         return { media }

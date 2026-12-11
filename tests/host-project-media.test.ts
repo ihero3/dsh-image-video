@@ -7,11 +7,14 @@
  * 传失败的幽灵条目）全测不到。
  */
 import { createServer, type Server } from 'node:http'
+import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { FFMPEG, hasFfmpeg } from './ffmpeg-path.ts'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
+import { uploadCloudMedia } from '../src/workbench/project-media-upload.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { GenerationRegistry } from '../src/workbench/cancel.ts'
 import { WorkflowRunner } from '../src/workbench/runner.ts'
@@ -164,6 +167,71 @@ describe('云端成片宿主端点（L3-A6）', () => {
     expect(JSON.parse(server.requests[0]!.body)).toMatchObject({
       kind: 'video', fileName: '成片.mp4', bytes: 2048, revision: 3,
     })
+  })
+
+  it('探测到的时长/分辨率必须进申请体（服务端只做 HEAD，不送就恒为 0）', async () => {
+    const server = await fakeServer()
+    const { outputsDir } = await machine(server.base)
+    const videoPath = join(outputsDir, '成片.mp4')
+    await writeFile(videoPath, Buffer.alloc(2048, 7))
+
+    await uploadCloudMedia({
+      cloud: { baseUrl: server.base, bearer: 'tk_test' },
+      projectId: 'pj_1',
+      filePath: videoPath,
+      revision: 3,
+      probe: async () => ({ durationMs: 2000, width: 640, height: 360 }),
+    })
+    expect(JSON.parse(server.requests[0]!.body)).toMatchObject({
+      durationMs: 2000, width: 640, height: 360,
+    })
+  })
+
+  it('探测不到就不发这几个字段，且不影响上传（网页靠媒体自身元数据也能播）', async () => {
+    for (const probe of [
+      async (): Promise<undefined> => undefined,          // ffmpeg 不可用 / 解析不出来
+      async (): Promise<never> => { throw new Error('ffmpeg 崩了') },
+      async () => ({ durationMs: 0, width: 0, height: 0 }), // 探到了但全是 0，等于没探到
+    ]) {
+      const server = await fakeServer()
+      const { outputsDir } = await machine(server.base)
+      const videoPath = join(outputsDir, '成片.mp4')
+      await writeFile(videoPath, Buffer.alloc(16, 1))
+
+      const media = await uploadCloudMedia({
+        cloud: { baseUrl: server.base, bearer: 'tk_test' },
+        projectId: 'pj_1', filePath: videoPath, probe,
+      })
+      expect(media.id).toBe('md_1')
+      const body = JSON.parse(server.requests[0]!.body) as Record<string, unknown>
+      // 协议层对这三项有 `?? 0` 的默认值（服务端也用 0 表示"未探测"），所以这里
+      // 断言的是"没有被真值污染"：探测失败不能把垃圾数字带上去。
+      expect(body.durationMs ?? 0).toBe(0)
+      expect(body.width ?? 0).toBe(0)
+      expect(body.height ?? 0).toBe(0)
+    }
+  })
+
+  it.skipIf(!hasFfmpeg)('真 mp4 走宿主端点时，申请体带的是 ffmpeg 实测的时长与分辨率', async () => {
+    const server = await fakeServer()
+    const { call, outputsDir } = await machine(server.base)
+    const videoPath = join(outputsDir, '真片.mp4')
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(FFMPEG, [
+        '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=25:duration=1',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', videoPath,
+      ], { stdio: 'ignore' })
+      child.on('error', reject)
+      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`ffmpeg exit ${String(code)}`))))
+    })
+
+    await call('projects/cloud-media-upload', { projectId: 'pj_1', path: videoPath })
+    const body = JSON.parse(server.requests[0]!.body) as Record<string, number>
+    expect(body.width).toBe(160)
+    expect(body.height).toBe(120)
+    // ffmpeg 自己报 1.00s，允许 ±100ms 的封装取整
+    expect(body.durationMs).toBeGreaterThan(900)
+    expect(body.durationMs).toBeLessThan(1100)
   })
 
   it('确认被 409 拒掉时报 MEDIA_NOT_UPLOADED，并把待确认行删掉（不留幽灵条目）', async () => {
