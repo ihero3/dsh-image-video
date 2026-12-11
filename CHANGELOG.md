@@ -1,3 +1,7 @@
+## 验收：全键盘走完一次创作（插件，2026-12-11）
+
+台账 #7 此前挂 ⛔ 的理由是"缺统一验收、没人跑过"——控件本身（提示词框、ModelPicker、快捷键、焦点陷阱）早就键盘可达。补 `tests/client-keyboard-creation.test.tsx` 2 例端到端跑通：写提示词 → 展开高级块 summary → 选尺寸/模型原生 select → `Cmd/Ctrl+Enter` 生成 → 结果卡「设为参考」→ 再生成，每步断言焦点落在原生控件、生成中禁用后焦点可恢复。落 `docs/R7-键盘创作验收清单.md`（链路/契约属性/焦点可见与无陷阱漏出两条硬要求/验证结果）。无产品代码改动。
+
 ## 新增：本次结果来源展示（插件，2026-12-11）
 
 快速创作页「本次结果」卡原先只显示缩略图、不显示是谁生成的。现在 `lastResult` 携带宿主**实际回执**的服务商/模型（图片取 `MediaGenerateResult.provider/model`、视频取 `TaskRecord.provider/model`），结果卡挂一枚 `iv-chip` 来源徽章（`data-result-source`）：有回执显示「来源：<provider> · <model>」，宿主没回报显示「来源未知」——绝不拿激活服务商或选中模型顶替，因为模型路由回退时两者不是同一个。契约 `data-result-source`，新增中英文案 `generateResultSource` / `generateResultSourceUnknown`。回归 `tests/client-result-source.test.tsx` 4 例（图片回执 / 视频账本 / 缺省未知不顶替 / 只有 provider）。
