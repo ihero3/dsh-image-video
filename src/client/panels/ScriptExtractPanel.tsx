@@ -8,7 +8,7 @@
  *
  * @module dsh-image-video/client/panels/ScriptExtractPanel
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import type { ExtractItem } from '../../workbench/entity-extract.ts'
@@ -101,11 +101,54 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
   }
   const section = SECTIONS[category]
   const [items, setItems] = useState<readonly ExtractItem[]>([])
+  // 展示源：已入库资源 + 手动提取候选，按名字去重；生成剧本时自动富化的产物直接出现在这里，
+  // 用户不必再点一次「从剧本提取」重复花 token。已入库的排在前面并标「已在资源库」。
+  const visibleItems: readonly ExtractItem[] = (() => {
+    const names = new Set<string>()
+    const merged: ExtractItem[] = []
+    for (const resource of existing) {
+      // existing 在角色类别下还混入了 costume（给角色卡更新用），展示时只认本类别，避免串类
+      if (resource.kind !== category) continue
+      if (resource.name.trim() === '' || names.has(resource.name)) continue
+      names.add(resource.name)
+      merged.push({ name: resource.name, note: resource.note ?? '' })
+    }
+    for (const item of items) {
+      if (item.name.trim() === '' || names.has(item.name)) continue
+      names.add(item.name)
+      merged.push(item)
+    }
+    return merged
+  })()
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState('')
   const [addingPrompt, setAddingPrompt] = useState('')
   const [error, setError] = useState<string>()
   const [roleCards, setRoleCards] = useWorkbenchField(api, 'roleCards')
+  // 角色列表以已有角色资源为准：项目里有角色资源就自动有对应卡（含历史数据），
+  // 用户不必再点「从剧本提取」。用 ref 记住已同步过的资源名，用户删卡后不会被重建。
+  const syncedRoleNames = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    const roleResources = existing.filter(resource => resource.kind === 'role' && resource.name.trim() !== '')
+    const pending = roleResources.filter(resource => !syncedRoleNames.current.has(resource.name))
+    if (pending.length === 0) return
+    syncedRoleNames.current = new Set([...syncedRoleNames.current, ...pending.map(resource => resource.name)])
+    setRoleCards(current => {
+      const known = new Set(current.map(card => card.name))
+      const created = pending
+        .filter(resource => !known.has(resource.name))
+        .map(resource => ({
+          id: newWorkbenchId('role-card'),
+          name: resource.name,
+          prompt: resource.note ?? '',
+          defaultPrompt: resource.note ?? '',
+          imageModel: '', skillId: '', size: '', style: '',
+          pose: '', lens: '', styleNote: '', cropEnabled: false,
+          crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+        }))
+      return created.length === 0 ? current : [...current, ...created]
+    })
+  }, [existing, setRoleCards])
   const [roleExtractPrompt, setRoleExtractPrompt] = useWorkbenchField(api, 'roleExtractPrompt')
   const [roleExtractModel, setRoleExtractModel] = useWorkbenchField(api, 'roleExtractModel')
   const [, setRoleExtractSkillId] = useWorkbenchField(api, 'roleExtractSkillId')
@@ -326,11 +369,13 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
         ? <div className="iv-meta" data-extract-needs-project="true">{t('extractNeedsProject')}</div>
         : null}
       {error !== undefined ? <div className="iv-notice iv-notice--err" role="alert" data-extract-error="true">{error}</div> : null}
-      {items.length === 0
+      {/* 角色类不显示候选框：角色列表本身就是提取结果的落点，省掉一道重复确认。
+          场景/服装/道具没有卡这种形态，仍走候选列表逐条入库。 */}
+      {category === 'role' ? null : visibleItems.length === 0
         ? <div className="iv-empty" data-extract-empty="true">{t('extractEmpty')}</div>
         : (
           <div className="iv-sub" data-extract-items="true">
-            {items.map(item => {
+            {visibleItems.map(item => {
               const already = existing.some(resource => resource.name === item.name)
               // 说明是空的就没东西可当提示词，按钮别摆在那儿误导人
               const promptSaving = addingPrompt === item.name

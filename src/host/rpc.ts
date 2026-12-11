@@ -127,6 +127,7 @@ import {
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory, type ExtractItem,
 } from '../workbench/entity-extract.ts'
+import { mapWithConcurrency } from '../workbench/concurrency.ts'
 import type { StoryboardShot } from '../workbench/storyboard.ts'
 import type { StoryboardEntityLibrary } from '../workbench/storyboard-plan.ts'
 import { planStoryboardWithModel, replanStoryboardShot, type StoryboardModelCaller } from './storyboard-llm.ts'
@@ -859,7 +860,7 @@ async function splitEpisode(
       const planned = planStoryboard({ script: proposal.promptText, resources })
       const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
       const shots = planned.shots.map((shot, index) => {
-        const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, fullResources, durations[index]!)
+        const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, fullResources, durations[index]!, shot)
         return withGeneratedFinalPrompt({
           // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
           finalPrompt: undefined,
@@ -1108,7 +1109,7 @@ async function materializeEpisodePlan(
           segmentId: saved.id,
           ...skillId === undefined || skillId === '' ? {} : { skillId },
           shots: segment.shots.map((shot, index) => {
-            const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec)
+            const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot)
             return {
               order: index + 1,
               durationSec: shot.durationSec,
@@ -1152,6 +1153,9 @@ function readExtractCategory(payload: unknown): ExtractCategory {
 
 /** 生成剧本后可自动富化的资产分区：角色 / 场景 / 服装 / 道具。 */
 const ENRICH_CATEGORIES: readonly ExtractCategory[] = ['role', 'scene', 'costume', 'prop']
+
+/** 富化时同时发起的模型调用上限：既压缩总耗时，又不至于打爆服务商限流。 */
+const ENRICH_CONCURRENCY = 4
 
 /** 提取分区 → 资源种类（服装归 costume，其余同名）。 */
 function enrichResourceKind(category: ExtractCategory): ResourceKind {
@@ -1198,44 +1202,67 @@ async function createEpisodeAssetsFromScript(
   const { projectId, script, choice, signal } = input
   const warnings: string[] = []
   const existing: ResourceRecord[] = [...await deps.store.listResources(projectId)]
-  const created: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }> = []
-  for (const category of input.categories ?? ENRICH_CATEGORIES) {
-    let items: readonly ExtractItem[] = []
-    try {
-      items = (await extractEntities(deps, {
-        script,
-        category,
-        provider: choice.provider,
-        model: choice.model,
-      }, signal)).items
-    } catch (error) {
-      warnings.push(`${enrichCategoryLabel(category)}提取失败：${messageOf(error)}`)
-      continue
-    }
-    for (const item of items) {
-      const kind = enrichResourceKind(category)
+  const categories = input.categories ?? ENRICH_CATEGORIES
+
+  // 第一层：四类实体提取并行。四类彼此独立，结果按类别下标收集，warnings 顺序仍然稳定。
+  const extracted = await mapWithConcurrency(categories, ENRICH_CONCURRENCY, async category => {
+    return (await extractEntities(deps, {
+      script,
+      category,
+      provider: choice.provider,
+      model: choice.model,
+    }, signal)).items
+  })
+  categories.forEach((category, index) => {
+    const result = extracted[index]!
+    if (!result.ok) warnings.push(`${enrichCategoryLabel(category)}提取失败：${messageOf(result.error)}`)
+  })
+
+  // 先摊平所有待建条目并做同名去重，再并行生成定妆提示词——这一步是耗时大头。
+  // 去重必须在并行之前完成，避免并发写入时同名资源被重复创建。
+  type Pending = { readonly category: ExtractCategory; readonly item: ExtractItem; readonly kind: ResourceKind }
+  const pending: Pending[] = []
+  for (let index = 0; index < categories.length; index += 1) {
+    const result = extracted[index]!
+    if (!result.ok) continue
+    const category = categories[index]!
+    const kind = enrichResourceKind(category)
+    for (const item of result.value) {
       if (existing.some(resource => resource.kind === kind && resource.name === item.name)) continue
-      let prompt = ''
-      try {
-        prompt = (await generatePromptText(deps, {
-          subject: item.name,
-          kind,
-          note: item.note,
-          provider: choice.provider,
-          model: choice.model,
-        }, signal)).text
-      } catch (error) {
-        warnings.push(`「${item.name}」提示词生成失败：${messageOf(error)}`)
-      }
-      const resource = await deps.store.createResource({
-        projectId,
-        kind,
-        name: item.name,
-        ...prompt === '' ? {} : { note: prompt },
-      })
-      existing.push(resource)
-      created.push({ id: resource.id, name: resource.name, kind: resource.kind, prompt })
+      // 同一批提取里同名也只留一条
+      if (pending.some(entry => entry.kind === kind && entry.item.name === item.name)) continue
+      pending.push({ category, item, kind })
     }
+  }
+
+  const prompts = await mapWithConcurrency(pending, ENRICH_CONCURRENCY, async entry => {
+    return (await generatePromptText(deps, {
+      subject: entry.item.name,
+      kind: entry.kind,
+      note: entry.item.note,
+      provider: choice.provider,
+      model: choice.model,
+    }, signal)).text
+  })
+
+  const created: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }> = []
+  for (let index = 0; index < pending.length; index += 1) {
+    const entry = pending[index]!
+    const result = prompts[index]!
+    let prompt = ''
+    if (result.ok) prompt = result.value
+    else warnings.push(`「${entry.item.name}」提示词生成失败：${messageOf(result.error)}`)
+    // 二次定妆提示词失败或为空时，用第一次提取已拿到的说明兜底——零 token，
+    // 且保证资源不因二次生成失败而丢掉描述（角色卡默认值/提示词就取自这个 note）。
+    const note = prompt.trim() === '' ? entry.item.note : prompt
+    const resource = await deps.store.createResource({
+      projectId,
+      kind: entry.kind,
+      name: entry.item.name,
+      ...note.trim() === '' ? {} : { note },
+    })
+    existing.push(resource)
+    created.push({ id: resource.id, name: resource.name, kind: entry.kind, prompt: note })
   }
   return { resources: created, warnings }
 }

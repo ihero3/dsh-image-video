@@ -42,17 +42,17 @@ async function pickTextModel(view: ReturnType<typeof render>): Promise<void> {
   fireEvent.change(view.container.querySelector('[data-script-text-model]') as HTMLSelectElement, { target: { value: 'fake::fake-text' } })
 }
 
-describe('剧本生成页 · 五个分区', () => {
+describe('剧本生成页 · 四个分区', () => {
   it('orders the tabs and opens on the split page', async () => {
     const { view } = await renderScript()
     const tabs = [...view.container.querySelectorAll('[data-script-tab]')]
-    expect(tabs.map(tab => tab.getAttribute('data-script-tab'))).toEqual(['split', 'grid', 'extract', 'voice', 'motion'])
+    expect(tabs.map(tab => tab.getAttribute('data-script-tab'))).toEqual(['split', 'extract', 'voice', 'motion'])
     expect(tabs.map(tab => tab.textContent)).toEqual([
-      en.scriptTabSplit, en.scriptTabGrid, en.scriptTabExtract, en.scriptTabVoice, en.scriptTabMotion,
+      en.scriptTabSplit, en.scriptTabExtract, en.scriptTabVoice, en.scriptTabMotion,
     ])
     expect(view.container.querySelector('[data-script-tab="split"]')?.getAttribute('aria-selected')).toBe('true')
     // 宽度不再由 inline flex:1 均分（均分会把「剧本分镜」压成两行），标签宽度交给内容
-    expect(tabs.map(tab => (tab as HTMLElement).style.flex)).toEqual(['', '', '', '', ''])
+    expect(tabs.map(tab => (tab as HTMLElement).style.flex)).toEqual(['', '', '', ''])
     expect(view.container.querySelector('[data-module="pipeline"]')).toBeTruthy()
     expect(view.container.querySelector('[data-script-extract]')).toBeNull()
 
@@ -66,14 +66,14 @@ describe('剧本生成页 · 五个分区', () => {
     const tab = (key: string): HTMLButtonElement =>
       view.container.querySelector(`[data-script-tab="${key}"]`) as HTMLButtonElement
     expect(tab('split').tabIndex).toBe(0)
-    expect(tab('grid').tabIndex).toBe(-1)
+    expect(tab('extract').tabIndex).toBe(-1)
     expect(tab('split').getAttribute('aria-controls')).toBe('script-panel')
     expect(view.container.querySelector('#script-panel')?.getAttribute('role')).toBe('tabpanel')
 
     fireEvent.keyDown(tab('split'), { key: 'ArrowRight' })
-    await waitFor(() => { expect(tab('grid').getAttribute('aria-selected')).toBe('true') })
-    await waitFor(() => { expect(document.activeElement).toBe(tab('grid')) })
-    fireEvent.keyDown(tab('grid'), { key: 'End' })
+    await waitFor(() => { expect(tab('extract').getAttribute('aria-selected')).toBe('true') })
+    await waitFor(() => { expect(document.activeElement).toBe(tab('extract')) })
+    fireEvent.keyDown(tab('extract'), { key: 'End' })
     await waitFor(() => { expect(tab('motion').getAttribute('aria-selected')).toBe('true') })
     fireEvent.keyDown(tab('motion'), { key: 'Home' })
     await waitFor(() => { expect(tab('split').getAttribute('aria-selected')).toBe('true') })
@@ -98,13 +98,24 @@ describe('剧本生成页 · 五个分区', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-script-extract="scene"]')).toBeTruthy() })
   })
 
-  it('extracts characters from the current episode and adds one to the library', async () => {
+  it('已有角色资源直接变成角色卡：角色类不再显示候选框，也不用手动提取', async () => {
+    const { view } = await renderScript()
+    fireEvent.click(view.container.querySelector('[data-script-tab="extract"]') as HTMLElement)
+    // 夹具里的角色资源（老周）应自动变成角色卡；角色类候选框不再渲染
+    await waitFor(() => {
+      const cards = [...view.container.querySelectorAll('[data-role-card]')]
+      expect(cards.some(card => card.textContent?.includes('老周'))).toBe(true)
+    })
+    expect(view.container.querySelector('[data-role-cards-empty]')).toBeNull()
+    expect(view.container.querySelector('[data-extract-items]')).toBeNull()
+  })
+
+  it('从剧本提取角色后直接变成角色卡（角色类不再走候选确认）', async () => {
     const { host, view } = await renderScript()
     const run = (): HTMLButtonElement => view.container.querySelector('[data-extract-run]') as HTMLButtonElement
 
     fireEvent.click(view.container.querySelector('[data-script-tab="extract"]') as HTMLElement)
-    // 已移除「默认规则」：全局模型自动落到首个真实模型，提取分区直接可用，
-    // 不再出现「需要选模型」提示。
+    // 已移除「默认规则」：全局模型自动落到首个真实模型，提取分区直接可用。
     await waitFor(() => { expect(run().disabled).toBe(false) })
     expect(view.container.querySelector('[data-extract-needs-model]')).toBeNull()
 
@@ -113,13 +124,13 @@ describe('剧本生成页 · 五个分区', () => {
     fireEvent.click(view.container.querySelector('[data-script-tab="extract"]') as HTMLElement)
     await waitFor(() => { expect(run().disabled).toBe(false) })
     fireEvent.click(run())
-    await waitFor(() => { expect(view.container.querySelector('[data-extract-add="林夏"]')).toBeTruthy() })
-    expect(view.container.querySelector('[data-extract-item="老周"] [data-extract-existing]')).toBeTruthy()
-
-    fireEvent.click(view.container.querySelector('[data-extract-add="林夏"]') as HTMLElement)
-    await waitFor(() => { expect(host.resources.some(resource => resource.name === '林夏')).toBe(true) })
-    expect(host.resources.find(resource => resource.name === '林夏')?.kind).toBe('role')
-    expect(host.calls).toContain('resources/create')
+    // 提取结果直接落进角色卡，不再经过候选列表的「加入资源库」
+    await waitFor(() => {
+      const cards = [...view.container.querySelectorAll('[data-role-card]')]
+      expect(cards.some(card => card.textContent?.includes('林夏'))).toBe(true)
+    })
+    expect(view.container.querySelector('[data-extract-items]')).toBeNull()
+    expect(host.calls).toContain('entities/extract')
   })
 
   it('explains an empty script instead of calling the model', async () => {

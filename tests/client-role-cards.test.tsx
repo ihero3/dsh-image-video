@@ -28,10 +28,8 @@ async function renderRoles() {
     }],
   })
   host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '剧', createdAt: stamp, updatedAt: stamp } as never)
-  host.resources.push({
-    schemaVersion: 1, id: 'res-existing', projectId: 'prj-1', kind: 'role', name: '老周',
-    note: '伞铺老板', scope: 'project', createdAt: stamp, updatedAt: stamp,
-  })
+  // 角色类已改为「以已有资源自动建卡」，不再显示候选框；夹具不预置角色资源，
+  // 这样提取出的林夏才是列表里的第一张卡。「已在库」标记由场景类候选列表覆盖。
   host.skills.push({
     schemaVersion: 1, id: 'skl-role', kind: 'director', name: '导演技能',
     description: '', prompt: '导演提示词', builtin: false, enabled: true,
@@ -96,6 +94,26 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.entityExtractInputs[1]?.skillId).toBe('skl-role')
     // 提取结果直接变成角色卡，默认值取自提取说明
     expect(view.container.querySelectorAll('[data-role-card]').length).toBe(2)
+  })
+
+  it('主参考图接受素材拖入：解析 JSON 载荷填路径，而不是粘进整段文本', async () => {
+    const { view } = await renderRoles()
+    await extractRoles(view)
+    const input = view.container.querySelector('[data-role-card-primary-view]') as HTMLInputElement
+    const payload = JSON.stringify({ path: '/outputs/设定板.png', kind: 'image' })
+    const dataTransfer = {
+      data: {} as Record<string, string>,
+      dropEffect: 'none',
+      effectAllowed: 'all',
+      types: ['application/x-iv-asset'],
+      getData(type: string) { return this.data[type] ?? '' },
+      setData(type: string, value: string) { this.data[type] = value },
+    }
+    dataTransfer.setData('application/x-iv-asset', payload)
+    fireEvent.dragOver(input, { dataTransfer })
+    fireEvent.drop(input, { dataTransfer })
+    await waitFor(() => { expect(input.value).toBe('/outputs/设定板.png') })
+    expect(input.value).not.toContain('{')
   })
 
   it('角色卡可折叠编辑；生成角色图写入素材库、本剧资源库与本集引用，并可预览', async () => {
@@ -188,48 +206,17 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.episodes[0]?.resourceRefs.some(ref => ref.resourceId === created.id)).toBe(true)
   })
 
-  it('三视图字段可编辑，一致性提示随缺图变化（P1-1）', async () => {
-    const { view } = await renderRoles()
-    await extractRoles(view)
-    const head = view.container.querySelector('[data-role-card] [data-role-card-head]') as HTMLElement
-    const cardId = head.getAttribute('data-role-card-head')!
-    // 新卡无三视图 → 提示缺三张；提示只做建议，不阻断生成
-    const hint = (): HTMLElement =>
-      view.container.querySelector(`[data-role-card-consistency="${cardId}"]`) as HTMLElement
-    await waitFor(() => { expect(hint()).toBeTruthy() })
-    expect(hint().textContent).toContain(en.roleViewFront)
-    expect(hint().textContent).toContain(en.roleViewSide)
-    expect(hint().textContent).toContain(en.roleViewBack)
-
-    const setView = (field: string, value: string): void => {
-      const input = view.container.querySelector(
-        `[data-role-card-views="${cardId}"] [data-role-card-view="${field}"]`,
-      ) as HTMLInputElement
-      fireEvent.change(input, { target: { value } })
-    }
-    setView('front', '/outputs/front.png')
-    setView('side', '/outputs/side.png')
-    setView('back', '/outputs/back.png')
-    await waitFor(() => { expect(hint().textContent).toContain(en.roleConsistencyNoReference) })
-    // 补主参考图后只剩「一致性仍取决于模型」的如实说明
-    fireEvent.change(view.container.querySelector(`[data-role-card-primary-view="${cardId}"]`) as HTMLInputElement, {
-      target: { value: '/outputs/front.png' },
-    })
-    await waitFor(() => { expect(hint().textContent).toBe(en.roleConsistencyOk) })
-  })
-
-  it('候选可直接加入本集提示词库（不再只有「加入资源库」一条路）', async () => {
+  it('场景候选可直接加入本集提示词库（角色类已改为角色卡，不再走候选框）', async () => {
     const { host, view } = await renderRoles()
-    await extractRoles(view)
-    // 提取结果里「老周」已在资源库，但仍应给「加入本集提示词库」
-    expect(view.container.querySelector('[data-extract-add-prompt="老周"]')).toBeTruthy()
-    fireEvent.click(view.container.querySelector('[data-extract-add-prompt="林夏"]') as HTMLButtonElement)
-    await waitFor(() => { expect(host.prompts.some(row => row.name === '林夏' && row.episodeId === 'ep-1')).toBe(true) })
-    const saved = host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')!
-    expect(saved.projectId).toBe('prj-1')
-    expect(saved.category).toBe('character')
+    // 角色类已无候选框：这一路改由场景类验证「存提示词」仍可用
+    fireEvent.click(view.container.querySelector('[data-extract-kind="scene"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-script-extract="scene"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-extract-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-extract-add-prompt="雨夜街头"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-extract-add-prompt="雨夜街头"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.prompts.some(row => row.name === '雨夜街头' && row.episodeId === 'ep-1')).toBe(true) })
     // 存提示词不该顺手建资源
-    expect(host.resources.some(item => item.name === '林夏')).toBe(false)
+    expect(host.resources.some(item => item.name === '雨夜街头')).toBe(false)
   })
 
   it('生成角色提示词：自动回填并存入本集提示词库，改过的提示词可手动再存', async () => {
@@ -260,51 +247,6 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
       expect(host.prompts.filter(row => row.name === '林夏' && row.episodeId === 'ep-1')).toHaveLength(1)
     })
     expect(host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')?.text).toBe('林夏：红雨衣、撑伞，冷色路灯')
-  })
-
-  it('三视图批量出图：按正面/侧面/背面顺序生成并写回视图与主参考图（P1-1）', async () => {
-    const { host, view } = await renderRoles()
-    await extractRoles(view)
-    const cardId = view.container.querySelector('[data-role-card-head]')!.getAttribute('data-role-card-head')!
-    // 替身默认三张都返回同一路径，看不出「各自落到哪个字段」；这里按序给不同路径
-    const inputs: Array<{ prompt: string }> = []
-    let generated = 0
-    host.api.generateMedia = async input => {
-      generated += 1
-      inputs.push({ prompt: input.prompt })
-      const path = `/tmp/outputs/view-${generated}.png`
-      return {
-        mediaMode: 'image', path, bytes: 100,
-        asset: { schemaVersion: 4, id: `ast-view-${generated}`, projectId: 'prj-1', kind: 'image', path, bytes: 100, createdAt: stamp },
-      } as never
-    }
-    fireEvent.click(view.container.querySelector(`[data-role-card-generate-views="${cardId}"]`) as HTMLButtonElement)
-
-    await waitFor(() => { expect(inputs).toHaveLength(3) })
-    expect(inputs[0]?.prompt).toContain(en.roleViewPromptFront)
-    expect(inputs[1]?.prompt).toContain(en.roleViewPromptSide)
-    expect(inputs[2]?.prompt).toContain(en.roleViewPromptBack)
-
-    const viewValue = (field: string): string => {
-      const input = view.container.querySelector(
-        `[data-role-card-view-id="${cardId}"][data-role-card-view="${field}"]`,
-      ) as HTMLInputElement
-      return input.value
-    }
-    await waitFor(() => {
-      expect(viewValue('front')).toBe('/tmp/outputs/view-1.png')
-      expect(viewValue('side')).toBe('/tmp/outputs/view-2.png')
-      expect(viewValue('back')).toBe('/tmp/outputs/view-3.png')
-    })
-    // 主参考图自动取正面（原先为空）；资源库只更新一张主图，不重复建条目
-    expect((view.container.querySelector(`[data-role-card-primary-view="${cardId}"]`) as HTMLInputElement).value)
-      .toBe('/tmp/outputs/view-1.png')
-    await waitFor(() => {
-      expect(host.resources.filter(item => item.name === '林夏')).toHaveLength(1)
-      expect(host.resources.find(item => item.name === '林夏')?.assetPath).toBe('/tmp/outputs/view-1.png')
-    })
-    // 三视图齐 + 主参考齐 → 一致性提示回到「参考齐备」
-    await waitFor(() => { expect(view.container.textContent).toContain(en.roleConsistencyOk) })
   })
 
   it('角色卡与提取配置按剧集保存，切集后互不串台', async () => {

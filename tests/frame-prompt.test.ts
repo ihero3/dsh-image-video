@@ -44,6 +44,17 @@ describe('逐秒关键帧提示词模板', () => {
     }), 3)).toBeNull()
   })
 
+  it('模型把每秒写成同一句时判失败，交回规则回落', () => {
+    const lazy = JSON.stringify({
+      frames: [1, 2, 3].map(second => ({ second, frame_prompt: '同一句复制三次' })),
+      final_prompt: 'x',
+    })
+    expect(parseFramePromptOutput(lazy, 3)).toBeNull()
+    // 单秒镜头只有一帧，合法
+    const single = JSON.stringify({ frames: [{ second: 1, frame_prompt: '唯一一秒' }], final_prompt: 'x' })
+    expect(parseFramePromptOutput(single, 1)?.frames).toHaveLength(1)
+  })
+
   it('无模型时按标点确定性拆分，并如实标记 rule 来源与 warning', () => {
     const result = fallbackFramePrompts(input, '没有可用文本模型')
     expect(result.source).toBe('rule')
@@ -51,6 +62,44 @@ describe('逐秒关键帧提示词模板', () => {
     expect(result.frames.map(frame => frame.framePrompt)).toEqual(['仰拍崖边', '冷光压下', '浪花悬停'])
     expect(result.finalPrompt).not.toContain('逐秒关键帧：')
     expect(result.finalPrompt).toContain('1s 仰拍崖边')
+  })
+
+  it('短文本（1 句 / 6 秒）每秒用不同结构化字段开头，主体真正不同', () => {
+    const result = fallbackFramePrompts({
+      ...input,
+      durationSec: 6,
+      // 真实镜头通常带齐五个结构化字段，六秒才有六种视角
+      dialogue: '黎叔：这孩子，又来了',
+      sound: '轻踏水泥地面',
+      imagePrompt: '清晨薄雾笼罩村口，男孩奔跑，镜头缓缓下降，柔和晨光',
+      videoPrompt: '',
+    }, '规则拆分')
+    expect(result.frames).toHaveLength(6)
+    const texts = result.frames.map(frame => frame.framePrompt)
+    expect(new Set(texts).size).toBe(6)
+    // 第 1 秒基础画面，之后各秒轮流以景别/光线/运镜/对白/音效开头
+    expect(texts[0]).toContain('清晨薄雾')
+    expect(texts[1]).toContain('景别：中景')
+    expect(texts[2]).toContain('光线：冷蓝晨光')
+    expect(texts[3]).toContain('运镜：缓慢推近')
+    // 句子不足时如实告警：规则只按视角区分，真正差异化需走 AI
+    expect(result.warnings.some(warning => warning.includes('请点「生成逐秒提示词」走 AI'))).toBe(true)
+  })
+
+  it('长文本（10 句 / 6 秒）不丢内容，全部句子都出现在逐秒帧里', () => {
+    const sentences = [
+      '清晨薄雾笼罩村口', '男孩在路上奔跑', '远处灰色山脊', '土路两侧黄土墙',
+      '墙上挂着红辣椒', '镜头从高处下降', '光线柔和', '写实电影感',
+      '男孩停下脚步', '回头张望',
+    ]
+    const result = fallbackFramePrompts({
+      ...input, durationSec: 6, imagePrompt: sentences.map(s => `${s}。`).join(''), videoPrompt: '',
+    }, '规则拆分')
+    expect(result.frames).toHaveLength(6)
+    const texts = result.frames.map(frame => frame.framePrompt)
+    expect(new Set(texts).size).toBe(6)
+    // 十句话一个都不能丢
+    for (const sentence of sentences) expect(texts.join(' ')).toContain(sentence)
   })
 
   it('手动合并只保留手改秒数，不生成图片 URL', () => {

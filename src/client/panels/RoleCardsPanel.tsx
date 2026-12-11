@@ -19,8 +19,8 @@ import type { WorkbenchOptions } from '../../workbench-contract.ts'
 import type { MediaKind, ResourceRecord } from '../../workbench/records.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
+import { readAssetDragData } from '../asset-drag.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
-import { checkRoleConsistency } from '../../workbench/role-consistency.ts'
 import { Icon } from '../icons.tsx'
 import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
@@ -51,9 +51,6 @@ export interface RoleCardsPanelProps {
 /** 场景裁剪的默认框：归一化 0..1。 */
 const DEFAULT_CROP = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }
 
-/** 三视图的固定字段顺序：批量出图按这个顺序跑，界面也按这个顺序展示。 */
-const VIEW_FIELDS = ['front', 'side', 'back'] as const
-
 /** 产物路径 → 浏览器可访问的缩略图地址（宿主把 outputs 挂在 /outputs）。 */
 function thumbSrc(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path
@@ -69,7 +66,6 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
     promptModel, promptInstructions, promptSkillId, onPreviewAsset, onCreated, onNotice } = props
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [generating, setGenerating] = useState('')
-  const [generatingViews, setGeneratingViews] = useState('')
   const [writingPrompt, setWritingPrompt] = useState('')
   /** 本集提示词库：卡上「从本集提示词库取用」挑一条填进默认值。 */
   const [library, setLibrary] = useState<readonly PromptRecord[]>([])
@@ -97,26 +93,6 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
 
   const patch = (id: string, change: Partial<RoleCard>): void => {
     onChange(cards.map(card => card.id === id ? { ...card, ...change } : card))
-  }
-
-  /** P1-1：改某个视图/标签字段（加法字段，旧卡没有时按空处理）。 */
-  const patchView = (card: RoleCard, field: 'front' | 'side' | 'back', value: string): void => {
-    patch(card.id, { views: { ...card.views, [field]: value } })
-  }
-  const patchTag = (card: RoleCard, field: 'outfit' | 'expression' | 'age', value: string): void => {
-    patch(card.id, { tags: { ...card.tags, [field]: value } })
-  }
-
-  /** 一致性提示文案：把 code + detail 翻成可操作的一行话。 */
-  const consistencyText = (card: RoleCard): string => {
-    const issues = checkRoleConsistency(card)
-    if (issues.length === 0) return t('roleConsistencyOk')
-    const issue = issues[0]!
-    if (issue.code === 'missing-view') {
-      const names = issue.detail.split(',').map(part => t(`roleView${part.charAt(0).toUpperCase()}${part.slice(1)}` as WorkbenchLocaleKey)).join('、')
-      return t('roleConsistencyMissingView').replace('{views}', names)
-    }
-    return t('roleConsistencyNoReference')
   }
 
   /**
@@ -262,7 +238,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
       } else {
         await api.updateResource({ id: known.id, assetPath: path })
       }
-      // P1-1：出图自动生成主参考图锚点（已有手动指定则不覆盖），三视图仍需各自采图
+      // 出图自动生成主参考图锚点（已有手动指定则不覆盖）
       patch(card.id, {
         assetPath: path,
         ...card.primaryView === undefined || card.primaryView.trim() === '' ? { primaryView: path } : {},
@@ -276,84 +252,6 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
     }
   }
 
-  /**
-   * `P1-1` 三视图批量出图：按正面 / 侧面 / 背面**顺序**各出一张，成功一张记一张。
-   *
-   * 刻意不走融合参数（姿态/镜头/裁剪）：三视图要的是同一站姿的全身像，
-   * 叠上裁剪或特写镜头反而让三张对不齐；模型与尺寸沿用卡上的设置。
-   * 部分失败不推翻已成功的视图；一张都没成功才按失败报。资源库只同步主参考图，
-   * 与单张生成同口径（同名角色只更新图片，不重复建条目）。
-   */
-  const generateViews = async (card: RoleCard): Promise<void> => {
-    if (!canGenerate) { onNotice(t('roleCardNeedsProject'), 'error'); return }
-    setGeneratingViews(card.id)
-    const clean = stripSkillTokens(card.prompt, skills)
-    const style = card.style.trim() === '' ? '' : `，风格：${card.style.trim()}`
-    // 与单张生成同一条模型校验：旧数据可能把服务商 id 当模型存着，宁可不传
-    const imageModel = card.imageModel !== '' && !(options?.imageProviders ?? []).includes(card.imageModel)
-      ? card.imageModel
-      : ''
-    const views: { front?: string; side?: string; back?: string } = { ...card.views }
-    const failed: string[] = []
-    try {
-      for (const field of VIEW_FIELDS) {
-        const label = t(`roleView${field.charAt(0).toUpperCase()}${field.slice(1)}` as WorkbenchLocaleKey)
-        const viewPrompt = t(`roleViewPrompt${field.charAt(0).toUpperCase()}${field.slice(1)}` as WorkbenchLocaleKey)
-        try {
-          const result = await api.generateMedia({
-            mediaMode: 'image',
-            prompt: `${clean}${style}，${viewPrompt}`,
-            projectId,
-            episodeId,
-            ...imageModel === '' ? {} : { model: imageModel },
-            ...card.size === '' ? {} : { size: card.size },
-          })
-          const path = result.asset?.path ?? result.path
-          if (path === undefined) throw new Error('生成结果里没有图片路径')
-          views[field] = path
-        } catch (cause) {
-          failed.push(`${label}（${cause instanceof Error ? cause.message : String(cause)}）`)
-        }
-      }
-      const generated = VIEW_FIELDS.filter(field => views[field] !== undefined).length
-      if (generated === 0) {
-        onNotice(t('roleViewsBatchFailed').replace('{reason}', failed.join('；')), 'error')
-        return
-      }
-      const front = views.front ?? views.side ?? views.back!
-      // 一次 patch 写回全部视图：逐张 patch 会各自拿旧快照合并，后写的把前面的覆盖掉
-      patch(card.id, {
-        views: { ...views },
-        assetPath: front,
-        ...card.primaryView === undefined || card.primaryView.trim() === '' ? { primaryView: front } : {},
-      })
-      const known = existing.find(resource => resource.kind === 'role' && resource.name === card.name)
-      if (known === undefined) {
-        const resource = await api.createResource({
-          projectId,
-          kind: 'role',
-          name: card.name,
-          ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
-          assetPath: front,
-        })
-        await api.episodeResources(episodeId, 'add', { resourceId: resource.id })
-      } else {
-        await api.updateResource({ id: known.id, assetPath: front })
-      }
-      await onCreated()
-      const doneText = t('roleViewsBatchDone').replace('{n}', String(generated)).replace('{total}', String(VIEW_FIELDS.length))
-      onNotice(
-        failed.length === 0
-          ? doneText
-          : `${doneText} · ${t('roleViewsBatchPartial').replace('{names}', failed.join('、'))}`,
-        failed.length === 0 ? 'info' : 'error',
-      )
-    } catch (cause) {
-      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
-    } finally {
-      setGeneratingViews('')
-    }
-  }
 
   return (
     <div className="iv-sub" data-role-cards="true">
@@ -572,49 +470,27 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                             : <span className="iv-meta">{t('fusionCropHint')}</span>}
                         </div>
                       </div>
-                      {/* P1-1 一致性资产：三视图 + 主参考图 + 标签 + 检查提示 */}
+                      {/* 角色参考图：一整张设定板即可；支持从右侧素材拖入 */}
                       <div className="iv-role-views" data-role-card-views={card.id}>
-                        <span className="iv-meta">{t('roleViewsTitle')}</span>
-                        <div className="iv-plan-row">
-                          {(['front', 'side', 'back'] as const).map(view => (
-                            <label key={view} className="iv-sb-field">
-                              <span className="iv-meta">{t(`roleView${view.charAt(0).toUpperCase()}${view.slice(1)}` as WorkbenchLocaleKey)}</span>
-                              <input
-                                className="iv-input"
-                                data-role-card-view={view}
-                                data-role-card-view-id={card.id}
-                                value={card.views?.[view] ?? ''}
-                                placeholder="/outputs/..."
-                                onChange={event => { patchView(card, view, event.target.value) }}
-                              />
-                            </label>
-                          ))}
-                        </div>
                         <label className="iv-sb-field">
                           <span className="iv-meta">{t('rolePrimaryView')}</span>
                           <input
                             className="iv-input"
                             data-role-card-primary-view={card.id}
                             value={card.primaryView ?? ''}
-                            placeholder="/outputs/..."
+                            placeholder="/outputs/... 或从右侧素材拖入"
                             onChange={event => { patch(card.id, { primaryView: event.target.value }) }}
+                            onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
+                            onDrop={event => {
+                              // 素材行拖的是 {path,kind} JSON；普通输入框会把 text/plain 原样粘成 JSON 串，
+                              // 这里显式解析成路径，只接受图片素材。
+                              event.preventDefault()
+                              const entry = readAssetDragData(event.dataTransfer)
+                              if (entry === undefined || entry.kind !== 'image') return
+                              patch(card.id, { primaryView: entry.path })
+                            }}
                           />
                         </label>
-                        <div className="iv-plan-row">
-                          {(['outfit', 'expression', 'age'] as const).map(tag => (
-                            <label key={tag} className="iv-sb-field">
-                              <span className="iv-meta">{t(`roleTag${tag.charAt(0).toUpperCase()}${tag.slice(1)}` as WorkbenchLocaleKey)}</span>
-                              <input
-                                className="iv-input"
-                                data-role-card-tag={tag}
-                                data-role-card-tag-id={card.id}
-                                value={card.tags?.[tag] ?? ''}
-                                onChange={event => { patchTag(card, tag, event.target.value) }}
-                              />
-                            </label>
-                          ))}
-                        </div>
-                        <p className="iv-meta iv-role-consistency" data-role-card-consistency={card.id}>{consistencyText(card)}</p>
                       </div>
                       <div className="iv-plan-row">
                         <label className="iv-sb-field">
@@ -670,20 +546,9 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                         </button>
                         <button
                           type="button"
-                          className="iv-btn iv-btn--ghost iv-btn--sm"
-                          data-role-card-generate-views={card.id}
-                          disabled={generating === card.id || generatingViews === card.id || !canGenerate}
-                          title={canGenerate ? t('roleViewsBatchHint') : t('roleCardNeedsProject')}
-                          onClick={() => { void generateViews(card) }}
-                        >
-                          <Icon name="image" size={11} />
-                          {generatingViews === card.id ? t('roleViewsBatchGenerating') : t('roleViewsBatchGenerate')}
-                        </button>
-                        <button
-                          type="button"
                           className="iv-btn iv-btn--acc iv-btn--sm iv-btn--action iv-btn--action--primary"
                           data-role-card-generate={card.id}
-                          disabled={generating === card.id || generatingViews === card.id || !canGenerate}
+                          disabled={generating === card.id || !canGenerate}
                           onClick={() => { void generate(card) }}
                         >
                           {generating === card.id ? t('roleCardGenerating') : t('roleCardGenerateImage')}

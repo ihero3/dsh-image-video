@@ -16,7 +16,6 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { MediaKind, MotionKeyframe, TaskRecord } from '../workbench/records.ts'
-import type { GridColumns, ShotReview } from '../workbench/storyboard-grid.ts'
 
 /** 工作台的四种模式。 */
 export type WorkbenchModeName = 'quick' | 'script' | 'workflow' | 'timeline'
@@ -27,8 +26,8 @@ export type WorkbenchQuickTab = 'produce' | 'prompt'
 /** 内容生产页的生成方式：生图（参考图可选）/ 生视频。 */
 export type WorkbenchCreateTab = 'image' | 'video'
 
-/** 剧本生成页的分区标签页：剧本分镜 / 宫格预演 / 素材提取 / 音色 / 轨迹。 */
-export type WorkbenchScriptTab = 'split' | 'grid' | 'extract' | 'voice' | 'motion'
+/** 剧本生成页的分区标签页：剧本分镜 / 素材提取 / 音色 / 轨迹。 */
+export type WorkbenchScriptTab = 'split' | 'extract' | 'voice' | 'motion'
 
 /**
  * 一份导入的剧本文件：文件名与解析出的原文都长期保留。
@@ -64,20 +63,8 @@ export interface RoleCard {
   readonly cropEnabled: boolean
   readonly crop?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly assetPath?: string
-  /** P1-1 三视图：正面/侧面/背面的产物路径，空 = 未采；用于多镜一致性。 */
-  readonly views?: {
-    readonly front?: string
-    readonly side?: string
-    readonly back?: string
-  }
-  /** 多镜对齐的主参考图；缺省时以 assetPath 为锚点。 */
+  /** 角色主参考图（一整张设定板即可）；缺省时以 assetPath 为锚点。 */
   readonly primaryView?: string
-  /** 一致性标签：服装/表情/年龄段，自由文本（用户看到什么就存什么）。 */
-  readonly tags?: {
-    readonly outfit?: string
-    readonly expression?: string
-    readonly age?: string
-  }
 }
 
 /**
@@ -141,10 +128,6 @@ export interface WorkbenchUiState {
   readonly createTab: WorkbenchCreateTab
   /** 剧本生成页的分区标签页。 */
   readonly scriptTab: WorkbenchScriptTab
-  /** 宫格故事板：3×3 / 5×5 列数（跨挂载保留，不落 localStorage）。 */
-  readonly gridColumns: GridColumns
-  /** 宫格故事板：按集的「通过 / 打回」快照（内存态，不入库；换集不清空）。 */
-  readonly gridReviews: Readonly<Record<string, Readonly<Record<string, ShotReview>>>>
   /** 展示列是否展开（窄档浮层也用同一个开关）。 */
   readonly dockOpen: boolean
   /** 当前剧集（project）id。 */
@@ -227,8 +210,6 @@ const INITIAL: WorkbenchUiState = {
   quickTab: 'produce',
   createTab: 'image',
   scriptTab: 'split',
-  gridColumns: 3,
-  gridReviews: {},
   dockOpen: true,
   activeId: undefined,
   activeEpisodeId: undefined,

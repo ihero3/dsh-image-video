@@ -755,8 +755,6 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel-2);font-size:var(--iv-fs-meta);cursor:grab}
 .iv-ref-chip[data-ref-drop=true]{border-color:var(--iv-acc);background:var(--iv-acc-soft)}
 .iv-ref-chip .iv-ellipsis{max-width:120px}
-.iv-ref-order{width:17px;align-self:stretch;display:grid;place-items:center;border-radius:var(--iv-r) 0 0 var(--iv-r);
-  background:var(--iv-panel-3);color:var(--iv-tx2);font-family:var(--iv-mono);font-size:var(--iv-fs-micro)}
 .iv-ref-role{font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);letter-spacing:.06em;color:var(--iv-tx3);text-transform:uppercase}
 .iv-ref-chip .iv-btn{width:18px;height:18px;padding:0;border-color:transparent;background:transparent;color:var(--iv-tx3)}
 .iv-ref-chip .iv-btn:hover:not(:disabled){color:var(--iv-tx);background:var(--iv-panel-3)}
@@ -1346,30 +1344,6 @@ background:var(--iv-panel-3);cursor:pointer}
 /* 分段与分镜都按「一块一行」纵向铺开，不并排挤占宽度 */
 .iv-sb-list{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-height:0}
 .iv-sb-list>.iv-sb-shot{width:100%}
-/* P1-2 宫格故事板：联络表按列数均分，格子等宽等高；缩略图 contain + 监视器底色（项目硬约定） */
-.iv-grid-wrap{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
-.iv-grid-head{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
-.iv-grid-head>.iv-meta{margin-left:auto}
-.iv-grid{display:grid;gap:var(--iv-sp-2);min-width:0}
-.iv-grid-cell{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0;padding:var(--iv-sp-1);
-  border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
-/* 空格留白：不画虚线框里的图标，联络表只需一眼看出「还差几镜」 */
-.iv-grid-cell--empty{background:transparent;border-style:dashed;opacity:.45;min-height:96px}
-.iv-grid-cell--approved{border-color:color-mix(in srgb,var(--iv-ok) 55%,transparent)}
-.iv-grid-cell--rejected{border-color:color-mix(in srgb,var(--iv-danger) 55%,transparent)}
-.iv-grid-thumb{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:16/9;padding:0;
-  border:0;border-radius:var(--iv-r-xs);background:var(--iv-monitor);overflow:hidden;cursor:pointer}
-.iv-grid-thumb img,.iv-grid-thumb video{width:100%;height:100%;object-fit:contain;display:block}
-.iv-grid-index{position:absolute;top:var(--iv-sp-1);left:var(--iv-sp-1);z-index:var(--iv-z-sticky);min-width:18px;padding:0 4px;
-  border-radius:var(--iv-r-pill);background:rgba(0,0,0,.62);color:#fff;font-size:var(--iv-fs-micro);line-height:16px;text-align:center}
-.iv-grid-play{position:absolute;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;
-  background:rgba(0,0,0,.55);color:#fff;pointer-events:none}
-.iv-grid-none{color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
-.iv-grid-meta{display:flex;align-items:baseline;gap:var(--iv-sp-2);min-width:0}
-.iv-grid-meta-main{font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.iv-grid-actions{display:flex;align-items:center;gap:var(--iv-sp-1);flex-wrap:wrap}
-.iv-grid-actions .iv-btn[aria-pressed="true"]{background:var(--iv-acc-soft);color:var(--iv-acc);border-color:var(--iv-acc)}
-.iv-grid-take{min-width:0;flex:1 1 72px;padding:2px 4px;font-size:var(--iv-fs-micro)}
 /* P0-3 逐行配音：一行一格，状态靠左侧色条 + chip 双重表达（不只靠颜色，色弱也能分辨） */
 .iv-dub-body{display:grid;gap:var(--iv-sp-3)}
 .iv-dub-toolbar{display:flex;align-items:flex-end;gap:var(--iv-sp-3);flex-wrap:wrap}

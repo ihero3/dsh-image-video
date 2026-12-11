@@ -46,11 +46,16 @@ export function prepareShotDefaults(
   text: string,
   resources: readonly ResourceRecord[],
   durationSec: number,
+  structured?: Pick<ShotRecord, 'shotSize' | 'lighting' | 'camera' | 'dialogue' | 'sound'>,
 ): { refs: SegmentRef[]; frames: ShotFrame[] } {
   const refs = autoLinkResourceRefs(text, resources)
   const rule = fallbackFramePrompts({
     durationSec,
     imagePrompt: text,
+    ...structured === undefined ? {} : {
+      shotSize: structured.shotSize, lighting: structured.lighting, camera: structured.camera,
+      dialogue: structured.dialogue, sound: structured.sound,
+    },
     assets: frameAssets(refs, resources),
   }, '生成分镜时默认按规则拆分逐秒提示词')
   return { refs, frames: [...rule.frames] }
@@ -64,7 +69,7 @@ export function fillShotDefaults(shot: ShotRecord, resources: readonly ResourceR
   const text = shotDefaultText(shot)
   const addedRefs = autoLinkResourceRefs(text, resources, shot.refs)
   const refs = addedRefs.length === 0 ? shot.refs : [...shot.refs, ...addedRefs]
-  const defaults = prepareShotDefaults(text, resources, shot.durationSec)
+  const defaults = prepareShotDefaults(text, resources, shot.durationSec, shot)
   const needFrames = (shot.frames === undefined || shot.frames.length === 0) && defaults.frames.length > 0
   if (refs === shot.refs && !needFrames) return shot
   const next: ShotRecord = {
@@ -108,6 +113,8 @@ export function fillStoryboardFrames(
       const rule = fallbackFramePrompts({
         durationSec: shot.durationSec,
         imagePrompt: shotDefaultText(shot),
+        shotSize: shot.shotSize, lighting: shot.lighting, camera: shot.camera,
+        dialogue: shot.dialogue, sound: shot.sound,
         assets: frameAssets(shot.refs, resources),
       }, '打开分镜时按规则补齐逐秒提示词')
       if (rule.frames.length === 0) return shot
