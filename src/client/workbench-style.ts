@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-11.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-11.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1270,9 +1270,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border-radius:var(--iv-r);overflow:hidden;border:1px solid var(--iv-line)}
 .iv-flow .react-flow__attribution{background:transparent;color:var(--iv-tx3)}
 .iv-flow .react-flow__attribution a{color:var(--iv-tx3)}
-/* B7：窄窗（<768px）紧凑排版——右侧空间不足时缩小间距/字号，停靠区强制单列可滚 */
-@media (max-width:768px){
-.iv{padding:6px;font-size:var(--iv-fs-body)}
+/* B7：窄档（面板 <768px）紧凑排版——右栏被拖窄时也要生效，所以用
+   @container iv-panel（查 .iv 自身宽度）而不是整窗 @media（查视口宽度）。
+   容器查询只能命中容器的后代、命中不了容器自身：原先那条
+   .iv{padding:6px;font-size:var(--iv-fs-body)} 搬进来不会生效，故不保留；
+   字号/根 padding 由 modern-theme 的 --iv-fs-root 与 .iv 基础规则负责。 */
+@container iv-panel (max-width:768px){
 .iv-top{padding:6px 8px;gap:var(--iv-sp-3)}
 .iv-pane-head{padding:6px 8px}
 .iv-create{padding:10px}

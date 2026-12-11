@@ -1,3 +1,9 @@
+## 修复：窄档紧凑布局改用容器查询（插件，2026-12-11）
+
+台账 §四 L4 / §五 #8：B7 紧凑排版原用整窗 `@media (max-width:768px)`，右栏被拖窄到 320px 时不触发（视口没变窄）。改为 `@container iv-panel (max-width:768px)`——`.iv` 本身是 `container-name:iv-panel` 容器，紧凑规则随**面板宽度**切换。`modern-theme.ts` 的 `.iv-advanced-grid`、`.iv-pane/.iv-btn` 同理改容器查询；引导层 `.ivg-mask`（非 `.iv` 后代、容器查询命中不了）保留整窗断点。容器查询命中不了容器自身，原 `.iv{padding;font-size}` 那条移除（字号由 `--iv-fs-root` 负责）。
+
+验证：`tests/client-theme.test.tsx` 正向断言 `@container iv-panel` 存在、反向断言无整窗 `@media (max-width:768px)`、且块内不含 `.iv{`；`scripts/diagnose-container-query.mjs` 用 Edge headless 在视口恒 1400px 下把面板宽度设成 300/520/720/1000，读 computed style 证明紧凑规则随面板切换（300→`.iv-create` padding 10px + grid 单列，1000→padding 0 + 两列），四档截图存 `artifacts/container-query/`。样式版本戳 `2026-12-11.3` / `2026-12-11.2`。
+
 ## 核算：文案 key 预算（插件，2026-12-11）
 
 台账 #9 的「新增 key <25 或先做 N5」中，N5（入口 i18n 延迟字典）已于 2026-11-03 落地：入口字典 `chrome-locales.ts` 固定 5 条壳文案，界面 1607 条 key 随 `client.Workbench.js` chunk 惰性加载。本批（#5/#6/#7）仅新增 2 个界面 key，入口字典未碰。原约束自动解除后，真实风险是界面文案被误加进入口字典顶爆体积——加门禁 `tests/client-i18n.test.tsx`：入口字典 ≤5 且 zh/en 一致、新界面 key 不得混入。入口实测 raw 33,956 B(94%)/gzip 10,990 B(91%)、总产物 92%，均绿。

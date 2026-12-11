@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-11.1'
+export const MODERN_THEME_VERSION = '2026-12-11.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -282,7 +282,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-slot-row .iv-ref-open{max-width:100%;padding:0;gap:var(--iv-sp-3)}
 .iv .iv-slot-row .iv-ref-thumb{width:64px;height:40px;flex:none;border-radius:var(--iv-r-xs);object-fit:contain;background:var(--iv-monitor)}
 .iv .iv-slot-row .iv-ellipsis{max-width:220px;font-size:var(--iv-fs-meta)}
-@media (max-width:768px){.iv .iv-advanced-grid{grid-template-columns:minmax(0,1fr)}}
+@container iv-panel (max-width:768px){.iv .iv-advanced-grid{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){.iv .iv-ref-cell,.iv .iv-ref-remove,.iv .iv-advanced-caret,.iv .iv-disclosure .iv-caret{transition:none}}
 .ivg-mask{
 --ivg-acc:var(--iv-solid,var(--dsw-alias-label-primary,currentColor));
@@ -541,10 +541,13 @@ font-size:13px;line-height:1.55;
 .iv .iv-pane[data-workbench-pane="paneTimeline"] .iv-monitor{min-height:96px;max-height:160px}
 .iv .iv-clips{height:38px}
 }
-@media (max-width:520px){
+@container iv-panel (max-width:520px){
 .iv .iv-pane{padding:14px;border-radius:14px}
 .iv .iv-btn{height:30px}
 .iv .iv-btn--acc:not(.iv-btn--sm):not(.iv-btn--lg){height:36px}
+}
+/* 引导层是全屏弹层（非 .iv 后代），容器查询命中不了，仍按视口断点。 */
+@media (max-width:520px){
 .ivg-mask .ivg-modal{padding:18px;border-radius:14px}
 }
 /* 快速创建：导演技能选择 */
