@@ -1274,14 +1274,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [guideOpen, setGuideOpen] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
-  /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示用户名（或邮箱）。 */
+  /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示「欢迎您！用户名（或邮箱）」。 */
   const [authLabel, setAuthLabel] = useState<{ signedIn: boolean, label?: string } | undefined>(undefined)
 
   /** 拉一次登录状态；登录弹层关闭后再拉一次，让顶栏立刻换文案。 */
   const loadAuthLabel = useCallback(async (): Promise<void> => {
     try {
       const health = await apiRef.current.authHealth()
-      setAuthLabel({ signedIn: health.signedIn, label: health.username ?? health.email })
+      // 上游可能给空串（本机这个账号 username 就是空），空串不是 nullish，
+      // `??` 不会顺延到 email——按 trim 后的非空优先取一个，避免登录了还显示「登录三视」。
+      const candidates = [health.username, health.email]
+      const label = candidates.map(value => value?.trim()).find(value => value !== undefined && value !== '')
+      setAuthLabel({ signedIn: health.signedIn, ...label === undefined ? {} : { label } })
     } catch {
       // 宿主没提供登录服务：保持「未登录」外观，点开弹层能看到具体原因
       setAuthLabel({ signedIn: false })
@@ -1289,6 +1293,30 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }, [])
 
   useEffect(() => { void loadAuthLabel() }, [loadAuthLabel])
+
+  /**
+   * 登录态是宿主侧异步恢复的：工作台可能比凭证缝先挂上，第一枪 `auth/health`
+   * 会如实回「未登录」，而顶栏只查这一次就永远停在「登录三视」。未登录时按
+   * 0.5s / 1s / 2s / 4s 补查几次（查到就停），窗口重新获得焦点时再补一枪。
+   */
+  const authProbeRef = useRef(0)
+  useEffect(() => {
+    if (authLabel === undefined || authLabel.signedIn || authProbeRef.current >= 4) return undefined
+    const timer = window.setTimeout(() => {
+      authProbeRef.current += 1
+      void loadAuthLabel()
+    }, 500 * 2 ** authProbeRef.current)
+    return () => { window.clearTimeout(timer) }
+  }, [authLabel, loadAuthLabel])
+
+  useEffect(() => {
+    const onFocus = (): void => {
+      authProbeRef.current = 0
+      void loadAuthLabel()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => { window.removeEventListener('focus', onFocus) }
+  }, [loadAuthLabel])
 
   // `L1`：分辨率下拉要按「当前生效视频模型」决定显隐。模型名不在浏览器包里硬编码，
   // 名单由宿主下发；自动模式（generateVideoModel 为空）时用宿主解析出的默认模型名。
@@ -4461,8 +4489,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             >
               <Icon name="link" size={12} />
               <span className="iv-tools-txt">
-                {authLabel?.signedIn === true && authLabel.label !== undefined && authLabel.label !== ''
-                  ? authLabel.label
+                {authLabel?.signedIn === true && authLabel.label !== undefined
+                  ? t('welcomeUser').replace('{name}', authLabel.label)
                   : t('loginThreeView')}
               </span>
             </button>
@@ -8117,6 +8145,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   api={apiRef.current}
                   t={t}
                   onNotice={(text, tone) => { setNotice({ text, tone }) }}
+                  authSignedIn={authLabel?.signedIn === true}
                   {...activeId === undefined ? {} : { projectId: activeId }}
                   {...activeProject === undefined ? {} : { projectName: activeProject.name }}
                   onProjectsChanged={loadProjects}

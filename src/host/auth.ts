@@ -603,16 +603,24 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
   async function restoreSession(): Promise<void> {
     if (restoreAttempted) return
     const credentials = credentialsService()
+    // 凭证缝还没注册（宿主启动早期）：什么都不记，下一次调用还能再试
     if (credentials === undefined) return
-    restoreAttempted = true
     try {
       const record = await credentials.readRecord(sessionKey)
-      if (record?.kind !== 'grant') return
+      if (record?.kind !== 'grant') {
+        restoreAttempted = true
+        return
+      }
       const restored = asStoredSession(record.payload)
-      if (restored === undefined) return
+      if (restored === undefined) {
+        restoreAttempted = true
+        return
+      }
       session = restored
+      restoreAttempted = true
       ctx.logger.info('image-video auth: restored the stored session')
     } catch (error) {
+      // 读失败（存储抖动）不锁死这次尝试：否则一次读错就整个进程都算「未登录」
       ctx.logger.warn('image-video auth: could not restore the stored session', error)
     }
   }
@@ -808,10 +816,13 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
     balance?: number
   }> {
     if (session === null) return { signedIn: false }
+    // 上游账号可能没有昵称（username 为空串）：空串一并省略，别让界面把空串当有效值。
+    const email = session.profile.email.trim()
+    const username = session.profile.username.trim()
     return {
       signedIn: true,
-      email: session.profile.email,
-      username: session.profile.username,
+      ...email === '' ? {} : { email },
+      ...username === '' ? {} : { username },
       balance: session.profile.balance,
     }
   }

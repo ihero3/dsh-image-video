@@ -254,6 +254,7 @@ export type WorkbenchLocaleKey =
   | 'scriptSplitCountInvalid'
   | 'scriptModelsFailed'
   | 'loginThreeView'
+  | 'welcomeUser'
   | 'moduleQuick'
   | 'moduleQuickDesc'
   | 'moduleCollapse'
@@ -1978,6 +1979,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptSplitCountInvalid: 'Segment count must be a whole number from 1 to {max}',
   scriptModelsFailed: 'Could not load the text model catalog',
   loginThreeView: 'Sign in to Three Video',
+  welcomeUser: 'Welcome, {name}',
   moduleQuick: 'One line, one shot',
   moduleQuickDesc: 'Type one prompt to get a single image or a single clip.',
   moduleCollapse: 'Collapse',
@@ -3722,6 +3724,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptSplitCountInvalid: '段数需为 1–{max} 的整数',
   scriptModelsFailed: '读取文本模型目录失败',
   loginThreeView: '登录三视',
+  welcomeUser: '欢迎您！{name}',
   moduleQuick: '一句话出一镜',
   moduleQuickDesc: '写一句提示词，出一张图或一段视频。',
   moduleCollapse: '收起',

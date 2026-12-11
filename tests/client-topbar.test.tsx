@@ -55,6 +55,57 @@ describe('顶栏', () => {
     await waitFor(() => {
       const toggle = view.container.querySelector('[data-workbench-connect-toggle]') as HTMLButtonElement
       expect(toggle.textContent).toContain('tester')
+      expect(toggle.textContent).toContain(en.welcomeUser.replace('{name}', ''))
+      expect(toggle.getAttribute('data-connect-signed-in')).toBe('true')
+    })
+  })
+
+  // 本机账号 username 是空串（2026-12-11 用户反馈：已登录仍显示「登录三视」）：
+  // 空串不是 nullish，不许让它把 email 挤掉。
+  it('signed in with an empty username: falls back to the email instead of the sign-in label', async () => {
+    const host = fakeApi()
+    const api = {
+      ...host.api,
+      authHealth: async () => ({
+        ...(await host.api.authHealth()),
+        signedIn: true,
+        username: '',
+        email: 'tester@example.com',
+      }),
+    }
+    const view = render(<Workbench {...clientProps({ api })} />)
+
+    await waitFor(() => {
+      const toggle = view.container.querySelector('[data-workbench-connect-toggle]') as HTMLButtonElement
+      expect(toggle.textContent).toContain('tester@example.com')
+      expect(toggle.textContent).not.toContain(en.loginThreeView)
+    })
+  })
+
+  // 登录态由宿主异步恢复：首枪拿到「未登录」也不能一直停在那儿（2026-12-11）。
+  it('re-checks the sign-in state when the window regains focus', async () => {
+    const host = fakeApi()
+    let signedIn = false
+    const api = {
+      ...host.api,
+      authHealth: async () => ({
+        ...(await host.api.authHealth()),
+        signedIn,
+        ...signedIn ? { username: 'tester' } : {},
+      }),
+    }
+    const view = render(<Workbench {...clientProps({ api })} />)
+
+    const toggle = await waitFor(() => {
+      const found = view.container.querySelector('[data-workbench-connect-toggle]') as HTMLButtonElement | null
+      expect(found?.textContent).toContain(en.loginThreeView)
+      return found as HTMLButtonElement
+    })
+
+    signedIn = true
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => {
+      expect(toggle.textContent).toContain('tester')
       expect(toggle.getAttribute('data-connect-signed-in')).toBe('true')
     })
   })

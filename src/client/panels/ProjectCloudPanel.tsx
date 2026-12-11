@@ -24,6 +24,8 @@ export interface ProjectCloudPanelProps {
   /** 当前本地项目（同时是云端 `clientKey`）；没有项目时面板只提示先选剧集。 */
   readonly projectId?: string
   readonly projectName?: string
+  /** 顶栏那份登录态（`auth/health`）：登录 / 退出后要重探一次云端，否则会停在「未登录」。 */
+  readonly authSignedIn?: boolean
   /** 另存 / 导入产生新项目后刷新顶栏项目列表。 */
   readonly onProjectsChanged: () => Promise<void>
   /** 新建项目后切过去（顶栏选择器跟着走）。 */
@@ -86,7 +88,7 @@ function conflictFrom(error: unknown): ConflictState | undefined {
 }
 
 export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
-  const { api, t, onNotice, projectId, projectName, onProjectsChanged, onOpenProject } = props
+  const { api, t, onNotice, projectId, projectName, authSignedIn, onProjectsChanged, onOpenProject } = props
   const [signedOut, setSignedOut] = useState(false)
   const [cloud, setCloud] = useState<CloudProject | undefined>(undefined)
   const [base, setBase] = useState<SyncBaseRecord | null>(null)
@@ -134,7 +136,8 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     } catch (thrown) {
       setError(`${t('projectSyncError')}：${errorText(thrown)}`)
     }
-  }, [api, projectId, t])
+    // `authSignedIn` 进依赖：登录 / 退出那一刻要重探云端，别让人手点「刷新」。
+  }, [api, projectId, t, authSignedIn])
 
   useEffect(() => {
     setConflict(undefined)
@@ -145,6 +148,20 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     setInspection(undefined)
     void refresh()
   }, [refresh])
+
+  /**
+   * 回到窗口时补探一次——**只在已经出问题时**（未登录 / 报错）。
+   *
+   * 登录往往发生在别处（网页或弹层），凭证缝里的 token 变了但面板不知道；
+   * 以前只能手点「刷新」。只在异常态补探，正常态不白白打两次云端请求。
+   */
+  const stuck = signedOut || error !== undefined
+  useEffect(() => {
+    if (!stuck) return undefined
+    const onFocus = (): void => { void refresh() }
+    window.addEventListener('focus', onFocus)
+    return () => { window.removeEventListener('focus', onFocus) }
+  }, [stuck, refresh])
 
   /** 提交（首次提交会顺带建云端项目）。 */
   const push = async (options: { readonly baseRevision?: number; readonly syncJson?: string } = {}): Promise<void> => {

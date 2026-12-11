@@ -165,4 +165,35 @@ describe('项目云同步面板（L2-E）', () => {
     // 本地功能不受影响：顶栏项目选择器还在。
     expect(view.container.querySelector('[data-project-select="true"]')).toBeTruthy()
   })
+
+  // 2026-12-11 用户反馈：登录之后同步面板仍显示未登录，得手点「刷新」才恢复。
+  // 登录态一变（顶栏拉到 signedIn=true）面板就得自己重探云端。
+  it('登录后自动重探云端，不需要手点刷新', async () => {
+    let signedIn = false
+    const { api, project } = await linkedApi({
+      authHealth: async () => ({
+        ready: true, credentials: true, signedIn, hasKey: true, provider: 'threevideo',
+        providers: [{ id: 'threevideo', label: 'Threevideo', settable: true, testable: true }],
+        ...signedIn ? { email: 'tester@example.com' } : {},
+      }),
+      listCloudProjects: async () => {
+        if (!signedIn) throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+        return [{ ...CLOUD, clientKey: project.id }]
+      },
+    })
+    const view = await openPanel(api)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-project-sync-signed-out="true"]')).toBeTruthy()
+    }, { timeout: 4000 })
+
+    signedIn = true
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-project-sync-signed-out="true"]')).toBeNull()
+    }, { timeout: 4000 })
+    expect(view.container.querySelector('[data-project-sync-pane="true"]')?.getAttribute('data-project-sync-state')).toBe('remote-ahead')
+    // 恢复后按钮可用，不用再点一次「刷新」。
+    expect((view.container.querySelector('[data-project-sync-push="true"]') as HTMLButtonElement).disabled).toBe(false)
+  })
 })

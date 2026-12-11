@@ -1,3 +1,12 @@
+## 修复：已登录仍显示「登录三视」/ 云端同步停在未登录（2026-12-11）
+
+用户真机反馈两条，同一个根因（登录态是宿主异步恢复的，界面只查了一次）：
+
+- **顶栏**：`authLabel` 原来用 `health.username ?? health.email`，而本机账号 `username` 是**空串**（不是 nullish），`??` 不会顺延到 email，于是登录成功也回落成「登录三视」。现在按 trim 后的非空优先取一个，登录后显示「欢迎您！<用户名或邮箱>」，长邮箱按 180px 省略号裁切（`iv-tools-txt`，主题戳 `2026-12-11.1`）。宿主的 `sessionFields()` 也顺手把空串 email/username 省略，别让空串冒充有效值。
+- **顶栏（时序）**：工作台可能比凭证缝先挂上，首枪 `auth/health` 如实回「未登录」后就没有第二次了。现在未登录时按 0.5/1/2/4 s 补查几次（查到就停），窗口重新获得焦点时再补一枪；`restoreSession()` 的 `restoreAttempted` 改成**读成功后**才落标，一次读凭证缝抖动不再把整个进程钉成未登录。
+- **云端同步面板**：`ProjectCloudPanel` 只在 `projectId/api/t` 变化时探测云端，登录发生在别处（弹窗或网页）后它不知道，只能手点「刷新」才从 `signed-out` 走到 `linked`。现在接顶栏的 `authSignedIn`，登录/退出那一刻自动重探；另外处于未登录或报错态时，窗口重新获得焦点也补探一次（正常态不额外打请求）。
+- 用例：`client-topbar.test` 补空串 username 回落与 focus 重查两例，`client-project-cloud-panel.test` 补「登录后自动重探」，`host-auth-connection.test` 补凭证缝读失败后重试一例。真机复验：重载后 <1 s 顶栏即「欢迎您！976905690@qq.com」，同步面板直接 `data-project-sync-state=linked`。
+
 ## 修复：云端同步面板未登录态误报"错误响应.error 不是对象"（2026-12-11）
 
 界面真机验收时发现：`/v1/projects` 匿名请求返回的是**顶层** `{"code":"UNAUTHORIZED","message":"Authorization header is required"}`（123 实测），而 `project-cloud.ts` 的 `errorParts()` 只认网关风格 `{error:{code,message}}`，于是在解析阶段就抛"错误响应.error 不是对象"，面板进不了 `signed-out` 分支，只显示红色错误。

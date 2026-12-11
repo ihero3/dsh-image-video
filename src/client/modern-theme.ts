@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-09.2'
+export const MODERN_THEME_VERSION = '2026-12-11.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -59,6 +59,8 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-proj:hover>.iv-btn--icon:not(.iv-btn--danger),.iv .iv-episode:hover>.iv-btn--icon:not(.iv-btn--danger){opacity:1;color:var(--iv-tx2)}
 .iv .iv-top-end{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
 .iv .iv-top-tools{border-left:1px solid var(--iv-line);padding-left:8px;margin-left:2px}
+/* 登录后顶栏显示「欢迎您！<账号>」（2026-12-11）：账号可能是长邮箱，别让它把顶栏撑出去。 */
+.iv .iv-tools-txt{display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
 .iv .iv-modes{flex:1 0 100%;justify-content:flex-start;gap:2px;margin-top:4px;padding:0;border-radius:0;border-top:1px solid var(--iv-line);background:transparent}
 .iv .iv-modes-btn{position:relative;height:32px;padding:0 12px;gap:6px;border-radius:8px 8px 0 0;font-size:13px;font-weight:500;color:var(--iv-tx3);background:transparent}
 .iv .iv-modes-btn:hover{color:var(--iv-tx);background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}

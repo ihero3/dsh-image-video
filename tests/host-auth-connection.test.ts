@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAuthDispatcher, type AuthHealthValue, type AuthTestKeyValue } from '../src/host/auth.ts'
+import { createAuthDispatcher, IMAGE_VIDEO_AUTH_SESSION_KEY, type AuthHealthValue, type AuthTestKeyValue } from '../src/host/auth.ts'
 import { createAuthSettingsStore } from '../src/host/auth-settings.ts'
 
 const roots: string[] = []
@@ -179,5 +179,50 @@ describe('auth dispatcher connection state', () => {
     const failed = await dispatch('auth/set-endpoint', { provider: 'local', baseUrl: 'ftp://127.0.0.1/v1' })
     expect(failed.ok).toBe(false)
     if (!failed.ok) expect(failed.error.code).toBe('auth/invalid-endpoint')
+  })
+})
+
+describe('auth session restore', () => {
+  /** 一份写入凭证缝的会话记录（profile 的 username 故意留空，模拟本机账号）。 */
+  const storedSession = {
+    kind: 'grant',
+    payload: {
+      accessToken: 'at-1',
+      refreshToken: 'rt-1',
+      affCode: '',
+      profile: {
+        id: 7,
+        email: 'tester@example.com',
+        username: '',
+        role: 'user',
+        balance: 12.5,
+        allowedGroups: [],
+      },
+    },
+  }
+
+  // 2026-12-11 用户反馈：已经登录，顶栏还是「登录三视」。
+  // 宿主启动早期读凭证缝失败过一次，不能把这次失败当成最终结论。
+  it('retries the stored session after a transient read failure', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, storedSession)
+    const readRecord = credentials.readRecord
+    let failOnce = true
+    credentials.readRecord = async (key: string) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('storage hiccup')
+      }
+      return readRecord.call(credentials, key)
+    }
+    const dispatch = createAuthDispatcher(ctx)
+
+    const first = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(first.signedIn).toBe(false)
+    const second = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(second.signedIn).toBe(true)
+    // 空串 username 不下发：界面按非空优先回落到邮箱，不会回落到「登录三视」
+    expect(second.username).toBeUndefined()
+    expect(second.email).toBe('tester@example.com')
   })
 })
