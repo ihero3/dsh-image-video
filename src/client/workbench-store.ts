@@ -116,6 +116,14 @@ export interface WorkbenchPreviewTarget {
   readonly path: string
   /** 三种媒体都能进预览（`F12` 加了音频素材）。 */
   readonly kind: MediaKind
+  /**
+   * 实际提交的服务商与模型（`#6` 来源展示）。仅本次结果 `lastResult` 会带：
+   * 图片取 `MediaGenerateResult` 回执、视频取 `TaskRecord`，缺省就是宿主没回报 →
+   * 界面显示「未知」，绝不拿激活服务商顶替（模型路由回退时两者不是同一个）。
+   * 预览目标（previewPath）不带这两个字段。
+   */
+  readonly provider?: string
+  readonly model?: string
 }
 
 /** 跨挂载存活的状态字段。 */

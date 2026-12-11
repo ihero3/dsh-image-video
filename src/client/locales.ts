@@ -917,6 +917,8 @@ export type WorkbenchLocaleKey =
   | 'generateVideoResolution'
   | 'generateModelCatalogUnavailable'
   | 'generateResultTitle'
+  | 'generateResultSource'
+  | 'generateResultSourceUnknown'
   | 'generateResultView'
   | 'generateResultAsReference'
   | 'generateResultDismiss'
@@ -2695,6 +2697,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateVideoResolution: 'Resolution',
   generateModelCatalogUnavailable: 'Model catalog unavailable — falling back to the host default',
   generateResultTitle: 'This result',
+  generateResultSource: 'Source: {value}',
+  generateResultSourceUnknown: 'Source unknown',
   generateResultView: 'View',
   generateResultAsReference: 'Use as reference',
   generateResultDismiss: 'Dismiss result',
@@ -4439,6 +4443,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateVideoResolution: '分辨率',
   generateModelCatalogUnavailable: '模型目录不可用，已回退到宿主默认模型',
   generateResultTitle: '本次结果',
+  generateResultSource: '来源：{value}',
+  generateResultSourceUnknown: '来源未知',
   generateResultView: '查看',
   generateResultAsReference: '设为参考',
   generateResultDismiss: '关闭结果',

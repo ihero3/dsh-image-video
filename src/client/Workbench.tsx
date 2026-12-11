@@ -1581,9 +1581,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 图片（同步返回）与视频（轮询回调）走同一条路径，避免两处逻辑漂移。
    * @param kind - 产物类型（决定缩略图用 img 还是 video）。
    * @param path - 产物路径。
+   * @param provider - 实际提交的服务商（`#6` 来源展示）；宿主没回报就留空，界面显示「未知」。
+   * @param model - 实际提交的模型 id（同上），不拿激活服务商/选中模型顶替。
    */
-  const finishGenerate = (kind: 'image' | 'video', path: string): void => {
-    setLastResult({ path, kind })
+  const finishGenerate = (kind: 'image' | 'video', path: string, provider?: string, model?: string): void => {
+    setLastResult({ path, kind, provider, model })
     void refreshAssetsAfterGenerate()
     setGeneratePrompt('')
     setNotice({ text: t('generateDone'), tone: 'info' })
@@ -1671,7 +1673,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (result.path === undefined) {
         setNotice({ text: t('generateFailed'), tone: 'error' })
       } else {
-        finishGenerate(mediaMode, result.path)
+        finishGenerate(mediaMode, result.path, result.provider, result.model)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -1731,7 +1733,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (row.status === 'succeeded') {
       // `T3`：视频是非阻塞返回的，产物路径从任务账本拿，同样就地展示
       if (row.outputPath !== undefined) {
-        finishGenerate(row.kind === 'video' ? 'video' : 'image', row.outputPath)
+        finishGenerate(row.kind === 'video' ? 'video' : 'image', row.outputPath, row.provider, row.model)
       } else {
         void refreshAssetsAfterGenerate()
         setGeneratePrompt('')
@@ -5475,6 +5477,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         : (
                           <div className="iv-last-result" data-generate-result={lastResult.path}>
                             <span className="iv-meta iv-last-result-label">{t('generateResultTitle')}</span>
+                            {/* `#6` 来源展示：实际提交的服务商/模型取宿主回执，缺省显示「未知」，
+                                绝不拿激活服务商或选中的模型顶替（路由回退时两者不是同一个）。
+                                复用 iv-chip 视觉族，与能力卡徽章同口径。 */}
+                            <span
+                              className="iv-chip"
+                              data-result-source={
+                                [lastResult.provider, lastResult.model].filter(part => typeof part === 'string' && part.trim() !== '').join(' · ') || 'unknown'
+                              }
+                            >
+                              {(() => {
+                                const parts = [lastResult.provider, lastResult.model].filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+                                return parts.length === 0
+                                  ? t('generateResultSourceUnknown')
+                                  : t('generateResultSource').replace('{value}', parts.join(' · '))
+                              })()}
+                            </span>
                             <button
                               type="button"
                               className="iv-last-result-thumb"

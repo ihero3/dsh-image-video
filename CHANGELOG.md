@@ -1,3 +1,7 @@
+## 新增：本次结果来源展示（插件，2026-12-11）
+
+快速创作页「本次结果」卡原先只显示缩略图、不显示是谁生成的。现在 `lastResult` 携带宿主**实际回执**的服务商/模型（图片取 `MediaGenerateResult.provider/model`、视频取 `TaskRecord.provider/model`），结果卡挂一枚 `iv-chip` 来源徽章（`data-result-source`）：有回执显示「来源：<provider> · <model>」，宿主没回报显示「来源未知」——绝不拿激活服务商或选中模型顶替，因为模型路由回退时两者不是同一个。契约 `data-result-source`，新增中英文案 `generateResultSource` / `generateResultSourceUnknown`。回归 `tests/client-result-source.test.tsx` 4 例（图片回执 / 视频账本 / 缺省未知不顶替 / 只有 provider）。
+
 ## 修复：生成参数回填不同步 K1/K2/K3（插件，2026-12-11）
 
 快速创作页的尺寸/比例/时长曾由 F1 effect 在 health 到达时把空串「自动」回填成具体默认值，抹掉了自动态：默认值改了已回填的值不跟随（K1）、选回自动后一保存默认值又被吃回（K2）、界面分不清回填值与人选值（K3）。
