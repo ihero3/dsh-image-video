@@ -90,6 +90,14 @@ export type WorkbenchLocaleKey =
   | 'projectMediaCopied'
   | 'projectMediaDelete'
   | 'projectMediaDeleted'
+  | 'projectMediaErrQuota'
+  | 'projectMediaErrTooLarge'
+  | 'projectMediaErrBadName'
+  | 'projectMediaErrNotUploaded'
+  | 'projectMediaErrStorageUnavailable'
+  | 'projectMediaErrorLine'
+  | 'projectMediaErrNotFound'
+  | 'projectMediaErrForbidden'
   | 'saveSaved'
   | 'saveSaving'
   | 'saveDirty'
@@ -1792,6 +1800,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectMediaCopied: 'Link copied',
   projectMediaDelete: 'Delete',
   projectMediaDeleted: 'Deleted {name}',
+  projectMediaErrQuota: 'Cloud clip storage for this account is full (account-wide quota): delete an old clip, or export a 720p proxy and retry.',
+  projectMediaErrTooLarge: 'This clip is over the single-file limit: export a 720p proxy, or trim it and retry.',
+  projectMediaErrBadName: 'The web player cannot play this format — mp4 / mov / webm / m4v only.',
+  projectMediaErrNotUploaded: 'The file never reached object storage (the network may have dropped): please retry.',
+  projectMediaErrStorageUnavailable: 'Object storage is temporarily unavailable: try again shortly.',
+  projectMediaErrorLine: '{title}: {detail}',
+  projectMediaErrNotFound: 'The clip is not there (it may have been deleted on the web, or the project was removed).',
+  projectMediaErrForbidden: 'Not allowed: only the project owner or an editor can delete a clip.',
   saveSaved: 'Saved',
   saveSaving: 'Saving…',
   saveDirty: 'Unsaved changes',
@@ -3548,6 +3564,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectMediaCopied: '链接已复制',
   projectMediaDelete: '删除',
   projectMediaDeleted: '已删除 {name}',
+  projectMediaErrQuota: '云端成片空间已用满（账号级额度）：先删掉旧成片，或导出 720p 代理再传。',
+  projectMediaErrTooLarge: '成片超过单文件上限：请导出 720p 代理，或裁短再传。',
+  projectMediaErrBadName: '网页播放器放不了这个格式：只收 mp4 / mov / webm / m4v。',
+  projectMediaErrNotUploaded: '文件没传到对象存储（可能网络中断）：请重试。',
+  projectMediaErrStorageUnavailable: '对象存储暂时不可用：稍后再试。',
+  projectMediaErrorLine: '{title}：{detail}',
+  projectMediaErrNotFound: '找不到这条成片（可能已在网页端删掉，或项目已被移除）。',
+  projectMediaErrForbidden: '没有权限：只有项目所有者或编辑能删成片。',
   saveSaved: '已保存',
   saveSaving: '保存中…',
   saveDirty: '有未保存改动',

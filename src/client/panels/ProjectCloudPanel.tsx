@@ -17,6 +17,7 @@ import type { LocalSyncSnapshot, SyncBaseRecord } from '../../workbench/project-
 import type { OutputFile } from '../../workbench/outputs.ts'
 import { diffProjectSync, displayDiffValue, type ProjectSyncDiffResult } from '../../workbench/project-sync-diff.ts'
 import type { PackageInspection } from '../../workbench/package.ts'
+import { mediaErrorKey } from '../project-media-error.ts'
 
 export interface ProjectCloudPanelProps {
   readonly api: WorkbenchApi
@@ -66,6 +67,31 @@ function isSignedOutError(error: unknown): boolean {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 成片上传失败的文案。
+ *
+ * 宿主把服务端的 `code` 与 `message` 一起穿过信封，但 message 只有中文——EN 界面
+ * 直接显示就会漏出「这个账号的云端成片已用 20.0 GB…」。认得的 code 换成
+ * `project-media-error.ts` 里的本地文案，认不得才回落到服务端 message（至少比
+ * 一句「upload failed」有信息量）。同步 / 冲突那条路径不走这里：那些 code 的
+ * 处理本来就在面板里分支了。
+ */
+function mediaFailureText(t: (key: WorkbenchLocaleKey) => string, error: unknown): string {
+  const key = mediaErrorKey(rpcErrorShape(error).code)
+  return key === undefined ? errorText(error) : t(key)
+}
+
+/**
+ * 「标题：详情」这一行也要本地化——中文用全角冒号、英文用半角加空格。
+ * 直接拼 `${t('projectMediaTitle')}：${detail}` 会让 EN 界面出现全角冒号，
+ * 与「服务端中文漏出来」是同一类破绽（用例里按 CJK 字符集拦）。
+ */
+function mediaErrorLine(t: (key: WorkbenchLocaleKey) => string, detail: string): string {
+  return t('projectMediaErrorLine')
+    .replace('{title}', t('projectMediaTitle'))
+    .replace('{detail}', detail)
 }
 
 /** 摘要里的条目计数（服务端与客户端同形；缺字段按 0 处理）。 */
@@ -379,7 +405,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     } catch (thrown) {
       if (isSignedOutError(thrown)) { setSignedOut(true); return }
       // 用成片自己的标题报错：混进「同步失败」会让人以为元数据也没提交上
-      setError(`${t('projectMediaTitle')}：${errorText(thrown)}`)
+      setError(mediaErrorLine(t, mediaFailureText(t, thrown)))
     } finally {
       setUploading(undefined)
     }
@@ -395,7 +421,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
       await loadMedia(cloud.id)
     } catch (thrown) {
       if (isSignedOutError(thrown)) { setSignedOut(true); return }
-      setError(`${t('projectMediaTitle')}：${errorText(thrown)}`)
+      setError(mediaErrorLine(t, mediaFailureText(t, thrown)))
     } finally {
       setBusy(undefined)
     }
