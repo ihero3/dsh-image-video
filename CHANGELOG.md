@@ -1,3 +1,49 @@
+## 功能：字幕预设一键套到全部字幕（P1-7「套用」这一跳，插件，2026-12-13）
+
+竞品差距分析里最后一项没动的就是 P1-7（快速创作包装层），它的范围写明「整条复用现成能力，只补接线与**一处套用按钮**，不新增端点、不新增生成调用」——这是唯一能本地零付费验证的切口。但「起稿 → 一键成片计划」那条接线对应的正是此前（F-17）按用户要求移除的 `PipelinePlanPanel` 折叠入口，**没有重新挂上**；本轮取另一半：成片预设的「套用」。
+
+- **问题**：一集几十条字幕，样式预设只在「选中某条字幕」的检视器里出现——想统一描边，得逐条点几十次。
+- **域层**：`src/workbench/clip-effects.ts` 新增 `subtitlePresetOf`（反查一条样式属于哪套预设，单条高亮与批量按钮共用这一份判定，避免两处各写一套以后分叉）与 `applySubtitlePresetToClips`（批量套预设，纯函数、不改入参）。
+- **关键取舍——「套预设」而不是「复制整份样式」**：批量只覆盖样式字段，每条字幕的字号 / 位置 / 字体沿用各自的值。若照搬「把这条的样式刷给全部」，用户逐条排好的上/中/下位置会被一起抹平。为此 `applySubtitlePresetToClips` 逐键比较新旧样式：等价片段**原样返回同一个对象**、不进 `changed` 计数。
+- **界面**：字幕片段检视器的预设区加「「描边」套到全部（n）」（`data-timeline-subtitle-preset-all`，套的是**当前这条的预设**，文案随之变化），`title` 写明「只套样式：每条字幕的字号与位置保留」。结果分三种如实回报：`已套用到 n 条` / `…另 m 条本来就是该样式` / `n 条本来就是，没有改动`——既不谎报「全部已更新」，也不让用户看到「点了没反应」。只有一条字幕时不显示该按钮（批量没有意义）。
+- **没做（如实）**：① 起稿入口 → 成片计划的接线（与 F-17 的删除决定冲突，需 owner 明确是否要恢复这类入口）；② 封面/元数据的一次套用（现走发布面板草稿）；③ 响度统一已有独立开关，本轮没有并进同一个动作（避免在时间轴头部再叠一层按钮）。
+- **验证**：typecheck 0 错；`tests/clip-effects.test.ts` +5、新增 `tests/client-timeline-subtitle-preset-all.test.tsx` 3 例，定向 41/41；全量 **2248 通过 / 9 跳过 / 1 失败**——失败是 `tests/requirement-ledger.test.ts`（另一会话把 N-01/N-04 改成 ✅ 却仍留在「明确未做」表里，台账门禁要求 ⛔），与本轮改动无关；`tsdown` + `check:bundle` 绿（入口 raw 34,167 / gzip 11,019，95%/91%；总产物 raw 2,251,363 / gzip 517,719，92%/93%）。另用真实组件 + 真实 CSS 导出 HTML 交系统 Edge 无头截了一张图，确认按钮在真实检视器宽度下不截断、不压叠（临时脚本与产物已删）。
+
+## N-04 解除：审片公网最后一跳改走主站域名（部署/验收，2026-12-13）
+
+owner 说公网窗口可用，让先把 N-04 收掉。查下去发现**根本不需要新子域**——审片业务早已并入主站后端，缺的只是"有人把这条链路在公网上验一遍"。
+
+- **为什么放弃 `review.threevideo.com`**：① 该子域在权威 NS（阿里云 `dns17.hichina.com`）上是 **NXDOMAIN**，记录从来没建过；② 服务器上唯一的 AK 是 `review_storage` 的 OSS 专用 RAM 子账号，调 `alidns DescribeDomainRecords` 直接 `Forbidden.RAM`，本地**加不了记录**。而审片早已并入主站（`src/workbench/review-upload.ts` 头注释：路由在根 `/v1/reviews`，建包走主站登录态）⇒ 再开子域只是多一套证书和解析要维护。改走 `https://www.threevideo.com/review/<id>`。
+- **公网实测（全部 `curl --resolve` 钉到 123.56.241.127，不是本机假 IP）**：审片页 200 且 CSP 已含 **`media-src 'self' https:`**；公开详情返回跨域 presigned `proxyUrl` + 同源 `vttUrl`；预签名视频 `Range: bytes=0-1023` → **206**（`Content-Range: bytes 0-1023/52418`）；字幕 `subtitle.vtt` 200 `text/vtt`；评论 `POST /v1/reviews/:id/notes` → **201** 且回读计数 +1；L2 `GET /v1/projects` → 401 JSON（端点在线、要求登录态）。
+- **9 项协议验收**：复用 `threerouter-sub2api/deploy/l3-review-play.py`（一次性账号 → 建包 → 直传 3.23MB → finalize → 公开详情 → 整段下载 → Range 206 → 字幕同源）跑生产，**9/9 通过**；跑完 `--cleanup`，世对象与账号全清（reviews/users/teams 残留均为 0）。
+- **新增 `deploy/probe-review-play.mjs`**：CDP 真浏览器探针。**curl 的 206 证明不了 CSP 不拦**——`<video>` 被 `Media load rejected by URL safety check` 挡掉时 curl 一切正常、`readyState` 恒 0。脚本实测 `readyState=4`、`videoWidth/Height=1280×720`、`duration=30`、`error=null`、mp4 两次 206 → `ok:true`。内含两个已踩坑的规避：本机 fake-IP DNS 用 `--resolve` 钉真实 IP；**不 `await video.play()`**（媒体未就绪时永久 pending），改为轮询 + seek 证明可拖动。
+- **遗留（待 owner 决定，未动生产）**：旧独立服务 `p2-3.service`（`127.0.0.1:8088`）+ `/etc/nginx/conf.d/zz-p2-3-review.conf`（`server_name review.threevideo.com`）已成死配置，因该子域 NXDOMAIN 不会被任何公网请求命中；收法写在 runbook 里。
+
+## ASR 502 根因定位 + 错误带网关请求号（插件，2026-12-13）
+
+owner 决定「三家独立 provider Key / 界面点验可忽略」，N-01 据此收口 ✅；余下真能推进的是 ASR——手上这把 Key 有效，直接用真机把 502 打清楚了。
+
+- **根因（此前只知"上游 502"）**：`POST /v1/audio/transcriptions` 在**任何 model**（`whisper-1` / `gpt-4o-transcribe` / `whisper-large-v3` / `sensevoice-v1`）下都以 **~66ms** 返回 `502 {"error":{"message":"Audio file request failed","type":"api_error"}}`；空表单与缺 model 分别正确返回 `400 file field is required` / `400 model is required`（路由与校验正常）；1 秒静音 WAV 与 63KB MP3 结果相同；`GET /v1/models` 的 23 个模型里**没有任何转写模型**（只有 `speech-2.8-hd` / `qwen-audio-3.1-tts-*` 等 TTS）。⇒ **网关侧转写通道未配置**，与模型选择、文件格式、本地代码无关。502 由网关自己的 `nginx/1.30.4` 直返，带 `X-Request-Id`。
+- **`src/http-client.ts`**：`GenerationError` 新增可选 `requestId`（响应头 `X-Request-Id`），`classifyHttpError` 增加可选入参并在 401/403/429/409/5xx/模型不可用/兜底七处透传；`request` / `requestFull` / `requestBinary` / `requestMultipart` / 下载五条路径全部带该头。**新增字段是加法，不改任何既有错误语义与重试行为。**
+- **`src/media/asr.ts`**：`explainAsrUpstreamError` 在 502 文案里输出「网关请求号（X-Request-Id）：…」，并新增一句判据——「若换任何 model 都是同样 502、且几十毫秒内返回，说明网关侧转写通道未配置，需联系服务商开通」，避免用户反复换模型白试。**`retryTimes: 0` 不重试硬口径继续保持不变**（按时长计费、502 属提交状态未知）。
+- **`docs/外部阻塞项-runbook.md`**：N-03 换成完整证据表（7 组探针）+ 三条判据 + **可直接复制发送的工单模板**（含两组真实 `X-Request-Id`、排除过程、最小复现命令）；N-02 段落改为「实验后判死」并写明将来何种情况可重开。台账 N-01 ✅、N-03 补根因、N-02 判死。
+- **验证**：typecheck 0 错；定向 `tests/asr-service.test.ts` **16/16**（新增 1 例：502 带 `X-Request-Id` 时报错含单号并透传 `requestId`；纯函数断言补 requestId 保留）。
+- 真机本轮**零新增扣费**（转写全 502，未产生成功计费）。
+- **上服务器查配置，根因定死（2026-12-13）**：网关 `www.threevideo.com` 即 123 上自建 `sub2api`（`/opt/sub2api`，库 `sub2api`）。三层证据——① 接口正常（缺 file/model 回 400），带文件后任何 model ~66ms 回 502；② **6 家上游逐一实测 `/v1/audio/transcriptions` 全失败**（deepseek 404 / lingyuncx 404 `model_not_found` / minimax 404 / threerouter 403 `region_blocked` / aliyun maas 404 空体 / tokenservices 403 无 whisper 权限）；③ `GET /v1/models` 23 个模型无转写模型、`channel_model_pricing` 仅 7 条文本模型、68 账号未声明任何 whisper/paraformer/sensevoice。⇒ **不是通道没开，是没有能转写的上游**；加模型映射或换 model 名均无效。同时发现自有缺陷 `backend/internal/handler/media_gateway_handler.go:176` 把 `err` 丢弃（不落日志、不回传），使「无可用上游（2ms）」与「上游 404（560ms）」在 ops 日志里同形。**owner 表示无可用上游 key ⇒ 暂不发版**，待将来有 key 时把「补上游 + 修错误透出」合并一次发版。
+- **验证口径调整（owner 要求）**：日常只跑 `typecheck` + 定向 vitest，全量一天一次；本轮未跑全量、未 tsdown（本轮在跑的全量已按指示中止）。
+
+## 真机付费验收实测：生图 / 文生视频 / TTS 三项通过（插件，2026-12-13）
+
+owner 授权小额预算并提供 threevideo 网关测试 Key（一次性、不落盘）。按 `docs/真机付费验收清单.md` 真机实跑，先 `GET /v1/models` 确认该分组可用模型再开跑：
+
+- **生图**：`qwen-image-3.0` 同步出图成功，1117.3 KB PNG 可下载；异步端点 404 `async image tasks are not enabled`（未开对象存储），异步幂等用例自动跳过。**坑**：空 body 默认落 `gpt-image-2`，该分组不支持，须显式指定 `model`。
+- **文生视频**：`wan2.2-t2v-plus` → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；`wan2.2-t2v-plus`/`wan2.7-t2v` 在 `VIDEO_DURATION_UNSUPPORTED`，不传 duration。）
+- **TTS 网关绕行**：`speech-2.8-hd` → 62 KB / 3.8s MP3，内含 `MiniMax` AIGC 水印 + `ProduceID`，证明经 threevideo 网关正确路由到 MiniMax 后端。
+- **未跑（如实）**：三家独立 provider Key 切换、三视图连跑对账（单价已知，预期 $0.402）、预算上限超额拦截（需后台设额）、克隆音色、界面点验（重拍一镜 / N17 / 一致性评审）。台账 `N-01` 由 ⛔ 升 🟡（部分跑通，不冒充全部完成）。
+- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、`wan2.2-t2v-plus` 实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
+- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是 `wan2.2-t2v-plus` 不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
+- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型 `wan2.2-t2v-plus`、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
+
 ## 决策收口 + ASR 502 明确报错（插件，2026-12-13）
 
 用户「全局待办帮我决策」，owner 已授权小额预算。剩余 8 项按「4 项决定不做 + 4 项卡外部」一次收口，决议固化进 `docs/需求功能台账.md`（N-01~N-04、N-06、N-08~N-10），不留悬置。
@@ -5,7 +51,7 @@
 - **决定不做（4 项）**：N-06 素材描述建议（按文件名猜误报率高）、N-08 逐秒自动出图（真实计费）、N-09/P2-1 provider 自动降级（换家是换模型重画、破坏一致性，断网时全挂切换只会藏错）、N-10/7.3 Skill 运行时（触发机制与验收口径属产品决策）。
 - **卡外部（4 项）**：N-01 真机付费验收已授权、脚本清单就绪待账号/Key（`docs/真机付费验收清单.md`）；N-02 低清两段式、N-03 ASR 502、N-04 公网 DNS/证书的来源、本地已做到、解除条件与验证步骤见 `docs/外部阻塞项-runbook.md`。
 - **ASR 502 报错纠偏**：原计划"加限次退避"与项目硬口径冲突（转写按时长计费，`retryTimes: 0`，502 属提交状态未知，`http-client.ts` 明确禁止自动重提），撤销该想法。改为新增 `explainAsrUpstreamError`：5xx（尤其 502）包装成「上游网关不可用、本地不自动重试、可手动重试/查端点/换 baseURL」的明确文案，保留 status/code 与服务端原文，标不可重试；401/400 原样返回。`src/media/asr.ts` 主流程与 json 回落两处都接上；`tests/asr-service.test.ts` +4 例（502 文案 / 500·503 / 非 5xx 不误包装 / 纯函数保留 status·code）。**未改不重试口径，不涉及生成计费行为**。
-- 验证：typecheck 0 错；定向 `tests/asr-service.test.ts` 15/15（全量验证见下一条回填）。
+- 验证：typecheck 0 错；定向 `tests/asr-service.test.ts` 15/15；全量 2240 通过 / 9 跳过 / 0 失败（533s，`--maxWorkers=2 --retry=0`）；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,245,403 / gzip 516,087，92–95%）。
 - 本次为文档 + ASR 文案改动；`lib/` 需 tsdown 重建、宿主重启才加载新 bundle。未提交。
 
 ## 新增：生成节点「最终提示词」预览卡（N-05，插件，2026-12-13）

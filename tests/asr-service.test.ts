@@ -12,9 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   AsrNotReadyError, MAX_ASR_UPLOAD_BYTES, asrMimeFromPath, createAsrService, effectiveAsrLanguage,
-  effectiveAsrModel, extractAudioForAsr, parseTranscription,
+  effectiveAsrModel, explainAsrUpstreamError, extractAudioForAsr, parseTranscription,
 } from '../src/media/asr.ts'
 import type { AsrSettings } from '../src/media/asr.ts'
+import { GenerationError } from '../src/http-client.ts'
 
 const BASE = 'https://gateway.test/v1'
 const SETTINGS: AsrSettings = {
@@ -24,7 +25,7 @@ const SETTINGS: AsrSettings = {
 interface Call { url: string; method: string; headers: Record<string, string>; form?: FormData }
 
 /** 拦截 fetch：按顺序吐出给定响应（最后一条重复使用）。 */
-function stubFetch(...responses: Array<{ body: unknown; status?: number }>): Call[] {
+function stubFetch(...responses: Array<{ body: unknown; status?: number; headers?: Record<string, string> }>): Call[] {
   const calls: Call[] = []
   let index = 0
   vi.stubGlobal('fetch', async (url: URL | string, init: RequestInit = {}) => {
@@ -39,7 +40,7 @@ function stubFetch(...responses: Array<{ body: unknown; status?: number }>): Cal
     const status = current.status ?? 200
     return new Response(JSON.stringify(current.body), {
       status,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...current.headers },
     })
   })
   return calls
@@ -144,13 +145,61 @@ describe('转写：POST /audio/transcriptions', () => {
     expect(result.cues).toEqual([])
   })
 
-  it('5xx 不重试（按音频时长计费），错误原样抛出并带服务端原文', async () => {
+  it('5xx 不重试（按音频时长计费），502 给出上游故障的明确报错且保留服务端原文', async () => {
     const calls = stubFetch({ status: 502, body: { error: { message: 'Audio file request failed' } } })
     await expect(service().transcribe({ filePath: '/tmp/x.wav' }))
-      .rejects.toThrow(/Audio file request failed/)
+      .rejects.toThrow(/502.*上游服务不可用.*不会自动重试.*Audio file request failed/)
     expect(calls).toHaveLength(1)
     // 502 不是格式问题，不该被"退回 json"逻辑吞掉
     expect(calls[0]!.form?.get('response_format')).toBe('verbose_json')
+  })
+
+  it('500/503 同样给出上游故障说明但不重试', async () => {
+    for (const status of [500, 503]) {
+      const calls = stubFetch({ status, body: { error: { message: 'boom' } } })
+      await expect(service().transcribe({ filePath: '/tmp/x.wav' }))
+        .rejects.toThrow(new RegExp(`HTTP ${status}.*上游故障.*boom`))
+      expect(calls).toHaveLength(1)
+    }
+  })
+
+  it('非 5xx 错误不被包装成「上游故障」（401 保留 key 提示）', async () => {
+    stubFetch({ status: 401, body: { error: { message: 'invalid api key' } } })
+    const caught = await service().transcribe({ filePath: '/tmp/x.wav' }).catch(error => error)
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught.message).toMatch(/鉴权失败/)
+    expect(caught.message).not.toMatch(/上游故障/)
+  })
+
+  it('502 带上网关 X-Request-Id，报错里给单号便于提工单（实测 threevideo 就是这种 502）', async () => {
+    const calls = stubFetch({
+      status: 502,
+      body: { error: { message: 'Audio file request failed' } },
+      headers: { 'X-Request-Id': 'c19db781-e34f-434e-89a6-59849d3e0fe3' },
+    })
+    const caught = await service().transcribe({ filePath: '/tmp/x.wav' }).catch(error => error) as GenerationError
+    expect(calls).toHaveLength(1)
+    expect(caught.requestId).toBe('c19db781-e34f-434e-89a6-59849d3e0fe3')
+    expect(caught.message).toContain('网关请求号（X-Request-Id）：c19db781-e34f-434e-89a6-59849d3e0fe3')
+    // 「换任何 model 都同样 502」这条实测结论要出现在提示里，避免用户反复换模型
+    expect(caught.message).toMatch(/几十毫秒|转写通道未配置/)
+  })
+
+  it('explainAsrUpstreamError：非 GenerationError 与 4xx 原样返回，5xx 保留 status/code 且标不可重试', () => {
+    expect(explainAsrUpstreamError(new Error('plain'))).toBeInstanceOf(Error)
+    const notReady = new AsrNotReadyError('no key')
+    expect(explainAsrUpstreamError(notReady)).toBe(notReady)
+    const e400 = new GenerationError('task', 'bad format', false, 400)
+    expect(explainAsrUpstreamError(e400)).toBe(e400)
+    const e502 = new GenerationError('network', 'gateway err', true, 502, undefined, 'GW_502', 'rid-1')
+    const wrapped = explainAsrUpstreamError(e502) as GenerationError
+    expect(wrapped).toBeInstanceOf(GenerationError)
+    expect(wrapped.status).toBe(502)
+    expect(wrapped.code).toBe('GW_502')
+    expect(wrapped.retryable).toBe(false)
+    expect(wrapped.requestId).toBe('rid-1')
+    expect(wrapped.message).toMatch(/上游服务不可用.*gateway err/)
+    expect(wrapped.message).toContain('X-Request-Id）：rid-1')
   })
 
   it('401 归类为鉴权错误，提示指到 key 配置', async () => {

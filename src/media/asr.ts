@@ -201,6 +201,40 @@ export function parseTranscription(data: unknown): {
   }
 }
 
+/**
+ * 把上游 5xx（尤其 502 Bad Gateway）包装成可操作的报错。
+ *
+ * 只改文案，**不改分类与状态码**：5xx 仍属「提交状态未知」，插件绝不自动重试
+ * （转写按时长计费，重试可能重复扣费，见文件头口径 2 与 http-client 的
+ * `isUnknownSubmitStateError`）。让用户一眼看出这是上游网关故障而非本地配置问题，
+ * 并知道下一步：稍后手动重试 / 确认服务商端点状态 / 换一个可用 baseURL。
+ * 非 5xx（401、400 等）原样返回，各自的专门提示已足够。
+ */
+export function explainAsrUpstreamError(error: unknown): unknown {
+  if (!(error instanceof GenerationError)) return error
+  const status = error.status
+  if (status === undefined || status < 500) return error
+  const hint = status === 502
+    ? '语音转写网关当前返回 HTTP 502（上游服务不可用），这不是本地配置问题：'
+    : `语音转写服务返回 HTTP ${status}（上游故障）：`
+  const guidance = status === 502
+    ? '转写按音频时长计费且 502 属「提交状态未知」，插件不会自动重试，以免重复扣费或掩盖故障；'
+      + '可稍后手动重试、在服务商后台确认转写端点状态，或换一个可用的 baseURL。'
+      + '若换任何 model 都是同样 502、且几十毫秒内就返回，说明网关侧转写通道未配置（实测 threevideo 即如此），'
+      + '需联系服务商开通转写能力——把下面的网关请求号一并给对方可加速定位。'
+    : '插件不会自动重试（按时长计费），请稍后手动重试或检查服务商状态。'
+  const rid = error.requestId === undefined ? '' : `网关请求号（X-Request-Id）：${error.requestId}。`
+  return new GenerationError(
+    error.kind,
+    `${hint}${guidance}${rid}服务端原文：${error.message}`,
+    false,
+    status,
+    error.retryAfterMs,
+    error.code,
+    error.requestId,
+  )
+}
+
 /** 转写服务工厂。 */
 export function createAsrService(options: AsrServiceOptions): AsrService {
   const { settings, timeoutMs } = options
@@ -285,9 +319,13 @@ export function createAsrService(options: AsrServiceOptions): AsrService {
         const rejected = error instanceof GenerationError
           && error.status === 400
           && /response_format|verbose/i.test(error.message)
-        if (!rejected) throw error
+        if (!rejected) throw explainAsrUpstreamError(error)
         notes.push('端点不支持 response_format=verbose_json，已退回 json（大概率拿不到分段时间码）')
-        data = await send('json')
+        try {
+          data = await send('json')
+        } catch (retryError) {
+          throw explainAsrUpstreamError(retryError)
+        }
       }
 
       const parsed = parseTranscription(data)
