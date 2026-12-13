@@ -772,10 +772,13 @@ export function createWorkbenchHandler(deps: WorkbenchRpcDeps): ConnectionRpcHan
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const explicit = error instanceof WorkbenchEndpointError ? error : undefined
+      // 云端项目的错误码要原样穿信封：服务端 message 是写死的中文，浏览器只能靠 code
+      // 换成本地文案（409 冲突已经单独包成 WorkbenchEndpointError，这里不抢它的 details）。
+      const projectCloud = error instanceof ProjectCloudError ? error : undefined
       return {
         ok: false,
         error: {
-          code: explicit?.code ?? (message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
+          code: explicit?.code ?? projectCloud?.code ?? (message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
             : message.startsWith('invalid workbench payload') ? 'workbench/invalid-payload'
             : 'workbench/failed'),
           message,

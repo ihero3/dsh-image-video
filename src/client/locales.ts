@@ -69,6 +69,15 @@ export type WorkbenchLocaleKey =
   | 'projectSyncRevisions'
   | 'projectSyncRevisionsEmpty'
   | 'projectSyncError'
+  | 'projectSyncErrorLine'
+  | 'projectSyncErrConflict'
+  | 'projectSyncErrTooLarge'
+  | 'projectSyncErrForbidden'
+  | 'projectSyncErrUserNotFound'
+  | 'projectSyncErrProjectNotFound'
+  | 'projectSyncErrMissingField'
+  | 'projectSyncErrInvalidField'
+  | 'projectSyncErrInternal'
   | 'projectSyncClose'
   | 'projectSyncColField'
   | 'projectSyncColYours'
@@ -1779,6 +1788,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisions: 'Recent versions',
   projectSyncRevisionsEmpty: 'Nothing submitted yet.',
   projectSyncError: 'Sync failed',
+  projectSyncErrorLine: '{title}: {detail}',
+  projectSyncErrConflict: 'The cloud has a newer version — choose how to resolve it in the conflict panel.',
+  projectSyncErrTooLarge: 'The submission is over the server size limit — split the series or trim media references.',
+  projectSyncErrForbidden: 'Your role cannot do that — only the owner or an editor can submit and manage members.',
+  projectSyncErrUserNotFound: 'No account matches that email — ask them to sign up first.',
+  projectSyncErrProjectNotFound: 'The cloud project is gone or you no longer have access.',
+  projectSyncErrMissingField: 'A required field is missing or malformed in the submission.',
+  projectSyncErrInvalidField: 'A field in the submission is not valid.',
+  projectSyncErrInternal: 'The cloud service hit an internal error — try again shortly.',
   projectSyncClose: 'Close',
   projectSyncColField: 'Field',
   projectSyncColYours: 'Yours',
@@ -3543,6 +3561,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisions: '最近版本',
   projectSyncRevisionsEmpty: '还没有提交过。',
   projectSyncError: '同步失败',
+  projectSyncErrorLine: '{title}：{detail}',
+  projectSyncErrConflict: '云端已有更新版本，请在冲突面板里选择处理方式。',
+  projectSyncErrTooLarge: '提交内容超过服务端大小上限，请拆分剧集或精简素材引用。',
+  projectSyncErrForbidden: '当前角色没有权限：只有项目所有者或编辑能提交和管理成员。',
+  projectSyncErrUserNotFound: '找不到该邮箱对应的账号，请对方先注册。',
+  projectSyncErrProjectNotFound: '云端项目不存在，或你已没有访问权限。',
+  projectSyncErrMissingField: '提交内容缺少必填字段，或字段格式不对。',
+  projectSyncErrInvalidField: '提交内容里有字段不合法。',
+  projectSyncErrInternal: '云端服务内部出错，请稍后再试。',
   projectSyncClose: '关闭',
   projectSyncColField: '字段',
   projectSyncColYours: '我的',
