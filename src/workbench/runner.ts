@@ -11,7 +11,7 @@
  */
 import { extractOutcome } from './ledger.ts'
 import { nodeCacheKey } from './node-cache.ts'
-import { composeStoryboardPrompt } from './storyboard-prompt.ts'
+import { composeStoryboardPrompt, composeGenerationPrompt, composeUpstreamPrompt } from './storyboard-prompt.ts'
 import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import {
@@ -22,9 +22,6 @@ import {
   type WorkflowRunNodeRecord, type WorkflowRunRecord,
 } from './workflow.ts'
 import type { WorkbenchStore } from './store.ts'
-
-/** 产文本的节点：它们的文字会并入下游生成节点的提示词。 */
-const TEXT_KINDS = new Set(['creative-input', 'script', 'subtitle'])
 
 /** 默认单节点超时（毫秒）：图像 3 分钟、视频 15 分钟（生成类本来就慢）。 */
 export const DEFAULT_NODE_TIMEOUT_MS: Readonly<Record<string, number>> = {
@@ -475,7 +472,7 @@ export class WorkflowRunner {
    * 分镜节点执行：把输入属性合成最终提示词（纯计算，不调模型、不烧 token）。
    *
    * 结果不落文件、也不塞进 `outputPath`——卡片直接用 `composeStoryboardPrompt(params)`
-   * 展示同一份文本，下游则通过 `upstreamTexts()` 读它。这样用户在画布上改一个字段，
+   * 展示同一份文本，下游则通过 `composeUpstreamPrompt()` 读它。这样用户在画布上改一个字段，
    * 卡片与下游看到的都是最新值，不需要先跑一遍节点。
    */
   private composeShot(node: WorkflowNode, startedAt: string): WorkflowRunNodeRecord {
@@ -539,18 +536,10 @@ export class WorkflowRunner {
     done: Map<string, WorkflowRunNodeRecord>,
     signal?: AbortSignal,
   ): Promise<BuiltArgs> {
-    const upstreamText = this.upstreamTexts(node, workflow, done)
-    // 生成节点只有一个提示词框（`prompt`）；尚未归一化的旧图可能还带 `finalPrompt`，读到就用。
-    const legacyFinal = typeof node.params.finalPrompt === 'string' ? node.params.finalPrompt.trim() : ''
-    const own = legacyFinal !== '' ? legacyFinal : (typeof node.params.prompt === 'string' ? node.params.prompt : '')
-    // 上游 storyboard 已经合成了同一镜的最终提示词：同步过来的 image/video 节点各自也带了
-    // 一份 prompt/finalPrompt 副本，逐行去掉与上游重合的部分（整段比较会因为字段顺序不同漏判），
-    // 只把用户额外补的内容留下。既不重复烧 token，也不丢手工加的提示词。
-    const hasStoryboard = this.upstreams(node, workflow).some(upstream => upstream.kind === 'storyboard')
-    const ownText = hasStoryboard
-      ? own.split('\n').filter(line => line.trim() !== '' && !upstreamText.includes(line.trim())).join('\n')
-      : own.trim()
-    const prompt = [upstreamText, ownText].filter(part => part !== '').join('\n')
+    // 送模型的完整提示词走同源纯函数，画布检视器的预览卡调用同一个函数——
+    // 预览即执行，不会「看着对、送另一套」。
+    const prompt = composeGenerationPrompt(node.id, node.params, workflow)
+    const upstreamText = composeUpstreamPrompt(node.id, workflow)
     const model = typeof node.params.model === 'string' ? node.params.model : ''
 
     if (node.kind === 'image-generate') {
@@ -629,29 +618,6 @@ export class WorkflowRunner {
       ...note === undefined ? {} : { note },
       ...cleanup === undefined ? {} : { cleanup },
     }
-  }
-
-  /** 上游文本节点的文字（按拓扑序拼接），作为生成节点提示词的上下文。 */
-  private upstreamTexts(
-    node: WorkflowNode,
-    workflow: WorkflowRecord,
-    done: Map<string, WorkflowRunNodeRecord>,
-  ): string {
-    const parts: string[] = []
-    for (const upstream of this.upstreams(node, workflow)) {
-      // 一镜一分镜节点：storyboard 的最终提示词是它自身属性的合成结果，
-      // 下游图片/视频节点把它当提示词引用，而不是读自己的静态副本。
-      if (upstream.kind === 'storyboard') {
-        const composed = composeStoryboardPrompt(upstream.params)
-        if (composed !== '') parts.push(composed)
-        continue
-      }
-      if (!TEXT_KINDS.has(upstream.kind)) continue
-      const text = upstream.params.text ?? upstream.params.brief
-      if (typeof text === 'string' && text !== '') parts.push(text)
-      void done
-    }
-    return parts.join('\n')
   }
 
   /**

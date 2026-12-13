@@ -402,6 +402,7 @@ export type WorkbenchLocaleKey =
   | 'issueSelfLoop'
   | 'issuePort'
   | 'issueRequired'
+  | 'issueShot'
   | 'validationOk'
   | 'validationTitle'
   | 'issueFocusHint'
@@ -425,6 +426,7 @@ export type WorkbenchLocaleKey =
   | 'canvasPickHint'
   | 'canvasNoParams'
   | 'canvasGeneratePromptHint'
+  | 'canvasEffectivePrompt'
   | 'canvasShotActiveFor'
   | 'canvasSelfLoop'
   | 'nodeCreativeInput'
@@ -1759,7 +1761,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncPaneTitle: 'Cloud sync',
   projectSyncDesc: 'Metadata mirror only — synced is not backed up. Your local series stays the source of truth.',
   projectSyncNoProject: 'Pick a series first.',
-  projectSyncSignedOut: 'Not signed in to www.threevideo.com — local editing keeps working, sync is disabled.',
+  projectSyncSignedOut: 'Not signed in to the threevideo site — local editing keeps working, sync is disabled.',
   projectSyncRefresh: 'Refresh',
   projectSyncUnlinked: 'Not linked yet — the first submit creates the cloud project.',
   projectSyncRemoteAhead: 'Cloud has v{revision}',
@@ -2203,6 +2205,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   issueSelfLoop: 'node connects to itself',
   issuePort: 'port types do not match',
   issueRequired: 'required parameter is empty',
+  issueShot: 'Shot {n}',
   validationOk: 'Workflow is runnable',
   validationTitle: 'Workflow check',
   issueFocusHint: 'click to highlight the node',
@@ -2226,6 +2229,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasPickHint: '↑↓ navigate · Enter select · Esc close',
   canvasNoParams: 'This node has no parameters yet',
   canvasGeneratePromptHint: 'The shot prompt composed upstream is prepended; add only the extra wording you want.',
+  canvasEffectivePrompt: 'Final prompt (exactly what is sent)',
   canvasShotActiveFor: 'Active for downstream',
   canvasSelfLoop: 'A node cannot connect to itself',
   nodeCreativeInput: 'Creative input',
@@ -2514,7 +2518,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} imported as copies (nothing was overwritten)',
   skillPackFailed: 'Skill pack failed',
   skillCloudTab: 'Cloud library',
-  skillCloudDesc: 'Pull a published pack from the www skill library. Sign in to www first; importing still follows the local no-overwrite rules.',
+  skillCloudDesc: 'Pull a published pack from the threevideo site skill library. Sign in to the threevideo site first; importing still follows the local no-overwrite rules.',
   skillCloudEmpty: 'No cloud packs are visible to this account yet.',
   skillCloudSync: 'Import pack',
   skillCloudSynced: 'Imported cloud pack {name} v{version}: {skills} skills / {prompts} prompts / {workflows} templates',
@@ -3532,7 +3536,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncPaneTitle: '云端同步',
   projectSyncDesc: '只同步元数据，不等于备份；本地项目始终是唯一真源。',
   projectSyncNoProject: '先选一个剧集。',
-  projectSyncSignedOut: '还没登录 www.threevideo.com：本地编辑照常，同步已禁用。',
+  projectSyncSignedOut: '还没登录 threevideo 网站：本地编辑照常，同步已禁用。',
   projectSyncRefresh: '刷新',
   projectSyncUnlinked: '还没绑定：首次提交会自动创建云端项目。',
   projectSyncRemoteAhead: '云端有 v{revision}',
@@ -3976,6 +3980,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   issueSelfLoop: '节点连到自己',
   issuePort: '端口类型不匹配',
   issueRequired: '必填参数为空',
+  issueShot: '镜 {n}',
   validationOk: '流程可运行',
   validationTitle: '流程校验',
   issueFocusHint: '点击高亮对应节点',
@@ -3999,6 +4004,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasPickHint: '↑↓ 选择 · Enter 确认 · Esc 关闭',
   canvasNoParams: '这个节点暂时没有参数',
   canvasGeneratePromptHint: '上游分镜合成的提示词会拼在这段前面，这里只补额外要加的词。',
+  canvasEffectivePrompt: '最终提示词（即实际送模型的文本）',
   canvasShotActiveFor: '已按下游激活',
   canvasSelfLoop: '节点不能连到自己',
   nodeCreativeInput: '创作输入',
@@ -4287,7 +4293,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} 条生成了副本（没有覆盖你原有的）',
   skillPackFailed: '技能包操作失败',
   skillCloudTab: '云端库',
-  skillCloudDesc: '从 www 技能库拉取已发布的技能包；先登录 www。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
+  skillCloudDesc: '从 threevideo 网站的技能库拉取已发布的技能包；先登录 threevideo 网站。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
   skillCloudEmpty: '当前账号还看不到云端技能包。',
   skillCloudSync: '导入此包',
   skillCloudSynced: '已导入云端包 {name} v{version}：{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',

@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-11.3'
+export const WORKBENCH_STYLE_VERSION = '2026-12-13.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1243,6 +1243,14 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-prompt{margin:0;padding:6px 8px;border-top:1px solid var(--iv-line);background:var(--iv-monitor);
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);line-height:1.45;
   max-height:96px;overflow:hidden;white-space:pre-wrap;word-break:break-word}
+/* 生成节点检视器：最终提示词预览卡（runner 执行读的同一份文本，改上游立即同步）
+   底用面板色而非 monitor 深黑——这是文本块不是画面，深底深字在浅色主题下不可读。 */
+.iv-wf-effective{margin-top:var(--iv-sp-3);border:1px solid var(--iv-line);border-radius:var(--iv-r-xs);background:var(--iv-panel-2)}
+.iv-wf-effective-head{display:flex;align-items:center;padding:var(--iv-sp-2) var(--iv-sp-3);border-bottom:1px solid var(--iv-line)}
+.iv-wf-effective-title{color:var(--iv-tx2);font-size:var(--iv-fs-micro)}
+.iv-wf-effective-body{margin:0;padding:var(--iv-sp-2) var(--iv-sp-3);color:var(--iv-tx);font:inherit;
+  font-size:var(--iv-fs-micro);line-height:1.5;max-height:160px;overflow:auto;
+  white-space:pre-wrap;word-break:break-word;user-select:text}
 /* 分镜检视器：属性按下游是图片还是视频激活 */
 .iv-wf-shot-modes{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-2)}
 .iv-wf-shot-modes .iv-chip{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}

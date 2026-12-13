@@ -1,4 +1,34 @@
-## 文档收口：竞品差距分析补齐 P1-7 与「不追」映射表（2026-12-13）
+## 决策收口 + ASR 502 明确报错（插件，2026-12-13）
+
+用户「全局待办帮我决策」，owner 已授权小额预算。剩余 8 项按「4 项决定不做 + 4 项卡外部」一次收口，决议固化进 `docs/需求功能台账.md`（N-01~N-04、N-06、N-08~N-10），不留悬置。
+
+- **决定不做（4 项）**：N-06 素材描述建议（按文件名猜误报率高）、N-08 逐秒自动出图（真实计费）、N-09/P2-1 provider 自动降级（换家是换模型重画、破坏一致性，断网时全挂切换只会藏错）、N-10/7.3 Skill 运行时（触发机制与验收口径属产品决策）。
+- **卡外部（4 项）**：N-01 真机付费验收已授权、脚本清单就绪待账号/Key（`docs/真机付费验收清单.md`）；N-02 低清两段式、N-03 ASR 502、N-04 公网 DNS/证书的来源、本地已做到、解除条件与验证步骤见 `docs/外部阻塞项-runbook.md`。
+- **ASR 502 报错纠偏**：原计划"加限次退避"与项目硬口径冲突（转写按时长计费，`retryTimes: 0`，502 属提交状态未知，`http-client.ts` 明确禁止自动重提），撤销该想法。改为新增 `explainAsrUpstreamError`：5xx（尤其 502）包装成「上游网关不可用、本地不自动重试、可手动重试/查端点/换 baseURL」的明确文案，保留 status/code 与服务端原文，标不可重试；401/400 原样返回。`src/media/asr.ts` 主流程与 json 回落两处都接上；`tests/asr-service.test.ts` +4 例（502 文案 / 500·503 / 非 5xx 不误包装 / 纯函数保留 status·code）。**未改不重试口径，不涉及生成计费行为**。
+- 验证：typecheck 0 错；定向 `tests/asr-service.test.ts` 15/15（全量验证见下一条回填）。
+- 本次为文档 + ASR 文案改动；`lib/` 需 tsdown 重建、宿主重启才加载新 bundle。未提交。
+
+## 新增：生成节点「最终提示词」预览卡（N-05，插件，2026-12-13）
+
+生成节点检视器此前只有一句「上游分镜合成的提示词会拼在这段前面」的提示，用户看不到拼出来到底送了什么；「合成结果」只在卡片上有影响、没有独立预览。现补一张「最终提示词」预览卡，并守住最关键的一条：**预览即执行**。
+
+- 把 runner 里的上游文本合成抽成同源纯函数 `src/workbench/storyboard-prompt.ts` 的 `composeUpstreamPrompt` / `composeGenerationPrompt`：storyboard 取自身属性合成结果、文本类节点取 text/brief、本节点补充词逐行去重后追加。runner 删掉本地重复拼装改调它，画布预览卡也调它——两份文本逐字一致，不会「看着对、送另一套」。
+- `WorkflowCanvas` 加 `effectivePrompt`（读 `record` 这个执行同源事实源，非本地 nodes），生成节点检视器渲染 `data-workflow-effective-prompt` 卡；改上游分镜或本节点 prompt 字段立即同步。`locales.ts` 加 `canvasEffectivePrompt` 中英键，`workbench-style.ts` 加 `.iv-wf-effective*` 样式并 bump `WORKBENCH_STYLE_VERSION`。
+- 真机截图复核发现预览卡首版用 `--iv-monitor` 深黑底 + `--iv-tx2` 文字，浅色主题下**深底深字不可读**；改为 `--iv-panel-2` 面板底 + `--iv-tx` 主文字色，与检视器其余块一致，对比度达标。
+- 纯本地、零花费、无宿主端点变化。voice-synthesize 的上游文本也改用同源函数，行为不变。
+- 验证：typecheck 0 错；定向纯函数 7/7 + runner 15/15 + 画布 43/43；全量 2237 通过 / 9 跳过 / 3 失败（3 例均在 `tests/asr-service.test.ts`，单跑 15/15 过、系并发 flake，与本轮无关）；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,245,257 / gzip 516,013，均 92-95%）。**改动未提交，宿主需重启加载新 bundle。**
+
+## 修复：画布校验问题带镜号（N-07，插件，2026-12-13）
+
+一集多镜时画布上是一排同名「视频生成」节点，校验报「必填参数为空」根本分不出是哪一镜。现在按节点 `params.shotId` 反查当前集分镜序号，问题正文前缀「镜 n / Shot n」；取不到 shotId 或映射时退回节点标签，不编造镜号。
+
+- `src/workbench/storyboard-grid.ts` 加 `shotNumberById`：镜号取 `shot.order` 排序后的 1-based 序号（同号 id 兜底），不是数组下标、不是内部 order 原值（order 可能从 0 起或不连续）。
+- `WorkflowCanvas` 加 `shotNumber` prop，校验渲染按 issue.nodeId 找到节点读 shotId 再查映射；**没有改 `WorkflowIssue` 类型**——nodeId 已在 issue 里、画布已持有节点，加 shotId 字段只会冗余扩散到所有构造点与用例。
+- `Workbench` 从 gridShots 建映射传入，与宫格排序共用口径；`locales.ts` 加 `issueShot` 中英键。
+- 纯展示改动，不进图数据、不影响 `WorkflowIssue` 契约、无宿主端点变化。
+- 验证：typecheck 通过；定向 4/4 + 40/40；全量 304 文件通过 / 5 跳过，2227 通过 / 9 跳过 / 0 失败；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,240,854 / gzip 514,814，均 92%）。`lib/` 已重建，宿主需重启加载新 bundle。
+
+## 文档收口：竞品差距分析补齐 P1-7 与不追映射表（2026-12-13）
 
 `docs/竞品差距分析-剪映与LibTV-2026-12-04.md` 自主复核后补两处结构性缺口，纯文档、无代码改动：
 

@@ -72,6 +72,7 @@ import {
 import type { SkillRecord } from '../workbench/skills.ts'
 // 分镜排序供画布节点重拍与时间轴检视器共用。
 import {
+  shotNumberById,
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
@@ -2338,6 +2339,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return sortGridShots(activeEpisode.storyboards.flatMap(storyboard =>
       storyboard.shots.map(shot => ({ shot, segmentId: storyboard.segmentId }))))
   }, [activeEpisode])
+
+  /**
+   * N-07：画布校验问题按 shotId 反查镜号，区分同集里十几个同名「视频生成」节点。
+   * 映射口径与宫格排序共用（shot.order），取不到 shotId 时画布自动退回节点标签。
+   */
+  const shotNumberMap = useMemo(() => shotNumberById(gridShots), [gridShots])
 
   /**
    * 单镜重生成：供画布节点重拍与时间轴检视器重拍共用。
@@ -5994,6 +6001,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       const found = gridShots.find(item => item.shot.id === shotId)
                       if (found !== undefined) regenerateGridShot(found.shot, mode)
                     }}
+                    // N-07：校验问题显示「镜 n」，与宫格共用 order 排序口径
+                    shotNumber={shotId => shotNumberMap.get(shotId)}
                     focusNodeRequest={focusNodeRequest}
                     run={{
                       ...(runs.find(run => run.id === selectedRunId) ?? runs[0]) === undefined
