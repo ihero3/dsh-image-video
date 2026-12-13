@@ -101,6 +101,7 @@ import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
 import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+import { generateBlockReason, type GenerateBlockReason } from '../workbench/generate-guard.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
@@ -372,6 +373,19 @@ const TEMPLATE_HINTS: Readonly<Partial<Record<string, WorkbenchLocaleKey>>> = {
 
 /** `B-6`：「快速上手」组的模板 id（A-1 的四个 2 秒模板），其余归「完整链路」。 */
 const QUICK_TEMPLATE_IDS: readonly string[] = ['quick-image', 'quick-video', 'storyboard', 'cover']
+
+/**
+ * `F9`：禁用原因 → 文案键。
+ *
+ * 用显式映射而不是模板串拼 key：`t()` 的入参是字面量联合，拼出来的串既过不了类型，
+ * 也没法在新增原因时立刻报错。多一个枚举值就多一个必填项，漏了这里会编译失败。
+ */
+const GENERATE_BLOCK_KEYS: Readonly<Record<GenerateBlockReason, WorkbenchLocaleKey>> = {
+  rewriting: 'generateBlockRewriting',
+  'no-episode': 'generateBlockNoEpisode',
+  'busy-other': 'generateBlockBusyOther',
+  'no-prompt': 'generateBlockNoPrompt',
+}
 
 /**
  * `B-8`：资源的参考图列表（合并新旧字段）。
@@ -1089,6 +1103,31 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // B6 导出成功后「登记到素材库」的反馈。
   const [assetRegistered, setAssetRegistered] = useState(false)
   const [projects, setProjects] = useState<readonly ProjectRecord[]>([])
+  /**
+   * `F9`：两个主按钮各自"点不动"的原因。纯函数、无副作用，直接算不缓存——
+   * 判的是同一份 `disabled` 条件，界面与按钮不可能各说一套。
+   */
+  const createBlockReason = (kind: 'image' | 'video'): GenerateBlockReason | undefined =>
+    generateBlockReason({
+      kind,
+      hasEpisode: activeId !== undefined,
+      prompt: generatePrompt,
+      generating,
+      rewriting: rewritingPrompt,
+    })
+  /**
+   * `F9`：按钮下方那句「为什么点不动」。没有原因就不渲染节点（不是渲染空串占位）。
+   * `role="status"` 让原因变化时读屏能播报，而不是只在视觉上多一行灰字。
+   */
+  const renderGenerateBlock = (kind: 'image' | 'video'): JSX.Element | null => {
+    const reason = createBlockReason(kind)
+    if (reason === undefined) return null
+    return (
+      <p className="iv-gen-block" data-generate-block={reason} role="status">
+        <Icon name="alert" size={11} />{t(GENERATE_BLOCK_KEYS[reason])}
+      </p>
+    )
+  }
   /** 选中的平台（含一键套用导出档位）；空/未知 = 不启用发布规格。 */
   const publishPlatform: PlatformPreset | undefined = PUBLISH_PLATFORMS.find(platform => platform.id === publishSpec.platform)
   /** 平台 + 文案的校验结果与交付清单：与宿主同一份域函数，导出前就能看见会拿到哪些文件。 */
@@ -5195,6 +5234,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
+                      {renderGenerateBlock('image')}
                     </div>
                       )}
                     {createTab !== 'video'
@@ -5516,6 +5556,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
+                      {renderGenerateBlock('video')}
                     </div>
                       )}
                       {/* `T3` 本次结果就地展示 + `T4` 自动定位锚点 */}

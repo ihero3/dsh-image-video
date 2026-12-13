@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-13.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-13.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -404,6 +404,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 生成动作行：每页只有一个主按钮并占满整行；生成中就地变「取消生成」 */
 .iv-gen-actions{display:flex;gap:var(--iv-sp-4);min-width:0}
 .iv-gen-btn{flex:1 1 0;min-width:0;justify-content:center}
+/* F9：按钮为什么点不动。灰字说明，不抢主按钮的视觉；有原因才渲染这一行。 */
+.iv-gen-block{display:flex;align-items:center;gap:var(--iv-sp-2);margin:0;padding:var(--iv-sp-2) 0 0;
+  color:var(--iv-tx3);font-size:var(--iv-fs-micro);line-height:1.4;word-break:break-word}
+.iv-gen-block .iv-ico{flex:none}
 /* 参考图 chip 的"缩略图 + 文件名"预览按钮：名字本身认不出图，点一下就能看 */
 .iv-ref-open{display:inline-flex;align-items:center;gap:var(--iv-sp-2);min-width:0;max-width:220px;
   padding:1px 4px;border:1px solid transparent;border-radius:var(--iv-r-sm);background:transparent;

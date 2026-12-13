@@ -23,6 +23,10 @@ export type WorkbenchLocaleKey =
   | 'generateHeading'
   | 'generatePromptLabel'
   | 'generatePromptPlaceholder'
+  | 'generateBlockRewriting'
+  | 'generateBlockNoEpisode'
+  | 'generateBlockBusyOther'
+  | 'generateBlockNoPrompt'
   | 'generateImage'
   | 'generateVideo'
   | 'generating'
@@ -2068,6 +2072,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateHeading: 'Generate here',
   generatePromptLabel: 'Prompt',
   generatePromptPlaceholder: 'Describe the shot you want…',
+  generateBlockRewriting: 'Rewriting the prompt with the skill — this unlocks itself.',
+  generateBlockNoEpisode: 'Pick an episode first.',
+  generateBlockBusyOther: 'A video is generating — cancel it or wait for it to finish.',
+  generateBlockNoPrompt: 'Write a prompt first.',
   generateImage: 'Generate image',
   generateVideo: 'Generate video',
   generating: 'Generating…',
@@ -3848,6 +3856,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateHeading: '直接生成',
   generatePromptLabel: '提示词',
   generatePromptPlaceholder: '描述你想要的画面…',
+  generateBlockRewriting: '正在按技能改写提示词，改完会自动解锁。',
+  generateBlockNoEpisode: '先选一个剧集。',
+  generateBlockBusyOther: '视频正在生成，取消或等它跑完再来。',
+  generateBlockNoPrompt: '先写提示词。',
   generateImage: '生成图片',
   generateVideo: '生成视频',
   generating: '生成中…',
