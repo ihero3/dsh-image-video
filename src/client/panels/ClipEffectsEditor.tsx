@@ -9,7 +9,7 @@ import type { ReactElement } from 'react'
 import { Icon } from '../icons.tsx'
 import {
   COLOR_GRADE_DEFAULTS, COLOR_GRADE_RANGES, COLOR_PRESETS, KEYFRAME_LIMITS, KEYFRAME_PROPS, SUBTITLE_PRESETS,
-  applySubtitlePreset, type ClipColorGrade, type ClipKeyframe, type ColorPreset,
+  applySubtitlePreset, subtitlePresetOf, type ClipColorGrade, type ClipKeyframe, type ColorPreset,
   type KeyframeProp, type SubtitlePresetId,
 } from '../../workbench/clip-effects.ts'
 import type { SubtitleStyle, TrackKind } from '../../workbench/timeline.ts'
@@ -239,9 +239,8 @@ interface SubtitleStylePresetsProps {
 
 /** 字幕预设 + 描边 / 底色：点预设整组覆盖样式字段（字号与位置保留）。 */
 export function SubtitleStylePresets({ style, onChange, t }: SubtitleStylePresetsProps) {
-  const active: SubtitlePresetId | undefined = style?.outlineWidth !== undefined
-    ? 'outline'
-    : style?.backgroundColor === undefined ? 'plain' : 'box'
+  // 判定收在域层（`subtitlePresetOf`）：单条高亮与「套用到全部」共用同一份口径。
+  const active: SubtitlePresetId = subtitlePresetOf(style)
   return (
     <>
       <div className="iv-preset-row" data-timeline-subtitle-presets="true">

@@ -452,3 +452,60 @@ export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId
   }
   return { ...base, ...preset?.style }
 }
+
+/**
+ * 反查一套样式当前属于哪套预设：有描边宽度即描边，其次有底色即色块，否则纯白。
+ *
+ * 单条预设按钮的高亮（`SubtitleStylePresets`）与「套用到全部」按钮的文案都用这一份判定，
+ * 避免两处各写一套、以后改预设就分叉。这是**启发式**（用户可能只手动设了描边色），
+ * 结论只用于展示与批量套用，不影响导出。
+ */
+export function subtitlePresetOf(style: SubtitleStyle | undefined): SubtitlePresetId {
+  if (style?.outlineWidth !== undefined) return 'outline'
+  return style?.backgroundColor === undefined ? 'plain' : 'box'
+}
+
+/** 批量套用结果：新片段数组（无改动时原样返回入参）+ 真正改动的条数。 */
+export interface SubtitlePresetBatch<C> {
+  readonly clips: readonly C[]
+  readonly changed: number
+}
+
+/** 两套样式是否等价（逐键比较；缺键与 `undefined` 都算「没设」，避免误报改动）。 */
+function sameSubtitleStyle(left: SubtitleStyle | undefined, right: SubtitleStyle): boolean {
+  const keys = new Set([...Object.keys(left ?? {}), ...Object.keys(right)])
+  for (const key of keys) {
+    const before = (left as Record<string, unknown> | undefined)?.[key]
+    const after = (right as Record<string, unknown>)[key]
+    if (before !== after) return false
+  }
+  return true
+}
+
+/**
+ * 把一套字幕预设一次套到多条字幕片段上（一集几十条字幕，逐条点预设是真实的手工成本）。
+ *
+ * 口径与单条 {@link applySubtitlePreset} **完全一致**：只覆盖样式字段，字号 / 位置 / 字体
+ * 沿用每条自己的值——批量套用不会把用户逐条排好的位置与字号抹平，这是它和「把这条的样式
+ * 复制给全部」的关键差别（后者会把位置一起刷平）。
+ *
+ * 已经是该样式的片段原样返回（同一个对象引用），`changed` 只数真正改了的条数；
+ * `changed === 0` 时连数组都原样返回，界面据此如实说「本来就是这套，无需套用」。
+ *
+ * @param clips - 目标片段（只读，不改入参）。
+ * @param presetId - 预设 id。
+ * @returns 新片段数组与改动条数。
+ */
+export function applySubtitlePresetToClips<C extends { readonly style?: SubtitleStyle }>(
+  clips: readonly C[], presetId: SubtitlePresetId,
+): SubtitlePresetBatch<C> {
+  let changed = 0
+  const next = clips.map(clip => {
+    const style = applySubtitlePreset(clip.style, presetId)
+    if (sameSubtitleStyle(clip.style, style)) return clip
+    changed += 1
+    // 泛型展开只换 style 一个字段，其余键（id/时间/文本）原样带过去。
+    return { ...clip, style } as C
+  })
+  return { clips: changed === 0 ? clips : next, changed }
+}

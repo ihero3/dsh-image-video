@@ -100,7 +100,7 @@ import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
-import { fitKeyframesToClip } from '../workbench/clip-effects.ts'
+import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
@@ -2210,6 +2210,47 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         return { ...next, keyframes: fitKeyframesToClip(next.keyframes, effectiveDurationMs(next)) }
       }),
     }))
+  }
+
+  /** 字幕片段总数（跨所有字幕轨）：「套用到全部」按钮的条数与是否出现都由它定。 */
+  const subtitleClipTotal = timeline === undefined
+    ? 0
+    : timeline.tracks.reduce((sum, track) => (track.kind === 'subtitle' ? sum + track.clips.length : sum), 0)
+
+  /**
+   * 把一套字幕预设一次套到全部字幕片段上（P1-7「起稿→成片」里「套用」这一跳）。
+   *
+   * 只覆盖样式字段，字号 / 位置 / 字体沿用每条自己的值（口径同单条套用）；已经是该样式的
+   * 片段不重写、不算改动。结果如实回报：真改了几条、多少条本来就对——既不让用户看到
+   * 「点了没反应」，也不谎报「全部已更新」。
+   */
+  const applySubtitlePresetToAll = (presetId: SubtitlePresetId): void => {
+    if (timeline === undefined) return
+    let changed = 0
+    const tracks = timeline.tracks.map(track => {
+      if (track.kind !== 'subtitle') return track
+      const result = applySubtitlePresetToClips(track.clips, presetId)
+      changed += result.changed
+      return result.changed === 0 ? track : { ...track, clips: result.clips }
+    })
+    const presetName = t(`subtitlePreset_${presetId}` as WorkbenchLocaleKey)
+    if (changed === 0) {
+      setNotice({
+        text: t('subtitlePresetApplyAllNoop').replace('{count}', String(subtitleClipTotal)).replace('{preset}', presetName),
+        tone: 'info',
+      })
+      return
+    }
+    setTimeline(current => current === undefined ? current : { ...current, tracks })
+    setTimelineState('dirty')
+    const same = subtitleClipTotal - changed
+    setNotice({
+      text: (same > 0 ? t('subtitlePresetApplyAllDoneSame') : t('subtitlePresetApplyAllDone'))
+        .replace('{count}', String(changed))
+        .replace('{same}', String(same))
+        .replace('{preset}', presetName),
+      tone: 'info',
+    })
   }
 
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
@@ -6872,6 +6913,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     patchClip(inspTrack.id, inspClip.id, item => ({ ...item, style: next }))
                                   }}
                                 />
+                                {/* 一集几十条字幕时逐条点预设是真实手工成本：一键把当前这条的预设
+                                    套到全部字幕。只覆盖样式字段，每条的字号/位置/字体保留。 */}
+                                {subtitleClipTotal > 1
+                                  ? (
+                                    <div className="iv-preset-row" data-timeline-subtitle-preset-all-row="true">
+                                      <button type="button" className="iv-btn iv-btn--sm"
+                                        data-timeline-subtitle-preset-all="true"
+                                        title={t('subtitlePresetApplyAllHint')}
+                                        onClick={() => {
+                                          claim()
+                                          applySubtitlePresetToAll(subtitlePresetOf(inspClip.style))
+                                        }}>
+                                        <Icon name="layers" size={11} />
+                                        {t('subtitlePresetApplyAll')
+                                          .replace('{preset}', t(`subtitlePreset_${subtitlePresetOf(inspClip.style)}` as WorkbenchLocaleKey))
+                                          .replace('{count}', String(subtitleClipTotal))}
+                                      </button>
+                                    </div>
+                                  )
+                                  : null}
                                 </div>
                               </details>
                             )
