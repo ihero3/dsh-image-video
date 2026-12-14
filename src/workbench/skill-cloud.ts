@@ -112,7 +112,7 @@ function array(value: unknown, path: string): readonly unknown[] {
 async function getJson(url: string, req: SkillCloudRequest, allowStatus: readonly number[] = []): Promise<unknown> {
   const impl = req.fetch ?? globalThis.fetch
   const headers: Record<string, string> = { accept: 'application/json' }
-  if (req.bearer.trim() === '') throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+  if (req.bearer.trim() === '') throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库')
   headers.authorization = `Bearer ${req.bearer}`
   const response = await impl(url, {
     method: 'GET',
@@ -128,7 +128,7 @@ async function getJson(url: string, req: SkillCloudRequest, allowStatus: readonl
       const parsed = JSON.parse(body) as { error?: { message?: unknown } }
       if (typeof parsed.error?.message === 'string' && parsed.error.message !== '') message = parsed.error.message
     } catch { /* 非 JSON 响应就保留原文片段 */ }
-    if (response.status === 401) throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+    if (response.status === 401) throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库')
     throw new Error(`云端技能库 HTTP ${response.status}：${message}`)
   }
   return response.json()
@@ -136,7 +136,7 @@ async function getJson(url: string, req: SkillCloudRequest, allowStatus: readonl
 
 async function postJson(url: string, body: unknown, req: SkillCloudRequest): Promise<unknown> {
   const impl = req.fetch ?? globalThis.fetch
-  if (req.bearer.trim() === '') throw new Error('还没登录 www.threevideo.com：先登录再同步订阅')
+  if (req.bearer.trim() === '') throw new Error('还没登录 threevideo 网站：先登录再同步订阅')
   const response = await impl(url, {
     method: 'POST',
     headers: {
@@ -154,7 +154,7 @@ async function postJson(url: string, body: unknown, req: SkillCloudRequest): Pro
       const parsed = JSON.parse(raw) as { error?: { message?: unknown } }
       if (typeof parsed.error?.message === 'string' && parsed.error.message !== '') message = parsed.error.message
     } catch { /* 非 JSON 响应就保留原文片段 */ }
-    if (response.status === 401) throw new Error('还没登录 www.threevideo.com：先登录再同步订阅')
+    if (response.status === 401) throw new Error('还没登录 threevideo 网站：先登录再同步订阅')
     throw new Error(`云端技能库 HTTP ${response.status}：${message}`)
   }
   return response.json()

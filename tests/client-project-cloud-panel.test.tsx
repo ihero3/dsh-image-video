@@ -151,7 +151,7 @@ describe('项目云同步面板（L2-E）', () => {
 
   it('未登录只禁用同步，本地项目照常可用', async () => {
     const { api } = await linkedApi({
-      listCloudProjects: async () => { throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库') },
+      listCloudProjects: async () => { throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库') },
     })
     const view = await openPanel(api)
 
@@ -177,7 +177,7 @@ describe('项目云同步面板（L2-E）', () => {
         ...signedIn ? { email: 'tester@example.com' } : {},
       }),
       listCloudProjects: async () => {
-        if (!signedIn) throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+        if (!signedIn) throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库')
         return [{ ...CLOUD, clientKey: project.id }]
       },
     })

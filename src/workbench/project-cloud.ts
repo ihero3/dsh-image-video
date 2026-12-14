@@ -175,7 +175,7 @@ async function request(
   allowStatus: readonly number[] = [],
 ): Promise<{ status: number; body?: unknown }> {
   const impl = req.fetch ?? globalThis.fetch
-  if (req.bearer.trim() === '') throw new Error('还没登录 www.threevideo.com：先登录再同步云端项目')
+  if (req.bearer.trim() === '') throw new Error('还没登录 threevideo 网站：先登录再同步云端项目')
   const headers: Record<string, string> = {
     accept: 'application/json',
     authorization: `Bearer ${req.bearer}`,
@@ -196,7 +196,7 @@ async function request(
       ? { code: 'UNKNOWN', message: raw.slice(0, 300) || `HTTP ${response.status}` }
       : errorParts(parsed)
     if (response.status === 401) {
-      throw new ProjectCloudError('还没登录 www.threevideo.com：先登录再同步云端项目', 401, parts.code)
+      throw new ProjectCloudError('还没登录 threevideo 网站：先登录再同步云端项目', 401, parts.code)
     }
     throw new ProjectCloudError(
       `云端项目 HTTP ${response.status}：${parts.message}`,

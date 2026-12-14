@@ -499,7 +499,7 @@ function cloudBaseUrl(deps: WorkbenchRpcDeps): string {
 async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
   const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
   if (bearer === undefined || bearer.trim() === '') {
-    throw new Error('还没登录 www.threevideo.com：先登录再拉取云端技能库')
+    throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库')
   }
   return bearer
 }
@@ -545,7 +545,7 @@ async function cachedCloudDefinitions(
 async function projectCloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
   const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
   if (bearer === undefined || bearer.trim() === '') {
-    throw new Error('还没登录 www.threevideo.com：先登录再同步云端项目')
+    throw new Error('还没登录 threevideo 网站：先登录再同步云端项目')
   }
   return bearer
 }
@@ -4030,7 +4030,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       // 不要发出去换一个 401 让用户猜是哪一步、为什么。
       const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
       if (bearer === undefined) {
-        throw new Error('还没登录 www 账号：审片要上传到主站，先在「登录」里登一次再上传')
+        throw new Error('还没登录 threevideo 网站账号：审片要上传到主站，先在「登录」里登一次再上传')
       }
       const timelineId = text(payload, 'timelineId')
       const timeline = await deps.store.findTimeline(timelineId)
