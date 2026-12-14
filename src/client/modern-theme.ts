@@ -24,7 +24,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-11.2'
+export const MODERN_THEME_VERSION = '2026-12-14.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -100,7 +100,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--cta.iv-btn--icon{width:34px;padding:0}
 .iv .iv-btn--acc:active:not(:disabled){transform:translateY(1px)}
 .iv .iv-btn--acc:disabled{background:var(--iv-panel-3);color:var(--iv-tx3);box-shadow:none}
-.iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{background:var(--iv-solid);color:var(--iv-on-solid);box-shadow:none}
+.iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{opacity:1;background:var(--iv-solid);color:var(--iv-on-solid);box-shadow:none}
 .iv .iv-btn--ghost{border-color:transparent;background:transparent;color:var(--iv-tx3)}
 .iv .iv-btn--ghost:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-tx)}
 .iv .iv-btn--danger{background:transparent;border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);color:var(--iv-danger)}

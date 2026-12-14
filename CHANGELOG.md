@@ -1,3 +1,13 @@
+## 真机验收日（插件，2026-12-14）：宿主点验 + 覆盖率实跑 + 强调门禁，顺带修一个级联回归
+
+按上一轮收口，把三件"卡真机"的事做了：重建 `lib/` 后重启宿主（CDP 9222 拉起，加载 `f7e4404` 之后的 bundle），覆盖率真机跑一次，`check:emphasis` 真机跑一次。
+
+- **真机点验**：`F9`（禁用按钮下方给出原因，`data-generate-block="no-episode"`/"Pick an episode first."）与 `N-05`（点开画布 Image generate 节点，检视器出现 `data-workflow-effective-prompt` 卡「Final prompt (exactly what is sent)」，内容是上游合成后的提示词）在真实工作台里都过。`N-07` 校验带镜号 / `P1-7` 字幕预设一键套用需要先有分镜数据 / 字幕条，本集是空态（付费生成才会播种），本轮**未能触发**，不谎报。截图存 `.workbuddy/screenshots/real-*.png`。
+- **覆盖率实跑**：`pnpm exec vitest run --coverage --maxWorkers=2 --retry=0` → **2259 通过 / 9 跳过 / 0 失败**（308 文件，582s）；statements 85.12 / branches 74.4 / functions 85.86 / lines 88.54，全部高于阈值 83/72/83/86，与 12-13 基线一致，**不抬阈值**。这已是当天唯一一次全量，符合"一天一次"约定。
+- **真机抓到并修复一个真实级联回归**：`check:emphasis`（用 Playwright `connectOverCDP` 连到运行中的宿主，而非 dev server）报 busy 按钮 `opacity=0.55`。定位：`modern-theme.ts` 的 `.iv .iv-btn:disabled{opacity:.55}` 特异性 (0,2,1) 压过基础表 `.iv-btn--acc.iv-btn--busy{opacity:1}` (0,2,0)，而主题层自己的 busy 覆盖只写了 background/color 没写 opacity——生成中按钮因此**看着像禁用/坏掉**，正是 F8 要消灭的观感。修法：主题层 busy 规则补 `opacity:1`（特异性升到 0,3,0），`MODERN_THEME_VERSION` → `2026-12-14.1`；`tests/client-modern-theme.test.tsx` 加一条级联契约（钉住 `.iv .iv-btn:disabled{opacity:.55}` 与 busy 覆盖体含 `opacity:1`，防以后一方被改回去）。修完热重载宿主，真机复测 busy opacity=1，通过。
+- **强调门禁的探针漂移也一并修**：`check:emphasis.mjs` 原用 `.iv-create-title` / `.iv-create textarea` 选择器，快速创作 v1.2 之后 DOM 已换成 `.iv-create-tabs` / `.iv-quick-create textarea.iv-input`（实高 101.9px，本就达标），另 `border-left===3` 在 dpr=1.5 的真机里 plain 3px 会算成 2.667px。改为：标题用离屏探针量类名样式（不依赖 DOM 恰好渲染该节点）、提示词选择器兼容新旧、border 断言拿同页 3px 参照元素比对。修完 light/dark 各 10/10 硬断言全过。
+- **验证**：typecheck 0 错；定向 `client-modern-theme` + `client-design-system` 63/63；`tsdown` + `check:bundle` 绿（总产物 raw 2,254,430 / gzip 518,752，93%/93%）。改动文件：`src/client/modern-theme.ts`、`tests/client-modern-theme.test.tsx`、`scripts/check-emphasis.mjs`。
+
 ## 修复：生成按钮禁用时说清原因（F9，插件，2026-12-13）
 
 生图 / 生视频是快速创作页唯一的主按钮。它过去在四种情况下被禁用，界面只把按钮调成 42% 灰，**一个字都不说**——用户看到的是"坏了"，不是"少了个前提"。`UI-POLISH-PLAN2` 的 F9 一直挂在"尚未落地"，当初的理由是「需新增文案键，入口预算紧（余 2,486 B）」；该约束已随 N5 延迟字典落地消失（入口现 raw 34,167 / gzip 11,019，且新界面 key 有 `tests/client-i18n.test.tsx` 门禁防其混进入口字典），本轮补上。

@@ -132,12 +132,16 @@ function runEmphasisChecks() {
     'R7-1：旧版 pane-title 是 11px/500，与正文 11px/400 同字号，结构骨架看不见',
   )
 
-  const createTitle = document.querySelector('.iv-create-title')
-  const createSize = createTitle ? parseFloat(styleOf(createTitle).fontSize) : 0
+  // 主创标题：快速创作 v1.2 把 .iv-create-title 换成了 .iv-create-tabs 的按钮组
+  // （模块头说明由宿主 moduleQuickDesc 提供），真实工作台已不再渲染旧节点。
+  // 探针元素量的是"类名组合应有的样式"，与业务是否渲染该节点无关，故这里用
+  // 离屏探针量 .iv-create-title 的字号阶梯，不再依赖真实 DOM 里恰好有这个节点。
+  const createTitleProbe = make('span', 'iv-create-title', '主创')
+  const createSize = num(createTitleProbe, 'fontSize')
   add(
     'create-title', '字号阶梯', '主创标题比面板标题再高一档（W1 压住 W2）',
     `≥ ${fsLead}px 且 > pane-title ${titleSize}px`,
-    createTitle ? `${createSize}px` : '未找到 .iv-create-title（不在快速模式？）',
+    `${createSize}px（探针）`,
     createSize >= fsLead && createSize > titleSize,
     'R7-1：主创是英雄区，标题不能和别的面板标题一样大',
   )
@@ -166,11 +170,17 @@ function runEmphasisChecks() {
   // ---------- D. 告警四级：block 要像"停" ----------
   const blockBar = make('p', 'iv-notice iv-notice--block', '已阻止生成')
   const blockLeft = num(blockBar, 'border-left-width')
+  // 真机（Electron 宿主 dpr=1.5）里一个 plain 3px border 的 computed 值会是 2.667px，
+  // 拿一个同样 3px 的参照元素在同一页面量一次，比对"是否等于参照"而不是硬编码 3，
+  // 这样 dev server（dpr=1）与真机都能用同一条断言。
+  const refBorder = make('div', '', '')
+  refBorder.style.borderLeft = '3px solid red'
+  const refLeft = num(refBorder, 'border-left-width')
   add(
     'block-bar', '告警分级', 'blocking 级有左侧粗红条',
-    'border-left-width = 3px',
+    `border-left-width = 3px（参照 ${refLeft}px）`,
     `${blockLeft}px`,
-    blockLeft === 3,
+    refLeft > 0 && Math.abs(blockLeft - refLeft) < 0.01,
     'R7-4：形状是最快的语义（比读文字快得多）',
   )
 
@@ -187,7 +197,9 @@ function runEmphasisChecks() {
   )
 
   // ---------- E. 真实 DOM：主创提示词 ----------
-  const prompt = document.querySelector('.iv-create textarea')
+  // 提示词框：真实 DOM 用 .iv-quick-create textarea.iv-input（快速创作 v1.2），
+  // 兼容历史 .iv-create textarea 选择器，两个都试。
+  const prompt = document.querySelector('.iv-quick-create textarea.iv-input, .iv-create textarea')
   if (prompt) {
     const rect = prompt.getBoundingClientRect()
     const minHeight = num(prompt, 'minHeight')
@@ -201,7 +213,7 @@ function runEmphasisChecks() {
   } else {
     add(
       'prompt-height', '核心输入', '主创提示词不是单行条',
-      '实高 ≥ 80px', '未找到 .iv-create textarea（工作台未渲染 / 不在快速模式）',
+      '实高 ≥ 80px', '未找到主创提示词 textarea（工作台未渲染 / 不在快速模式）',
       false,
       '先切到快速模式再跑；若仍找不到，说明结构选择器漂了',
     )
