@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes } from '../src/workbench/episode-slice.ts'
+import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../src/workbench/episode-slice.ts'
 
 describe('episode slice', () => {
   it('识别「第 N 集」标题并逐集切片，原稿不改', () => {
@@ -32,6 +32,15 @@ describe('episode slice', () => {
     expect(rule).toContain('五鼠飞腾久')
     expect(rule).toContain('不许整条丢掉')
     expect(highlightsRule([])).toBe('')
+  })
+
+  it('标题加中文集号前缀，序号与实际集号一致且不重复叠加', () => {
+    expect(titleWithEpisodeNumber('锦毛鼠怒下江南', 0)).toBe('第一集：锦毛鼠怒下江南')
+    expect(titleWithEpisodeNumber('猫鼠初交手', 1)).toBe('第二集：猫鼠初交手')
+    expect(titleWithEpisodeNumber('第11集 收官', 10)).toBe('第十一集：收官')
+    // 已有前缀会被剥掉，避免「第二集：第1集」这种错位
+    expect(titleWithEpisodeNumber('第1集', 1)).toBe('第二集')
+    expect(titleWithEpisodeNumber('第二集：猫鼠初交手', 1)).toBe('第二集：猫鼠初交手')
   })
 
   it('重点认领允许改写措辞，但整条丢失会判为未认领', () => {

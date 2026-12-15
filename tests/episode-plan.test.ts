@@ -66,6 +66,51 @@ describe('episode plan', () => {
     expect(prompt).toContain('一句话创意：外卖员卷入一场雨夜追逐')
   })
 
+  it('解析台词里含未转义英文引号的 JSON', () => {
+    // 模型在 dialogue 里直接写了 "御猫"，未转义导致 JSON 破损
+    const raw = '{"episodes":[{"title":"雨夜","script":"正文","segments":[{"promptText":"雨中","shots":[{"shot":"抬头","imagePrompt":"雨","videoPrompt":"抬","durationSec":5,"dialogue":"他说"御猫"来了"}]}]}]}'
+    const plan = parseEpisodePlan(raw, { ...request, episodes: 1, segments: 2, shots: 3 })
+    expect(plan).toHaveLength(1)
+    expect(plan[0]!.segments[0]!.shots[0]!.dialogue).toContain('御猫')
+  })
+
+  it('解析 JSON 后附带解释文字时仍能取到结构', () => {
+    const obj = {
+      episodes: [{
+        title: '雨夜', script: '正文',
+        segments: [{ promptText: '雨中', shots: [{ shot: '抬头', imagePrompt: '雨', videoPrompt: '抬', durationSec: 5 }] }],
+      }],
+    }
+    const raw = `${JSON.stringify(obj)}\n\n以上仅供参考，请按需调整。`
+    const plan = parseEpisodePlan(raw, { ...request, episodes: 1, segments: 2, shots: 3 })
+    expect(plan).toHaveLength(1)
+    expect(plan[0]!.title).toBe('雨夜')
+  })
+
+  it('解析编剧骨架字段与转场/内外景/日夜，并写进画面提示词', () => {
+    const obj = {
+      episodes: [{
+        title: '雨夜', script: '正文', hook: '他会不会回头', conflict: '追与逃', payoff: '亮明身份',
+        segments: [{
+          promptText: '雨中', shots: [{
+            shot: '抬头', imagePrompt: '雨中街道', videoPrompt: '抬头', durationSec: 5,
+            transition: '淡入', setting: '外景', time: '夜',
+          }],
+        }],
+      }],
+    }
+    const plan = parseEpisodePlan(JSON.stringify(obj), { ...request, episodes: 1, segments: 2, shots: 3 })
+    expect(plan[0]!.hook).toBe('他会不会回头')
+    expect(plan[0]!.conflict).toBe('追与逃')
+    expect(plan[0]!.payoff).toBe('亮明身份')
+    const shot = plan[0]!.segments[0]!.shots[0]!
+    expect(shot.transition).toBe('淡入')
+    expect(shot.setting).toBe('外景')
+    expect(shot.time).toBe('夜')
+    expect(shot.imagePrompt).toContain('外景，夜，淡入')
+    expect(shot.finalPrompt).toContain('外景，夜，淡入')
+  })
+
   it('parses fenced JSON, caps every level and drops empty entries', () => {
     const raw = [
       '```json',
