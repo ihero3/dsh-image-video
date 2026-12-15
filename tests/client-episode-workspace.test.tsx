@@ -48,10 +48,13 @@ function episode(options: {
   storyboards?: readonly StoryboardRecord[]
   resourceRefs?: EpisodeRecord['resourceRefs']
   assetRefs?: EpisodeRecord['assetRefs']
+  card?: EpisodeRecord['card']
+  script?: string
 } = {}): EpisodeRecord {
   return {
     schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 1, title: '第1集',
-    script: { text: '', updatedAt: STAMP },
+    ...options.card === undefined ? {} : { card: options.card },
+    script: { text: options.script ?? '', updatedAt: STAMP },
     segments: options.segments ?? [segment('seg-1', 1)],
     storyboards: options.storyboards ?? [],
     resourceRefs: options.resourceRefs ?? [],
@@ -109,6 +112,82 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       expect(view.container.querySelector('[data-episode-script-state]')?.getAttribute('data-episode-script-state')).toBe('saved')
       expect(host.episodes[0]?.script.text).toBe('第一场：雨夜街头')
     })
+  })
+
+  it('shows the episode card and saves an edited field on blur', async () => {
+    const { host, view } = await renderWorkspace({ card: { logline: '一句话梗概', hook: '他会不会回头' } })
+    const logline = view.container.querySelector('[data-episode-card="logline"]') as HTMLInputElement
+    expect(logline.value).toBe('一句话梗概')
+    const goal = view.container.querySelector('[data-episode-card="goal"]') as HTMLInputElement
+    fireEvent.change(goal, { target: { value: '活着离开码头' } })
+    fireEvent.blur(goal)
+    await waitFor(() => {
+      expect(host.episodes[0]?.card).toEqual({
+        logline: '一句话梗概', hook: '他会不会回头', goal: '活着离开码头',
+      })
+    })
+    // 付费卡点是布尔字段：勾上后落库 paywall: true
+    const paywall = view.container.querySelector('[data-episode-card="paywall"]') as HTMLInputElement
+    fireEvent.click(paywall)
+    fireEvent.blur(paywall)
+    await waitFor(() => {
+      expect(host.episodes[0]?.card).toEqual({
+        logline: '一句话梗概', hook: '他会不会回头', goal: '活着离开码头', paywall: true,
+      })
+    })
+    // 清空一个字段后再失焦：该字段从卡片里消失，其余字段不动
+    fireEvent.change(goal, { target: { value: '' } })
+    fireEvent.blur(goal)
+    await waitFor(() => {
+      expect(host.episodes[0]?.card).toEqual({
+        logline: '一句话梗概', hook: '他会不会回头', paywall: true,
+      })
+    })
+  })
+
+  it('generates an outline draft and expands a row into the episode', async () => {
+    const { host, view } = await renderWorkspace({ script: '第1集 雨夜\n林夏撑伞。' })
+    fireEvent.click(view.container.querySelector('[data-episode-outline-generate="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-episode-outline-row]')).toHaveLength(3)
+    })
+    // 分集表草稿只是界面状态：展开前不写进任何集
+    expect(host.episodes[0]?.card).toBeUndefined()
+    fireEvent.click(view.container.querySelector('[data-episode-outline-expand="0"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.card).toEqual({ logline: '第1集一句话梗概' })
+    })
+    expect(view.container.querySelector('[data-episode-outline-expand="0"]')?.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('edits the scene heading and characters on the segment', async () => {
+    const { host, view } = await renderWorkspace({ segments: [segment('seg-1', 1)] })
+    const toggle = view.container.querySelector('[data-segment-toggle="seg-1"]') as HTMLElement | null
+    if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
+    const intExt = view.container.querySelector('[data-scene-int-ext="seg-1"]') as HTMLSelectElement
+    fireEvent.change(intExt, { target: { value: 'ext' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.sceneHeading?.intExt).toBe('ext') })
+    const location = view.container.querySelector('[data-scene-location="seg-1"]') as HTMLInputElement
+    fireEvent.blur(location, { target: { value: '天台' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.sceneHeading?.location).toBe('天台') })
+    const time = view.container.querySelector('[data-scene-time="seg-1"]') as HTMLSelectElement
+    fireEvent.change(time, { target: { value: 'night' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.sceneHeading?.timeOfDay).toBe('night') })
+    const characters = view.container.querySelector('[data-scene-characters="seg-1"]') as HTMLInputElement
+    fireEvent.blur(characters, { target: { value: '林夏、追兵' } })
+    await waitFor(() => {
+      expect(host.episodes[0]?.segments[0]?.charactersPresent).toEqual(['林夏', '追兵'])
+    })
+    expect(host.episodes[0]?.segments[0]?.sceneHeading).toEqual({ intExt: 'ext', location: '天台', timeOfDay: 'night' })
+  })
+
+  it('runs the rule-only rhythm check and shows the empty state', async () => {
+    const { view } = await renderWorkspace()
+    fireEvent.click(view.container.querySelector('[data-episode-rhythm-run="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-episode-rhythm-empty="true"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-episode-rhythm-checked="true"]')?.textContent).toContain('0')
   })
 
   it('changes the segment duration with a preset and keeps 30/60/180 available', async () => {
@@ -357,6 +436,35 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.blur(prompt)
     await waitFor(() => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.imagePrompt).toBe('雨夜霓虹，主角回头')
+    })
+  })
+
+  it('站位字段失焦即存，点短语只把文本插进去（不做坐标绑定）', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    const input = view.container.querySelector('[data-shot-meta="blocking:shot-1"]') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '双人相对，左高右低' } })
+    fireEvent.blur(input)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking).toBe('双人相对，左高右低')
+    })
+    // 预设短语追加在后面，不覆盖已填内容
+    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
+        .toBe('双人相对，左高右低；前后景：主角近景在前，对手虚化在后')
+    })
+    // 同一句再点一次不会重复
+    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
+        .toBe('双人相对，左高右低；前后景：主角近景在前，对手虚化在后')
+    })
+    // 镜头语言短语插进「运镜」，同样只动文本
+    fireEvent.click(view.container.querySelector('[data-shot-lens-preset="aperture-wide:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.camera).toBe('f/1.8 大光圈，焦点落在眼睛')
     })
   })
 

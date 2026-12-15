@@ -10,7 +10,7 @@
 
 import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { EpisodeRecord } from './episodes.ts'
+import type { EpisodePlanCard, EpisodeRecord } from './episodes.ts'
 import type { WorkbenchStore } from './store.ts'
 
 /**
@@ -39,6 +39,8 @@ export interface EpisodeExportManifest {
     readonly title: string
     readonly script: string
     readonly durationSec: number
+    /** 分集表卡片（梗概 / 目标 / 矛盾 / 爽点 / 钩子 / 付费卡点）；旧工程没有该字段。 */
+    readonly card?: EpisodePlanCard
   }
   readonly segments: EpisodeRecord['segments']
   /** v2 新增：分镜镜头（分段的 `storyboardId` 指向这里）。v1 清单缺这个字段。 */
@@ -102,6 +104,7 @@ export async function exportEpisode(input: {
       title: episode.title,
       script: episode.script.text,
       durationSec: episode.segments.reduce((total, segment) => total + segment.durationSec, 0),
+      ...episode.card === undefined ? {} : { card: episode.card },
     },
     segments: episode.segments,
     storyboards: episode.storyboards,

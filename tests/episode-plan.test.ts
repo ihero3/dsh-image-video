@@ -8,7 +8,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodePlanPrompt, parseEpisodePlan, planEpisodesByRules,
+  MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodeExpandPrompt, buildEpisodePlanPrompt,
+  normalizeEpisodeTargetSec, parseEpisodePlan, planEpisodesByRules, shotsForEpisodeTarget,
   splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
 import { MAX_SCRIPT_LENGTH, normalizeScriptText } from '../src/workbench/episodes.ts'
@@ -87,12 +88,17 @@ describe('episode plan', () => {
     expect(plan[0]!.title).toBe('雨夜')
   })
 
-  it('解析编剧骨架字段与转场/内外景/日夜，并写进画面提示词', () => {
+  it('解析编剧骨架字段、分集表卡片与转场/内外景/日夜，并写进画面提示词', () => {
     const obj = {
       episodes: [{
-        title: '雨夜', script: '正文', hook: '他会不会回头', conflict: '追与逃', payoff: '亮明身份',
+        title: '雨夜', script: '正文',
+        hook: '他会不会回头', conflict: '追与逃', payoff: '亮明身份',
+        card: { logline: '一把伞换一条命', goal: '活着离开码头', paywall: true },
         segments: [{
-          promptText: '雨中', shots: [{
+          promptText: '雨中',
+          sceneHeading: { intExt: '内景', location: ' 天台 ', timeOfDay: '夜' },
+          charactersPresent: ['林夏', ' 林夏 ', '追兵'],
+          shots: [{
             shot: '抬头', imagePrompt: '雨中街道', videoPrompt: '抬头', durationSec: 5,
             transition: '淡入', setting: '外景', time: '夜',
           }],
@@ -103,12 +109,55 @@ describe('episode plan', () => {
     expect(plan[0]!.hook).toBe('他会不会回头')
     expect(plan[0]!.conflict).toBe('追与逃')
     expect(plan[0]!.payoff).toBe('亮明身份')
+    // 卡片承接顶层骨架（顶层优先），并补 logline / goal / paywall
+    expect(plan[0]!.card).toEqual({
+      logline: '一把伞换一条命', goal: '活着离开码头',
+      conflict: '追与逃', payoff: '亮明身份', hook: '他会不会回头', paywall: true,
+    })
     const shot = plan[0]!.segments[0]!.shots[0]!
+    // 场次属性落在分段上（镜头继承）：中文枚举归一到英文、角色去重
+    const segment = plan[0]!.segments[0]!
+    expect(segment.sceneHeading).toEqual({ intExt: 'int', location: '天台', timeOfDay: 'night' })
+    expect(segment.charactersPresent).toEqual(['林夏', '追兵'])
     expect(shot.transition).toBe('淡入')
     expect(shot.setting).toBe('外景')
     expect(shot.time).toBe('夜')
     expect(shot.imagePrompt).toContain('外景，夜，淡入')
     expect(shot.finalPrompt).toContain('外景，夜，淡入')
+  })
+
+  it('场次标头 / 出场角色非法时只丢该字段，不废掉整段', () => {
+    const obj = {
+      episodes: [{
+        title: '雨夜', script: '正文',
+        segments: [{
+          promptText: '雨中', sceneHeading: { intExt: '中景' }, charactersPresent: '林夏',
+          shots: [{ shot: '抬头', imagePrompt: '雨', videoPrompt: '抬', durationSec: 5 }],
+        }],
+      }],
+    }
+    const plan = parseEpisodePlan(JSON.stringify(obj), { ...request, episodes: 1, segments: 1, shots: 1 })
+    expect(plan[0]!.segments).toHaveLength(1)
+    expect(plan[0]!.segments[0]!.sceneHeading).toBeUndefined()
+    expect(plan[0]!.segments[0]!.charactersPresent).toBeUndefined()
+  })
+
+  it('只有顶层骨架时不生成卡片；卡片里的骨架会回填顶层', () => {
+    const base = {
+      title: '雨夜', script: '正文',
+      segments: [{ promptText: '雨中', shots: [{ shot: '抬头', imagePrompt: '雨', videoPrompt: '抬', durationSec: 5 }] }],
+    }
+    const legacy = parseEpisodePlan(JSON.stringify({
+      episodes: [{ ...base, hook: '钩子', conflict: '冲突', payoff: '爽点' }],
+    }), { ...request, episodes: 1, segments: 2, shots: 3 })
+    expect(legacy[0]!.card).toBeUndefined()
+    expect(legacy[0]!.hook).toBe('钩子')
+
+    const cardOnly = parseEpisodePlan(JSON.stringify({
+      episodes: [{ ...base, card: { logline: '梗概', conflict: '卡里的矛盾', paywall: false } }],
+    }), { ...request, episodes: 1, segments: 2, shots: 3 })
+    expect(cardOnly[0]!.card).toEqual({ logline: '梗概', conflict: '卡里的矛盾' })
+    expect(cardOnly[0]!.conflict).toBe('卡里的矛盾')
   })
 
   it('parses fenced JSON, caps every level and drops empty entries', () => {
@@ -345,10 +394,10 @@ describe('episode plan', () => {
         }],
       })),
     })
-    // 漏写 / 超上限 15 / 小数都回落到缺省 6
+    // 漏写 / 超上限 15 / 小数都回落到缺省镜长 4 秒（短剧预设 3–5 秒）
     for (const bad of [undefined, 30, 2.5]) {
       const plan = parseEpisodePlan(make(bad), autoRequest)
-      expect(plan[0]!.segments[0]!.shots[0]!.durationSec).toBe(6)
+      expect(plan[0]!.segments[0]!.shots[0]!.durationSec).toBe(4)
     }
     // 合法边界 2 与 15 被采纳
     expect(parseEpisodePlan(make(2), autoRequest)[0]!.segments[0]!.shots[0]!.durationSec).toBe(2)
@@ -361,5 +410,59 @@ describe('episode plan', () => {
     const plan = planEpisodesByRules({ ...request, script, episodes: 1, segments: 1, shots: 1 })
     expect(plan.length).toBeGreaterThan(1)
     for (const episode of plan) expect(episode.script.length).toBeLessThanOrEqual(MAX_SCRIPT_LENGTH)
+  })
+
+  it('单集目标时长反推镜数，并把「全集合计多长」写进提示词', () => {
+    // 90 秒 ÷ 每镜 4 秒 ≈ 23 镜，分 3 段 → 每段 8 镜
+    expect(shotsForEpisodeTarget(90, 4, 3)).toBe(8)
+    // 每段至少 1 镜，永远不返回 0
+    expect(shotsForEpisodeTarget(30, 15, 20)).toBe(1)
+    expect(shotsForEpisodeTarget(Number.NaN, 4, 3)).toBeGreaterThan(0)
+    // 目标秒数收敛到 30–300，非法值视为没给
+    expect(normalizeEpisodeTargetSec(10)).toBe(30)
+    expect(normalizeEpisodeTargetSec(999)).toBe(300)
+    expect(normalizeEpisodeTargetSec(Number.NaN)).toBeUndefined()
+
+    const targeted: EpisodePlanRequest = { ...request, manualOverride: false, episodeTargetSec: 90 }
+    const prompt = buildEpisodePlanPrompt(targeted)
+    expect(prompt).toContain('本集目标时长 90 秒')
+    // fixture 每镜 5 秒、2 段：90 ÷ 5 = 18 镜，合计估算写进提示词
+    expect(prompt).toContain('约 18 个分镜')
+    const expand = buildEpisodeExpandPrompt({ title: '雨夜', card: { logline: '雨夜捡到会说话的猫' } }, targeted)
+    expect(expand).toContain('本集目标时长 90 秒')
+  })
+
+  it('单集目标时长：每段镜数封顶到反推值，漏写时长按均镜兜底', () => {
+    const targeted: EpisodePlanRequest = { ...request, manualOverride: false, episodeTargetSec: 90 }
+    const shots = Array.from({ length: 12 }, (_, index) => ({ imagePrompt: `镜${index}` }))
+    const plan = parseEpisodePlan(
+      JSON.stringify({ episodes: [{ segments: [{ promptText: '长段', shots }] }] }),
+      targeted,
+    )
+    // 90 ÷ 5 秒 = 18 镜总盘，2 段即每段 9 镜；模型多给的 12 镜被截到上限
+    expect(plan[0]!.segments[0]!.shots).toHaveLength(9)
+    // 漏写 durationSec 时按 90 ÷ (9 × 2) = 5 秒兜底
+    expect(plan[0]!.segments[0]!.shots[0]!.durationSec).toBe(5)
+  })
+
+  it('规则拆分同样按单集目标时长决定每段镜数', () => {
+    const script = Array.from({ length: 40 }, (_, index) => `第${index + 1}句，雨夜街头林夏撑伞走来。`).join('')
+    const targeted: EpisodePlanRequest = {
+      ...request, script, episodes: 1, segments: 2, shots: 1, shotDurationSec: 4,
+      manualOverride: false, episodeTargetSec: 90,
+    }
+    const plan = planEpisodesByRules(targeted)
+    // 90 ÷ 4 秒 ≈ 23 镜，分 2 段四舍五入 → 每段 12 镜（不再沿用请求里的 1 镜）
+    expect(plan[0]!.segments[0]!.shots).toHaveLength(12)
+    // 12 镜 × 4 秒 = 48 秒/段，合计 96 秒，落在 90 秒 ±10% 内
+    expect(plan[0]!.segments[0]!.durationSec).toBe(48)
+  })
+
+  it('规则分段时长按每镜字数对齐，不再把 120 字段落算成 60 秒', () => {
+    const text = '林夏撑伞走进雨夜，街灯一盏盏亮起，她把伞压低走过积水，远处的霓虹在雨里晕开，'.repeat(3)
+    expect(text.length).toBeGreaterThan(100)
+    const [draft] = splitScriptIntoSegments(text, 4)
+    // 每镜 250 字的估算口径下这是 4 镜 × 4 秒 = 16 秒，而不是 60 秒（随后被摊成 15 秒/镜）
+    expect(draft!.durationSec).toBe(16)
   })
 })

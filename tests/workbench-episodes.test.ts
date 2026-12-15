@@ -52,6 +52,76 @@ describe('workbench episodes', () => {
     expect(cleared.script.text).toBe('')
   })
 
+  it('stores the episode card field by field and clears it with null', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('分集表')
+    const episode = (await store.listEpisodes(project.id))[0]!
+    const carded = await store.updateEpisode(episode.id, {
+      card: {
+        logline: '  一把伞换一条命  ', goal: '活着离开码头', conflict: '追兵堵住巷口',
+        payoff: '亮明身份', hook: '他会不会回头', paywall: true, unknownKey: '忽略',
+      },
+    })
+    // 去空白、未知键忽略、paywall 只收布尔
+    expect(carded.card).toEqual({
+      logline: '一把伞换一条命', goal: '活着离开码头', conflict: '追兵堵住巷口',
+      payoff: '亮明身份', hook: '他会不会回头', paywall: true,
+    })
+    // 只改别的字段时卡片原样保留
+    const retitled = await store.updateEpisode(episode.id, { title: '码头' })
+    expect(retitled.card).toEqual(carded.card)
+    // 显式 null = 清空卡片
+    const cleared = await store.updateEpisode(episode.id, { card: null })
+    expect(cleared.card).toBeUndefined()
+    // 有卡片就必须有非空梗概；单字段上限 200 字；paywall 非布尔拒收
+    await expect(store.updateEpisode(episode.id, { card: { goal: '没有梗概' } }))
+      .rejects.toThrow(/分集表的一句话梗概不能为空/)
+    await expect(store.updateEpisode(episode.id, { card: { logline: 'x'.repeat(201) } }))
+      .rejects.toThrow(/分集表字段「一句话梗概」最多 200 个字符/)
+    await expect(store.updateEpisode(episode.id, { card: { logline: '梗概', paywall: 'yes' } }))
+      .rejects.toThrow(/分集表的 paywall 必须是布尔值/)
+    await expect(store.updateEpisode(episode.id, { card: 'not-an-object' })).rejects.toThrow(/分集表必须是对象/)
+  })
+
+  it('stores the scene heading and characters, normalizing aliases and clearing on empty', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('场次')
+    const episode = (await store.listEpisodes(project.id))[0]!
+    const created = await store.createSegment(episode.id, {
+      promptText: '家宴厅',
+      sceneHeading: { intExt: '内景', location: '  家宴厅 ', timeOfDay: '夜' },
+      charactersPresent: ['假女婿', ' 假女婿 ', '真千金'],
+    })
+    // 中文枚举归一到英文；地点去空白、角色去重
+    expect(created.sceneHeading).toEqual({ intExt: 'int', location: '家宴厅', timeOfDay: 'night' })
+    expect(created.charactersPresent).toEqual(['假女婿', '真千金'])
+    // 只改别的字段不动场次
+    const renamed = await store.updateSegment(created.id, { promptText: '改一句' })
+    expect(renamed.sceneHeading).toEqual(created.sceneHeading)
+    expect(renamed.charactersPresent).toEqual(created.charactersPresent)
+    // 空对象 / 空数组 = 清空场次标记
+    const cleared = await store.updateSegment(created.id, { sceneHeading: {}, charactersPresent: [] })
+    expect(cleared.sceneHeading).toBeUndefined()
+    expect(cleared.charactersPresent).toBeUndefined()
+    await expect(store.updateSegment(created.id, { sceneHeading: { intExt: '中景' } }))
+      .rejects.toThrow(/场次内外景/)
+    await expect(store.updateSegment(created.id, { sceneHeading: { location: 'x'.repeat(41) } }))
+      .rejects.toThrow(/场次地点最多 40/)
+    await expect(store.updateSegment(created.id, { charactersPresent: '假女婿' }))
+      .rejects.toThrow(/出场角色必须是数组/)
+  })
+
+  it('creates an episode with a normalized card and keeps older episodes without one', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('建集带卡')
+    const first = (await store.listEpisodes(project.id))[0]!
+    expect(first.card).toBeUndefined()
+    const created = await store.createEpisode(project.id, { card: { logline: ' 开场即高潮 ' } })
+    expect(created.card).toEqual({ logline: '开场即高潮' })
+    await expect(store.createEpisode(project.id, { card: { goal: '缺梗概' } }))
+      .rejects.toThrow(/分集表的一句话梗概不能为空/)
+  })
+
   it('keeps episode resource and asset references as ids, with move semantics', async () => {
     const { store } = await makeStore()
     const project = await store.createProject('引用')

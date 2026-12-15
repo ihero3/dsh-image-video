@@ -32,11 +32,59 @@ export const MAX_EPISODE_TITLE_LENGTH = 80
 /** 集备注上限。 */
 export const MAX_EPISODE_REMARK_LENGTH = 500
 
+/** 分集表单字段上限：`trim()` 后计，超长拒收不做静默截断。 */
+export const MAX_EPISODE_CARD_FIELD = 200
+
+/** 分集表的文本字段（顺序即界面展示顺序）；`paywall` 是布尔，单独处理。 */
+export const EPISODE_CARD_FIELDS = ['logline', 'goal', 'conflict', 'payoff', 'hook'] as const
+
+/** 分集表文本字段名。 */
+export type EpisodeCardField = typeof EPISODE_CARD_FIELDS[number]
+
+/** 分集表字段的中文名（校验报错用）。 */
+const EPISODE_CARD_FIELD_LABELS: Record<EpisodeCardField, string> = {
+  logline: '一句话梗概',
+  goal: '本集目标',
+  conflict: '核心矛盾',
+  payoff: '爽点兑现',
+  hook: '集尾钩子',
+}
+
 /** 剧本正文上限（字符）。 */
 export const MAX_SCRIPT_LENGTH = 200_000
 
-/** 一条分段提示词上限。 */
+/** 分段（场次）提示词上限。 */
 export const MAX_SEGMENT_PROMPT_LENGTH = 20_000
+
+/** 场次标头：内外景取值。 */
+export type SceneIntExt = 'int' | 'ext' | 'int-ext'
+
+/** 场次标头：时间取值。 */
+export type SceneTimeOfDay = 'day' | 'night' | 'dawn' | 'dusk'
+
+/** 场景地点名上限。 */
+export const MAX_SCENE_LOCATION_LENGTH = 40
+
+/** 一场戏的出场角色上限。 */
+export const MAX_SCENE_CHARACTERS = 12
+
+/** 单个角色名上限。 */
+export const MAX_SCENE_CHARACTER_LENGTH = 20
+
+/**
+ * 场次标头：内外景 / 地点 / 日夜。
+ *
+ * 日夜与内外景是**场次属性**，不是镜头属性：写在分段上，镜头自然继承，
+ * 不用每个镜头重复同一地点日夜。旧数据没有该字段，按「未标场次」处理。
+ */
+export interface SceneHeading {
+  /** 内景 / 外景 / 内外景（门内外同框）。 */
+  readonly intExt?: SceneIntExt
+  /** 具体地点：天台、家宴厅、地下车库。 */
+  readonly location?: string
+  /** 时间：日 / 夜 / 黎明 / 黄昏。 */
+  readonly timeOfDay?: SceneTimeOfDay
+}
 
 /** 分镜结构化元数据（景别 / 光照 / 对白 / 音效 / 运镜）单项上限。 */
 export const MAX_SHOT_META_LENGTH = 500
@@ -75,6 +123,28 @@ export interface SegmentRef {
   readonly kind: 'resource' | 'asset'
   readonly id: string
   readonly order: number
+}
+
+/**
+ * 分集表卡片：先定表、人可改、再展开正文（`链路见分集表与节奏体检详细设计`）。
+ *
+ * 这些字段以前只作为一段自由文本塞在 `remark` 里，模型给得出、界面改不了、也导不出；
+ * 卡片化之后每个字段独立、可校验、可导出，缺省字段不写盘（旧数据零迁移）。
+ * 字段命名沿用编剧骨架的 `hook / conflict / payoff`，不另设同义别名。
+ */
+export interface EpisodePlanCard {
+  /** 一句话梗概（本集讲什么）；有卡片就必须非空。 */
+  readonly logline: string
+  /** 本集目标：主角这一集想得到什么。 */
+  readonly goal?: string
+  /** 核心矛盾 / 阻碍：谁 / 什么挡在前面。 */
+  readonly conflict?: string
+  /** 爽点兑现 / 反转：本集情绪转向或打脸节点。 */
+  readonly payoff?: string
+  /** 集尾钩子：本集最后一拍留下的悬念。 */
+  readonly hook?: string
+  /** 是否付费卡点集。 */
+  readonly paywall?: boolean
 }
 
 /**
@@ -121,6 +191,8 @@ export interface ShotRecord {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  /** 站位（P2）：角色位置 / 朝向 / 多角色关系，短文本，进最终提示词；旧数据没有该字段。 */
+  readonly blocking?: string
   /** 合成后的最终提示词：由结构化字段 + 逐秒帧 + 两段提示词拼出，界面不再露出，供下游视频节点用。 */
   readonly finalPrompt?: string
   /** 逐秒关键帧（1..durationSec）：自动生成但手改永久保留。 */
@@ -156,6 +228,10 @@ export interface SegmentRecord {
   readonly order: number
   readonly durationSec: number
   readonly promptText: string
+  /** 场次标头（内外景 / 地点 / 日夜）；旧数据没有该字段。镜头继承，不逐镜重复。 */
+  readonly sceneHeading?: SceneHeading
+  /** 本场出场角色名；旧数据没有该字段。 */
+  readonly charactersPresent?: readonly string[]
   readonly imageModel?: string
   readonly videoModel?: string
   /** 段级文本模型（`provider::model`）：拆本段分镜时调用它；空/缺省走规则。 */
@@ -177,6 +253,8 @@ export interface EpisodeRecord {
   readonly no: number
   readonly title: string
   readonly remark?: string
+  /** 分集表卡片：先定表、人可改、再展开正文；旧数据没有该字段。 */
+  readonly card?: EpisodePlanCard
   readonly script: EpisodeScript
   readonly segments: readonly SegmentRecord[]
   readonly storyboards: readonly StoryboardRecord[]
@@ -190,11 +268,17 @@ export interface EpisodeRecord {
 export interface EpisodeInput {
   readonly title?: unknown
   readonly no?: unknown
+  /** 分集表卡片；缺省表示没有卡。 */
+  readonly card?: unknown
 }
 
 /** 建分段时的可选输入。 */
 export interface SegmentInput {
   readonly promptText?: unknown
+  /** 场次标头：`{intExt,location,timeOfDay}`；缺省表示未标场次。 */
+  readonly sceneHeading?: unknown
+  /** 本场出场角色名数组；缺省表示未标。 */
+  readonly charactersPresent?: unknown
   readonly durationSec?: unknown
   readonly order?: unknown
   readonly imageModel?: unknown
@@ -217,6 +301,8 @@ export interface EpisodePatch {
   readonly no?: unknown
   readonly title?: unknown
   readonly remark?: unknown
+  /** 分集表卡片：传 `null` 表示清空，不传表示不动。 */
+  readonly card?: unknown
   readonly script?: unknown
 }
 
@@ -324,6 +410,56 @@ export function normalizeRemark(value: unknown): string | undefined {
 }
 
 /**
+ * 校验分集表卡片。
+ *
+ * 规则（与详细设计 3.1 一致）：
+ * - `undefined / null` → 返回 `undefined`（调用方按「没有卡 / 清空卡」处理）；
+ * - 有卡就必须有非空 `logline`，其余文本字段空白即省略，不写空串占位；
+ * - 单字段 `trim()` 后超 {@link MAX_EPISODE_CARD_FIELD} 拒收，不静默截断；
+ * - `paywall` 只收布尔（缺省视为不标记），未知键一律忽略。
+ * @param value - 原始输入。
+ * @returns 归一化后的卡片；入参为空表示没有卡。
+ * @throws {Error} 不是对象、`logline` 为空、文本字段非字符串 / 超长、`paywall` 非布尔时。
+ */
+export function normalizeEpisodeCard(value: unknown): EpisodePlanCard | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('分集表必须是对象')
+  const record = value as Record<string, unknown>
+  const logline = readCardText(record['logline'], 'logline')
+  if (logline === undefined) throw new Error('分集表的一句话梗概不能为空')
+  const card: { logline: string, goal?: string, conflict?: string, payoff?: string, hook?: string, paywall?: boolean } = { logline }
+  for (const field of EPISODE_CARD_FIELDS) {
+    if (field === 'logline') continue
+    const text = readCardText(record[field], field)
+    if (text !== undefined) card[field] = text
+  }
+  const paywall = record['paywall']
+  if (paywall !== undefined && paywall !== null) {
+    if (typeof paywall !== 'boolean') throw new Error('分集表的 paywall 必须是布尔值')
+    if (paywall) card.paywall = true
+  }
+  return card
+}
+
+/**
+ * 读一个分集表文本字段：缺省 / 空白 → undefined，超长拒收。
+ * @param value - 原始值。
+ * @param field - 字段名（报错文案用）。
+ * @returns 去空白后的文本。
+ * @throws {Error} 非字符串或超长时。
+ */
+function readCardText(value: unknown, field: EpisodeCardField): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new Error(`分集表${EPISODE_CARD_FIELD_LABELS[field]}必须是字符串`)
+  const text = value.trim()
+  if (text === '') return undefined
+  if (text.length > MAX_EPISODE_CARD_FIELD) {
+    throw new Error(`分集表字段「${EPISODE_CARD_FIELD_LABELS[field]}」最多 ${MAX_EPISODE_CARD_FIELD} 个字符（收到 ${text.length}）`)
+  }
+  return text
+}
+
+/**
  * 校验一条可选的模型 / 技能 id。
  * @param value - 原始输入；空串表示「跟随默认」。
  * @returns 去空白后的 id，空串返回 undefined。
@@ -349,6 +485,90 @@ export function normalizePromptText(value: unknown): string {
     throw new Error(`提示词最多 ${MAX_SEGMENT_PROMPT_LENGTH} 个字符（收到 ${value.length}）`)
   }
   return value
+}
+
+/** 内外景别名：兼容模型写中文或大小写，收到就归一。 */
+const SCENE_INT_EXT_ALIASES: Readonly<Record<string, SceneIntExt>> = {
+  int: 'int', interior: 'int', '内景': 'int', '内': 'int',
+  ext: 'ext', exterior: 'ext', '外景': 'ext', '外': 'ext',
+  'int-ext': 'int-ext', 'int/ext': 'int-ext', '内外景': 'int-ext', '内外': 'int-ext',
+}
+
+/** 日夜别名。 */
+const SCENE_TIME_ALIASES: Readonly<Record<string, SceneTimeOfDay>> = {
+  day: 'day', '日': 'day', '白天': 'day',
+  night: 'night', '夜': 'night', '夜晚': 'night',
+  dawn: 'dawn', '黎明': 'dawn', '清晨': 'dawn',
+  dusk: 'dusk', '黄昏': 'dusk', '傍晚': 'dusk',
+}
+
+/**
+ * 校验场次标头。
+ *
+ * 三个字段都可选：空串 / 缺省即不写；整条都空返回 `undefined`（未标场次）。
+ * 内外景与日夜接受常见别名（`内景 / 外景 / 内外景`、`日 / 夜 / 黎明 / 黄昏`）并归一成英文枚举。
+ * @param value - 原始输入。
+ * @returns 归一化后的标头；未标场次返回 undefined。
+ * @throws {Error} 非对象、枚举不认识、地点超长时。
+ */
+export function normalizeSceneHeading(value: unknown): SceneHeading | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('场次标头必须是对象')
+  const record = value as Record<string, unknown>
+  const heading: { intExt?: SceneIntExt, location?: string, timeOfDay?: SceneTimeOfDay } = {}
+  const intExtRaw = record['intExt']
+  if (intExtRaw !== undefined && intExtRaw !== null && intExtRaw !== '') {
+    if (typeof intExtRaw !== 'string') throw new Error('场次内外景必须是字符串')
+    const intExt = SCENE_INT_EXT_ALIASES[intExtRaw.trim().toLowerCase()]
+    if (intExt === undefined) throw new Error('场次内外景只能是 int / ext / int-ext（或内景 / 外景 / 内外景）')
+    heading.intExt = intExt
+  }
+  const locationRaw = record['location']
+  if (locationRaw !== undefined && locationRaw !== null) {
+    if (typeof locationRaw !== 'string') throw new Error('场次地点必须是字符串')
+    const location = locationRaw.trim()
+    if (location !== '') {
+      if (location.length > MAX_SCENE_LOCATION_LENGTH) {
+        throw new Error(`场次地点最多 ${MAX_SCENE_LOCATION_LENGTH} 个字符（收到 ${location.length}）`)
+      }
+      heading.location = location
+    }
+  }
+  const timeRaw = record['timeOfDay']
+  if (timeRaw !== undefined && timeRaw !== null && timeRaw !== '') {
+    if (typeof timeRaw !== 'string') throw new Error('场次日夜必须是字符串')
+    const timeOfDay = SCENE_TIME_ALIASES[timeRaw.trim().toLowerCase()]
+    if (timeOfDay === undefined) throw new Error('场次日夜只能是 day / night / dawn / dusk（或日 / 夜 / 黎明 / 黄昏）')
+    heading.timeOfDay = timeOfDay
+  }
+  return Object.keys(heading).length === 0 ? undefined : heading
+}
+
+/**
+ * 校验出场角色名。
+ * @param value - 原始输入（字符串数组）。
+ * @returns 去空白、去重后的名字；空数组返回 undefined（未标）。
+ * @throws {Error} 非数组、单项非字符串 / 超长、超过 {@link MAX_SCENE_CHARACTERS} 个时。
+ */
+export function normalizeCharactersPresent(value: unknown): readonly string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new Error('出场角色必须是数组')
+  const names: string[] = []
+  for (const item of value) {
+    if (item === undefined || item === null || item === '') continue
+    if (typeof item !== 'string') throw new Error('出场角色名必须是字符串')
+    const name = item.trim()
+    if (name === '' || names.includes(name)) continue
+    if (name.length > MAX_SCENE_CHARACTER_LENGTH) {
+      throw new Error(`出场角色名最多 ${MAX_SCENE_CHARACTER_LENGTH} 个字符（收到 ${name.length}）`)
+    }
+    names.push(name)
+  }
+  if (names.length === 0) return undefined
+  if (names.length > MAX_SCENE_CHARACTERS) {
+    throw new Error(`一场戏最多 ${MAX_SCENE_CHARACTERS} 个出场角色（收到 ${names.length}）`)
+  }
+  return names
 }
 
 /**
@@ -501,6 +721,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const dialogue = normalizeShotMeta(entry.dialogue, '对白/旁白')
     const sound = normalizeShotMeta(entry.sound, '音效')
     const camera = normalizeShotMeta(entry.camera, '运镜')
+    const blocking = normalizeShotMeta(entry.blocking, '站位')
     const finalPrompt = normalizePromptText(entry.finalPrompt)
     const durationSec = normalizeSegmentDuration(entry.durationSec)
     const frames = normalizeShotFrames(entry.frames, durationSec)
@@ -524,6 +745,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...dialogue === '' ? {} : { dialogue },
       ...sound === '' ? {} : { sound },
       ...camera === '' ? {} : { camera },
+      ...blocking === '' ? {} : { blocking },
       ...finalPrompt === '' ? {} : { finalPrompt },
       ...frames.length === 0 ? {} : { frames },
       ...framesSource === undefined ? {} : { framesSource },
@@ -561,6 +783,8 @@ export interface FinalPromptLabels {
   readonly camera: string
   readonly imagePrompt: string
   readonly videoPrompt: string
+  /** 可选：站位；老数据没有该字段时合成结果逐字节不变。 */
+  readonly blocking?: string
   /** 可选：逐秒帧与微调补充；老数据没有时合成结果逐字节不变。 */
   readonly frames?: string
   readonly microEdit?: string
@@ -573,6 +797,7 @@ export interface FinalPromptSource {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  readonly blocking?: string
   readonly imagePrompt: string
   readonly videoPrompt: string
   readonly finalPrompt?: string
@@ -592,6 +817,7 @@ export const GENERATED_FINAL_PROMPT_LABELS: FinalPromptLabels = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
+  blocking: '站位',
   imagePrompt: '分镜提示词',
   videoPrompt: '视频提示词',
   frames: '逐秒关键帧',
@@ -619,6 +845,7 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.dialogue, shot.dialogue)
   append(labels.sound, shot.sound)
   append(labels.camera, shot.camera)
+  append(labels.blocking ?? '站位', shot.blocking)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
   if (shot.frames !== undefined && shot.frames.length > 0) {

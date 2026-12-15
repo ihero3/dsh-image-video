@@ -16,7 +16,7 @@ import type { WorkflowRecord } from './workflow.ts'
 
 /** 允许从画布回写的分镜字段（秒数只在 video 节点上有；其余两个节点都带）。 */
 export const REVERSIBLE_SHOT_FIELDS = [
-  'finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera',
+  'finalPrompt', 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'blocking',
 ] as const
 export type ReversibleShotField = typeof REVERSIBLE_SHOT_FIELDS[number]
 
@@ -28,6 +28,7 @@ export interface ShotFieldPatch {
   dialogue?: string
   sound?: string
   camera?: string
+  blocking?: string
   durationSec?: number
 }
 

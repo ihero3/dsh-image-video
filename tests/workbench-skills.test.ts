@@ -114,6 +114,16 @@ describe('SkillLibrary', () => {
     expect(stored.prompt).toContain('分镜')
   })
 
+  it('内置制作技能覆盖短剧编剧口径：分集表、场次标头与对白写法', async () => {
+    const root = await workbenchRoot()
+    const library = new SkillLibrary({ directory: root })
+    const production = await library.list({ kind: 'production' })
+    const skill = production.find(row => row.id === 'builtin-production-short-drama')
+    expect(skill?.prompt).toContain('logline')
+    expect(skill?.prompt).toContain('sceneHeading')
+    expect(skill?.prompt).toContain('正反打')
+  })
+
   it('saves a user skill, persists it, and rejects built-in edits', async () => {
     const root = await workbenchRoot()
     const library = new SkillLibrary({ directory: root })

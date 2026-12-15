@@ -19,7 +19,9 @@ async function makeStore() {
 async function seed(store: WorkbenchStore) {
   const project = await store.createProject('剧集')
   const episode = (await store.listEpisodes(project.id))[0]!
-  await store.updateEpisode(episode.id, { title: '雨夜篇', script: '这是一集剧本' })
+  await store.updateEpisode(episode.id, {
+    title: '雨夜篇', script: '这是一集剧本', card: { logline: '一把伞换一条命', hook: '他会不会回头' },
+  })
   const segment = await store.createSegment(episode.id, { promptText: '开场', durationSec: 10 })
   await store.upsertStoryboard({
     episodeId: episode.id,
@@ -48,6 +50,7 @@ describe('单集导入', () => {
     expect(result.episode.no).toBe(episode.no + 1)
     expect(result.episode.title).toBe('雨夜篇')
     expect(result.episode.script.text).toBe('这是一集剧本')
+    expect(result.episode.card).toEqual({ logline: '一把伞换一条命', hook: '他会不会回头' })
     expect(result.episode.segments).toHaveLength(1)
     expect(result.episode.segments[0]?.promptText).toBe('开场')
     expect(result.episode.segments[0]?.id).not.toBe(episode.segments[0]?.id)

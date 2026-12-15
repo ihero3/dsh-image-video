@@ -258,7 +258,7 @@ describe('new endpoint coverage (A136)', () => {
     // 结构解码只用第一次模型调用；其余调用来自内嵌的资产富化（角色/场景/服装/道具提取）
     expect(calls).toBeGreaterThanOrEqual(1)
     expect(result.episodes).toHaveLength(1)
-    expect(result.episodes[0]!.title).toBe('雨夜')
+    expect(result.episodes[0]!.title).toBe('第一集：雨夜')
     expect(result.episodes[0]!.script.text).toBe('第一集正文')
     expect(result.episodes[0]!.segments).toHaveLength(2)
     expect(result.episodes[0]!.storyboards).toHaveLength(2)
@@ -361,7 +361,7 @@ describe('new endpoint coverage (A136)', () => {
       shots: 1,
     })
     expect(result.episodes[0]!.id).toBe(target.id)
-    expect(result.episodes[0]!.title).toBe('天台')
+    expect(result.episodes[0]!.title).toBe('第一集：天台')
     expect(result.episodes[0]!.script.text).toBe('目标集正文')
     expect(result.episodes[0]!.segments).toHaveLength(2)
     // 零镜分段不建分镜记录

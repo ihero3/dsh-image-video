@@ -144,6 +144,83 @@ export const MAX_MOTION_KEYFRAMES = 120
 /** 轨迹最长覆盖 10 分钟。 */
 export const MAX_MOTION_DURATION_MS = 600_000
 
+/** 角色卡单项上限。 */
+export const MAX_ROLE_CARD_FIELD = 200
+
+/**
+ * 角色卡（P1）：短剧反转靠信息差，外观描述撑不起人物。
+ *
+ * 五个字段都可选，全部为自由文本：身份、目标、秘密、与主角关系、反转身份。
+ * `note` 仍然只放外观（进画图提示词），角色卡只进文字创作提示词，两者不混。
+ */
+export interface RoleCard {
+  /** 身份：表面身份（假女婿 / 集团太子爷）。 */
+  readonly identity?: string
+  /** 目标：这一阶段想要什么。 */
+  readonly goal?: string
+  /** 秘密：观众知道或不知道的信息差。 */
+  readonly secret?: string
+  /** 与主角关系：利用 / 敌对 / 旧识 / 血亲。 */
+  readonly relation?: string
+  /** 反转身份：真相揭晓后的真实身份。 */
+  readonly twistIdentity?: string
+}
+
+/** 角色卡的五个键（顺序即界面顺序）。 */
+export const ROLE_CARD_FIELDS = ['identity', 'goal', 'secret', 'relation', 'twistIdentity'] as const
+
+/** 角色卡字段。 */
+export type RoleCardField = typeof ROLE_CARD_FIELDS[number]
+
+/**
+ * 校验角色卡：五个字段都可选，空串即不写；整卡全空返回 `undefined`。
+ * @param value - 原始输入。
+ * @returns 去空白后的角色卡；未填返回 undefined。
+ * @throws {Error} 非对象、字段非字符串或超长时。
+ */
+export function normalizeRoleCard(value: unknown): RoleCard | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('角色卡必须是对象')
+  const record = value as Record<string, unknown>
+  const card: { -readonly [K in RoleCardField]?: string } = {}
+  for (const key of ROLE_CARD_FIELDS) {
+    const raw = record[key]
+    if (raw === undefined || raw === null) continue
+    if (typeof raw !== 'string') throw new Error(`角色卡 ${key} 必须是字符串`)
+    const text = raw.trim()
+    if (text === '') continue
+    if (text.length > MAX_ROLE_CARD_FIELD) {
+      throw new Error(`角色卡 ${key} 最多 ${MAX_ROLE_CARD_FIELD} 个字符（收到 ${text.length}）`)
+    }
+    card[key] = text
+  }
+  return Object.keys(card).length === 0 ? undefined : card
+}
+
+/**
+ * 把项目的角色卡拼成交给模型的文字块（只挑有卡的角色）。
+ *
+ * 空文本返回 `''`，调用方据此决定是否加这一段；旧工程没有角色卡，提示词逐字节不变。
+ * @param resources - 项目资源。
+ * @returns 多行文本；没有任何角色卡时为空串。
+ */
+export function describeRoleCards(resources: readonly ResourceRecord[]): string {
+  const lines = resources
+    .filter(resource => resource.kind === 'role' && resource.roleCard !== undefined)
+    .map(resource => {
+      const card = resource.roleCard!
+      const parts = [
+        ...card.identity === undefined ? [] : [`身份：${card.identity}`],
+        ...card.goal === undefined ? [] : [`目标：${card.goal}`],
+        ...card.secret === undefined ? [] : [`秘密：${card.secret}`],
+        ...card.relation === undefined ? [] : [`与主角关系：${card.relation}`],
+        ...card.twistIdentity === undefined ? [] : [`反转身份：${card.twistIdentity}`],
+      ]
+      return `- ${resource.name}｜${parts.join('｜')}`
+    })
+  return lines.length === 0 ? '' : `角色卡（人物动机与信息差以此为准）：\n${lines.join('\n')}`
+}
+
 export interface ResourceRecord {
   readonly schemaVersion: number
   readonly id: string
@@ -152,6 +229,11 @@ export interface ResourceRecord {
   readonly name: string
   /** Free-form description (appearance, mood, usage notes). */
   readonly note?: string
+  /**
+   * 角色卡（P1）：身份 / 目标 / 秘密 / 与主角关系 / 反转身份。
+   * 只有 `role` 资源用；旧数据没有该字段，按「只有定妆」处理，不迁移。
+   */
+  readonly roleCard?: RoleCard
   /**
    * 参考图（`A153`）：该资源对应的定妆照/参考素材路径（outputs 内的相对或绝对路径）。
    * 角色/场景资源挂上它，多镜生成时才有可对齐的视觉锚点。

@@ -111,18 +111,21 @@ import type { GenerationRegistry } from '../workbench/cancel.ts'
 import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
 import type { RenderRegistry } from '../media/render-registry.ts'
 import {
-  normalizeMediaKind, normalizeProjectName, normalizeResourceKind, normalizeResourceName,
+  describeRoleCards, normalizeMediaKind, normalizeProjectName, normalizeResourceKind, normalizeResourceName,
   type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
-import { distributeDurationToShots, withGeneratedFinalPrompt } from '../workbench/episodes.ts'
+import { distributeDurationToShots, normalizeEpisodeCard, withGeneratedFinalPrompt } from '../workbench/episodes.ts'
+import { checkRhythm, type RhythmReport } from '../workbench/rhythm-check.ts'
 import { autoLinkResourceRefs } from '../workbench/auto-link.ts'
 import { prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults.ts'
 import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
 import {
-  DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC,
-  buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion, parseEpisodePlan, planEpisodesByRules,
-  type EpisodePlanEpisode, type EpisodePlanRequest, type EpisodePlanShot,
+  DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC, MAX_PLAN_EPISODES,
+  autoCountsForScript, buildCountSuggestionPrompt, buildEpisodeExpandPrompt, buildEpisodePlanPrompt, buildOutlinePrompt,
+  normalizeEpisodeTargetSec, outlineEpisodesByRules, parseCountSuggestion, parseEpisodeOutline, parseEpisodePlan,
+  planEpisodesByRules,
+  type EpisodeOutlineItem, type EpisodePlanEpisode, type EpisodePlanRequest, type EpisodePlanShot,
 } from '../workbench/episode-plan.ts'
 import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import {
@@ -999,6 +1002,9 @@ function readEpisodePlanRequest(payload: unknown): EpisodePlanRequest {
   const segments = optionalNumber(payload, 'segments')
   const shots = optionalNumber(payload, 'shots')
   const shotDurationSec = optionalNumber(payload, 'shotDurationSec')
+  // 单集目标时长单独归一：它不是「手填三级数量」，所以不计入 manualOverride，
+  // 否则只填目标时会把集 / 段 / 镜数量一起锁成缺省值。
+  const episodeTargetSec = normalizeEpisodeTargetSec(optionalNumber(payload, 'episodeTargetSec'))
   return {
     script: optionalText(payload, 'script') ?? '',
     brief: optionalText(payload, 'brief') ?? '',
@@ -1006,10 +1012,32 @@ function readEpisodePlanRequest(payload: unknown): EpisodePlanRequest {
     segments: segments ?? DEFAULT_PLAN_SEGMENTS,
     shots: shots ?? DEFAULT_PLAN_SHOTS,
     shotDurationSec: shotDurationSec ?? DEFAULT_PLAN_SHOT_SEC,
+    ...episodeTargetSec === undefined ? {} : { episodeTargetSec },
     // 任一数量或时长由调用方显式给出，就视为手动模式：AI 不得自行规划这些值。
     manualOverride: episodes !== undefined || segments !== undefined || shots !== undefined || shotDurationSec !== undefined,
     minEpisodes: optionalNumber(payload, 'minEpisodes'),
   }
+}
+
+/**
+ * 单集镜头总时长与目标时长的偏差提示（±10% 内不提示）。
+ *
+ * 只提示、不改结构：镜头内容由模型决定，按比例拉伸会把动作时长改错；
+ * 界面需要知道「这一集实际多长」，而不是被悄悄改成目标值。
+ */
+function warnTargetDeviation(
+  episode: EpisodePlanEpisode,
+  targetSec: number | undefined,
+  warnings: string[] | undefined,
+  label: string,
+): void {
+  if (targetSec === undefined || warnings === undefined) return
+  const total = episode.segments.reduce(
+    (sum, segment) => sum + segment.shots.reduce((shotSum, shot) => shotSum + shot.durationSec, 0),
+    0,
+  )
+  if (total <= 0 || Math.abs(total - targetSec) <= targetSec * 0.1) return
+  warnings.push(`${label}镜头总时长约 ${total} 秒，与单集目标 ${targetSec} 秒偏差超过 10%（估算，未拍摄 / 未实测）`)
 }
 
 /**
@@ -1088,11 +1116,13 @@ async function draftEpisodePlan(
   skillStack?: SkillStackResolution,
 ): Promise<readonly EpisodePlanEpisode[]> {
   const request = readEpisodePlanRequest(payload)
+  const targetSec = normalizeEpisodeTargetSec(request.episodeTargetSec)
   if (request.script.trim() === '' && request.brief.trim() === '') {
     throw new Error('请先写剧本，或写一句创意让模型生成剧本')
   }
   const projectId = optionalText(payload, 'projectId') ?? ''
   const resources = projectId === '' ? [] : await deps.store.listResources(projectId)
+  const roleCardsText = describeRoleCards(resources)
   const rules = (): readonly EpisodePlanEpisode[] => planEpisodesByRules(
     request,
     resources.map(resource => ({
@@ -1171,14 +1201,16 @@ async function draftEpisodePlan(
         }
         try {
           const raw = await callPlanModel(buildEpisodePlanPrompt(
-            sliceRequest, skill.prompt, highlightsRule(slice.highlights),
+            sliceRequest, skill.prompt, highlightsRule(slice.highlights), roleCardsText,
           ))
           const planned = parseEpisodePlan(raw, sliceRequest)
           const episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
           // 重点认领校验：原文引号内容若在解析结果里整体缺席，追加到本集正文并留痕，
           // 保证「留诗」这类关键句不会被模型改写时顺手丢掉。允许改写措辞，按关键词覆盖判定。
-          return claimHighlights(episode, slice.highlights, warnings, slice.no)
+          const claimed = claimHighlights(episode, slice.highlights, warnings, slice.no)
+          warnTargetDeviation(claimed, targetSec, warnings, `第 ${slice.no} 集`)
+          return claimed
         } catch (error) {
           return fallbackForSlice(error instanceof Error ? error.message : String(error))
         }
@@ -1194,8 +1226,12 @@ async function draftEpisodePlan(
       return episodes
     }
     // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
-    const raw = await callPlanModel(buildEpisodePlanPrompt(request, skill.prompt))
-    return parseEpisodePlan(raw, request)
+    const raw = await callPlanModel(buildEpisodePlanPrompt(request, skill.prompt, undefined, roleCardsText))
+    const episodes = parseEpisodePlan(raw, request)
+    episodes.forEach((episode, index) => {
+      warnTargetDeviation(episode, targetSec, warnings, `第 ${index + 1} 集`)
+    })
+    return episodes
   } catch (error) {
     // 有剧本就还能按规则拆；只有创意时只能如实报错，不编造内容
     if (request.script.trim() !== '') return rules()
@@ -1258,6 +1294,232 @@ async function generateEpisodesWithAssets(
       ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
     },
   }
+}
+
+/**
+ * 步一：只出分集表（标题 + 六字段卡片），不写正文、不落库。
+ *
+ * 有模型就让模型按剧情转折切集；没模型但有剧本按原文规则切分，并如实告知未填写字段；
+ * 只有创意没有模型时报错（不凭空编一张表）。模型输出不可用且有剧本时回落规则。
+ * @param deps - RPC 依赖（store / llm）。
+ * @param payload - 载荷：projectId / script / brief / episodes / provider / model / 技能。
+ * @param signal - 取消信号，透传给模型调用。
+ * @returns 分集表与来源标记。
+ * @throws {Error} 素材为空、只有创意却没模型、模型失败且无剧本可回落时。
+ */
+async function outlineEpisodes(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{
+  episodes: readonly EpisodeOutlineItem[]
+  warnings: readonly string[]
+  source: 'model' | 'rules'
+  usedSkillIds?: readonly string[]
+  skillDigest?: string
+}> {
+  const script = optionalText(payload, 'script') ?? ''
+  const brief = optionalText(payload, 'brief') ?? ''
+  if (script.trim() === '' && brief.trim() === '') throw new Error('请先写剧本，或写一句创意')
+  const requested = optionalNumber(payload, 'episodes')
+  const warnings: string[] = []
+  const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
+  const outlineProjectId = optionalText(payload, 'projectId')
+  const roleCards = outlineProjectId === undefined
+    ? ''
+    : describeRoleCards(await deps.store.listResources(outlineProjectId))
+  const skillFields = skillStack.skills.length === 0 ? {} : {
+    usedSkillIds: skillStack.skills.map(skill => skill.id),
+    ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
+  }
+  const ruleOutline = (): readonly EpisodeOutlineItem[] => outlineEpisodesByRules(script, requested ?? 0)
+  const choice = optionalModelChoice(payload)
+  const llm = deps.llm
+  if (choice === undefined || llm === undefined) {
+    if (script.trim() === '') throw new Error('请先选择一个文本模型')
+    warnings.push('未选择文本模型：分集表由规则按原文切分，目标 / 冲突 / 爽点 / 钩子未填写')
+    return { episodes: ruleOutline(), warnings, source: 'rules', ...skillFields }
+  }
+  const request: EpisodePlanRequest = {
+    script,
+    brief,
+    episodes: requested ?? DEFAULT_PLAN_EPISODES,
+    segments: DEFAULT_PLAN_SEGMENTS,
+    shots: DEFAULT_PLAN_SHOTS,
+    shotDurationSec: DEFAULT_PLAN_SHOT_SEC,
+    // 只有「集数」被显式指定才算手填：段 / 镜数量与分集表无关，不能混进来。
+    manualOverride: requested !== undefined,
+    // 自动模式给一个按字数算出的集数下限，长剧本才不会只切出两三行。
+    minEpisodes: requested === undefined ? autoCountsForScript(script).episodes : undefined,
+  }
+  try {
+    const prepared = await llm.prepareCall(
+      { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
+      signal,
+    )
+    const options: GenerateOptions = {
+      ...prepared.config,
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: buildOutlinePrompt(request, skillStack.prompt, roleCards) }],
+        source: { kind: 'user' },
+      })],
+      ...signal === undefined ? {} : { signal },
+    }
+    const assembler = new BlockAssembler()
+    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+    const raw = assembler.blocks()
+      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+      .join('')
+    return {
+      episodes: parseEpisodeOutline(raw, requested ?? MAX_PLAN_EPISODES),
+      warnings,
+      source: 'model',
+      ...skillFields,
+    }
+  } catch (error) {
+    // 有剧本还能按原文切；只有创意时只能如实报错，不编造分集表。
+    if (script.trim() === '') throw error
+    warnings.push(`分集表模型输出不可用（${messageOf(error)}），已按原文规则切分`)
+    return { episodes: ruleOutline(), warnings, source: 'rules', ...skillFields }
+  }
+}
+
+/**
+ * 读步二的分集表行：标题 + 卡片；卡片必须能通过归一化（至少一句话梗概）。
+ * @param payload - RPC 载荷。
+ * @returns 分集表一行。
+ * @throws {Error} 缺 `outline` 或卡片不合法时。
+ */
+function readEpisodeOutlineItem(payload: unknown): EpisodeOutlineItem {
+  const raw = typeof payload === 'object' && payload !== null
+    ? (payload as Record<string, unknown>)['outline']
+    : undefined
+  if (typeof raw !== 'object' || raw === null) throw new Error('请先填写本集分集表（至少一句话梗概）')
+  const record = raw as Record<string, unknown>
+  const title = typeof record['title'] === 'string' ? record['title'].trim() : ''
+  let card
+  try {
+    card = normalizeEpisodeCard(record['card'])
+  } catch (error) {
+    throw new Error(`分集表不合法：${messageOf(error)}`)
+  }
+  if (card === undefined) throw new Error('请先填写本集分集表（至少一句话梗概）')
+  return { title, card }
+}
+
+/**
+ * 步二：按已确认的分集表展开一集（正文 + 分段 + 分镜），落库。
+ *
+ * 必须选模型：展开是创作，规则兜底只会写出与分集表无关的流水账，所以这里不支持回落，
+ * 模型不可用 / 输出不可用一律如实报错。卡片原样落库，顶层骨架从卡片回填。
+ * @param deps - RPC 依赖（store / llm）。
+ * @param payload - 载荷：projectId / episodeId / outline / script / 段镜数量 / 模型 / 技能。
+ * @param signal - 取消信号，透传给模型调用。
+ * @returns 落库后的集与提示。
+ * @throws {Error} 缺剧集 id、分集表不合法、没选模型、模型不可用或输出不可解析时。
+ */
+async function expandEpisode(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<{
+  episode: EpisodeRecord
+  warnings: readonly string[]
+  usedSkillIds?: readonly string[]
+  skillDigest?: string
+}> {
+  const projectId = optionalText(payload, 'projectId')
+  if (projectId === undefined) throw new Error('缺少剧集 id')
+  const outline = readEpisodeOutlineItem(payload)
+  const choice = optionalModelChoice(payload)
+  const llm = deps.llm
+  if (choice === undefined || llm === undefined) throw new Error('请先选择一个文本模型')
+  const warnings: string[] = []
+  const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
+  const roleCards = describeRoleCards(await deps.store.listResources(projectId))
+  const segments = optionalNumber(payload, 'segments')
+  const shots = optionalNumber(payload, 'shots')
+  const shotDurationSec = optionalNumber(payload, 'shotDurationSec')
+  // 单集目标时长：与生成剧本同一口径，只约束总时长，不改变手填的段 / 镜数量。
+  const episodeTargetSec = normalizeEpisodeTargetSec(optionalNumber(payload, 'episodeTargetSec'))
+  const request: EpisodePlanRequest = {
+    script: optionalText(payload, 'script') ?? '',
+    brief: '',
+    episodes: 1,
+    segments: segments ?? DEFAULT_PLAN_SEGMENTS,
+    shots: shots ?? DEFAULT_PLAN_SHOTS,
+    shotDurationSec: shotDurationSec ?? DEFAULT_PLAN_SHOT_SEC,
+    ...episodeTargetSec === undefined ? {} : { episodeTargetSec },
+    // 只有用户真的填了段 / 镜 / 时长才算手填；否则段数与时长的节奏交给模型。
+    manualOverride: segments !== undefined || shots !== undefined || shotDurationSec !== undefined,
+    minEpisodes: 1,
+  }
+  let parsed: EpisodePlanEpisode | undefined
+  try {
+    const prepared = await llm.prepareCall(
+      { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
+      signal,
+    )
+    const options: GenerateOptions = {
+      ...prepared.config,
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: buildEpisodeExpandPrompt(outline, request, skillStack.prompt, roleCards) }],
+        source: { kind: 'user' },
+      })],
+      ...signal === undefined ? {} : { signal },
+    }
+    const assembler = new BlockAssembler()
+    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+    const raw = assembler.blocks()
+      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+      .join('')
+    ;[parsed] = parseEpisodePlan(raw, request)
+  } catch (error) {
+    // 展开不回落规则：宁可报错，也不把一集写成与分集表无关的流水账。
+    throw new Error(`本集展开失败：${messageOf(error)}`)
+  }
+  if (parsed === undefined) throw new Error('本集展开失败：模型没有返回这一集的内容')
+  warnTargetDeviation(parsed, episodeTargetSec, warnings, '本集')
+  const planItem: EpisodePlanEpisode = {
+    // 标题用用户确认过的分集表标题（空的才用模型标题），避免展开后与分集表对不上。
+    title: outline.title === '' ? parsed.title : outline.title,
+    script: parsed.script,
+    segments: parsed.segments,
+    card: outline.card,
+    hook: outline.card.hook,
+    conflict: outline.card.conflict,
+    payoff: outline.card.payoff,
+  }
+  const episodes = await materializeEpisodePlan(deps, payload, [planItem], skillStack)
+  const episode = episodes[0]
+  if (episode === undefined) throw new Error('本集展开失败：没有落库的集')
+  const skillFields = skillStack.skills.length === 0 ? {} : {
+    usedSkillIds: skillStack.skills.map(skill => skill.id),
+    ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
+  }
+  return { episode, warnings, ...skillFields }
+}
+
+/**
+ * 节奏体检：纯规则、零模型、只读 store（`P0-2`）。
+ *
+ * `episodeId` 缺省检查整个项目（按集号排序），给了就只查这一集；
+ * 单集模式不评估「全剧付费卡点」，避免拿局部当全局。
+ * @param deps - RPC 依赖（只用 store）。
+ * @param payload - 载荷：projectId / episodeId?。
+ * @returns 体检报告。
+ * @throws {Error} 缺剧集 id 或指定集不存在时。
+ */
+async function rhythmCheck(deps: WorkbenchRpcDeps, payload: unknown): Promise<RhythmReport> {
+  const projectId = text(payload, 'projectId')
+  const episodeId = optionalText(payload, 'episodeId')
+  const episodes = [...await deps.store.listEpisodes(projectId)].sort((left, right) => left.no - right.no)
+  if (episodeId === undefined) return checkRhythm(episodes)
+  const target = episodes.filter(episode => episode.id === episodeId)
+  if (target.length === 0) throw new Error('未知的集')
+  return checkRhythm(target, { singleEpisode: true })
 }
 
 /**
@@ -1328,10 +1590,11 @@ async function materializeEpisodePlan(
   // 记录逐字节保持原样，旧工程 / 旧项目包零迁移。
   const hasNewSkillField = typeof payload === 'object' && payload !== null
     && Array.isArray((payload as Record<string, unknown>)['skillIds'])
-  const skillFields = hasNewSkillField && skillIds.length > 0 ? {
-    skillIds,
-    ...skillDigest === undefined ? {} : { skillDigest },
-  } : {}
+  const legacySkillId = hasNewSkillField ? undefined : optionalText(payload, 'skillId')
+  const skillFields = hasNewSkillField
+    ? skillIds.length > 0 ? { skillIds, ...skillDigest === undefined ? {} : { skillDigest } } : {}
+    // 旧 payload 只给 `skillId`：新字段一个不写，但旧字段照旧落到新记录上（与旧行为一致）。
+    : legacySkillId === undefined ? {} : { skillId: legacySkillId }
   const resources = await deps.store.listResources(projectId)
   const created: EpisodeRecord[] = []
   try {
@@ -1344,22 +1607,35 @@ async function materializeEpisodePlan(
         : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
       // 标题统一加「第 N 集：」前缀，序号用本次生成的顺序（第一集、第二集…），
       // 不用 episode.no——当前选中的集 no 可能不是 0，用 no 会让「第一集」变成「第二集」。
-      // 编剧骨架（钩子/冲突/爽点）落到 remark，沿用已有字段、不改数据结构；
-      // 界面在集的备注区可见，后续也能作为提示词来源。
+      // 编剧骨架（钩子/冲突/爽点）继续拼进 remark：旧路径行为不变、旧界面照旧可见。
       const skeletonParts = [
         ...entry.hook === undefined || entry.hook === '' ? [] : [`钩子：${entry.hook}`],
         ...entry.conflict === undefined || entry.conflict === '' ? [] : [`冲突：${entry.conflict}`],
         ...entry.payoff === undefined || entry.payoff === '' ? [] : [`爽点：${entry.payoff}`],
       ]
+      // 分集表：顶层骨架优先，卡片补 logline / goal / paywall；没有非空梗概就不落卡（旧行为不变）。
+      const card = entry.card === undefined || entry.card.logline.trim() === ''
+        ? undefined
+        : normalizeEpisodeCard({
+          logline: entry.card.logline,
+          goal: entry.card.goal,
+          conflict: entry.conflict ?? entry.card.conflict,
+          payoff: entry.payoff ?? entry.card.payoff,
+          hook: entry.hook ?? entry.card.hook,
+          paywall: entry.card.paywall,
+        })
       episode = await deps.store.updateEpisode(episode.id, {
         title: titleWithEpisodeNumber(entry.title, index),
         ...skeletonParts.length === 0 ? {} : { remark: skeletonParts.join('\n') },
+        ...card === undefined ? {} : { card },
       })
       if (entry.script !== '') episode = await deps.store.updateEpisode(episode.id, { script: entry.script })
       for (const segment of entry.segments) {
         const saved = await deps.store.createSegment(episode.id, {
           promptText: segment.promptText,
           durationSec: segment.durationSec,
+          ...segment.sceneHeading === undefined ? {} : { sceneHeading: segment.sceneHeading },
+          ...segment.charactersPresent === undefined ? {} : { charactersPresent: segment.charactersPresent },
           ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
           ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
           ...skillFields,
@@ -1384,6 +1660,7 @@ async function materializeEpisodePlan(
               ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
               ...shot.sound === undefined ? {} : { sound: shot.sound },
               ...shot.camera === undefined ? {} : { camera: shot.camera },
+              ...shot.blocking === undefined ? {} : { blocking: shot.blocking },
               ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
             }
           }),
@@ -2545,6 +2822,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           ...field(payload, 'keyframes') === undefined ? {} : { keyframes: field(payload, 'keyframes') },
           ...optionalText(payload, 'assetPath') === undefined ? {} : { assetPath: optionalText(payload, 'assetPath') as string },
           ...Array.isArray(field(payload, 'assetPaths')) ? { assetPaths: (field(payload, 'assetPaths') as unknown[]).filter((entry): entry is string => typeof entry === 'string') } : {},
+          ...field(payload, 'roleCard') === undefined ? {} : { roleCard: field(payload, 'roleCard') },
         }),
       }
     // `A153`：改资源（改名 / 备注 / 参考图；`assetPath: null` 表示清除参考图）
@@ -2562,6 +2840,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...field(payload, 'assetPaths') === undefined
           ? {}
           : { assetPaths: field(payload, 'assetPaths') === null ? null : (field(payload, 'assetPaths') as unknown[]).filter((entry): entry is string => typeof entry === 'string') },
+        ...field(payload, 'roleCard') === undefined
+          ? {}
+          : { roleCard: field(payload, 'roleCard') },
         ...field(payload, 'keyframes') === undefined
           ? {}
           : {
@@ -2601,6 +2882,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           ...field(payload, 'no') === undefined ? {} : { no: field(payload, 'no') },
           ...field(payload, 'title') === undefined ? {} : { title: field(payload, 'title') },
           ...field(payload, 'remark') === undefined ? {} : { remark: field(payload, 'remark') },
+          ...field(payload, 'card') === undefined ? {} : { card: field(payload, 'card') },
           ...field(payload, 'script') === undefined ? {} : { script: field(payload, 'script') },
         }),
       }
@@ -2638,6 +2920,15 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 自动取数：按剧本内容让模型推荐集 / 段 / 镜三级数量，不落库。
     case 'episodes/suggestCounts':
       return await suggestEpisodeCounts(deps, payload, signal)
+    // 步一：剧本 / 一句话创意 → 分集表（标题 + 卡片），不落库，界面改完再逐集展开。
+    case 'episodes/outline':
+      return await outlineEpisodes(deps, payload, signal)
+    // 步二：按分集表展开一集（正文 + 分段 + 分镜），落库；不回落规则。
+    case 'episodes/expand':
+      return await expandEpisode(deps, payload, signal)
+    // 节奏体检：纯规则、零模型，只读 store。
+    case 'episodes/rhythm-check':
+      return await rhythmCheck(deps, payload)
     // 剧本实体提取：剧本生成页的角色 / 场景 / 道具·服装三个分区共用。
     case 'entities/extract':
       return await extractEntities(deps, payload, signal)
@@ -4561,7 +4852,7 @@ function refInput(payload: unknown): EpisodeRefInput {
 
 /** Read the optional fields shared by segment create and update. */
 function segmentInput(payload: unknown): SegmentInput {
-  const keys = ['promptText', 'durationSec', 'order', 'imageModel', 'videoModel', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
+  const keys = ['promptText', 'sceneHeading', 'charactersPresent', 'durationSec', 'order', 'imageModel', 'videoModel', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
   const input: Record<string, unknown> = {}
   for (const key of keys) {
     const value = field(payload, key)

@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TextModelOption, WorkbenchApi } from './api.ts'
 import type { EpisodeRecord } from '../workbench/episodes.ts'
 import {
-  MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS, autoCountsForScript,
+  MAX_EPISODE_TARGET_SEC, MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS, autoCountsForScript,
 } from '../workbench/episode-plan.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
@@ -63,6 +63,8 @@ export function PipelineCard(props: PipelineCardProps) {
   const [planEpisodes, setPlanEpisodes] = useState<PlanCount>('auto')
   const [planSegments, setPlanSegments] = useState<PlanCount>('auto')
   const [planShots, setPlanShots] = useState<PlanCount>('auto')
+  /** 单集目标时长（秒）：'auto' = 不按时长约束，交给模型按剧情定镜长。 */
+  const [planTargetSec, setPlanTargetSec] = useState<PlanCount>('auto')
   /** 「生成剧本」进行态。 */
   const [generatingScript, setGeneratingScript] = useState(false)
   /** 取消生成：宿主 RPC 已透传 AbortSignal，这里只负责把信号递下去。 */
@@ -210,13 +212,19 @@ export function PipelineCard(props: PipelineCardProps) {
       const counts = await resolveCounts()
       // 自动模式：只把字数安全线作为集数下限交给模型，段数/镜数/每镜时长由生成剧本的模型按剧情决定。
       // 手动模式：照用户填的数字传，模型不得覆盖。
+      // 单集目标时长单独传：它约束的是「这一集多长」，不锁集 / 段数量，镜数由宿主按时长反推。
       const allAuto = planEpisodes === 'auto' && planSegments === 'auto' && planShots === 'auto'
+      const targetSec = planTargetSec === 'auto' ? undefined : planTargetSec
       const planPayload = allAuto
-        ? { minEpisodes: counts.episodes }
+        ? {
+          minEpisodes: counts.episodes,
+          ...targetSec === undefined ? {} : { episodeTargetSec: targetSec },
+        }
         : {
           ...planEpisodes === 'auto' ? {} : { episodes: planEpisodes },
           ...planSegments === 'auto' ? {} : { segments: planSegments },
           ...planShots === 'auto' ? {} : { shots: planShots },
+          ...targetSec === undefined ? {} : { episodeTargetSec: targetSec },
         }
       const result = await api.generateEpisodes({
         projectId,
@@ -251,6 +259,7 @@ export function PipelineCard(props: PipelineCardProps) {
     `${summaryCount(planEpisodes === 'auto' ? t('pipelineAuto') : planEpisodes)}${t('planEpisodeUnit')}`,
     `${summaryCount(planSegments === 'auto' ? t('pipelineAuto') : planSegments)}${t('planSegmentUnit')}`,
     `${summaryCount(planShots === 'auto' ? t('pipelineAuto') : planShots)}${t('segmentShotUnit')}`,
+    ...planTargetSec === 'auto' ? [] : [`${t('pipelineTargetSec')} ${planTargetSec}`],
     selectedModel?.model ?? t('scriptTextModelEmpty'),
   ].join(' · ')
 
@@ -301,6 +310,18 @@ export function PipelineCard(props: PipelineCardProps) {
               placeholder={t('pipelineAuto')}
               disabled={generatingScript}
               onChange={event => setPlanShots(parseCount(event.target.value, MAX_PLAN_SHOTS))}            />
+          </label>
+          <label className="iv-plan-field" title={t('pipelineTargetSecHint')}>
+            {t('pipelineTargetSec')}
+            <input
+              className="iv-input iv-sc-num"
+              data-pipeline-target-sec="true"
+              type="text"
+              inputMode="numeric"
+              value={planTargetSec === 'auto' ? '' : String(planTargetSec)}
+              placeholder={t('pipelineAuto')}
+              disabled={generatingScript}
+              onChange={event => setPlanTargetSec(parseCount(event.target.value, MAX_EPISODE_TARGET_SEC))}            />
           </label>
           <label className="iv-plan-field" title={textModels.length === 0 ? t('pipelineTextModelMissing') : t('pipelineTextModelHint')}>
             {t('pipelineTextModel')}

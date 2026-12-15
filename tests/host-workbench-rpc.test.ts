@@ -51,6 +51,8 @@ describe('workbench RPC channel', () => {
     const disposers: Array<() => void> = []
     const ctx = {
       get: (name: string) => (name === 'connection' ? { rpc: { handle } } : undefined),
+      // F-36 起注册链路会订阅凭证变更事件（`ctx.on`），裸 ctx 里必须提供空实现。
+      on: () => () => {},
       effect: (callback: () => unknown) => {
         const dispose = callback()
         if (typeof dispose === 'function') disposers.push(dispose as () => void)

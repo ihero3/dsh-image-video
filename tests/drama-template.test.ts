@@ -35,6 +35,11 @@ describe('drama series template (A10)', () => {
     expect(DRAMA_SERIES_TEMPLATE.describe).toContain('resource-reference')
   })
 
+  it('默认竖屏 9:16：短剧模板的分镜不落回横屏', () => {
+    const storyboard = DRAMA_SERIES_TEMPLATE.nodes.find(node => node.kind === 'storyboard')
+    expect(storyboard?.params['ratio']).toBe('9:16')
+  })
+
   it('exposes every data-layer template with a stable id and label key', () => {
     expect(DRAMA_TEMPLATES.length).toBeGreaterThan(0)
     for (const template of DRAMA_TEMPLATES) {
