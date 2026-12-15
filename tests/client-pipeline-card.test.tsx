@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { WorkbenchApi } from '../src/client/api.ts'
+import type { SkillRecord } from '../src/workbench/skills.ts'
 import { PipelineCard } from '../src/client/PipelineCard.tsx'
 import { switchPipelineEpisode } from '../src/client/workbench-store.ts'
 import { en, zh, type WorkbenchLocaleKey } from '../src/client/locales.ts'
@@ -42,6 +43,33 @@ const generateButton = (container: HTMLElement): HTMLButtonElement =>
   container.querySelector('[data-pipeline-script-generate]') as HTMLButtonElement
 
 describe('PipelineCard · 只生成剧本', () => {
+  it('制作技能在下拉里可选，默认选中内置那条，生成时带上它的 id', async () => {
+    const builtin: SkillRecord = {
+      schemaVersion: 1, id: 'builtin-production-short-drama', kind: 'production',
+      name: '短剧全流程制作导演', description: '', prompt: '规则',
+      builtin: true, enabled: true, createdAt: '2026-12-14T00:00:00.000Z', updatedAt: '2026-12-14T00:00:00.000Z',
+    }
+    const other: SkillRecord = { ...builtin, id: 'skl-other', name: '别的制作技能' }
+    const generateEpisodes = vi.fn(async () => ({ episodes: [{ id: 'ep-9' }] }))
+    const api = makeApi({
+      listSkills: vi.fn(async () => [builtin, other]),
+      generateEpisodes,
+    } as unknown as Partial<WorkbenchApi>)
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    const select = () => container.querySelector('[data-pipeline-skill]') as HTMLSelectElement
+    await waitFor(() => { expect(select().value).toBe('builtin-production-short-drama') })
+    // 两条技能都出现在下拉里
+    expect([...select().options].map(option => option.value)).toContain('builtin-production-short-drama')
+    expect([...select().options].map(option => option.value)).toContain('skl-other')
+    // 用户手动切换后按选中的技能生成
+    fireEvent.change(select(), { target: { value: 'skl-other' } })
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。林夏抬头。' } })
+    fireEvent.click(generateButton(container))
+    await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
+    const payload = (generateEpisodes.mock.calls[0] as unknown as Array<Record<string, unknown>>)[0]!
+    expect(payload.skillId).toBe('skl-other')
+  })
+
   it('没有分镜 / 画布 / 图片 / 视频 / 每镜秒数 / 切段这些入口', () => {
     const { container } = render(<PipelineCard api={makeApi()} t={t} projectId="prj-1" />)
     for (const attr of [
@@ -125,11 +153,11 @@ describe('PipelineCard · 只生成剧本', () => {
     await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
     expect(generateEpisodes).toHaveBeenCalledWith(expect.objectContaining({
       projectId: 'prj-1', episodeId: 'ep-1', script: '雨夜街头。林夏抬头。',
-      episodes: 1, segments: 3, shots: 4,
+      minEpisodes: 1,
     }), expect.any(AbortSignal))
     await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledWith(created) })
-    // 红框里的「已写入 N 集」成功提示已移除：生成后不再占用一行
-    expect(container.querySelector('[data-pipeline-notice]')).toBeNull()
+    // 生成后提示实际写入集数，避免用户把收尾补全的报错当成整批失败
+    expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('已生成 1 集')
   })
 
   it('选模型时把模型交给生成端点，随结果返回的富化警告如实显示', async () => {

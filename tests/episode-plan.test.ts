@@ -12,6 +12,7 @@ import {
   splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
 import { MAX_SCRIPT_LENGTH, normalizeScriptText } from '../src/workbench/episodes.ts'
+import { highlightsRule } from '../src/workbench/episode-slice.ts'
 
 const request: EpisodePlanRequest = {
   script: '第一场 雨夜街头。林夏撑伞走来。第二场 天台。她抬头看霓虹。第三场 地铁。车门关上。',
@@ -20,6 +21,7 @@ const request: EpisodePlanRequest = {
   segments: 2,
   shots: 2,
   shotDurationSec: 5,
+  manualOverride: true,
 }
 
 describe('episode plan', () => {
@@ -95,6 +97,74 @@ describe('episode plan', () => {
     expect(plan[0]!.segments[0]!.shots[1]!.imagePrompt).toBe('抬头')
     expect(plan[0]!.segments[0]!.shots[1]!.videoPrompt).toBe('抬头')
     expect(plan[0]!.segments[0]!.durationSec).toBe(10)
+  })
+
+  it('beats 合法时按节拍秒数定时长；台词过长时补足秒数', () => {
+    const autoRequest: EpisodePlanRequest = { ...request, manualOverride: false, minEpisodes: 1 }
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '剧情',
+        segments: [{ promptText: '街头', shots: [
+          { shot: 'A', imagePrompt: '街', videoPrompt: '走', durationSec: 6,
+            beats: [{ kind: 'action', text: '推门', sec: 2 }, { kind: 'dialogue', text: '你来了', sec: 4 }] },
+        ] }],
+      }],
+    })
+    const plan = parseEpisodePlan(raw, autoRequest)
+    expect(plan[0]!.segments[0]!.shots[0]!.durationSec).toBe(6)
+    expect(plan[0]!.segments[0]!.shots[0]!.beats).toHaveLength(2)
+    // 台词 25 字按 4.5 字/秒需 6 秒，原给 1 秒会被补足，加动作 2 秒共 8 秒
+    const longRaw = raw.replace('"sec":4', '"sec":1').replace('"你来了"', '"你来了啊你终于来了我等了好久也没见你人影到底跑哪去了"')
+    const longPlan = parseEpisodePlan(longRaw, autoRequest)
+    expect(longPlan[0]!.segments[0]!.shots[0]!.durationSec).toBe(8)
+  })
+
+  it('同段时长全相同时被打散；非法 beats 回落为模型给的秒数', () => {
+    const autoRequest: EpisodePlanRequest = { ...request, manualOverride: false, minEpisodes: 1, shots: 4 }
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '剧情',
+        segments: [{ promptText: '街头', shots: [1, 2, 3, 4].map(n => ({
+          shot: `镜${n}`, imagePrompt: '画面', videoPrompt: '动', durationSec: 6,
+        })) }],
+      }],
+    })
+    const durations = parseEpisodePlan(raw, autoRequest)[0]!.segments[0]!.shots.map(shot => shot.durationSec)
+    expect(new Set(durations).size).toBeGreaterThan(1)
+    expect(durations.reduce((a, b) => a + b, 0)).toBe(24)
+    const badRaw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '剧情',
+        segments: [{ promptText: '街头', shots: [
+          { shot: 'A', imagePrompt: '画面', videoPrompt: '动', durationSec: 6,
+            beats: [{ kind: 'nonsense', text: '坏', sec: 2 }] },
+        ] }],
+      }],
+    })
+    const bad = parseEpisodePlan(badRaw, autoRequest)[0]!.segments[0]!.shots[0]!
+    expect(bad.durationSec).toBe(6)
+    expect(bad.beats).toBeUndefined()
+  })
+
+  it('手动模式明确要求的等长不被打散', () => {
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '剧情',
+        segments: [{ promptText: '街头', shots: [1, 2, 3].map(n => ({
+          shot: `镜${n}`, imagePrompt: '画面', videoPrompt: '动', durationSec: 5,
+        })) }],
+      }],
+    })
+    const durations = parseEpisodePlan(raw, { ...request, shots: 3 })[0]!.segments[0]!.shots.map(shot => shot.durationSec)
+    expect(durations).toEqual([5, 5, 5])
+  })
+
+  it('skill 正文与重点认领清单进入提示词', () => {
+    const prompt = buildEpisodePlanPrompt(request, '必须用特写开场，长短相间', highlightsRule(['五鼠飞腾久，御猫何太骄。']))
+    expect(prompt).toContain('必须用特写开场，长短相间')
+    expect(prompt).toContain('制作技能规则')
+    expect(prompt).toContain('五鼠飞腾久，御猫何太骄。')
+    expect(prompt).toContain('不许整条丢掉')
   })
 
   it('rejects output without a usable episode', () => {
@@ -197,6 +267,47 @@ describe('episode plan', () => {
       expect(() => normalizeScriptText(episode.script)).not.toThrow()
       expect(episode.script.length).toBeLessThanOrEqual(MAX_SCRIPT_LENGTH)
     }
+  })
+
+  it('AI 自动模式：采纳每镜不同时长、段时长按各镜求和', () => {
+    const autoRequest: EpisodePlanRequest = { ...request, manualOverride: false, minEpisodes: 1 }
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '林夏撑伞。',
+        segments: [{
+          promptText: '雨夜街头',
+          shots: [
+            { shot: '特写', imagePrompt: '雨滴', videoPrompt: '落下', durationSec: 3 },
+            { shot: '全景', imagePrompt: '街道', videoPrompt: '推进', durationSec: 9 },
+          ],
+        }],
+      }],
+    })
+    const plan = parseEpisodePlan(raw, autoRequest)
+    expect(plan[0]!.segments[0]!.shots.map(shot => shot.durationSec)).toEqual([3, 9])
+    // 段时长 = 3 + 9，而不是"镜数 × 写死的 6"
+    expect(plan[0]!.segments[0]!.durationSec).toBe(12)
+  })
+
+  it('AI 自动模式：非法/越界时长回落到缺省值，集数低于安全下限判失败', () => {
+    const autoRequest: EpisodePlanRequest = { ...request, manualOverride: false, minEpisodes: 2 }
+    const make = (durationSec: unknown) => JSON.stringify({
+      episodes: [1, 2].map(n => ({
+        title: `第${n}集`, script: '剧情',
+        segments: [{
+          promptText: '画面',
+          shots: [{ shot: '镜', imagePrompt: '画面', videoPrompt: '动', durationSec }],
+        }],
+      })),
+    })
+    // 漏写 / 超上限 15 / 小数都回落到缺省 6
+    for (const bad of [undefined, 30, 2.5]) {
+      const plan = parseEpisodePlan(make(bad), autoRequest)
+      expect(plan[0]!.segments[0]!.shots[0]!.durationSec).toBe(6)
+    }
+    // 合法边界 2 与 15 被采纳
+    expect(parseEpisodePlan(make(2), autoRequest)[0]!.segments[0]!.shots[0]!.durationSec).toBe(2)
+    expect(parseEpisodePlan(make(15), autoRequest)[0]!.segments[0]!.shots[0]!.durationSec).toBe(15)
   })
 
   it('rule splitting lifts a single episode to a safe count for very long scripts', () => {

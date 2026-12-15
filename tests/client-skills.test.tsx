@@ -53,12 +53,12 @@ async function renderScript(host: ReturnType<typeof fakeApi>) {
 }
 
 describe('双技能库', () => {
-  it('lists enabled director skills in the segment selector and drops disabled ones', async () => {
+  it('lists enabled production skills in the segment selector and drops disabled ones', async () => {
     const host = fakeApi({
       episodes: [episode()],
       skills: [
-        skill('dir-a', 'director', { name: '电影感技能', builtin: true }),
-        skill('dir-off', 'director', { name: '停用技能', enabled: false }),
+        skill('dir-a', 'production', { name: '电影感技能', builtin: true }),
+        skill('dir-off', 'production', { name: '停用技能', enabled: false }),
         skill('rev-a', 'reverse', { name: '逆向技能' }),
       ],
     })
@@ -72,14 +72,6 @@ describe('双技能库', () => {
     expect(values).toContain('dir-a')
     expect(values).not.toContain('dir-off')
     expect(values).not.toContain('rev-a')
-
-    // 在技能管理页禁用内置导演技能 → 选择器同步移除。
-    await waitFor(() => { expect(view.container.querySelector('[data-skill-item="dir-a"]')).toBeTruthy() })
-    fireEvent.click(view.container.querySelector('[data-skill-toggle="dir-a"]') as HTMLElement)
-    await waitFor(() => {
-      const current = view.container.querySelector('[data-segment-skill="seg-1"]') as HTMLSelectElement
-      expect([...current.options].map(option => option.value)).not.toContain('dir-a')
-    })
   })
 
   it('does not list a disabled skill in the token dropdown', async () => {

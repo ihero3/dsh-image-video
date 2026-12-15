@@ -122,8 +122,9 @@ import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT
 import {
   DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC,
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion, parseEpisodePlan, planEpisodesByRules,
-  type EpisodePlanEpisode, type EpisodePlanRequest,
+  type EpisodePlanEpisode, type EpisodePlanRequest, type EpisodePlanShot,
 } from '../workbench/episode-plan.ts'
+import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes } from '../workbench/episode-slice.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory, type ExtractItem,
 } from '../workbench/entity-extract.ts'
@@ -903,19 +904,29 @@ const STORYBOARD_STEP_MAX_TOKENS = 4096
 /** 「剧本 → 集 → 分段 → 分镜」整棵结构的模型输出上限（多集多段时体积最大）。 */
 const EPISODE_PLAN_MAX_TOKENS = 16_384
 
+/** 逐集生成时的并发上限：再高容易撞文本模型限流，2 集同时足够快。 */
+const EPISODE_PLAN_CONCURRENCY = 2
+
 /**
  * 组装生成请求：三级数量缺省用产品默认值。
  * @param payload - RPC 载荷。
  * @returns 领域层的生成请求。
  */
 function readEpisodePlanRequest(payload: unknown): EpisodePlanRequest {
+  const episodes = optionalNumber(payload, 'episodes')
+  const segments = optionalNumber(payload, 'segments')
+  const shots = optionalNumber(payload, 'shots')
+  const shotDurationSec = optionalNumber(payload, 'shotDurationSec')
   return {
     script: optionalText(payload, 'script') ?? '',
     brief: optionalText(payload, 'brief') ?? '',
-    episodes: optionalNumber(payload, 'episodes') ?? DEFAULT_PLAN_EPISODES,
-    segments: optionalNumber(payload, 'segments') ?? DEFAULT_PLAN_SEGMENTS,
-    shots: optionalNumber(payload, 'shots') ?? DEFAULT_PLAN_SHOTS,
-    shotDurationSec: optionalNumber(payload, 'shotDurationSec') ?? DEFAULT_PLAN_SHOT_SEC,
+    episodes: episodes ?? DEFAULT_PLAN_EPISODES,
+    segments: segments ?? DEFAULT_PLAN_SEGMENTS,
+    shots: shots ?? DEFAULT_PLAN_SHOTS,
+    shotDurationSec: shotDurationSec ?? DEFAULT_PLAN_SHOT_SEC,
+    // 任一数量或时长由调用方显式给出，就视为手动模式：AI 不得自行规划这些值。
+    manualOverride: episodes !== undefined || segments !== undefined || shots !== undefined || shotDurationSec !== undefined,
+    minEpisodes: optionalNumber(payload, 'minEpisodes'),
   }
 }
 
@@ -928,10 +939,70 @@ function readEpisodePlanRequest(payload: unknown): EpisodePlanRequest {
  * @returns 结构草案（集号缺省，由落库阶段分配）。
  * @throws {Error} 剧本与创意都为空、模型失败且无剧本可拆、模型输出不可用时。
  */
+/**
+ * 重点认领：保证原文引号里的关键句（诗句 / 对白）完整落在一个镜头里，不被拆散。
+ * 判定按关键词覆盖（允许改写措辞）；完全缺席时补进本集正文；被拆到多个镜头时，
+ * 把完整原句写回第一个命中镜头的 dialogue，避免"一首诗分两个镜头"却都不完整。
+ */
+function claimHighlights(
+  episode: EpisodePlanEpisode,
+  highlights: readonly string[],
+  warnings: string[] | undefined,
+  episodeNo: number,
+): EpisodePlanEpisode {
+  if (highlights.length === 0) return episode
+  const shots = episode.segments.flatMap(segment => segment.shots)
+  const textOf = (shot: EpisodePlanShot): string => [
+    shot.shot, shot.dialogue ?? '', shot.videoPrompt, shot.finalPrompt ?? '',
+  ].join('\n')
+  const fullyMissing: string[] = []
+  const split: string[] = []
+  for (const highlight of highlights) {
+    const parts = highlight.split(/[，。！？、；：\s,!?;:]+/u).filter(part => part.length >= 2)
+    if (parts.length === 0) continue
+    // 统计每条重点片段命中在哪些镜头
+    const hitShots = new Set<number>()
+    for (const [index, shot] of shots.entries()) {
+      const text = textOf(shot)
+      if (parts.some(part => text.includes(part))) hitShots.add(index)
+    }
+    if (hitShots.size === 0) {
+      fullyMissing.push(highlight)
+    } else if (hitShots.size > 1) {
+      split.push(highlight)
+    }
+  }
+  if (fullyMissing.length === 0 && split.length === 0) return episode
+  if (split.length > 0) {
+    warnings?.push(`第 ${episodeNo} 集有 ${split.length} 条关键句曾被拆到多个镜头，已合并到首个命中镜头`)
+  }
+  // 每句拆散的重点都补回它自己命中的第一个镜头；一条只补一次，避免重复堆叠。
+  const applied = new Set<string>()
+  const segments = episode.segments.map(segment => ({
+    ...segment,
+    shots: segment.shots.map(shot => {
+      const text = textOf(shot)
+      const target = split.find(highlight => !applied.has(highlight) && highlight
+        .split(/[，。！？、；：\s,!?;:]+/u)
+        .filter(part => part.length >= 2)
+        .some(part => text.includes(part)))
+      if (target === undefined) return shot
+      applied.add(target)
+      const dialogue = shot.dialogue === undefined || shot.dialogue === ''
+        ? target : `${shot.dialogue}\n${target}`
+      return { ...shot, dialogue }
+    }),
+  }))
+  const script = fullyMissing.length === 0 ? episode.script
+    : [episode.script, ...fullyMissing].filter(text => text.trim() !== '').join('\n')
+  return { ...episode, script, segments }
+}
+
 async function draftEpisodePlan(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
+  warnings?: string[],
 ): Promise<readonly EpisodePlanEpisode[]> {
   const request = readEpisodePlanRequest(payload)
   if (request.script.trim() === '' && request.brief.trim() === '') {
@@ -954,7 +1025,10 @@ async function draftEpisodePlan(
   if (choice === undefined || llm === undefined) {
     throw new Error('请先配置文本模型，再生成剧本')
   }
-  try {
+  // 制作技能正文注入生成剧本提示词；技能不可用时 resolveSkillPrompt 只给 warning，不阻断。
+  const skill = await resolveSkillPrompt(deps, payload)
+  /** 一次模型调用：只发一段提示词，返回纯文本。逐集与整稿两条路径共用。 */
+  const callPlanModel = async (prompt: string): Promise<string> => {
     const prepared = await llm.prepareCall(
       { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
       signal,
@@ -962,17 +1036,78 @@ async function draftEpisodePlan(
     const options: GenerateOptions = {
       ...prepared.config,
       messages: [createUserMessage({
-        content: [{ type: 'text', text: buildEpisodePlanPrompt(request) }],
+        content: [{ type: 'text', text: prompt }],
         source: { kind: 'user' },
       })],
       ...signal === undefined ? {} : { signal },
     }
     const assembler = new BlockAssembler()
     for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const raw = assembler.blocks()
+    return assembler.blocks()
       .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
       .map(block => block.text)
       .join('')
+  }
+  try {
+    const slices = sliceScriptByEpisodes(request.script)
+    if (slices !== undefined) {
+      // 有「第 N 集」标记：代码已确定分集，逐集各发一次小调用。
+      // 模型只处理本集切片，输出量小；重点清单随提示词下发，要求逐条认领。
+      const perEpisode = await mapWithConcurrency(slices, EPISODE_PLAN_CONCURRENCY, async slice => {
+        const sliceRequest: EpisodePlanRequest = {
+          ...request,
+          script: slice.script,
+          // 单集调用：集数下限为 1，不让字数安全线在这里误导模型多分集。
+          episodes: 1,
+          minEpisodes: 1,
+        }
+        // 该集失败时的兜底：只用这一集的切片做规则拆分，不影响其他集。
+        const fallbackForSlice = (errorText: string): EpisodePlanEpisode => {
+          warnings?.push(`第 ${slice.no} 集生成失败（${errorText}），该集已用规则拆分补齐`)
+          const rulePlan = planEpisodesByRules(sliceRequest, resources.map(resource => ({
+            id: resource.id, kind: resource.kind, name: resource.name,
+            ...resource.note === undefined ? {} : { note: resource.note },
+          })))
+          const fallback = rulePlan[0] ?? {
+            title: `第 ${slice.no} 集`, script: slice.script, segments: [],
+          }
+          // 兜底集也要保住原文重点：把没被认领的重点补进正文。
+          const haystack = [
+            fallback.script,
+            ...fallback.segments.flatMap(segment => segment.shots.flatMap(shot => [
+              shot.shot, shot.dialogue ?? '', shot.videoPrompt, shot.finalPrompt ?? '',
+            ])),
+          ].join('\n')
+          const missing = slice.highlights.filter(text => !isHighlightClaimed(text, haystack))
+          return missing.length === 0 ? fallback
+            : { ...fallback, script: [fallback.script, ...missing].filter(t => t.trim() !== '').join('\n') }
+        }
+        try {
+          const raw = await callPlanModel(buildEpisodePlanPrompt(
+            sliceRequest, skill.prompt, highlightsRule(slice.highlights),
+          ))
+          const planned = parseEpisodePlan(raw, sliceRequest)
+          const episode = planned[0]
+          if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
+          // 重点认领校验：原文引号内容若在解析结果里整体缺席，追加到本集正文并留痕，
+          // 保证「留诗」这类关键句不会被模型改写时顺手丢掉。允许改写措辞，按关键词覆盖判定。
+          return claimHighlights(episode, slice.highlights, warnings, slice.no)
+        } catch (error) {
+          return fallbackForSlice(error instanceof Error ? error.message : String(error))
+        }
+      })
+      // 每集都已落定（成功或本集兜底），不再因为一集失败毁掉整部剧。
+      const episodes = perEpisode.map(entry => entry.ok && entry.value !== undefined
+        ? entry.value
+        : {
+          title: `第 ${slices[perEpisode.indexOf(entry)]!.no} 集`,
+          script: slices[perEpisode.indexOf(entry)]!.script,
+          segments: [],
+        })
+      return episodes
+    }
+    // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
+    const raw = await callPlanModel(buildEpisodePlanPrompt(request, skill.prompt))
     return parseEpisodePlan(raw, request)
   } catch (error) {
     // 有剧本就还能按规则拆；只有创意时只能如实报错，不编造内容
@@ -999,9 +1134,9 @@ async function generateEpisodesWithAssets(
   signal?: AbortSignal,
 ): Promise<{ episodes: EpisodeRecord[]; warnings: readonly string[] }> {
   const choice = optionalModelChoice(payload)
-  // 先出结构草案：选了模型时剧本文本可能由模型补全，取草案里的正文才与落库一致
-  const plan = await draftEpisodePlan(deps, payload, signal)
   const warnings: string[] = []
+  // 先出结构草案：逐集失败的原因由 draftEpisodePlan 写进 warnings，如实显示给用户。
+  const plan = await draftEpisodePlan(deps, payload, signal, warnings)
   if (choice !== undefined && deps.llm !== undefined) {
     const script = plan.map(entry => entry.script).join('\n').trim()
     if (script !== '') {
@@ -1010,6 +1145,7 @@ async function generateEpisodesWithAssets(
           projectId: text(payload, 'projectId'),
           script,
           choice,
+          ...optionalText(payload, 'skillId') === undefined ? {} : { skillId: optionalText(payload, 'skillId') as string },
           signal,
         })
         warnings.push(...enriched.warnings)
@@ -1192,6 +1328,7 @@ async function createEpisodeAssetsFromScript(
     projectId: string
     script: string
     choice: { provider: string; model: string }
+    skillId?: string
     categories?: readonly ExtractCategory[]
     signal?: AbortSignal
   },
@@ -1199,7 +1336,7 @@ async function createEpisodeAssetsFromScript(
   resources: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }>
   warnings: string[]
 }> {
-  const { projectId, script, choice, signal } = input
+  const { projectId, script, choice, skillId, signal } = input
   const warnings: string[] = []
   const existing: ResourceRecord[] = [...await deps.store.listResources(projectId)]
   const categories = input.categories ?? ENRICH_CATEGORIES
@@ -1242,6 +1379,7 @@ async function createEpisodeAssetsFromScript(
       note: entry.item.note,
       provider: choice.provider,
       model: choice.model,
+      ...skillId === undefined || skillId === '' ? {} : { skillId },
     }, signal)).text
   })
 
@@ -1301,6 +1439,7 @@ async function enrichEpisodeAssets(
     projectId,
     script,
     choice,
+    ...optionalText(payload, 'skillId') === undefined ? {} : { skillId: optionalText(payload, 'skillId') as string },
     categories: readEnrichCategories(payload),
     signal,
   })

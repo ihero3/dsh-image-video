@@ -67,11 +67,11 @@ describe('生成剧本 · 文本模型与技能', () => {
     fireEvent.click(generateButton(container))
     await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
     const payload = payloadOf(generateEpisodes)
-    // 无模型：不调推荐，集数按字数推到 >1，保证能拆开落库
+    // 无模型：不调推荐；自动模式只传字数安全线作为 minEpisodes，段/镜交给模型按剧情定
     expect(suggestEpisodeCounts).not.toHaveBeenCalled()
     expect(payload).not.toHaveProperty('provider')
-    expect(payload.episodes as number).toBeGreaterThan(1)
-    expect(payload.episodes as number).toBeLessThanOrEqual(12)
+    expect(payload.minEpisodes as number).toBeGreaterThan(1)
+    expect(payload.minEpisodes as number).toBeLessThanOrEqual(12)
   })
 
   it('选了文本模型：下发 provider/model，自动数量由模型推荐', async () => {
@@ -88,8 +88,10 @@ describe('生成剧本 · 文本模型与技能', () => {
       script: '一句话创意。', provider: 'deepseek', model: 'chat',
     }))
     expect(payloadOf(generateEpisodes)).toMatchObject({
-      provider: 'deepseek', model: 'chat', episodes: 2, segments: 4, shots: 5,
+      provider: 'deepseek', model: 'chat', minEpisodes: 2,
     })
+    expect(payloadOf(generateEpisodes)).not.toHaveProperty('segments')
+    expect(payloadOf(generateEpisodes)).not.toHaveProperty('shots')
   })
 
   it('选了模型但推荐集数过小时：用字数安全线下限兜底，不让长剧本塞一集', async () => {
@@ -104,13 +106,13 @@ describe('生成剧本 · 文本模型与技能', () => {
     fireEvent.change(scriptInput(container), { target: { value: longScript } })
     fireEvent.click(generateButton(container))
     await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
-    expect((payloadOf(generateEpisodes).episodes as number)).toBeGreaterThan(1)
+    expect((payloadOf(generateEpisodes).minEpisodes as number)).toBeGreaterThan(1)
   })
 
-  it('技能可多次选择：每次插入一个 token，删掉即取消，生成正文不带 token', async () => {
+  it('技能在下拉里直接选择，切换后按新技能生成，正文不插标记', async () => {
     const skills = [
-      { id: 'skill-a', kind: 'director' as const, name: '短剧导演', description: '', prompt: '镜头要稳', builtin: true, enabled: true },
-      { id: 'skill-b', kind: 'director' as const, name: '电影感', description: '', prompt: '胶片质感', builtin: true, enabled: true },
+      { id: 'skill-a', kind: 'production' as const, name: '短剧导演', description: '', prompt: '镜头要稳', builtin: true, enabled: true },
+      { id: 'skill-b', kind: 'production' as const, name: '电影感', description: '', prompt: '胶片质感', builtin: true, enabled: true },
     ]
     const generateEpisodes = vi.fn(async () => ({ episodes: [{ id: 'ep-1' }] }))
     const api = makeApi({
@@ -120,27 +122,22 @@ describe('生成剧本 · 文本模型与技能', () => {
     const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
     const select = container.querySelector('[data-pipeline-skill]') as HTMLSelectElement
     await waitFor(() => { expect(select.options.length).toBe(3) })
+    // 两条技能一直在下拉里，选中状态由 value 表示，不往正文插标记
+    expect([...select.options].map(option => option.value)).toContain('skill-a')
+    expect([...select.options].map(option => option.value)).toContain('skill-b')
 
     fireEvent.change(select, { target: { value: 'skill-a' } })
-    await waitFor(() => { expect(scriptInput(container).value).toContain('【@短剧导演】') })
-    fireEvent.change(select, { target: { value: 'skill-b' } })
-    await waitFor(() => { expect(scriptInput(container).value).toContain('【@电影感】') })
-    // 已插入的不再出现在候选里，但可以继续选下一个
-    expect([...select.options].some(option => option.value === 'skill-a')).toBe(false)
-
-    // 删掉 token 就等于取消选择：生成时既不带 skillId，正文也不含标记
     fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
-    await waitFor(() => { expect(scriptInput(container).value).toBe('雨夜街头。') })
     fireEvent.click(generateButton(container))
     await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
     expect(payloadOf(generateEpisodes).script).toBe('雨夜街头。')
-    expect(payloadOf(generateEpisodes)).not.toHaveProperty('skillId')
+    expect(payloadOf(generateEpisodes)).toMatchObject({ skillId: 'skill-a' })
   })
 
-  it('保留技能 token 时下发第一个技能，正文仍清干净', async () => {
+  it('切换技能后下发最新选中的 id，正文里的旧 token 仍被清掉', async () => {
     const skills = [
-      { id: 'skill-a', kind: 'director' as const, name: '短剧导演', description: '', prompt: '', builtin: true, enabled: true },
-      { id: 'skill-b', kind: 'director' as const, name: '电影感', description: '', prompt: '', builtin: true, enabled: true },
+      { id: 'skill-a', kind: 'production' as const, name: '短剧导演', description: '', prompt: '', builtin: true, enabled: true },
+      { id: 'skill-b', kind: 'production' as const, name: '电影感', description: '', prompt: '', builtin: true, enabled: true },
     ]
     const generateEpisodes = vi.fn(async () => ({ episodes: [{ id: 'ep-1' }] }))
     const api = makeApi({
@@ -152,11 +149,11 @@ describe('生成剧本 · 文本模型与技能', () => {
     await waitFor(() => { expect(select.options.length).toBe(3) })
     fireEvent.change(select, { target: { value: 'skill-a' } })
     fireEvent.change(select, { target: { value: 'skill-b' } })
-    await waitFor(() => { expect(scriptInput(container).value).toContain('【@电影感】') })
-    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。【@短剧导演】 【@电影感】' } })
+    // 正文里即使残留旧 token，也会被清掉；skillId 以下拉当前值为准
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。【@短剧导演】' } })
     fireEvent.click(generateButton(container))
     await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
-    expect(payloadOf(generateEpisodes)).toMatchObject({ script: '雨夜街头。', skillId: 'skill-a' })
+    expect(payloadOf(generateEpisodes)).toMatchObject({ script: '雨夜街头。', skillId: 'skill-b' })
   })
 })
 

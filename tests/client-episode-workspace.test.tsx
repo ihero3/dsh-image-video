@@ -626,7 +626,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
 
   it('inserts a director skill into the text area and restores it to the dropdown when deleted', async () => {
     const skill: SkillRecord = {
-      schemaVersion: 1, id: 'skl-1', kind: 'director', name: '电影感分镜',
+      schemaVersion: 1, id: 'skl-1', kind: 'production', name: '电影感分镜',
       description: '', prompt: '用电影镜头语言拆解', builtin: false, enabled: true,
       createdAt: STAMP, updatedAt: STAMP,
     }
@@ -650,7 +650,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
 
   it('段内的分镜文本模型与技能选择器可用，技能会随分镜拆解送出', async () => {
     const skill: SkillRecord = {
-      schemaVersion: 1, id: 'skl-seg', kind: 'director', name: '段内技能',
+      schemaVersion: 1, id: 'skl-seg', kind: 'production', name: '段内技能',
       description: '', prompt: '用极简镜头语言拆解', builtin: false, enabled: true,
       createdAt: STAMP, updatedAt: STAMP,
     }
