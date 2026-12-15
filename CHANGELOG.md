@@ -33,6 +33,17 @@ P0 之后把多技能铺到其余调模型的入口：`episodes/split`、`storyb
 - 界面多选、其余端点迁移、云端 `production` 散条通路属后续 P1/P2，本轮未做。
 - 验证：`tests/skill-compose.test.ts` 10/10、`tests/host-skill-stack.test.ts` 4/4（假 llm 断言真正送进模型的提示词含两条正文且顺序正确，而非只验 payload）、`tests/rpc-episode-generate-order.test.ts` 4/4；typecheck 0 错。
 
+## 修复：逐秒关键帧超过 800 字导致整集生成失败（插件，2026-12-15）
+
+用户复测生成剧本报「已生成 0 集后失败：逐秒关键帧[0].framePrompt 最多 800 个字符」。这是上一轮 OOM 修复后新暴露的落库校验瓶颈：`prepareShotDefaults` 用整段分镜提示词（imagePrompt + videoPrompt）按句生成规则逐秒帧，旧 `fallbackFramePrompts` 明确「长文本不截断」，而 `normalizeShotFrames` 单帧上限 800 字；模型给的画面提示词一长，`upsertStoryboard` 就整批拒收。
+
+修法（在生成侧收敛，而不是放宽校验，避免用户手改的帧被静默改短）：
+- `src/workbench/episodes.ts`：导出 `MAX_FRAME_PROMPT_LENGTH`（800），供生成层共用；`withGeneratedFinalPrompt` 自动合成的最终提示词超过 `MAX_SEGMENT_PROMPT_LENGTH`（20k）时截断到上限（30 秒满帧 × 800 字会超），避免第二个隐藏失败点。
+- `src/workbench/frame-prompt.ts`：新增 `clipFramePrompt`，规则回落 `fallbackFramePrompts` 与模型输出 `parseFramePromptOutput` 都把单帧收敛到 800 字（保留前 799 字 + 省略号），并在 `warnings` 如实写明「已按上限截断；完整描述仍在分镜提示词 / 视频提示词里」。手改帧仍走原校验、超长照旧报错，不静默改用户输入。
+- 新增回归：`tests/frame-prompt.test.ts` +2（规则 / 模型超长帧均 ≤800 且告警）、`tests/shot-defaults.test.ts` +2（超长画面生成的规则帧可直接通过 `normalizeShotFrames`；30 秒满帧合成 finalPrompt ≤20000）、`tests/rpc-episode-generate-order.test.ts` +1（复现用户现场：模型给 >800 字分镜提示词，`episodes/generate` 不再整批失败，帧与最终提示词都在上限内）。
+
+验证：`pnpm run typecheck` 0 错；定向 `frame-prompt` 9/9、`shot-defaults` 17/17、`rpc-episode-generate-order` 6/6、`episode-shot-fields` 8/8、`client-shot-fields` 5/5；全量 `npx vitest run`：308 文件通过 / 4 失败 / 5 跳过（317），2315 用例通过 / 6 失败 / 9 跳过（2330），6 条失败仍为 `origin/main` 既有无关项（见上一条）；`npx tsdown` 构建成功；`pnpm run check:bundle` 通过（总产物 raw 2,272,475 B / 93%，gzip 521,566 B / 94%）。**macOS 实测，Windows 未实机运行**（本轮无平台相关 API 变更）。
+
 ## 修复：宿主写盘风暴导致生成剧本时 OOM 崩溃（插件，2026-12-15）
 
 用户发来桌面端崩溃截图反馈：点「生成剧本」后弹出 `Uncaught Exception / Error invoking remote method 'mcp:list-tools': Failed to fetch`，红条显示「生成剧本 Failed to fetch」。排查本机 `~/Library/Logs/Harness Dev/` 两份宿主崩溃报告：`FATAL ERROR: MarkCompactCollector: young object promotion failed — JavaScript heap out of memory`，堆已到 **4002–4092 MB**（约 4 GB 上限），启动后仅 **195 s / 207 s**，`source: host`；壳侧只在 `ChildProcess._handle.onexit` 收到 host 退出，插件日志无报错——不是网络或业务抛错，是宿主 JS 堆被吃满。

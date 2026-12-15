@@ -40,7 +40,7 @@ const PLAN = planOf(1)
  * - 提取请求含「所有角色 / 场景与地点」等分区 marker；
  * - 提示词请求以「主体：」开头。
  */
-function fakeLlm(): { llm: unknown; prompts: string[] } {
+function fakeLlm(plan?: (requested: number) => string): { llm: unknown; prompts: string[] } {
   const prompts: string[] = []
   const categories: ReadonlyArray<{ marker: string; items: Array<{ name: string; note: string }> }> = [
     { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }] },
@@ -61,7 +61,7 @@ function fakeLlm(): { llm: unknown; prompts: string[] } {
           if (prompt.includes('编剧兼分镜师')) {
             // 按提示里的「共 N 集」返回对应集数，验证多集生成
             const requested = Number(/共 (\d+) 集/.exec(prompt)?.[1] ?? '1')
-            reply = planOf(requested)
+            reply = plan === undefined ? planOf(requested) : plan(requested)
           }
           else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
           else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
@@ -116,6 +116,7 @@ interface GenerateResult {
         readonly lighting?: string
         readonly camera?: string
         readonly finalPrompt?: string
+        readonly frames?: ReadonlyArray<{ readonly framePrompt: string }>
       }>
     }>
   }>
@@ -244,5 +245,35 @@ describe('episodes/generate · 先富化再落分镜', () => {
         }
       }
     }
+  })
+
+  it('模型给超长分镜提示词时，规则逐秒帧收敛到 800 字、生成不再整批失败', async () => {
+    // 复现用户现场：分镜提示词超过 800 字，旧实现生成的 framePrompt 超限，
+    // upsertStoryboard 校验直接抛「逐秒关键帧[0].framePrompt 最多 800 个字符」，整批 0 集。
+    const longPrompt = '林夏在雨夜天台撑伞，霓虹倒影落进水洼。'.repeat(60)
+    const fake = fakeLlm(() => JSON.stringify({
+      episodes: [{
+        title: '雨夜',
+        script: '林夏在天台撑伞。',
+        segments: [{
+          promptText: '林夏站在天台',
+          shots: [{ shot: '撑伞', imagePrompt: longPrompt, videoPrompt: longPrompt }],
+        }],
+      }],
+    }))
+    const { ok, project } = await harness({ llm: fake.llm })
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 1, segments: 1, shots: 1,
+    })
+    const shots = result.episodes.flatMap(episode => episode.storyboards.flatMap(storyboard => storyboard.shots))
+    expect(shots.length).toBeGreaterThan(0)
+    for (const shot of shots) {
+      for (const frame of shot.frames ?? []) expect(frame.framePrompt.length).toBeLessThanOrEqual(800)
+      expect(shot.finalPrompt!.length).toBeLessThanOrEqual(20_000)
+    }
+    expect(fake.prompts.length).toBeGreaterThan(0)
   })
 })

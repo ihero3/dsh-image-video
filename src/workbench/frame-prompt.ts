@@ -4,7 +4,24 @@
  * 这一层是提示词层，不碰 UI、不碰 RPC：宿主负责调模型，界面只消费结果。
  * 只生成提示词，不生成图片——每秒一次生图是真实计费，必须由用户另行决定。
  */
+import { MAX_FRAME_PROMPT_LENGTH } from './episodes.ts'
 import type { ShotFrame } from './episodes.ts'
+
+/** 截断原因文案：逐秒帧超限时必须如实告诉用户，而不是悄悄改短。 */
+const FRAME_CLIPPED_WARNING = `逐秒帧画面描述超过 ${MAX_FRAME_PROMPT_LENGTH} 字，已按上限截断；完整描述仍在分镜提示词 / 视频提示词里。`
+
+/**
+ * 把一帧提示词收敛到落库上限。
+ *
+ * 规则拆分会把整段画面描述按句分到各秒，长句本身就可能超 800；模型输出同样不受控。
+ * 超限时保留前 `MAX-1` 字并补省略号，由调用方决定是否把截断写进 warnings。
+ * @param text - 原始帧提示词。
+ * @returns 截断后的文本与是否发生截断。
+ */
+function clipFramePrompt(text: string): { text: string; clipped: boolean } {
+  if (text.length <= MAX_FRAME_PROMPT_LENGTH) return { text, clipped: false }
+  return { text: `${text.slice(0, MAX_FRAME_PROMPT_LENGTH - 1)}…`, clipped: true }
+}
 
 export interface FramePromptAssets {
   readonly roles: readonly string[]
@@ -77,18 +94,26 @@ export function parseFramePromptOutput(text: string, durationSec: number): Frame
     if (!Array.isArray(raw.frames) || typeof raw.final_prompt !== 'string') return null
     if (raw.frames.length !== durationSec) return null
     const frames: ShotFrame[] = []
+    let clipped = false
     for (let index = 0; index < raw.frames.length; index += 1) {
       const item = raw.frames[index] as { second?: unknown; frame_prompt?: unknown }
       if (typeof item !== 'object' || item === null) return null
       if (item.second !== index + 1 || typeof item.frame_prompt !== 'string') return null
-      const framePrompt = item.frame_prompt.trim()
-      if (framePrompt === '') return null
-      frames.push({ second: index + 1, framePrompt })
+      const trimmed = item.frame_prompt.trim()
+      if (trimmed === '') return null
+      const frame = clipFramePrompt(trimmed)
+      clipped = clipped || frame.clipped
+      frames.push({ second: index + 1, framePrompt: frame.text })
     }
     // 模型偶尔会偷懒把同一句复制到每一秒：此时判输出不可用，交给确定性回落兜底，
     // 避免用户看到「六秒全一样」却来源标成 llm。单秒镜头天然只有一个文本，跳过校验。
     if (durationSec > 1 && new Set(frames.map(frame => frame.framePrompt)).size === 1) return null
-    return { frames, finalPrompt: raw.final_prompt.trim(), source: 'llm', warnings: [] }
+    return {
+      frames,
+      finalPrompt: raw.final_prompt.trim(),
+      source: 'llm',
+      warnings: clipped ? [FRAME_CLIPPED_WARNING] : [],
+    }
   } catch {
     return null
   }
@@ -152,10 +177,12 @@ export function fallbackFramePrompts(input: FramePromptInput, warning: string): 
   // 没有句末标点的一整句也能作为单一片段参与重采样。
   const parts = base.split(/[。！？!?；;\n]+/).map(part => part.trim()).filter(part => part !== '')
   const distributed = distributeSegments(parts, input.durationSec, structureCues(input))
-  const frames: ShotFrame[] = distributed.map((framePrompt, index) => ({
-    second: index + 1,
-    framePrompt,
-  }))
+  let clipped = false
+  const frames: ShotFrame[] = distributed.map((framePrompt, index) => {
+    const frame = clipFramePrompt(framePrompt)
+    clipped = clipped || frame.clipped
+    return { second: index + 1, framePrompt: frame.text }
+  })
   // 画面句子明显少于秒数时，规则只能靠结构化视角区分，主体仍是同一段描述；
   // 如实告警，别让用户以为这就是逐秒画面。
   const sparse = parts.length < input.durationSec
@@ -167,7 +194,11 @@ export function fallbackFramePrompts(input: FramePromptInput, warning: string): 
       ...frames.map(frame => `${frame.second}s ${frame.framePrompt}`)]
       .filter(part => typeof part === 'string' && part.trim() !== '').join('\n'),
     source: 'rule',
-    warnings: sparse === undefined ? [warning] : [warning, sparse],
+    warnings: [
+      warning,
+      ...sparse === undefined ? [] : [sparse],
+      ...clipped ? [FRAME_CLIPPED_WARNING] : [],
+    ],
   }
 }
 

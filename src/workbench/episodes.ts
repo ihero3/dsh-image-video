@@ -451,7 +451,8 @@ function normalizeShotTakes(value: unknown): ShotTake[] {
 
 /** 逐秒帧上限：镜头时长上限 30s，留一点余量挡住畸形载荷。 */
 export const MAX_SHOT_FRAMES = 30
-const MAX_FRAME_PROMPT_LENGTH = 800
+/** 单帧提示词上限；规则 / 模型生成时必须主动收敛到这个长度，否则整镜保存直接失败。 */
+export const MAX_FRAME_PROMPT_LENGTH = 800
 
 /**
  * 校验逐秒关键帧：秒数必须在 1..durationSec 内且不重复。
@@ -641,7 +642,15 @@ export function withGeneratedFinalPrompt<T extends FinalPromptSource>(shot: T): 
   // 宿主旧版本可能落 null（不是 undefined），这里一并按「没有」处理，别让 .trim() 炸掉。
   const existing = typeof shot.finalPrompt === 'string' ? shot.finalPrompt.trim() : ''
   if (existing !== '') return shot
-  return { ...shot, finalPrompt: composeFinalPrompt(shot, GENERATED_FINAL_PROMPT_LABELS) }
+  const composed = composeFinalPrompt(shot, GENERATED_FINAL_PROMPT_LABELS)
+  // 30 秒镜头 × 每帧最多 800 字的逐秒关键帧会超过分镜提示词上限（20k）；
+  // 自动合成在这里收敛，避免生成整集时因最后一镜超长而全批失败。
+  return {
+    ...shot,
+    finalPrompt: composed.length <= MAX_SEGMENT_PROMPT_LENGTH
+      ? composed
+      : `${composed.slice(0, MAX_SEGMENT_PROMPT_LENGTH - 1)}…`,
+  }
 }
 
 /**
