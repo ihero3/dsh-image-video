@@ -59,6 +59,29 @@ describe('分镜结构化字段', () => {
     expect(composeFinalPrompt(shot, labels)).toBe(first)
   })
 
+  it('站位落库并排在运镜之后进最终提示词；没有站位时合成结果不变', () => {
+    const [shot] = normalizeShots([{ ...baseShot, blocking: '  双人对峙，相距一步  ', camera: '跟拍' }])
+    expect(shot?.blocking).toBe('双人对峙，相距一步')
+    expect(composeFinalPrompt(shot!, labels)).toBe([
+      '运镜：跟拍',
+      '站位：双人对峙，相距一步',
+      '画面提示词：雨夜街头，主角回头',
+      '视频提示词：缓慢推镜',
+    ].join('\n'))
+    // 老镜头没有站位：不出现空行
+    expect(composeFinalPrompt({ ...baseShot, camera: '跟拍' }, labels))
+      .toBe(composeFinalPrompt({ ...baseShot, camera: '跟拍', blocking: '' }, labels))
+  })
+
+  it('说话人落库并与对白合成一行；没有说话人时合成结果不变', () => {
+    const [withSpeaker] = normalizeShots([{ ...baseShot, speaker: '  林夏  ', dialogue: '你来了' }])
+    expect(withSpeaker?.speaker).toBe('林夏')
+    expect(composeFinalPrompt(withSpeaker!, labels)).toContain('对白/旁白：林夏：你来了')
+    const [plain] = normalizeShots([{ ...baseShot, dialogue: '你来了' }])
+    expect(composeFinalPrompt(plain!, labels)).toContain('对白/旁白：你来了')
+    expect(composeFinalPrompt(plain!, labels)).not.toContain('：林夏')
+  })
+
   it('全空字段返回空串', () => {
     expect(composeFinalPrompt({ ...baseShot, imagePrompt: '', videoPrompt: '' }, labels)).toBe('')
   })

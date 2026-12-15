@@ -13,8 +13,13 @@
  *
  * @module dsh-image-video/workbench/episode-plan
  */
-import { MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH, withGeneratedFinalPrompt } from './episodes.ts'
+import {
+  MAX_EPISODE_CARD_FIELD, MAX_EPISODE_TITLE_LENGTH, MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH, withGeneratedFinalPrompt,
+  normalizeCharactersPresent, normalizeSceneHeading,
+  type EpisodePlanCard, type SceneHeading,
+} from './episodes.ts'
 import { planStoryboard, type PlanResource } from './storyboard.ts'
+import { sliceScriptByEpisodes } from './episode-slice.ts'
 
 /** 一次生成的集数上限。 */
 export const MAX_PLAN_EPISODES = 12
@@ -23,7 +28,9 @@ export const MAX_PLAN_EPISODES = 12
  * 自动推算：每集剧本文字目标。
  *
  * 取一个"短剧一集"的量级：字数越多集数越多，直到撞上 {@link MAX_PLAN_EPISODES}。
- * 这只是目标尺寸，真正决定下限的是 {@link SAFE_EPISODE_CHARS}（落库安全线）。
+ * 这只是**结构规模**的估算，不是时长口径；需要按时长控节奏时传
+ * {@link EpisodePlanRequest.episodeTargetSec}，由「时长 ÷ 每镜秒数」反推镜数。
+ * 真正决定集数下限的是 {@link SAFE_EPISODE_CHARS}（落库安全线）。
  */
 export const AUTO_CHARS_PER_EPISODE = 8_000
 
@@ -57,8 +64,13 @@ export const DEFAULT_PLAN_SEGMENTS = 3
 /** 每段分镜数缺省。 */
 export const DEFAULT_PLAN_SHOTS = 4
 
-/** 一段分镜对应的镜头时长缺省（秒）。 */
-export const DEFAULT_PLAN_SHOT_SEC = 6
+/**
+ * 一段分镜对应的镜头时长缺省（秒）。
+ *
+ * 短剧单镜常见 2–5 秒（一集 1–3 分钟、约 15–30 镜），所以预设取 4 秒，
+ * 不再用长片式的 6 秒；用户仍可手动改成 2–15 秒之间的任何值。
+ */
+export const DEFAULT_PLAN_SHOT_SEC = 4
 
 /**
  * AI 规划单镜时长的允许区间（秒）。上限 15 是可控的短剧节奏，
@@ -66,6 +78,13 @@ export const DEFAULT_PLAN_SHOT_SEC = 6
  */
 export const MIN_AI_SHOT_SEC = 2
 export const MAX_AI_SHOT_SEC = 15
+
+/** 单集目标时长区间（秒）：短剧一集通常 1–3 分钟，留到 30–300 秒容错。 */
+export const MIN_EPISODE_TARGET_SEC = 30
+export const MAX_EPISODE_TARGET_SEC = 300
+
+/** 单集目标时长预设（秒）：1 分钟 / 1 分半 / 2 分钟。 */
+export const EPISODE_TARGET_SEC_PRESETS: readonly number[] = [60, 90, 120]
 
 /** 一镜认领的节拍：动作或台词，以及它占用的秒数。 */
 export interface EpisodePlanBeat {
@@ -85,9 +104,13 @@ export interface EpisodePlanShot {
   /** 分镜表结构化字段：模型/规则给了才写，最终提示词交给工作流节点。 */
   readonly shotSize?: string
   readonly lighting?: string
+  /** 说话人（对白结构化）：与 dialogue 配套；旧数据没有该字段。 */
+  readonly speaker?: string
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  /** 站位：角色位置 / 朝向 / 关系。 */
+  readonly blocking?: string
   readonly finalPrompt?: string
   /** 转场：切/淡入淡出/叠化等。 */
   readonly transition?: string
@@ -101,6 +124,10 @@ export interface EpisodePlanShot {
 export interface EpisodePlanSegment {
   readonly promptText: string
   readonly durationSec: number
+  /** 场次标头：内外景 / 地点 / 日夜；镜头继承，不逐镜重复。 */
+  readonly sceneHeading?: SceneHeading
+  /** 本场出场角色名。 */
+  readonly charactersPresent?: readonly string[]
   readonly shots: readonly EpisodePlanShot[]
 }
 
@@ -115,6 +142,20 @@ export interface EpisodePlanEpisode {
   readonly conflict?: string
   /** 本集爽点回收：setup 的兑现；编剧骨架字段。 */
   readonly payoff?: string
+  /** 分集表卡片：模型直接给了才写；与顶层三项互相同步（顶层优先）。 */
+  readonly card?: EpisodePlanCard
+}
+
+/** 分集表里的梗概上限：一步只写一句话，超了按上限截断（模型常啰嗦）。 */
+export const MAX_OUTLINE_LOGLINE = 80
+
+/** 规则切分时的集标题上限。 */
+const MAX_OUTLINE_TITLE = 24
+
+/** 步一产物：分集表的一行（标题 + 卡片），不落库，界面改完再逐集展开。 */
+export interface EpisodeOutlineItem {
+  readonly title: string
+  readonly card: EpisodePlanCard
 }
 
 /** 生成请求：剧本与一句话创意二选一（都为空时模型无从下笔）。 */
@@ -128,6 +169,11 @@ export interface EpisodePlanRequest {
   readonly shots: number
   /** 每镜时长（秒）：手动指定时作为上限参考，未指定时由 AI 按剧情决定。 */
   readonly shotDurationSec: number
+  /**
+   * 单集目标时长（秒）：给了就按「时长 ÷ 每镜秒数」反推镜数，
+   * 并要求本集合计镜头时长贴近它（±10%）。缺省表示不按时长约束。
+   */
+  readonly episodeTargetSec?: number
   /** 用户是否显式指定了三级数量与每镜时长；为 true 时 AI 规划不得覆盖。 */
   readonly manualOverride?: boolean
   /** 自动模式下的集数下限（字数安全线）：AI 可以更多，不能更少。 */
@@ -140,13 +186,46 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
+/**
+ * 单集目标时长收敛到合法区间；没给 / 非正数 / 非数字一律视为「不按时长约束」。
+ * @param value - 原始秒数。
+ * @returns 合法的目标秒数；无效时 undefined。
+ */
+export function normalizeEpisodeTargetSec(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined
+  return clampInt(value, MIN_EPISODE_TARGET_SEC, MAX_EPISODE_TARGET_SEC)
+}
+
+/**
+ * 单集目标时长 → 每段镜数（「时长 ÷ 每镜秒数」反推全集镜数，再按段数均摊）。
+ *
+ * 这是短剧的量级口径：一集 90 秒、每镜 4 秒 ≈ 22 镜，分 3 段即每段 7–8 镜；
+ * 不再用「字数 ÷ 12」那种拍脑袋的换算，避免 120 字段落被判成 60 秒。
+ *
+ * @param targetSec - 单集目标时长（秒，未归一化）。
+ * @param shotSec - 每镜时长（秒）。
+ * @param segments - 每集段数。
+ * @returns 每段镜数（1..MAX_PLAN_SHOTS）。
+ */
+export function shotsForEpisodeTarget(targetSec: number, shotSec: number, segments: number): number {
+  const target = normalizeEpisodeTargetSec(targetSec) ?? MIN_EPISODE_TARGET_SEC
+  const perShot = clampInt(shotSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
+  const segs = clampInt(segments, 1, MAX_PLAN_SEGMENTS)
+  const totalShots = Math.max(1, Math.round(target / perShot))
+  return clampInt(Math.round(totalShots / segs), 1, MAX_PLAN_SHOTS)
+}
+
 /** 请求里的三级数量收敛到合法区间。 */
 function countsOf(request: EpisodePlanRequest): { episodes: number, segments: number, shots: number } {
-  return {
-    episodes: clampInt(request.episodes, 1, MAX_PLAN_EPISODES),
-    segments: clampInt(request.segments, 1, MAX_PLAN_SEGMENTS),
-    shots: clampInt(request.shots, 1, MAX_PLAN_SHOTS),
-  }
+  const episodes = clampInt(request.episodes, 1, MAX_PLAN_EPISODES)
+  const segments = clampInt(request.segments, 1, MAX_PLAN_SEGMENTS)
+  // 给了单集目标时长且没有手填镜数时，镜数由「时长 ÷ 每镜秒数」反推：
+  // 用户表达的是「这一集多长」，不该再被字数额外放大。
+  const target = normalizeEpisodeTargetSec(request.episodeTargetSec)
+  const shots = target !== undefined && request.manualOverride !== true
+    ? shotsForEpisodeTarget(target, request.shotDurationSec, segments)
+    : clampInt(request.shots, 1, MAX_PLAN_SHOTS)
+  return { episodes, segments, shots }
 }
 
 /**
@@ -188,14 +267,45 @@ export function autoCountsForScript(script: string): { episodes: number, segment
 }
 
 /**
+ * 单镜时长规则：三档口径（没给目标时长时的自动 / 手动，以及给了单集目标时长）。
+ *
+ * 给了 `episodeTargetSec` 时，约束从「每镜几秒」改成「全集合计多长」：
+ * 这是短剧的实际交付口径，也顺手治掉「段时长 60 秒被均摊成 15 秒/镜」的假象。
+ * @param request - 生成请求。
+ * @param counts - 已收敛的三级数量（用于估算平均镜长）。
+ * @returns 提示词里的一行规则。
+ */
+function durationRuleOf(
+  request: EpisodePlanRequest,
+  counts: { readonly segments: number, readonly shots: number },
+): string {
+  const manualSec = clampInt(request.shotDurationSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
+  const target = normalizeEpisodeTargetSec(request.episodeTargetSec)
+  if (target === undefined) {
+    return request.manualOverride === true
+      ? `每个分镜的 durationSec 一律为 ${manualSec}。`
+      : `每个分镜给一个 durationSec（整数秒，${MIN_AI_SHOT_SEC}-${MAX_AI_SHOT_SEC}）：按动作多少与对白长短决定，简单特写可短、复杂动作可长，不要所有镜头都一样；长镜头请拆成几个连续短镜，不要给超过 ${MAX_AI_SHOT_SEC} 秒的单个镜头。`
+  }
+  const estimated = Math.max(1, counts.shots * counts.segments)
+  const avg = clampInt(target / estimated, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
+  return `本集目标时长 ${target} 秒（估算，未拍摄 / 未实测）：全部分镜的 durationSec 之和要接近 ${target} 秒（偏差不超过 10%）；合计约 ${estimated} 个分镜（每段约 ${counts.shots} 个）、平均每镜约 ${avg} 秒，每个分镜仍须在 ${MIN_AI_SHOT_SEC}-${MAX_AI_SHOT_SEC} 秒之间，按动作与对白长短错落，不要全一样。`
+}
+
+/**
  * 生成模型提示词。
  *
  * 数量与每镜时长默认交给模型按剧情判断（给区间防失控）；用户显式指定时改为硬性要求。
  * @param request - 剧本 / 创意与三级数量。
  * @returns 系统提示词。
  */
-export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?: string, highlightsRule?: string): string {
-  const { episodes, segments, shots } = countsOf(request)
+export function buildEpisodePlanPrompt(
+  request: EpisodePlanRequest,
+  skillPrompt?: string,
+  highlightsRule?: string,
+  roleCardsText?: string,
+): string {
+  const counts = countsOf(request)
+  const { episodes, segments, shots } = counts
   const source = request.script.trim() === ''
     ? `一句话创意：${request.brief.trim()}`
     : `已有剧本（原文逐字保留，只做分层，禁止改写 / 压缩 / 补写）：\n${request.script.trim()}`
@@ -204,24 +314,112 @@ export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?
   const countRule = request.manualOverride === true
     ? `严格按要求：共 ${episodes} 集；每集 ${segments} 段；每段 ${shots} 个分镜。`
     : `按剧情节奏自行决定集数（${episodeFloor}-${MAX_PLAN_EPISODES}，不要少于 ${episodeFloor}，这是长剧本的落库安全线）、每集段数（1-${MAX_PLAN_SEGMENTS}）、每段分镜数（1-${MAX_PLAN_SHOTS}，通常 2–6 个较自然）；不要一律等分。`
-  const durationRule = request.manualOverride === true
-    ? `每个分镜的 durationSec 一律为 ${clampInt(request.shotDurationSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)}。`
-    : `每个分镜给一个 durationSec（整数秒，${MIN_AI_SHOT_SEC}-${MAX_AI_SHOT_SEC}）：按动作多少与对白长短决定，简单特写可短、复杂动作可长，不要所有镜头都一样；长镜头请拆成几个连续短镜，不要给超过 ${MAX_AI_SHOT_SEC} 秒的单个镜头。`
+  const durationRule = durationRuleOf(request, counts)
   return [
     '你是短剧的编剧兼分镜师。把素材整理成可以直接开拍的层级结构：集 → 分段 → 分镜。',
     ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
+    ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
     ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
     countRule,
     '每集的 script 字段逐字照抄该集已有剧本原文，一段都不许省略 / 改写 / 压缩；正文由系统最终用原文覆盖，你写的 script 仅作参考。再按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
+    '可选：每集再给一张分集表 card（logline 一句话梗概、goal 本集目标、conflict 核心矛盾、payoff 爽点兑现、hook 集尾钩子、paywall 是否付费卡点集）。给了 card 就必须有非空 logline（不超过 40 字），paywall 是布尔值；没有就不给 card，不要编造。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
     '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',
     durationRule,
-    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    source,
+  ].join('\n')
+}
+
+/**
+ * 步一提示词：只出分集表，不写正文、不分段、不分镜。
+ *
+ * 分集表输出短，模型才有力气把「卖什么 / 要什么 / 谁在挡 / 怎么反转 / 卡在哪」想清楚；
+ * 逐集展开留给步二，避免一次输出整部剧时写成流水账。
+ * @param request - 剧本 / 创意与集数目标。
+ * @param skillPrompt - 制作技能合成正文（可选）。
+ * @returns 系统提示词。
+ */
+export function buildOutlinePrompt(request: EpisodePlanRequest, skillPrompt?: string, roleCardsText?: string): string {
+  const { episodes } = countsOf(request)
+  const episodeFloor = clampInt(request.minEpisodes ?? 1, 1, MAX_PLAN_EPISODES)
+  const countRule = request.manualOverride === true
+    ? `严格按要求：共 ${episodes} 集。`
+    : `按剧情转折切分集数（${episodeFloor}-${MAX_PLAN_EPISODES}，不要少于 ${episodeFloor}），不要一律等分。`
+  const source = request.script.trim() === ''
+    ? `一句话创意：${request.brief.trim()}`
+    : `已有剧本（按原文划集，不要改写剧情）：\n${request.script.trim()}`
+  return [
+    '你是短剧的编剧兼策划。现在只出分集表：不写每集正文、不分段、不分镜。',
+    ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
+    ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
+    countRule,
+    '每集一个对象：title（剧情要点，不要写「第几集」前缀）与 card。',
+    'card 六字段：logline（一句话梗概，不超过 40 字，必填）、goal（主角本集想得到什么）、conflict（谁 / 什么挡在前面）、payoff（本集兑现的爽点或反转）、hook（集尾钩子，写成卡在哪个动作或哪句话上）、paywall（是否付费卡点集，布尔值）。goal / conflict / payoff / hook 都具体到事，不写空话；确实想不出就留空字符串。',
+    '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
+    '{"episodes":[{"title":"标题","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false}}]}',
+    source,
+  ].join('\n')
+}
+
+/**
+ * 步二提示词：按已确认的分集表展开**这一集**（正文 + 分段 + 分镜）。
+ *
+ * 卡片值必须原样出现在提示词里：正文要完成目标、撞上矛盾、兑现爽点、落在钩子上，
+ * 模型就不容易写成与分集表无关的流水账。顶层骨架与 `card` 要求给同一份值。
+ * @param outline - 已确认的分集表一行。
+ * @param request - 本集的段 / 镜数量与每镜时长。
+ * @param skillPrompt - 制作技能合成正文（可选）。
+ * @returns 系统提示词。
+ */
+export function buildEpisodeExpandPrompt(
+  outline: EpisodeOutlineItem,
+  request: EpisodePlanRequest,
+  skillPrompt?: string,
+  roleCardsText?: string,
+): string {
+  const counts = countsOf(request)
+  const { segments, shots } = counts
+  const countRule = request.manualOverride === true
+    ? `严格按要求：只写这一集；每集 ${segments} 段；每段 ${shots} 个分镜。`
+    : `按剧情需要把这一集拆成若干段（1-${MAX_PLAN_SEGMENTS}）与分镜（每段 1-${MAX_PLAN_SHOTS}，通常 2–6 个较自然），不要一律等分。`
+  const durationRule = durationRuleOf(request, counts)
+  const card = outline.card
+  const cardLine = [
+    `一句话梗概：${card.logline}`,
+    ...card.goal === undefined ? [] : [`本集目标：${card.goal}`],
+    ...card.conflict === undefined ? [] : [`核心矛盾：${card.conflict}`],
+    ...card.payoff === undefined ? [] : [`爽点兑现：${card.payoff}`],
+    ...card.hook === undefined ? [] : [`集尾钩子：${card.hook}`],
+    `付费卡点集：${card.paywall === true ? '是' : '否'}`,
+  ].join('；')
+  const source = request.script.trim() === ''
+    ? '没有给本集原稿：按分集表从零展开，出场人物与场景沿用分集表，不另起世界观。'
+    : `本集原稿（按它整理，不要另起炉灶）：\n${request.script.trim()}`
+  return [
+    '你是短剧的编剧兼分镜师。按已经确认的分集表展开这一集，只写这一集，不要写别的集。',
+    ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
+    ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
+    `本集分集表：${cardLine}。`,
+    '正文必须完成「本集目标」、撞上「核心矛盾」、在结尾兑现「爽点兑现」，并以「集尾钩子」收尾（钩子写成卡在哪个动作或哪句话上）。',
+    countRule,
+    '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '每个分段先给场次标头 sceneHeading：{"intExt":"int|ext|int-ext","location":"具体地点","timeOfDay":"day|night|dawn|dusk"}，以及 charactersPresent（本场出场角色名数组）；日夜与内外景属于场次，同一场的镜头不要逐镜重复写（镜头级 setting / time 可留空）。',
+    '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
+    '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',
+    durationRule,
+    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
+    'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
+    '输出一个 episodes 数组，里面只有一个对象；该对象同时给顶层 hook / conflict / payoff 与 card，两者值保持一致，card.logline 沿用分集表的一句话梗概。集标题取剧情要点（不要写「第几集」前缀），集号不给。',
+    '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -317,6 +515,35 @@ function readOptionalFields(record: Record<string, unknown>, keys: readonly stri
     if (value !== '') result[key] = value
   }
   return result
+}
+
+/**
+ * 读模型给的分集表卡片（宽松解析：卡片坏了只丢卡，不废掉整集）。
+ *
+ * 与顶层编剧骨架互相同步：`hook / conflict / payoff` 顶层优先、卡片兜底；
+ * 没有非空 `logline` 就不算卡片（旧路径只给骨架时行为不变）。
+ * 单字段超上限按上限截断，避免一个啰嗦字段毁掉整批结构。
+ * @param value - 模型给的 `card` 原始值。
+ * @param topLevel - 已解析的顶层 `hook / conflict / payoff`。
+ * @returns 卡片；不合法或缺梗概时 undefined。
+ */
+function readPlanCard(value: unknown, topLevel: Readonly<Record<string, string>>): EpisodePlanCard | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const clip = (text: string): string => text.slice(0, MAX_EPISODE_CARD_FIELD)
+  const logline = readText(record['logline'])
+  if (logline === '') return undefined
+  const card: { logline: string, goal?: string, conflict?: string, payoff?: string, hook?: string, paywall?: boolean } = {
+    logline: clip(logline),
+  }
+  const goal = readText(record['goal'])
+  if (goal !== '') card.goal = clip(goal)
+  for (const field of ['conflict', 'payoff', 'hook'] as const) {
+    const text = topLevel[field] ?? readText(record[field])
+    if (text !== '') card[field] = clip(text)
+  }
+  if (record['paywall'] === true) card.paywall = true
+  return card
 }
 
 /** 读一镜的节拍：kind/text/sec 都合法才收；任何一条坏掉就整镜忽略（回落 durationSec）。 */
@@ -415,11 +642,16 @@ function readShotDuration(value: unknown, fallback: number): number {
  */
 export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): EpisodePlanEpisode[] {
   const parsed = extractJson(raw)
-  const { episodes: maxEpisodes, segments: maxSegments, shots: maxShots } = countsOf(request)
-  // 兜底时长：手动模式用手动值，自动模式用缺省值；AI 给了合法值就覆盖它。
+  const counts = countsOf(request)
+  const { episodes: maxEpisodes, segments: maxSegments, shots: maxShots } = counts
+  // 兜底时长：手动模式用手动值；给了单集目标时长就按「目标 ÷ 估算镜数」的均镜，
+  // 保证模型漏写 durationSec 时整集合计仍贴着目标；其余用缺省值。
+  const target = normalizeEpisodeTargetSec(request.episodeTargetSec)
   const fallbackSec = request.manualOverride === true
     ? clampInt(request.shotDurationSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
-    : DEFAULT_PLAN_SHOT_SEC
+    : target === undefined
+      ? DEFAULT_PLAN_SHOT_SEC
+      : clampInt(target / Math.max(1, counts.shots * counts.segments), MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
   const root = parsed as { episodes?: unknown }
   // 自动模式下模型可能少给集数；下限由字数安全线决定，不能让长剧本溢出落库上限。
   const episodeFloor = request.manualOverride === true ? 1 : clampInt(request.minEpisodes ?? 1, 1, maxEpisodes)
@@ -431,9 +663,13 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
       const segments = readArray(record.segments)
         .slice(0, maxSegments)
         .map((segment): EpisodePlanSegment | undefined => {
-          const entry = segment as { promptText?: unknown, shots?: unknown }
+          const entry = segment as {
+            promptText?: unknown, shots?: unknown, sceneHeading?: unknown, charactersPresent?: unknown,
+          }
           const promptText = readText(entry.promptText)
           if (promptText === '') return undefined
+          const sceneHeading = readPlanSceneHeading(entry.sceneHeading)
+          const charactersPresent = readPlanCharacters(entry.charactersPresent)
           const shots = readArray(entry.shots)
             .slice(0, maxShots)
             .map((shot): EpisodePlanShot | undefined => {
@@ -442,7 +678,7 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
               const videoPrompt = readText(draft.videoPrompt)
               if (imagePrompt === '' && videoPrompt === '') return undefined
               const optional = readOptionalFields(draft as Record<string, unknown>, [
-                'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt',
+                'shotSize', 'lighting', 'speaker', 'dialogue', 'sound', 'camera', 'blocking', 'finalPrompt',
                 'transition', 'setting', 'time',
               ])
               const timing = reconcileShotTiming(
@@ -482,15 +718,27 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
           return {
             promptText,
             durationSec: Math.min(60, Math.max(1, finalShots.reduce((sum, shot) => sum + shot.durationSec, 0))),
+            ...sceneHeading === undefined ? {} : { sceneHeading },
+            ...charactersPresent === undefined ? {} : { charactersPresent },
             shots: finalShots,
           }
         })
         .filter((entry): entry is EpisodePlanSegment => entry !== undefined)
       if (segments.length === 0) return undefined
-      const skeleton = readOptionalFields(record as Record<string, unknown>, ['hook', 'conflict', 'payoff'])
+      const skeleton = readOptionalFields(record as Record<string, unknown>, [
+        'hook', 'conflict', 'payoff',
+      ])
+      const card = readPlanCard((record as Record<string, unknown>)['card'], skeleton)
+      // 卡片与顶层骨架互相同步：卡片有、顶层缺 → 回填顶层（两条读路径结果一致）。
+      if (card !== undefined) {
+        for (const field of ['hook', 'conflict', 'payoff'] as const) {
+          if (skeleton[field] === undefined && card[field] !== undefined) skeleton[field] = card[field]
+        }
+      }
       return {
         title: readText(record.title), script, segments,
-        ...Object.keys(skeleton).length === 0 ? {} : skeleton,
+        ...skeleton,
+        ...card === undefined ? {} : { card },
       }
     })
     .filter((entry): entry is EpisodePlanEpisode => entry !== undefined)
@@ -501,6 +749,74 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
     throw new Error(`模型只给了 ${episodes.length} 集，少于剧本长度所需的最少 ${episodeFloor} 集`)
   }
   return episodes
+}
+
+/**
+ * 读步一卡片：宽松解析，坏字段只丢该字段，不废掉整张表。
+ * @param value - 模型给的 `card` 原始值。
+ * @returns 卡片；不是对象或缺梗概时 undefined。
+ */
+function readOutlineCard(value: unknown): EpisodePlanCard | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const logline = readText(record['logline']).slice(0, MAX_OUTLINE_LOGLINE)
+  if (logline === '') return undefined
+  const card: { logline: string, goal?: string, conflict?: string, payoff?: string, hook?: string, paywall?: boolean } = { logline }
+  for (const field of ['goal', 'conflict', 'payoff', 'hook'] as const) {
+    const text = readText(record[field]).slice(0, MAX_EPISODE_CARD_FIELD)
+    if (text !== '') card[field] = text
+  }
+  if (record['paywall'] === true) card.paywall = true
+  return card
+}
+
+/** 读分段的场次标头：宽松解析，非法只丢字段（不废整段）。 */
+function readPlanSceneHeading(value: unknown): SceneHeading | undefined {
+  try {
+    return normalizeSceneHeading(value)
+  } catch {
+    return undefined
+  }
+}
+
+/** 读分段的出场角色：宽松解析，非法只丢字段。 */
+function readPlanCharacters(value: unknown): readonly string[] | undefined {
+  try {
+    return normalizeCharactersPresent(value)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 解析步一模型输出：分集表（标题 + 卡片）。
+ *
+ * 容错口径与 `parseEpisodePlan` 一致（围栏 / 前后缀 / 超量截断），但这里**不解析正文**：
+ * 缺 `title` 且缺 `logline` 的集丢弃；卡片字段非法只丢该字段。
+ * @param raw - 模型原始输出。
+ * @param maxEpisodes - 集数上限（超过截断，不报错）。
+ * @returns 至少一行的分集表。
+ * @throws {Error} 没有 JSON 或一行可用的集都没有时。
+ */
+export function parseEpisodeOutline(raw: string, maxEpisodes: number): readonly EpisodeOutlineItem[] {
+  const parsed = extractJson(raw)
+  const root = parsed as { episodes?: unknown }
+  const cap = clampInt(maxEpisodes, 1, MAX_PLAN_EPISODES)
+  const items = readArray(root.episodes)
+    .slice(0, cap)
+    .map((entry): EpisodeOutlineItem | undefined => {
+      if (typeof entry !== 'object' || entry === null) return undefined
+      const record = entry as Record<string, unknown>
+      const title = readText(record['title']).slice(0, MAX_EPISODE_TITLE_LENGTH)
+      const card = readOutlineCard(record['card'])
+      // 缺 title 且缺梗概 → 这一行没有信息，丢弃；只有标题时用标题当梗概（不另编内容）。
+      const logline = card?.logline ?? title.slice(0, MAX_OUTLINE_LOGLINE)
+      if (logline === '') return undefined
+      return { title, card: { ...card, logline } }
+    })
+    .filter((entry): entry is EpisodeOutlineItem => entry !== undefined)
+  if (items.length === 0) throw new Error('模型返回的分集表里没有可用的集')
+  return items
 }
 
 /** 把剧本切成句子级碎片。 */
@@ -562,9 +878,17 @@ export function splitScriptIntoSegments(
   const groups = count === undefined ? blocks.map(block => [block]) : spread(blocks, count)
   return groups.map(pieces => {
     const promptText = pieces.join('')
+    // 时长口径与 `AUTO_CHARS_PER_SHOT` 对齐：先按每镜 250 字估算镜数，
+    // 再用「镜数 × 每镜秒数」。旧的 `ceil(字数/12) × 秒` 会把 120 字段落判成 60 秒，
+    // 随后均摊给 4 镜就变成 15 秒/镜，和短剧节奏完全不符。
+    const estimatedShots = clampInt(
+      Math.max(DEFAULT_PLAN_SHOTS, Math.ceil(promptText.length / AUTO_CHARS_PER_SHOT)),
+      1,
+      MAX_PLAN_SHOTS,
+    )
     return {
       promptText,
-      durationSec: Math.min(60, Math.max(1, Math.ceil(promptText.length / 12) * sec)),
+      durationSec: Math.min(60, Math.max(1, estimatedShots * sec)),
     }
   })
 }
@@ -611,6 +935,7 @@ export function planEpisodesByRules(
           durationSec: shotSec,
           ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
           ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+          ...shot.speaker === undefined ? {} : { speaker: shot.speaker },
           ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
           ...shot.sound === undefined ? {} : { sound: shot.sound },
           ...shot.camera === undefined ? {} : { camera: shot.camera },
@@ -624,6 +949,38 @@ export function planEpisodesByRules(
       }),
     }
   })
+}
+
+/**
+ * 步一规则兜底：没有模型时按原文切分集表，只填标题与梗概，不编造其余字段。
+ *
+ * 有「第 N 集」标记就按标记切（复用 `sliceScriptByEpisodes` 的识别口径，原稿一字不改）；
+ * 没有标记就按句群等分。`goal / conflict / payoff / hook / paywall` 一律不编造。
+ * @param script - 剧本原文。
+ * @param requestedEpisodes - 目标集数（仅无标记时生效；0 / 缺省按字数自动）。
+ * @returns 分集表（空剧本抛错，不返回空表）。
+ * @throws {Error} 剧本为空时。
+ */
+export function outlineEpisodesByRules(script: string, requestedEpisodes = 0): readonly EpisodeOutlineItem[] {
+  const text = script.trim()
+  if (text === '') throw new Error('剧本不能为空：至少需要一句话')
+  const slices = sliceScriptByEpisodes(text)
+  const groups = slices !== undefined
+    ? slices.map(slice => ({ title: slice.title, script: slice.script }))
+    : spread(splitScript(text), clampInt(
+      requestedEpisodes > 0 ? requestedEpisodes : autoCountsForScript(text).episodes,
+      1,
+      MAX_PLAN_EPISODES,
+    )).map(pieces => ({ title: '', script: pieces.join('。') }))
+  return groups
+    .map(group => {
+      const first = splitScript(group.script)[0] ?? ''
+      return {
+        title: (group.title.trim() !== '' ? group.title.trim() : first).slice(0, MAX_OUTLINE_TITLE),
+        card: { logline: first.slice(0, MAX_OUTLINE_LOGLINE) },
+      }
+    })
+    .filter(item => item.card.logline !== '')
 }
 
 /**

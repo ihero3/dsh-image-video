@@ -14,9 +14,9 @@ import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { dirname, join } from 'node:path'
 import {
   newWorkbenchId, normalizeMediaKind, normalizeProjectName, normalizeTaskStatus, WORKBENCH_SCHEMA_VERSION,
-  normalizeKeyframes, normalizeResourceFolder, normalizeResourceKind, normalizeResourceName, normalizeResourceScope,
+  normalizeKeyframes, normalizeResourceFolder, normalizeResourceKind, normalizeResourceName, normalizeResourceScope, normalizeRoleCard,
   type AssetRecord, type MediaKind, type MotionKeyframe, type ProjectRecord, type ResourceKind, type ResourceRecord,
-  type TaskRecord, type TaskStatus,
+  type RoleCard, type TaskRecord, type TaskStatus,
 } from './records.ts'
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
@@ -32,8 +32,8 @@ import { buildImportedEpisode, type EpisodeImportResult } from './episode-import
 import { describeReferences, findAssetReferences, findResourceReferences } from './references.ts'
 import {
   applyReorder, DEFAULT_EPISODE_REF_CATEGORY, emptySegment, EPISODE_REF_CATEGORIES, FIRST_EPISODE_NO, FIRST_ORDER, newEpisode, nextOrder,
-  normalizeEpisodeNo, normalizeEpisodeRefCategory, normalizeEpisodeTitle, normalizeOptionalId,
-  normalizePromptText, normalizeRemark, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
+  normalizeEpisodeNo, normalizeEpisodeRefCategory, normalizeEpisodeCard, normalizeEpisodeTitle, normalizeOptionalId,
+  normalizeCharactersPresent, normalizePromptText, normalizeRemark, normalizeSceneHeading, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
   normalizeShots, type EpisodeAssetRef, type EpisodeInput, type EpisodePatch, type EpisodeRecord,
   type EpisodeRefAction, type EpisodeRefInput, type EpisodeRefCategory, type EpisodeResourceRef,
   type SegmentInput, type SegmentPatch, type SegmentRecord, type StoryboardInput, type StoryboardRecord,
@@ -513,6 +513,8 @@ export class WorkbenchStore {
     assetPath?: string
     /** 多张参考图（`A-3`）：首图为底图。 */
     assetPaths?: readonly string[]
+    /** 角色卡（P1）：只有 `role` 资源用；空对象 = 不写。 */
+    roleCard?: unknown
     keyframes?: unknown
     scope?: unknown
   }): Promise<ResourceRecord> {
@@ -537,6 +539,7 @@ export class WorkbenchStore {
       ...normalizeResourceFolder(input.folder) === undefined ? {} : { folder: normalizeResourceFolder(input.folder) },
       ...input.assetPath === undefined || input.assetPath === '' ? {} : { assetPath: input.assetPath },
       ...input.assetPaths === undefined || input.assetPaths.length === 0 ? {} : { assetPaths: [...input.assetPaths] },
+      ...normalizeRoleCard(input.roleCard) === undefined ? {} : { roleCard: normalizeRoleCard(input.roleCard) },
     }
     document.resources.push(resource)
     document.projects = document.projects.map(candidate =>
@@ -558,6 +561,8 @@ export class WorkbenchStore {
     folder?: string | null
     assetPath?: string | null
     assetPaths?: readonly string[] | null
+    /** 角色卡：传对象整卡替换（空对象 = 清空）、`null` 清除、`undefined` 不改。 */
+    roleCard?: unknown
     /** 轨迹关键帧：传数组整组替换、`null` 清除、`undefined` 不改。 */
     keyframes?: readonly MotionKeyframe[] | null
   }): Promise<ResourceRecord | undefined> {
@@ -577,6 +582,10 @@ export class WorkbenchStore {
           : { folder: normalizeResourceFolder(patch.folder) as string },
       ...patch.assetPath === undefined ? {} : patch.assetPath === null ? { assetPath: undefined as never } : { assetPath: patch.assetPath },
       ...patch.assetPaths === undefined ? {} : patch.assetPaths === null ? { assetPaths: undefined as never } : { assetPaths: [...patch.assetPaths] },
+      ...patch.roleCard === undefined ? {}
+        : patch.roleCard === null ? { roleCard: undefined as never }
+          : normalizeRoleCard(patch.roleCard) === undefined ? { roleCard: undefined as never }
+            : { roleCard: normalizeRoleCard(patch.roleCard) as RoleCard },
       // 轨迹关键帧：换组走宿主统一校验，`null` 清空（仅轨迹资源可无帧）
       ...patch.keyframes === undefined ? {}
         : patch.keyframes === null ? { keyframes: undefined as never }
@@ -589,6 +598,7 @@ export class WorkbenchStore {
     if (mutable.folder === undefined) delete mutable.folder
     if (mutable.assetPath === undefined) delete mutable.assetPath
     if (mutable.assetPaths === undefined) delete mutable.assetPaths
+    if (mutable.roleCard === undefined) delete mutable.roleCard
     if (mutable.keyframes === undefined) delete mutable.keyframes
     document.resources[index] = cleaned
     await this.save(document)
@@ -1349,9 +1359,9 @@ export class WorkbenchStore {
   /**
    * 新建一集；集号缺省取当前最大值 +1（首集是第 0 集）。
    * @param projectId - 剧集 id。
-   * @param input - 可选的标题与集号。
+   * @param input - 可选的标题、集号与分集表卡片。
    * @returns 新建的集。
-   * @throws {Error} 剧集不存在、集号冲突或标题不合法时。
+   * @throws {Error} 剧集不存在、集号冲突或字段不合法时。
    */
   async createEpisode(projectId: string, input: EpisodeInput = {}): Promise<EpisodeRecord> {
     const document = await this.load()
@@ -1363,7 +1373,11 @@ export class WorkbenchStore {
     const no = normalizeEpisodeNo(input.no, nextNo)
     if (siblings.some(episode => episode.no === no)) throw new Error(`第${no}集已存在`)
     const stamp = this.now().toISOString()
-    const episode = newEpisode(projectId, no, normalizeEpisodeTitle(input.title, no), stamp)
+    const card = normalizeEpisodeCard(input.card)
+    const episode: EpisodeRecord = {
+      ...newEpisode(projectId, no, normalizeEpisodeTitle(input.title, no), stamp),
+      ...card === undefined ? {} : { card },
+    }
     document.episodes.push(episode)
     await this.save(document)
     return episode
@@ -1400,6 +1414,7 @@ export class WorkbenchStore {
     }
     const stamp = this.now().toISOString()
     const remark = patch.remark === undefined ? undefined : normalizeRemark(patch.remark)
+    const card = patch.card === undefined ? undefined : normalizeEpisodeCard(patch.card)
     const title = patch.title === undefined
       ? current.title === `第${current.no}集` && no !== current.no ? `第${no}集` : current.title
       : normalizeEpisodeTitle(patch.title, no)
@@ -1408,6 +1423,7 @@ export class WorkbenchStore {
       no,
       title,
       ...patch.remark === undefined ? {} : remark === undefined ? { remark: undefined } : { remark },
+      ...patch.card === undefined ? {} : card === undefined ? { card: undefined } : { card },
       ...patch.script === undefined ? {} : { script: { text: normalizeScriptText(readScriptText(patch.script)), updatedAt: stamp } },
       updatedAt: stamp,
     }
@@ -1554,11 +1570,15 @@ export class WorkbenchStore {
     const videoModel = normalizeOptionalId(input.videoModel, '视频模型')
     const textModel = normalizeOptionalId(input.textModel, '文本模型')
     const skill = skillStackFields(input, 'director 技能')
+    const sceneHeading = normalizeSceneHeading(input.sceneHeading)
+    const charactersPresent = normalizeCharactersPresent(input.charactersPresent)
     const segment: SegmentRecord = {
       ...emptySegment(episodeId),
       order: resolveOrder(input.order, nextOrder(current.segments)),
       durationSec: normalizeSegmentDuration(input.durationSec),
       promptText: normalizePromptText(input.promptText),
+      ...sceneHeading === undefined ? {} : { sceneHeading },
+      ...charactersPresent === undefined ? {} : { charactersPresent },
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
       ...textModel === undefined ? {} : { textModel },
@@ -1588,10 +1608,14 @@ export class WorkbenchStore {
     const videoModel = normalizeOptionalId(patch.videoModel, '视频模型')
     const textModel = normalizeOptionalId(patch.textModel, '文本模型')
     const skill = skillStackFields(patch, 'director 技能')
+    const sceneHeading = patch.sceneHeading === undefined ? undefined : normalizeSceneHeading(patch.sceneHeading)
+    const charactersPresent = patch.charactersPresent === undefined ? undefined : normalizeCharactersPresent(patch.charactersPresent)
     const next: SegmentRecord = {
       ...segment,
       ...patch.promptText === undefined ? {} : { promptText: normalizePromptText(patch.promptText) },
       ...patch.durationSec === undefined ? {} : { durationSec: normalizeSegmentDuration(patch.durationSec) },
+      ...patch.sceneHeading === undefined ? {} : sceneHeading === undefined ? { sceneHeading: undefined } : { sceneHeading },
+      ...patch.charactersPresent === undefined ? {} : charactersPresent === undefined ? { charactersPresent: undefined } : { charactersPresent },
       ...patch.imageModel === undefined ? {} : { imageModel },
       ...patch.videoModel === undefined ? {} : { videoModel },
       ...patch.textModel === undefined ? {} : { textModel },

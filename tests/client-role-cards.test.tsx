@@ -249,6 +249,43 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     expect(host.prompts.find(row => row.name === '林夏' && row.episodeId === 'ep-1')?.text).toBe('林夏：红雨衣、撑伞，冷色路灯')
   })
 
+  it('人设卡五项失焦即写同名角色资源：首次建、再改走更新、清空即删该项', async () => {
+    const { host, view } = await renderRoles()
+    await extractRoles(view)
+    const cardId = view.container.querySelector('[data-role-card-head]')!.getAttribute('data-role-card-head')!
+    const field = (name: string): HTMLTextAreaElement =>
+      view.container.querySelector(`[data-role-card-field="${cardId}-${name}"]`) as HTMLTextAreaElement
+    expect(field('identity')).toBeTruthy()
+
+    field('identity').value = '考古系研究生'
+    fireEvent.blur(field('identity'))
+    await waitFor(() => {
+      expect(host.resources.find(item => item.name === '林夏' && item.kind === 'role')?.roleCard)
+        .toMatchObject({ identity: '考古系研究生' })
+    })
+    expect(host.calls).toContain('resources/create')
+
+    // 第二次改另一项：走更新，不再新建同名资源
+    const before = host.resources.length
+    field('secret').value = '她就是十年前失踪的姐姐'
+    fireEvent.blur(field('secret'))
+    await waitFor(() => {
+      expect(host.resources.find(item => item.name === '林夏')?.roleCard).toMatchObject({
+        identity: '考古系研究生',
+        secret: '她就是十年前失踪的姐姐',
+      })
+    })
+    expect(host.resources.length).toBe(before)
+    expect(host.calls).toContain('resources/update')
+
+    // 清空一项即从卡上删该项，整卡空了才传 null 清字段
+    field('identity').value = ''
+    fireEvent.blur(field('identity'))
+    await waitFor(() => {
+      expect(host.resources.find(item => item.name === '林夏')?.roleCard).toEqual({ secret: '她就是十年前失踪的姐姐' })
+    })
+  })
+
   it('角色卡与提取配置按剧集保存，切集后互不串台', async () => {
     const { host, view } = await renderRoles()
     await extractRoles(view)

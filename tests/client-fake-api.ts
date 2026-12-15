@@ -666,6 +666,7 @@ export function fakeApi(options: {
         ...input.folder === undefined || input.folder === '' ? {} : { folder: input.folder },
         ...input.assetPath === undefined ? {} : { assetPath: input.assetPath },
         ...input.assetPaths === undefined || input.assetPaths.length === 0 ? {} : { assetPaths: [...input.assetPaths] },
+        ...input.roleCard === undefined ? {} : { roleCard: input.roleCard },
         ...input.keyframes === undefined || input.keyframes.length === 0 ? {} : { keyframes: [...input.keyframes] },
       }
       resources.push(resource)
@@ -692,6 +693,10 @@ export function fakeApi(options: {
       if (input.assetPaths !== undefined) {
         if (input.assetPaths === null) delete mutable.assetPaths
         else mutable.assetPaths = [...input.assetPaths]
+      }
+      if (input.roleCard !== undefined) {
+        if (input.roleCard === null) delete mutable.roleCard
+        else mutable.roleCard = input.roleCard
       }
       if (input.keyframes !== undefined) {
         if (input.keyframes === null) delete mutable.keyframes
@@ -727,6 +732,27 @@ export function fakeApi(options: {
       if (found === undefined) throw new Error(`未知的集：${id}`)
       return found
     },
+    // 步二夹具：真实展开由宿主调模型完成，这里只把分集表卡片贴到目标集上。
+    expandEpisode: async input => {
+      const found = input.episodeId === undefined
+        ? undefined
+        : episodeRecords.find(episode => episode.id === input.episodeId)
+      const target = found ?? episodeRecords.find(episode => episode.projectId === input.projectId)
+      if (target === undefined) throw new Error('没有可展开的集')
+      const expanded: EpisodeRecord = { ...target, card: input.outline.card }
+      const index = episodeRecords.indexOf(target)
+      if (index >= 0) episodeRecords[index] = expanded
+      return { episode: expanded, warnings: [] }
+    },
+    rhythmCheck: async () => ({
+      findings: [],
+      checkedEpisodes: 0,
+      skipped: [],
+      limits: {
+        episodeSecMin: 60, episodeSecMax: 180, shotsMin: 15, shotsMax: 30,
+        shotSecMin: 2, shotSecMax: 5, openingHookSec: 3, maxFindingsPerEpisode: 12,
+      },
+    }),
     updateEpisode: async (id, patch) => {
       const index = episodeRecords.findIndex(episode => episode.id === id)
       if (index < 0) throw new Error(`未知的集：${id}`)
@@ -738,6 +764,7 @@ export function fakeApi(options: {
         ...current,
         ...typeof patch.no === 'number' ? { no: patch.no } : {},
         ...typeof patch.title === 'string' ? { title: patch.title } : {},
+        ...patch.card === undefined ? {} : { card: patch.card as EpisodeRecord['card'] },
         script: { text, updatedAt: '2026-11-09T00:00:00.000Z' },
       }
       episodeRecords[index] = updated
@@ -860,6 +887,8 @@ export function fakeApi(options: {
           ...typeof patch.videoModel === 'string' ? { videoModel: patch.videoModel === '' ? undefined : patch.videoModel } : {},
           ...legacySkill,
           ...stackField,
+          ...patch.sceneHeading === undefined ? {} : { sceneHeading: patch.sceneHeading as SegmentRecord['sceneHeading'] },
+          ...patch.charactersPresent === undefined ? {} : { charactersPresent: patch.charactersPresent as SegmentRecord['charactersPresent'] },
           ...patch.refs === undefined ? {} : { refs: patch.refs },
         }
         episodeRecords[index] = {
@@ -942,6 +971,18 @@ export function fakeApi(options: {
     },
     // 资产富化夹具：真实提取 / 建资源 / 补引用由宿主完成，这里只满足契约。
     enrichEpisodeAssets: async () => ({ resources: [], prompts: 0, linkedShots: 0, warnings: [] }),
+    // 步一分集表夹具：按请求集数出几行标题 + 梗概（真实切分由宿主完成）。
+    outlineEpisodes: async input => {
+      const count = Math.max(1, Math.min(12, Math.round(input.episodes ?? 3)))
+      return {
+        episodes: Array.from({ length: count }, (_, index) => ({
+          title: `第${index + 1}集要点`,
+          card: { logline: `第${index + 1}集一句话梗概` },
+        })),
+        warnings: [],
+        source: 'model' as const,
+      }
+    },
     // 剧本结构夹具：按请求的三级数量建集 / 段 / 镜（真实生成由宿主调模型完成）。
     generateEpisodes: async input => {
       const episodeCount = Math.max(1, Math.min(12, Math.round(input.episodes ?? 1)))
@@ -1046,6 +1087,7 @@ export function fakeApi(options: {
               ...typeof entry.dialogue === 'string' ? { dialogue: entry.dialogue } : {},
               ...typeof entry.sound === 'string' ? { sound: entry.sound } : {},
               ...typeof entry.camera === 'string' ? { camera: entry.camera } : {},
+              ...typeof entry.blocking === 'string' ? { blocking: entry.blocking } : {},
               ...typeof entry.finalPrompt === 'string' ? { finalPrompt: entry.finalPrompt } : {},
               // 逐秒帧按真实宿主口径收窄，别在替身里静默丢掉（否则界面用例看不到效果）。
               ...(() => {
@@ -1411,6 +1453,14 @@ export function fakeApi(options: {
           episode: { id: episodeId, no: 1, title: '第1集', script: '', durationSec: 0 },
           segments: [], files: [], missing: [],
         },
+      }
+    },
+    exportScreenplay: async projectId => {
+      calls.push('episodes/export-screenplay')
+      return {
+        path: `/tmp/outputs/screenplay/${projectId}/screenplay.md`,
+        markdown: '# 编剧协作包\n',
+        episodes: episodeRecords.length,
       }
     },
     syncEpisodeWorkflow: async episodeId => {

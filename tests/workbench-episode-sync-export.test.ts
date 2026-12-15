@@ -222,10 +222,13 @@ describe('exportEpisode', () => {
     })
 
     const targetDir = join(await mkdtemp(join(tmpdir(), 'dsh-episode-export-')), 'ep')
+    await store.updateEpisode(episode.id, {
+      card: { logline: '一把伞换一条命', hook: '他会不会回头', paywall: true },
+    })
     const result = await exportEpisode({ store, episodeId: episode.id, targetDir, now: () => new Date(STAMP) })
     const manifest = JSON.parse(await readFile(result.manifestPath, 'utf8')) as {
       formatVersion: number
-      episode: { no: number; durationSec: number }
+      episode: { no: number; durationSec: number; card?: Record<string, string> }
       segments: unknown[]
       files: { assetId: string }[]
       missing: string[]
@@ -233,6 +236,10 @@ describe('exportEpisode', () => {
     expect(manifest.formatVersion).toBe(EPISODE_EXPORT_VERSION)
     expect(manifest.episode.no).toBe(0)
     expect(manifest.episode.durationSec).toBe(10)
+    // 分集表随清单导出，导入才能还原
+    expect(manifest.episode.card).toEqual({
+      logline: '一把伞换一条命', hook: '他会不会回头', paywall: true,
+    })
     expect(manifest.segments).toHaveLength(1)
     expect(manifest.files.map(file => file.assetId)).toEqual([used.id])
     expect(manifest.files.some(file => file.assetId === other.id)).toBe(false)

@@ -1,3 +1,119 @@
+## 新增：编剧协作包导出 + 连续性清单（P2，2026-12-15）
+
+体检报告 9.4 P2：零付费清单模板 + 纯文本导出，全部复用已有数据，不新增字段与画布（报告 13.4 口径）。
+
+- 新模块 [screenplay-export.ts](file:///d:/li/dsh-image-video/src/workbench/screenplay-export.ts)：`buildEpisodeTableMarkdown`（分集卡六字段 + 付费卡点）、`buildCharacterSheetMarkdown`（人设卡五项 + 外观 + 出场集）、`buildSceneTableMarkdown`（场次标头 / 出场角色 / 镜数 / 时长）、`buildContinuityChecklistMarkdown`（谁知道什么 / 道具在谁手 / 服装伤痕 / 时间线，按场次给已有线索）、`buildScreenplayPackMarkdown`（四块合成一份）。缺字段写「—」或「未填」，导出不阻断。
+- 新端点 `episodes/export-screenplay`：把整包写到 `outputs/screenplay/<projectId>/screenplay.md`，零模型、零付费；客户端 `api.exportScreenplay` 与分集表工具栏「导出编剧包」按钮接线，回显落盘路径。
+- 验证：`screenplay-export` 5/5、`rpc-new-endpoints` 28/28（含端点落盘与内容断言）、`client-episode-workspace` 65/65、`rpc-contract-drift` + `workbench-rpc-endpoints` 35/35；两仓 typecheck 0 错。
+
+## 新增：对白结构化 `speaker`（P1，2026-12-15）
+
+体检报告 9.4 P1：把「谁在说」从台词前缀里提成可选字段，拆镜提示词加正反打规则；纯字段 + 提示词，零付费。
+
+- [episodes.ts](file:///d:/li/dsh-image-video/src/workbench/episodes.ts)：`ShotRecord.speaker?`（去空白、空串不写，旧数据零迁移）；`composeFinalPrompt` 在 `dialogue` 前拼「说话人：」，没有 `speaker` 时输出与旧口径逐字节一致。
+- [storyboard-plan.ts](file:///d:/li/dsh-image-video/src/workbench/storyboard-plan.ts)：拆镜系统提示加「对白驱动拆镜：一句台词一个镜头；双人对话过肩 / 反应镜头正反打交替」，JSON 增加 `speaker`，解析、重建与改写提示词同步带上。
+- [episode-plan.ts](file:///d:/li/dsh-image-video/src/workbench/episode-plan.ts)：生成剧本 / 单集展开的提示词与解析同样支持 `speaker`（含 JSON 示例）。
+- [rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts)：生成落库时用 `splitGeneratedDialogue` 收尾——模型只给「林夏：你来了」这类前缀时，复用 [dub-lines.ts](file:///d:/li/dsh-image-video/src/workbench/dub-lines.ts) 的 `splitDialogue` 拆出 `speaker` 并洗掉前缀；配音行优先读 `speaker`，没有才从前缀解析。
+- 界面：分镜详情与表格新增「说话人」输入（`shotFieldSpeaker`，中英文案），跟着 `storyboards/save` 落库。
+- 验证：`episode-plan` 31/31、`episode-shot-fields` 10/10、`storyboard-plan` 6/6、`dub-lines` 14/14、`workflow-storyboard-node` 12/12、`host-episode-expand` 4/4、`host-episode-outline` 5/5、`rpc-episode-generate-order` 6/6、`client-episode-workspace` 65/65、`client-i18n` 4/4、`store-write-batching` 4/4、`frame-prompt` 9/9；两仓 typecheck 0 错。
+
+## 新增：单集目标时长 `episodeTargetSec`（P0，2026-12-15）
+
+体检报告 9.4-2：单集时长要把「一集多长」变成一等输入，修掉 15 秒/镜与「一集 3 分钟是假象」。纯参数与规则改动，零付费。
+
+- [episode-plan.ts](file:///d:/li/dsh-image-video/src/workbench/episode-plan.ts)：`EpisodePlanRequest.episodeTargetSec`（`MIN/MAX_EPISODE_TARGET_SEC` 30–300、`EPISODE_TARGET_SEC_PRESETS` 60/90/120）、`normalizeEpisodeTargetSec`、`shotsForEpisodeTarget`（时长 ÷ 每镜秒数 → 每段镜数）。给了目标且没手填镜数时 `countsOf` 用反推值，解析层按此封顶、漏写 `durationSec` 按均镜兜底；`durationRuleOf` 把提示词约束从「每镜几秒」改成「全集合计接近目标（±10%）」并标注「估算，未拍摄 / 未实测」。
+- 默认镜长 `DEFAULT_PLAN_SHOT_SEC` 6 → 4 秒（短剧 3–5 秒预设）；`splitScriptIntoSegments` 时长由 `ceil(字数/12) × 秒` 改为 `max(4, ceil(字数/250)) × 秒`，与 `AUTO_CHARS_PER_SHOT` 对齐，120 字段落不再判成 60 秒再摊成 15 秒/镜。
+- [rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts)：`episodes/generate` / `episodes/expand` 读取 `episodeTargetSec`（不计入 `manualOverride`，只填目标不锁集 / 段数量）；`warnTargetDeviation` 对合计偏差 >10% 的集只记 warning，不改结构。
+- 界面：[PipelineCard.tsx](file:///d:/li/dsh-image-video/src/client/PipelineCard.tsx) 与 [EpisodeWorkspace.tsx](file:///d:/li/dsh-image-video/src/client/panels/EpisodeWorkspace.tsx) 分集表工具栏各加「单集目标时长（秒）」输入，摘要回显；中英文案含估算说明。
+- 验证：`episode-plan` 30/30（+4 例）、`client-pipeline-card` 14/14、`client-episode-workspace` 65/65、`host-episode-expand` 4/4、`host-episode-outline` 5/5、`rpc-episode-generate-order` 4/4、`rpc-contract-drift` / `workbench-rpc-endpoints` 绿；两仓 typecheck 0 错。
+
+## 新增：剧集模板竖屏 9:16 + 内置制作技能补短剧口径（P0，2026-12-15）
+
+体检报告 9.4-3：一处常量 + 一条技能，对齐短剧形态。
+
+- [drama.ts](file:///d:/li/dsh-image-video/src/workbench/drama.ts#L42-L43)：`drama-series` 模板分镜 `ratio` 由 `16:9` 改 `9:16`，模板一建即竖屏。
+- [skills.ts](file:///d:/li/dsh-image-video/src/workbench/skills.ts#L164-L188)：内置 `builtin-production-short-drama` 不新增重复技能，补齐短剧编剧口径——分集表字段（`title/logline/goal/paywall` + 原有 hook/conflict/payoff）、场次标头（拆镜前按场次给 `sceneHeading` 与 `charactersPresent`，日夜 / 内外景场次继承、不逐镜重复）、对白与动作写法（一镜一句为主、双人对话过肩 / 反应镜头正反打、台词只进 `dialogue`、动作只写可拍的外部动作）。
+- 验证：`drama-template` 4/4（+1 例断言 `ratio === '9:16'`）、`workbench-skills` 11/11（+1 例断言内置 prompt 含 `logline / sceneHeading / 正反打`）、`workflow-templates` 6/6；两仓 typecheck 0 错。
+- 已知既有问题：相邻仓 `seed.generated.json` 仍只有 4 条内置技能（production 那条在 `4084676` 已入库），需在种子仓重跑 `scripts/export-skill-library-seed.mjs`，`skill-seed-parity` 才会转绿。
+
+## 新增：分镜站位 `blocking` + 短语预设（含镜头语言，P2，2026-12-15）
+
+体检报告 13.1 / 13.2 的结论：**不做** 3×3 拖拽九宫格（生成模型不消费坐标），也不做焦距 / 光圈 / 胶片后缀字段（模型吃自然语言）；保留一个短文本站位字段 + 短语，另配一组镜头语言短语。
+
+- [shot-phrases.ts](file:///d:/li/dsh-image-video/src/workbench/shot-phrases.ts)：`BLOCKING_PRESETS`（双人对峙 / 反打 / 前后景 / 合围 / 高低差 / 背对背）、`LENS_LANGUAGE_PRESETS`（35mm 浅景深 / 50mm / f/1.8 / 85mm 压缩 / 胶片颗粒 / 手持）、`appendPhrase`（追加去重）、`blockingLine`（空站位返回空串）。
+- [episodes.ts](file:///d:/li/dsh-image-video/src/workbench/episodes.ts)：`ShotRecord.blocking?` 走 `normalizeShotMeta`（去空白、超长拒绝、空串不写）；`composeFinalPrompt` 在运镜之后追加「站位」，`GENERATED_FINAL_PROMPT_LABELS` 同步。
+- 工作流：`STORYBOARD_PROMPT_LABELS.blocking` 与 `composeStoryboardPrompt` 同口径；分镜 / 生成节点的参数与 `shotFieldsSignature`、`REVERSIBLE_SHOT_FIELDS` 都带上站位，画布改站位会触发回写。
+- 界面：[EpisodeWorkspace.tsx](file:///d:/li/dsh-image-video/src/client/panels/EpisodeWorkspace.tsx) 分镜详情与表格多出「站位」输入，下面两排短语按钮（站位 / 镜头语言）只把文本插进对应字段（站位不做坐标绑定，镜头语言插进运镜）；单镜与一键生成把站位并进这一镜的生成提示词。
+- 验证：`shot-phrases` 4/4、`episode-shot-fields` 7/7、`workflow-storyboard-node` 12/12、`client-episode-workspace` 65/65、`client-i18n` 4/4、两仓 typecheck 0 错。
+
+## 新增：角色卡字段 `roleCard`（P1 数据底座 + 提示词注入 + 界面，2026-12-15）
+
+短剧反转靠信息差：角色只有定妆外观撑不起人物。新增可选角色卡，`note` 保持只放外观（进画图提示词），角色卡只进文字创作提示词。
+
+- [records.ts](file:///d:/li/dsh-image-video/src/workbench/records.ts#L147-L224)：`RoleCard{identity?,goal?,secret?,relation?,twistIdentity?}`、`normalizeRoleCard`（每项 ≤200 字、去空白、空串不写、整卡全空 = 未填）、`describeRoleCards`（只挑有卡的角色拼成「角色卡（人物动机与信息差以此为准）」段，没人有卡时返回空串）。
+- `ResourceRecord.roleCard?`：只有 `role` 资源用；旧数据缺省不写、零迁移。`resources/create` / `resources/update` 支持写入（`null` 清除、不传保留），API-SURFACE 同步。
+- 提示词注入：`buildOutlinePrompt` / `buildEpisodePlanPrompt` / `buildEpisodeExpandPrompt` 新增可选角色卡段，宿主在分集表、一次生成、单集展开三处按项目资源注入；旧工程没有角色卡时提示词逐字节不变。
+- 角色卡界面：[RoleCardsPanel.tsx](file:///d:/li/dsh-image-video/src/client/panels/RoleCardsPanel.tsx) 每张卡新增「人设卡」五项输入，失焦即写同名角色资源（无则建、有则改、单项清空即删该项、整卡空传 `null`）；本面板记住刚写的资源 id 与人设卡，连续改多项不会重复建条，也不用等父级刷新 `existing`。
+- 验证：`role-card` 4/4（归一 / 拒收 / 拼装 / 存储往返）、`client-role-cards` 8/8（人设卡首次建 / 再改走更新 / 清空删项）、`host-episode-outline` 5/5 与 `host-episode-expand` 4/4（假 llm 断言提示词含角色卡且不含外观 `note`）；两仓 typecheck 0 错。
+
+## 新增：场次标头 `sceneHeading` + 出场角色（数据底座，2026-12-15）
+
+按体检报告 P1「场次字段」落地：日夜 / 内外景是**场次属性**不是镜头属性，写在分段上，镜头自然继承，不再逐镜重复。
+
+- [episodes.ts](file:///d:/li/dsh-image-video/src/workbench/episodes.ts)：`SceneHeading{intExt?,location?,timeOfDay?}`、`SegmentRecord.sceneHeading?` / `charactersPresent?`、`normalizeSceneHeading` / `normalizeCharactersPresent`。内外景与日夜接受 `内景 / 外景 / 内外景`、`日 / 夜 / 黎明 / 黄昏` 等别名并归一成英文枚举；地点 ≤40 字、角色去重 ≤12 个、单项 ≤20 字；缺省不写，旧数据零迁移。
+- 存储：`createSegment` / `updateSegment` 读写两字段；`updateSegment` 传 `{}` / `[]` 即清空、不传不动。
+- 生成：步一 / 步二提示词要求每个分段给出 `sceneHeading` 与 `charactersPresent`，并明确镜头不重复写日夜；`parseEpisodePlan` 宽松解析（非法只丢该字段，不废整段），`materializeEpisodePlan` 落库时带上。
+- 往返：单集 `episode.json` 导出直接包含分段字段，导入按同一套归一化还原。
+- 界面：分段展开后的正文区新增「场次」行——内外景 / 地点 / 时间（日 / 夜 / 黎明 / 黄昏）/ 出场角色，选择即存、文本失焦即存，清空即「未标场次」；脚本与导入导出共用同一套归一化。
+- 验证：`episode-plan` 26/26（含场次归一与非法字段丢弃）、`workbench-episodes` 10/10（含别名归一、清空、非法拒收）、import / export 12/12、`client-episode-workspace` 64/64（+1 例：改内外景 / 地点 / 时间 / 出场角色后宿主记录同步）；两仓 typecheck 0 错。
+
+## 新增：节奏体检 `episodes/rhythm-check` + 界面面板（2026-12-15）
+
+纯规则、零模型、零网络：只查结构存在性，输出可照做的提示，不给分数、不阻断生成 / 导出。
+
+- [rhythm-check.ts](file:///d:/li/dsh-image-video/src/workbench/rhythm-check.ts)：`RHYTHM_LIMITS`（60–180 秒 / 15–30 镜 / 2–5 秒 / 黄金前 3 秒 / 每集最多 12 条）、`RhythmFinding` / `RhythmReport`、`checkRhythm(episodes, {singleEpisode?})`。9 条规则：时长、镜数、平均镜长、全等长、开场 3 秒节拍、集尾收束、钩子缺失（warn）、爽点缺失（hint）、全剧付费卡点（hint）。没有 `card` 的集只进 `skipped`，不拿缺表当缺钩子；空集不计入 `checkedEpisodes`；单集模式不评估全剧付费卡点。
+- 宿主 `episodes/rhythm-check`：读 `store.listEpisodes` 后按集号排序透传，零模型调用。
+- 界面：本集工作区新增「节奏体检」块——跑一次即列出 findings（缺项 / 提示两级，按集分组内联 message），`skipped` 折叠展示，空结果显示「未发现结构缺项」。
+- 验证：`rhythm-check` 11/11（区间 / 均匀病 2 vs 3 / 开场 beats 与台词 fallback / 集尾 / 无卡 skipped / 空集 / 付费卡点整项目 vs 单集 / limits 透出）、`host-episode-outline` +1 例断言端点零模型调用、`client-episode-workspace` +1 例（跑体检并显示空状态）；typecheck 0 错。
+
+## 新增：分集表界面接线（插件，2026-12-15）
+
+- 本集工作区新增「分集表（先定表）」折叠块：集数留空按剧情自动 / 手填，`生成分集表` 走 `episodes/outline`，**只出草稿不落库**；草稿行内可改标题与梗概，「更多字段」里改目标 / 矛盾 / 爽点 / 钩子 / 付费卡点。
+- 每行「展开成本集」走 `episodes/expand` 落库并刷新集列表，成功后该行标「已展开」，失败恢复按钮且不丢行内容；没选文本模型时提示并请求登录，规则兜底的 warnings 直接列在块内。
+- 验证：`client-episode-workspace` 62/62（+1 例：生成 3 行草稿且展开前不写库 / 展开后卡片落库并禁用按钮）、`client-i18n` 4/4、`client-modern-theme` 18/18、`client-episodes` 5/5；typecheck 0 错。
+
+## 修复：`episodes/generate` 旧 `skillId` 不再落到新记录（宿主，2026-12-15）
+
+多技能改造后只有显式 `skillIds` 才写记录字段，旧 payload 只给 `skillId` 时连旧字段也丢了，`rpc-new-endpoints` 断言 `segment.skillId` 因此变红。现按「旧 payload 行为不变」补回：有 `skillIds`（含空数组）走新字段，没有则把旧 `skillId` 原样写到新记录；`rpc-new-endpoints` 另两例是集标题已统一加「第 N 集：」前缀，按现状更新期望。验证：`rpc-new-endpoints` 27/27、`host-skill-stack` 8/8、typecheck 0 错。
+
+## 新增：分集表步二 `episodes/expand`（宿主 + 插件，2026-12-15）
+
+按已确认的分集表展开**一集**：卡片值原样进提示词，正文必须完成目标、撞上矛盾、兑现爽点、落在钩子上。
+
+- 纯函数 `buildEpisodeExpandPrompt`：分集表六字段逐条写进提示词（含「付费卡点集：是/否」），段 / 镜数量与每镜时长沿用 `manualOverride` 口径；顶层骨架与 `card` 要求给同一份值。
+- 宿主 `episodes/expand`：`outline` 走 `normalizeEpisodeCard` 校验（梗概必填）；标题用分集表行（落库加「第 N 集：」前缀）；解析复用 `parseEpisodePlan`（外层已是单元素 `episodes` 数组），落库复用 `materializeEpisodePlan`，卡片原样落库、顶层 `hook/conflict/payoff` 从卡片回填；**不回落规则**，没模型 / 模型失败都如实报错且不落库。
+- 客户端：`api.expandEpisode` + `ExpandEpisodeInput/Result` 类型与测试替身。
+- 验证：`host-episode-expand` 4/4（假 llm 断言 prompt 含六字段与技能正文、标题与卡片落库、三种报错路径）、`episode-plan-outline` 9/9、`host-episode-outline` 4/4；typecheck 0 错。
+
+## 新增：分集表步一 `episodes/outline`（宿主 + 插件，2026-12-15）
+
+分集表从「生成整棵结构时顺带」拆出独立一步：只出表、不写正文、不落库，用户改完再逐集展开。
+
+- 纯函数：`buildOutlinePrompt`（只要求 `title + card` 六字段，集数自动给区间 / 手填给硬要求）、`parseEpisodeOutline`（围栏与前后缀容错、超 12 集截断、缺标题且缺梗概丢弃、`paywall` 非布尔只丢字段）、`outlineEpisodesByRules`（有「第 N 集」标记按标记切，否则句群等分；只填标题与梗概，不编造其余字段）。
+- 宿主 `episodes/outline`：复用 `resolveProductionSkillStack` 注入制作技能；有模型走模型，无模型有剧本走规则并 warning，只有创意没模型如实报错；模型失败且有剧本回落规则并记录原因。
+- 客户端：`api.outlineEpisodes` + `OutlineEpisodesInput/Result` 类型；宿主与客户端字典未新增界面入口（界面接线属步二）。
+- 验证：`episode-plan-outline` 9/9、`host-episode-outline` 4/4（假 llm 断言真实 prompt）、`rpc-contract-drift` 绿；typecheck 0 错。
+
+## 新增：分集表卡片一等数据结构（插件 + 宿主，2026-12-15）
+
+按 `docs/分集表与节奏体检详细设计.md` 的 P0-1 数据底座先落地卡片本身：`EpisodeRecord.card?: EpisodePlanCard`（`logline` 必填，`goal / conflict / payoff / hook / paywall` 可选），字段命名沿用既有编剧骨架，不另设 `obstacle / twist` 别名。旧工程无 `card` 时读写都按「没有卡」处理，不做迁移。
+
+- 存储：`createEpisode` / `updateEpisode` 支持 `card`，`card:null` 清空、不传不动；`logline` 为空、单字段超 200 字、`paywall` 非布尔一律拒收并给出可照做的报错。
+- 生成：`buildEpisodePlanPrompt` 追加可选 `card`，`parseEpisodePlan` 读卡片并与顶层 `hook / conflict / payoff` 双向同步（顶层优先）；`materializeEpisodePlan` 合并后写卡，`remark` 骨架文本保持现状。
+- 界面：本集工作区新增「分集表」折叠块（梗概 / 目标 / 核心矛盾 / 爽点兑现 / 集尾钩子 / 付费卡点），失焦即走 `episodes/update` 落库；全空时传 `card:null` 清空。
+- 往返：单集 `episode.json` 导出带 `card`，导入按同一套归一化还原；项目包不含集记录，无需改动。
+- 验证：`episode-plan` 25/25、`workbench-episodes` 9/9、`workbench-episode-import` 3/3、`workbench-episode-sync-export` 9/9、`client-episode-workspace` 61/61；typecheck 0 错。步一 `episodes/outline` / 步二 `episodes/expand` / 节奏体检仍按设计单后续落地。
+
 ## 修复：创作类端点误按 `director` 校验技能，默认制作技能被跳过（宿主，2026-12-15）
 
 P1 按设计单给各端点写死 kind 白名单时，把拆段 / 分镜 / 逐秒帧 / 提示词改写 / 一键编排仍限定为 `director`；而 9672251「技能下拉统一」后界面所有选择器读的是 `production` 库（变量名仍叫 `directorSkills`，内置「短剧全流程制作导演」也在其中）。结果选中制作技能会被当作异 kind 跳过，提示词改写更会因「没有可用技能」直接报错。现统一为 `CREATIVE_SKILL_KINDS = ['production','director']`（创作类全接受 production + 历史 director，`prompts/extract` 仍只认 `reverse`）。

@@ -60,6 +60,16 @@ describe('storyboard prompt composition', () => {
     expect(composeStoryboardPrompt({ prompt: '   ' })).toBe('')
   })
 
+  it('composes blocking right after camera and only when it is filled', () => {
+    const composed = composeStoryboardPrompt({
+      shotSize: '特写', lighting: '', dialogue: '', sound: '', camera: '推镜',
+      blocking: '双人对峙，相距一步', prompt: '分镜提示词：夜景',
+    })
+    expect(composed).toBe('景别：特写\n运镜：推镜\n站位：双人对峙，相距一步\n分镜提示词：夜景')
+    expect(composeStoryboardPrompt({ camera: '推镜', prompt: '夜景' }))
+      .toBe(composeStoryboardPrompt({ camera: '推镜', blocking: '  ', prompt: '夜景' }))
+  })
+
   it('sync prompt text keeps the same labels as the script final prompt', () => {
     expect(storyboardPromptText('夜景', '推进')).toBe('分镜提示词：夜景\n视频提示词：推进')
   })
@@ -132,6 +142,29 @@ describe('episode → storyboard graph', () => {
     expect(flow.nodes.some(node => node.id === 'ref-shot-1-ast-1')).toBe(false)
     // 加了引用节点后整图依然通过校验：asset 端口与 image/media 都兼容
     expect(validateWorkflow(flow.nodes, flow.edges).ok).toBe(true)
+  })
+
+  it('站位跟着三节点走，并从画布回写到镜头', () => {
+    const episode = makeEpisode()
+    const shot = episode.storyboards[0]!.shots[0]!
+    const withBlocking: EpisodeRecord = {
+      ...episode,
+      storyboards: [{ ...episode.storyboards[0]!, shots: [{ ...shot, blocking: '双人对峙，相距一步' }] }],
+    }
+    const flow = buildEpisodeWorkflow(withBlocking)
+    for (const kind of ['storyboard', 'image-generate', 'video-generate'] as const) {
+      expect(flow.nodes.find(node => node.kind === kind)?.params.blocking).toBe('双人对峙，相距一步')
+    }
+    const storyboard = flow.nodes.find(node => node.kind === 'storyboard')!
+    expect(composeStoryboardPrompt(storyboard.params)).toContain('站位：双人对峙，相距一步')
+    expect(collectShotFieldPatches({ ...flow, nodes: [storyboard] }).get('shot-1')?.blocking)
+      .toBe('双人对峙，相距一步')
+    // 画布上改站位也算「改过分镜字段」，需要触发回写
+    const before = shotFieldsSignature(flow.nodes)
+    const edited = flow.nodes.map(node => node.kind === 'storyboard'
+      ? { ...node, params: { ...node.params, blocking: '前后景' } }
+      : node)
+    expect(shotFieldsSignature(edited)).not.toBe(before)
   })
 
   it('signature reacts to storyboard input edits', () => {

@@ -12,11 +12,12 @@
  *
  * @module dsh-image-video/client/panels/RoleCardsPanel
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PromptRecord, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { WorkbenchOptions } from '../../workbench-contract.ts'
-import type { MediaKind, ResourceRecord } from '../../workbench/records.ts'
+import type { MediaKind, ResourceRecord, RoleCard as ResourceRoleCard, RoleCardField } from '../../workbench/records.ts'
+import { ROLE_CARD_FIELDS } from '../../workbench/records.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { readAssetDragData } from '../asset-drag.ts'
@@ -51,6 +52,15 @@ export interface RoleCardsPanelProps {
 /** 场景裁剪的默认框：归一化 0..1。 */
 const DEFAULT_CROP = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }
 
+/** 人设卡五字段的中英文案键。 */
+const ROLE_FIELD_LABEL: Readonly<Record<RoleCardField, WorkbenchLocaleKey>> = {
+  identity: 'roleFieldIdentity',
+  goal: 'roleFieldGoal',
+  secret: 'roleFieldSecret',
+  relation: 'roleFieldRelation',
+  twistIdentity: 'roleFieldTwist',
+}
+
 /** 产物路径 → 浏览器可访问的缩略图地址（宿主把 outputs 挂在 /outputs）。 */
 function thumbSrc(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path
@@ -71,6 +81,12 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
   const [library, setLibrary] = useState<readonly PromptRecord[]>([])
   const canGenerate = projectId !== undefined && projectId !== '' && episodeId !== undefined && episodeId !== ''
   const canWritePrompt = canGenerate && promptModel !== undefined
+  /**
+   * 本面板刚写过的角色资源（角色名 → 资源 id 与人设卡）。
+   * 父级刷新 `existing` 要等一次往返；连续在多个字段里失焦时先认这份，
+   * 免得同一角色被建出两条资源，或者丢掉刚填的项。
+   */
+  const writtenRoles = useRef(new Map<string, { id: string, roleCard?: ResourceRoleCard }>())
 
   // 库内容随提取/生成变化：每次本集变了就重拉，不用给父级加刷新协议
   useEffect(() => {
@@ -93,6 +109,45 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
 
   const patch = (id: string, change: Partial<RoleCard>): void => {
     onChange(cards.map(card => card.id === id ? { ...card, ...change } : card))
+  }
+
+  /**
+   * 人设卡写到同名角色资源：已有就改，没有就建一条（与出图共用同一条资源，不重复建）。
+   * 单项清空即删该项；整卡清空传 `null`，宿主据此删字段。
+   */
+  const saveRoleCard = async (card: RoleCard, field: RoleCardField, raw: string): Promise<void> => {
+    if (projectId === undefined) { onNotice(t('roleCardNeedsProject'), 'error'); return }
+    const found = existing.find(resource => resource.kind === 'role' && resource.name === card.name)
+    // 父级刷新 existing 需要一次往返：刚写过的先认这份，免得同一角色被建出两条资源、或丢了刚填的项
+    const remembered = found === undefined ? writtenRoles.current.get(card.name) : undefined
+    let knownId = found?.id ?? remembered?.id
+    const next: Record<string, string> = { ...(found?.roleCard ?? remembered?.roleCard ?? {}) }
+    const value = raw.trim()
+    if (value === '') delete next[field]
+    else next[field] = value
+    const roleCard = Object.keys(next).length === 0 ? null : next as ResourceRoleCard
+    try {
+      if (knownId === undefined) {
+        const resource = await api.createResource({
+          projectId,
+          kind: 'role',
+          name: card.name,
+          ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
+          ...roleCard === null ? {} : { roleCard },
+        })
+        knownId = resource.id
+      } else {
+        await api.updateResource({ id: knownId, roleCard })
+      }
+      writtenRoles.current.set(card.name, {
+        id: knownId,
+        ...roleCard === null ? {} : { roleCard },
+      })
+      await onCreated()
+      onNotice(t('roleCardSetupSaved').replace('{name}', card.name), 'info')
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+    }
   }
 
   /**
@@ -267,6 +322,8 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
           <div className="iv-sb-list" data-role-card-list="true">
             {cards.map((card, index) => {
               const isCollapsed = collapsed.has(card.id)
+              // 人设卡挂在同名角色资源上（与出图共用一条），这里只读回填，保存走失焦
+              const roleResource = existing.find(resource => resource.kind === 'role' && resource.name === card.name)
               return (
                 <div className="iv-sb-seg" data-role-card={card.id} key={card.id}>
                   <div
@@ -306,6 +363,24 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                           onChange={event => { patch(card.id, { defaultPrompt: event.target.value }) }}
                         />
                       </label>
+                      {/* 人设卡：动机与信息差，只进文字提示词（外观仍留在上一栏的默认值里） */}
+                      <div className="iv-role-card-setup" data-role-card-setup={card.id}>
+                        <span className="iv-meta">{t('roleCardSetupTitle')}</span>
+                        <div className="iv-role-card-fields">
+                          {ROLE_CARD_FIELDS.map(field => (
+                            <label key={field} className="iv-sb-field">
+                              <span className="iv-meta">{t(ROLE_FIELD_LABEL[field])}</span>
+                              <textarea
+                                className="iv-input"
+                                rows={2}
+                                defaultValue={roleResource?.roleCard?.[field] ?? ''}
+                                data-role-card-field={`${card.id}-${field}`}
+                                onBlur={event => { void saveRoleCard(card, field, event.target.value) }}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
                       {/* 反向取用：本集提示词库 → 角色卡默认值（生成提示词之外的另一种来源） */}
                       {library.length === 0 ? null : (
                         <label className="iv-sb-field">

@@ -37,7 +37,7 @@ export function episodeWorkflowId(episodeId: string): string {
 export function shotFieldsSignature(
   nodes: readonly { readonly kind: string; readonly params: Readonly<Record<string, string | number | boolean>> }[],
 ): string {
-  const fields = ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'duration', 'prompt', 'ratio', 'size'] as const
+  const fields = ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'blocking', 'duration', 'prompt', 'ratio', 'size'] as const
   return nodes
     .filter(node => node.kind === 'storyboard' || node.kind === 'image-generate' || node.kind === 'video-generate')
     .map(node => {
@@ -109,6 +109,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       dialogue: shot.dialogue ?? '',
       sound: shot.sound ?? '',
       camera: shot.camera ?? '',
+      blocking: shot.blocking ?? '',
     }
     // image/video 节点保留同一份字段副本：既有工作流、手工加的节点与反向回写都还认它。
     // 提示词副本是同步那一刻的全量文本（老图里还留着一份 `finalPrompt` 由 normalizeGraph 折进来），
@@ -121,6 +122,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       dialogue: shot.dialogue ?? '',
       sound: shot.sound ?? '',
       camera: shot.camera ?? '',
+      blocking: shot.blocking ?? '',
     }
     nodes.push({
       id: storyboardId,

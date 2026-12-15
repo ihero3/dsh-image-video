@@ -53,22 +53,26 @@ describe('planStoryboard', () => {
 describe('storyboard model plan', () => {
   it('asks for and parses the structured shot fields, then composes the final prompt', () => {
     const prompt = buildStoryboardStepPrompt('shots', { script: '雨夜街头，小雨撑伞走来。' })
-    for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera']) {
+    for (const field of ['shotSize', 'lighting', 'speaker', 'dialogue', 'sound', 'camera']) {
       expect(prompt.system).toContain(field)
     }
+    // 对白驱动拆镜：一句话一个镜头，双人对话用正反打（体检报告 9.4 P1）
+    expect(prompt.system).toContain('正反打')
     const raw = JSON.stringify([{
       shot: '小雨撑伞走来',
       roles: [], props: [], scene: '',
       action: '撑伞走来', camera: '缓慢推近',
-      shotSize: '中景', lighting: '冷蓝月光', dialogue: '', sound: '雨声',
+      shotSize: '中景', lighting: '冷蓝月光', speaker: '小雨', dialogue: '你来了', sound: '雨声',
     }])
     const draft = parseStoryboardDrafts(raw)[0]!
     expect(draft.shotSize).toBe('中景')
+    expect(draft.speaker).toBe('小雨')
     expect(draft.sound).toBe('雨声')
     const shot = assembleStoryboardShots({ roles: [], props: [], scenes: [] }, [draft])[0]!
     expect(shot.lighting).toBe('冷蓝月光')
     expect(shot.finalPrompt).toContain('光照氛围：冷蓝月光')
     expect(shot.finalPrompt).toContain('运镜：缓慢推近')
     expect(shot.finalPrompt).toContain('音效：雨声')
+    expect(shot.finalPrompt).toContain('对白/旁白：小雨：你来了')
   })
 })

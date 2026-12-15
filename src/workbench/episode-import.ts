@@ -16,8 +16,8 @@
 
 import { WORKBENCH_SCHEMA_VERSION, newWorkbenchId } from './records.ts'
 import {
-  DEFAULT_EPISODE_REF_CATEGORY, FIRST_ORDER, normalizeEpisodeNo, normalizeEpisodeRefCategory,
-  normalizeEpisodeTitle, normalizeOptionalId, normalizePromptText, normalizeScriptText,
+  DEFAULT_EPISODE_REF_CATEGORY, FIRST_ORDER, normalizeCharactersPresent, normalizeEpisodeCard, normalizeEpisodeNo, normalizeEpisodeRefCategory,
+  normalizeEpisodeTitle, normalizeOptionalId, normalizePromptText, normalizeSceneHeading, normalizeScriptText,
   normalizeSegmentDuration, normalizeSegmentRefs, normalizeShots,
   type EpisodeAssetRef, type EpisodeRecord, type EpisodeRefCategory,
   type EpisodeResourceRef, type SegmentRecord, type StoryboardRecord,
@@ -104,6 +104,7 @@ export function buildImportedEpisode(input: {
   const script = normalizeScriptText(source['script'])
   const title = normalizeEpisodeTitle(source['title'], no)
   const remark = normalizeOptionalId(source['remark'], '集备注')
+  const card = normalizeEpisodeCard(source['card'])
 
   const rawSegments = raw['segments']
   if (!Array.isArray(rawSegments)) throw new Error('清单 segments 必须是数组')
@@ -118,6 +119,8 @@ export function buildImportedEpisode(input: {
     const textModel = normalizeOptionalId(entry['textModel'], '分段文本模型')
     const skillId = normalizeOptionalId(entry['skillId'], '分段技能')
     const oldStoryboardId = normalizeOptionalId(entry['storyboardId'], `segments[${index}].storyboardId`)
+    const sceneHeading = normalizeSceneHeading(entry['sceneHeading'])
+    const charactersPresent = normalizeCharactersPresent(entry['charactersPresent'])
     const segment: SegmentRecord = {
       id: newId,
       episodeId,
@@ -125,6 +128,8 @@ export function buildImportedEpisode(input: {
         ? entry['order'] : index + FIRST_ORDER,
       durationSec: normalizeSegmentDuration(entry['durationSec']),
       promptText: normalizePromptText(entry['promptText']),
+      ...sceneHeading === undefined ? {} : { sceneHeading },
+      ...charactersPresent === undefined ? {} : { charactersPresent },
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
       ...textModel === undefined ? {} : { textModel },
@@ -185,6 +190,7 @@ export function buildImportedEpisode(input: {
     no,
     title,
     ...remark === undefined ? {} : { remark },
+    ...card === undefined ? {} : { card },
     script: { text: script, updatedAt: stamp },
     segments,
     storyboards,

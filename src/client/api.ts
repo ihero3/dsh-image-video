@@ -8,7 +8,7 @@
  */
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
-import type { AssetRecord, MediaKind, MotionKeyframe, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord } from '../workbench/records.ts'
+import type { AssetRecord, MediaKind, MotionKeyframe, ProjectRecord, ResourceKind, ResourceRecord, RoleCard, TaskRecord } from '../workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../workbench/workflow.ts'
 import type {
   EpisodeAssetRef, EpisodeInput, EpisodePatch, EpisodeRecord, EpisodeRefAction, EpisodeRefInput,
@@ -25,6 +25,9 @@ import type { LocalSyncSnapshot, SyncBaseRecord } from '../workbench/project-syn
 import type { ImportResult as PackageImportResult, PackageInspection } from '../workbench/package.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
+import type { ScreenplayExportResult } from '../workbench/screenplay-export.ts'
+import type { EpisodeOutlineItem } from '../workbench/episode-plan.ts'
+import type { RhythmReport } from '../workbench/rhythm-check.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
 import type { PipelineMode, PipelineShot } from '../workbench/pipeline.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
@@ -246,6 +249,8 @@ export interface StoryboardShot {
   /** 分镜表结构化字段与最终提示词：生成路径会尽量带上，老规则/老数据可能没有。 */
   readonly shotSize?: string
   readonly lighting?: string
+  /** 说话人（对白结构化）：模型给了才写，配音行优先用它。 */
+  readonly speaker?: string
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
@@ -721,6 +726,11 @@ export interface GenerateEpisodesInput {
   readonly shots?: number
   /** 每镜时长（秒）。 */
   readonly shotDurationSec?: number
+  /**
+   * 单集目标时长（秒）：给了就按「时长 ÷ 每镜秒数」反推镜数，
+   * 并要求全集合计镜头时长贴近它（±10%）。缺省表示不按时长约束。
+   */
+  readonly episodeTargetSec?: number
   /** 新分段继承的图片 / 视频模型与导演 Skill。 */
   readonly imageModel?: string
   readonly videoModel?: string
@@ -772,6 +782,71 @@ export interface SuggestEpisodeCountsInput {
   readonly brief?: string
   readonly provider: string
   readonly model: string
+}
+
+/** 步一：剧本 / 一句话创意 → 分集表（不落库，界面改完再逐集展开）。 */
+export interface OutlineEpisodesInput {
+  readonly projectId?: string
+  /** 已有剧本；按原文划集，不改写剧情。 */
+  readonly script?: string
+  /** 一句话创意：剧本为空时由模型先想分集表。 */
+  readonly brief?: string
+  /** 期望集数；缺省按剧情自动（模型）或按字数（规则兜底）。 */
+  readonly episodes?: number
+  readonly provider?: string
+  readonly model?: string
+  /** 旧字段：单技能 id，仅在 `skillIds` 未提供时生效。 */
+  readonly skillId?: string
+  /** 多技能叠加：按顺序注入的制作技能 id，第一条为主。 */
+  readonly skillIds?: readonly string[]
+}
+
+/** 步一结果：分集表与来源（模型 / 规则兜底）。 */
+export interface OutlineEpisodesResult {
+  /** 分集表，按集序排列；不落库，可改后再展开。 */
+  readonly episodes: readonly EpisodeOutlineItem[]
+  /** 规则兜底 / 技能跳过等非致命提示。 */
+  readonly warnings: readonly string[]
+  /** `model` = 模型产出；`rules` = 按原文规则切分（只填标题与梗概）。 */
+  readonly source: 'model' | 'rules'
+  readonly usedSkillIds?: readonly string[]
+  readonly skillDigest?: string
+}
+
+/** 步二：按已确认的分集表展开一集（写正文 + 分段 + 分镜，落库）。 */
+export interface ExpandEpisodeInput {
+  readonly projectId: string
+  /** 目标集；缺省由宿主新建一集。 */
+  readonly episodeId?: string
+  /** 已确认的分集表一行（标题 + 卡片，`logline` 必填）。 */
+  readonly outline: EpisodeOutlineItem
+  /** 本集原稿（可选）：有就按它整理，不另起炉灶。 */
+  readonly script?: string
+  readonly segments?: number
+  readonly shots?: number
+  readonly shotDurationSec?: number
+  /** 单集目标时长（秒）：与生成剧本同一口径，约束本集合计镜头时长。 */
+  readonly episodeTargetSec?: number
+  readonly imageModel?: string
+  readonly videoModel?: string
+  readonly provider?: string
+  readonly model?: string
+  readonly skillId?: string
+  readonly skillIds?: readonly string[]
+}
+
+/** 步二结果：落库后的集与提示。 */
+export interface ExpandEpisodeResult {
+  readonly episode: EpisodeRecord
+  readonly warnings: readonly string[]
+  readonly usedSkillIds?: readonly string[]
+  readonly skillDigest?: string
+}
+
+/** 节奏体检入参：`episodeId` 缺省检查整个项目。 */
+export interface RhythmCheckInput {
+  readonly projectId: string
+  readonly episodeId?: string
 }
 
 /** 模型推荐的三级数量（已夹取到合法区间）。 */
@@ -1074,6 +1149,8 @@ export interface WorkbenchApi {
     assetPath?: string
     /** 多张参考图（`A-3`）：首图视为底图；与 `assetPath` 同时给时以本字段为准。 */
     assetPaths?: readonly string[]
+    /** 角色卡（P1）：身份 / 目标 / 秘密 / 与主角关系 / 反转身份，只有 role 资源用。 */
+    roleCard?: RoleCard
     /** 轨迹资源（`motion-track`）的关键帧；宿主会校验时间递增与坐标范围。 */
     keyframes?: readonly MotionKeyframe[]
   }) => Promise<ResourceRecord>
@@ -1092,6 +1169,8 @@ export interface WorkbenchApi {
     folder?: string | null
     assetPath?: string | null
     assetPaths?: readonly string[] | null
+    /** 角色卡：整卡替换；`null` 清除；不传保留。 */
+    roleCard?: RoleCard | null
     /** 轨迹关键帧：传数组整组替换，`null` 清除；不传保留。 */
     keyframes?: readonly MotionKeyframe[] | null
   }) => Promise<ResourceRecord>
@@ -1156,6 +1235,12 @@ export interface WorkbenchApi {
   enrichEpisodeAssets: (input: EnrichEpisodeAssetsInput, signal?: AbortSignal) => Promise<EnrichEpisodeAssetsResult>
   /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数（不落库）。 */
   suggestEpisodeCounts: (input: SuggestEpisodeCountsInput) => Promise<EpisodeCountSuggestion>
+  /** 步一：剧本 / 一句话创意 → 分集表（标题 + 卡片，不落库）。 */
+  outlineEpisodes: (input: OutlineEpisodesInput) => Promise<OutlineEpisodesResult>
+  /** 步二：按分集表展开一集（写正文 + 分段 + 分镜，落库）。 */
+  expandEpisode: (input: ExpandEpisodeInput) => Promise<ExpandEpisodeResult>
+  /** 节奏体检：纯规则、零模型；`episodeId` 缺省检查整个项目。 */
+  rhythmCheck: (input: RhythmCheckInput) => Promise<RhythmReport>
   /** 从剧本提取实体（角色 / 场景 / 道具·服装）：只返回候选，入库逐条走 `createResource`。 */
   extractEntities: (input: ExtractEntitiesInput) => Promise<ExtractEntitiesResult>
   /** 一集的分镜（按分段归属）。 */
@@ -1229,6 +1314,11 @@ export interface WorkbenchApi {
   promoteCloudSkillPack: (input: { readonly packId: string }) => Promise<CloudSkillReviewView>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
+  /**
+   * 导出编剧协作包（分集表 / 人物小传 / 场景表 / 连续性清单 Markdown）到输出目录。
+   * 纯文本、零模型：缺失字段写占位，不阻断创作。
+   */
+  exportScreenplay: (projectId: string) => Promise<ScreenplayExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
   importEpisode: (input: { readonly projectId: string; readonly base64: string }) => Promise<EpisodeImportResult>
   /** 把本集分镜同步成固定的工作流文档（幂等）。 */
@@ -1835,6 +1925,9 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     enrichEpisodeAssets: (input, signal) =>
       call<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
     suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
+    outlineEpisodes: input => call<OutlineEpisodesResult>('episodes/outline', { ...input }),
+    expandEpisode: input => call<ExpandEpisodeResult>('episodes/expand', { ...input }),
+    rhythmCheck: input => call<RhythmReport>('episodes/rhythm-check', { ...input }),
     extractEntities: input => call<ExtractEntitiesResult>('entities/extract', { ...input }),
     listStoryboards: async episodeId =>
       (await call<{ storyboards: StoryboardRecord[] }>('storyboards/list', { episodeId })).storyboards.map(storyboard => ({
@@ -1884,6 +1977,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     reviewCloudSkillSubmission: async input => call<CloudSkillReviewView>('skills/cloud-review', input),
     promoteCloudSkillPack: async input => call<CloudSkillReviewView>('skills/cloud-promote', input),
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
+    exportScreenplay: async projectId =>
+      (await call<{ screenplay: ScreenplayExportResult }>('episodes/export-screenplay', { projectId })).screenplay,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,
     syncShotFields: async workflowId => (await call<{ updated: number }>('workflows/sync-shot-fields', { workflowId })).updated,

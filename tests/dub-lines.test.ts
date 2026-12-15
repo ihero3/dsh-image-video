@@ -67,6 +67,18 @@ describe('planDubLines', () => {
     expect(plan.totalChars).toBe(2)
   })
 
+  it('结构化 speaker 优先于台词前缀，台词仍按同一口径洗干净', () => {
+    // 镜头带 speaker 字段时不再靠前缀猜；台词里的显式前缀照样剥掉（复用 splitDialogue）
+    const plan = planDubLines([
+      { ...shot('s1', 1, '林夏：快走'), speaker: '旁白' },
+      { ...shot('s2', 2, '你终于来了'), speaker: '林夏' },
+    ])
+    expect(plan.lines[0]!.speaker).toBe('旁白')
+    expect(plan.lines[0]!.text).toBe('快走')
+    expect(plan.lines[1]!.speaker).toBe('林夏')
+    expect(plan.lines[1]!.text).toBe('你终于来了')
+  })
+
   it('估算明显长于镜头时给 long 提醒，短很多时给 short', () => {
     const long = planDubLines([shot('s1', 1, '这是一句非常非常非常长的台词，怎么也念不完，还要继续念', 2)])
     expect(long.lines[0]!.warning).toBe('long')

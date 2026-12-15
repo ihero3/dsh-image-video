@@ -165,6 +165,7 @@ const SHOT_FIELD_PARAMS: readonly NodeParamField[] = [
   { id: 'dialogue', labelKey: 'shotFieldDialogue', type: 'textarea', default: '' },
   { id: 'sound', labelKey: 'shotFieldSound', type: 'text', default: '' },
   { id: 'camera', labelKey: 'shotFieldCamera', type: 'text', default: '' },
+  { id: 'blocking', labelKey: 'shotFieldBlocking', type: 'text', default: '' },
 ]
 
 /**
@@ -188,6 +189,7 @@ const STORYBOARD_FIELD_PARAMS: readonly NodeParamField[] = [
   { id: 'dialogue', labelKey: 'shotFieldDialogue', type: 'textarea', default: '' },
   { id: 'sound', labelKey: 'shotFieldSound', type: 'text', default: '' },
   { id: 'camera', labelKey: 'shotFieldCamera', type: 'text', default: '' },
+  { id: 'blocking', labelKey: 'shotFieldBlocking', type: 'text', default: '' },
 ]
 
 /**

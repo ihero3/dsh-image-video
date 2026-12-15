@@ -654,6 +654,50 @@ export type WorkbenchLocaleKey =
   | 'episodeScriptSaving'
   | 'episodeScriptFailed'
   | 'episodeTotalDuration'
+  | 'episodeCardTitle'
+  | 'episodeCardHint'
+  | 'episodeCardLogline'
+  | 'episodeCardGoal'
+  | 'episodeCardConflict'
+  | 'episodeCardPayoff'
+  | 'episodeCardHook'
+  | 'episodeCardPaywall'
+  | 'episodeCardFailed'
+  | 'episodeOutlineTitle'
+  | 'episodeOutlineHint'
+  | 'episodeOutlineCount'
+  | 'episodeOutlineRowTitle'
+  | 'episodeOutlineGenerate'
+  | 'episodeOutlineGenerating'
+  | 'episodeOutlineEmpty'
+  | 'episodeOutlineMore'
+  | 'episodeOutlineExpand'
+  | 'episodeOutlineExpanded'
+  | 'episodeOutlineGenerated'
+  | 'episodeOutlineFailed'
+  | 'episodeOutlineNoModel'
+  | 'rhythmTitle'
+  | 'rhythmRun'
+  | 'rhythmRunning'
+  | 'rhythmChecked'
+  | 'rhythmEmpty'
+  | 'rhythmWarn'
+  | 'rhythmHint'
+  | 'rhythmSkipped'
+  | 'rhythmFailed'
+  | 'sceneHeadingTitle'
+  | 'sceneIntExt'
+  | 'sceneUnset'
+  | 'sceneInt'
+  | 'sceneExt'
+  | 'sceneIntExtValue'
+  | 'sceneLocation'
+  | 'sceneTimeOfDay'
+  | 'sceneTimeDay'
+  | 'sceneTimeNight'
+  | 'sceneTimeDawn'
+  | 'sceneTimeDusk'
+  | 'sceneCharacters'
   | 'segmentTitle'
   | 'segmentAdd'
   | 'segmentEmpty'
@@ -900,6 +944,9 @@ export type WorkbenchLocaleKey =
   | 'episodeExport'
   | 'episodeExportDone'
   | 'episodeExportFailed'
+  | 'screenplayExport'
+  | 'screenplayExportHint'
+  | 'screenplayExportDone'
   | 'episodeImport'
   | 'episodeImportHint'
   | 'episodeImportDone'
@@ -1238,6 +1285,8 @@ export type WorkbenchLocaleKey =
   | 'pipelinePlanEpisodes'
   | 'pipelinePlanSegments'
   | 'pipelinePlanShots'
+  | 'pipelineTargetSec'
+  | 'pipelineTargetSecHint'
   | 'pipelineAuto'
   | 'pipelineAutoCountsHint'
   | 'pipelineSummaryCount'
@@ -1564,6 +1613,13 @@ export type WorkbenchLocaleKey =
   | 'roleCardsTitle'
   | 'roleCardsEmpty'
   | 'roleCardDefault'
+  | 'roleCardSetupTitle'
+  | 'roleFieldIdentity'
+  | 'roleFieldGoal'
+  | 'roleFieldSecret'
+  | 'roleFieldRelation'
+  | 'roleFieldTwist'
+  | 'roleCardSetupSaved'
   | 'roleCardApplyDefault'
   | 'roleCardGenerate'
   | 'roleCardGenerating'
@@ -1638,10 +1694,13 @@ export type WorkbenchLocaleKey =
   | 'shotFieldShotSize'
   | 'shotFieldLighting'
   | 'shotFieldDialogue'
+  | 'shotFieldSpeaker'
   | 'shotFieldSound'
   | 'shotFieldCamera'
   | 'shotFieldBlocking'
   | 'shotFieldTrajectory'
+  | 'shotBlockingPresets'
+  | 'shotLensPresets'
   | 'shotFieldFinalPrompt'
   | 'shotComposePrompt'
   | 'shotComposeDone'
@@ -1682,6 +1741,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanEpisodes: 'Episodes',
   pipelinePlanSegments: 'Segments / episode',
   pipelinePlanShots: 'Shots / segment',
+  pipelineTargetSec: 'Episode target (sec)',
+  pipelineTargetSecHint: 'Estimated seconds per episode, not shot or measured: shot count is derived from target ÷ sec per shot, and all shot durations should add up to it (±10%). Leave empty to let the model decide.',
   pipelineAuto: 'Auto',
   pipelineAutoCountsHint: 'Auto counts are estimated from script length (or recommended by the text model when selected) — still editable afterwards',
   pipelineSummaryCount: '({value})',
@@ -1976,6 +2037,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleCardsTitle: 'Characters',
   roleCardsEmpty: 'Extract characters first, then generate a portrait for each character.',
   roleCardDefault: 'Default value',
+  roleCardSetupTitle: 'Character sheet (motivation and information gap)',
+  roleFieldIdentity: 'Identity',
+  roleFieldGoal: 'Goal',
+  roleFieldSecret: 'Secret',
+  roleFieldRelation: 'Relations',
+  roleFieldTwist: 'Twist identity',
+  roleCardSetupSaved: 'Character sheet for "{name}" saved.',
   roleCardApplyDefault: 'Apply default',
   roleCardGenerate: 'Generate character image',
   roleCardGenerating: 'Generating…',
@@ -2478,6 +2546,50 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: 'Saving…',
   episodeScriptFailed: 'Save failed',
   episodeTotalDuration: '{n}s total',
+  episodeCardTitle: 'Episode card',
+  episodeCardHint: 'Lock the table before writing: a logline is required; goal, conflict, payoff and hook each say one concrete thing. Tick "Paywall" for the paid cliffhanger episode. Filled by the model on generation, editable here.',
+  episodeCardLogline: 'Logline',
+  episodeCardGoal: 'Goal',
+  episodeCardConflict: 'Conflict',
+  episodeCardPayoff: 'Payoff',
+  episodeCardHook: 'Hook',
+  episodeCardPaywall: 'Paywall',
+  episodeCardFailed: 'Failed to save the episode card',
+  episodeOutlineTitle: 'Outline',
+  episodeOutlineHint: 'Step 1: turn the script or a one-line idea into a table (one row per episode). Edit rows, then expand each row into its own episode; nothing is written to the project before you expand.',
+  episodeOutlineCount: 'Episodes (blank = auto)',
+  episodeOutlineRowTitle: 'Episode title',
+  episodeOutlineGenerate: 'Generate outline',
+  episodeOutlineGenerating: 'Generating…',
+  episodeOutlineEmpty: 'No outline yet. Generate one first, or fill the rows after generation.',
+  episodeOutlineMore: 'More fields',
+  episodeOutlineExpand: 'Expand into episode',
+  episodeOutlineExpanded: 'Expanded',
+  episodeOutlineGenerated: 'Outline ready — review the rows, then expand them one by one',
+  episodeOutlineFailed: 'Outline step failed',
+  episodeOutlineNoModel: 'Pick a text model first',
+  rhythmTitle: 'Rhythm check',
+  rhythmRun: 'Run rhythm check',
+  rhythmRunning: 'Checking…',
+  rhythmChecked: '{n} episode(s) checked',
+  rhythmEmpty: 'No structural gaps found',
+  rhythmWarn: 'Missing',
+  rhythmHint: 'Hint',
+  rhythmSkipped: 'Skipped ({n})',
+  rhythmFailed: 'Rhythm check failed',
+  sceneHeadingTitle: 'Scene',
+  sceneIntExt: 'Int/Ext',
+  sceneUnset: 'Unset',
+  sceneInt: 'Interior',
+  sceneExt: 'Exterior',
+  sceneIntExtValue: 'Int/Ext',
+  sceneLocation: 'Location',
+  sceneTimeOfDay: 'Time',
+  sceneTimeDay: 'Day',
+  sceneTimeNight: 'Night',
+  sceneTimeDawn: 'Dawn',
+  sceneTimeDusk: 'Dusk',
+  sceneCharacters: 'Characters (comma separated)',
   segmentTitle: 'Segments',
   segmentAdd: 'Add segment',
   segmentEmpty: 'No segments yet — add one and write its prompt.',
@@ -2729,6 +2841,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeExport: 'Export this episode',
   episodeExportDone: 'Episode exported to {path}',
   episodeExportFailed: 'Export failed',
+  screenplayExport: 'Export screenplay pack',
+  screenplayExportHint: 'Write episode table, character sheets, scene table and continuity checklist as one Markdown file (text only, no model; missing fields show a dash).',
+  screenplayExportDone: 'Screenplay pack written to {path}',
   episodeImport: 'Import episode',
   episodeImportHint: 'Pick the episode.json from "Export this episode"; import always creates a new episode and never overwrites existing ones',
   episodeImportDone: 'Imported as episode {no} · {title}',
@@ -3315,10 +3430,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldShotSize: 'Shot size',
   shotFieldLighting: 'Lighting',
   shotFieldDialogue: 'Dialogue',
+  shotFieldSpeaker: 'Speaker',
   shotFieldSound: 'Sound',
   shotFieldCamera: 'Camera',
   shotFieldBlocking: 'Character blocking',
   shotFieldTrajectory: 'Character trajectory',
+  shotBlockingPresets: 'Blocking phrases',
+  shotLensPresets: 'Lens phrases',
   shotFieldFinalPrompt: 'Final prompt',
   shotComposePrompt: 'Compose final prompt',
   shotComposeDone: 'Final prompt composed',
@@ -3475,6 +3593,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanEpisodes: '集数',
   pipelinePlanSegments: '每集段数',
   pipelinePlanShots: '每段分镜数',
+  pipelineTargetSec: '单集目标时长（秒）',
+  pipelineTargetSecHint: '按秒估算（未拍摄 / 未实测）：给了就按「时长 ÷ 每镜秒数」反推每段镜数，并要求全集合计镜头时长贴近目标（±10%）；留空由模型按剧情决定',
   pipelineAuto: '自动',
   pipelineAutoCountsHint: '自动：按剧本文字长度推算这三个数量（选了文本模型则由模型推荐），填好后仍可手动修改',
   pipelineSummaryCount: '（{value}）',
@@ -3758,6 +3878,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleCardsTitle: '角色列表',
   roleCardsEmpty: '先提取角色，再为每个角色生成定妆照。',
   roleCardDefault: '默认值',
+  roleCardSetupTitle: '人设卡（动机与信息差）',
+  roleFieldIdentity: '身份',
+  roleFieldGoal: '目标',
+  roleFieldSecret: '秘密',
+  roleFieldRelation: '关系',
+  roleFieldTwist: '反转身份',
+  roleCardSetupSaved: '角色「{name}」的人设卡已保存。',
   roleCardApplyDefault: '应用默认值',
   roleCardGenerate: '生成角色图',
   roleCardGenerating: '生成中…',
@@ -4271,6 +4398,50 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: '保存中…',
   episodeScriptFailed: '保存失败',
   episodeTotalDuration: '总时长 {n} 秒',
+  episodeCardTitle: '分集表',
+  episodeCardHint: '先定表再写正文：一句话梗概必填，目标 / 核心矛盾 / 爽点兑现 / 集尾钩子各写一件具体的事。是付费卡点集就勾上「付费卡点」。生成时由模型填写，也可以在这里手改。',
+  episodeCardLogline: '一句话梗概',
+  episodeCardGoal: '本集目标',
+  episodeCardConflict: '核心矛盾',
+  episodeCardPayoff: '爽点兑现',
+  episodeCardHook: '集尾钩子',
+  episodeCardPaywall: '付费卡点',
+  episodeCardFailed: '分集表保存失败',
+  episodeOutlineTitle: '分集表（先定表）',
+  episodeOutlineHint: '第一步：把剧本或一句创意变成分集表（每集一行）。先改表，再逐行展开成集；没展开前不会写进工程。',
+  episodeOutlineCount: '集数（留空按剧情自动）',
+  episodeOutlineRowTitle: '集标题',
+  episodeOutlineGenerate: '生成分集表',
+  episodeOutlineGenerating: '生成中…',
+  episodeOutlineEmpty: '还没有分集表：先点「生成分集表」，生成后可在下面逐行修改。',
+  episodeOutlineMore: '更多字段',
+  episodeOutlineExpand: '展开成本集',
+  episodeOutlineExpanded: '已展开',
+  episodeOutlineGenerated: '分集表已生成：确认每行内容后再逐集展开',
+  episodeOutlineFailed: '分集表操作失败',
+  episodeOutlineNoModel: '请先选择一个文本模型',
+  rhythmTitle: '节奏体检',
+  rhythmRun: '跑节奏体检',
+  rhythmRunning: '体检中…',
+  rhythmChecked: '已检查 {n} 集',
+  rhythmEmpty: '未发现结构缺项',
+  rhythmWarn: '缺项',
+  rhythmHint: '提示',
+  rhythmSkipped: '跳过 {n} 项',
+  rhythmFailed: '节奏体检失败',
+  sceneHeadingTitle: '场次',
+  sceneIntExt: '内外景',
+  sceneUnset: '未标',
+  sceneInt: '内景',
+  sceneExt: '外景',
+  sceneIntExtValue: '内外景',
+  sceneLocation: '地点',
+  sceneTimeOfDay: '时间',
+  sceneTimeDay: '日',
+  sceneTimeNight: '夜',
+  sceneTimeDawn: '黎明',
+  sceneTimeDusk: '黄昏',
+  sceneCharacters: '出场角色（用顿号或逗号分隔）',
   segmentTitle: '分段',
   segmentAdd: '新建分段',
   segmentEmpty: '还没有分段——先新建一段并写下提示词。',
@@ -4522,6 +4693,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeExport: '导出本集',
   episodeExportDone: '本集已导出到 {path}',
   episodeExportFailed: '导出失败',
+  screenplayExport: '导出编剧包',
+  screenplayExportHint: '把分集表、人物小传、场景表与连续性清单写成一份 Markdown（纯文本、不调模型；缺字段显示占位）',
+  screenplayExportDone: '编剧包已导出到 {path}',
   episodeImport: '导入本集',
   episodeImportHint: '选择「导出本集」生成的 episode.json；导入会新建一集，不覆盖现有内容',
   episodeImportDone: '已导入为第{no}集 · {title}',
@@ -4991,10 +5165,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldShotSize: '景别',
   shotFieldLighting: '光照氛围',
   shotFieldDialogue: '对白/旁白',
+  shotFieldSpeaker: '说话人',
   shotFieldSound: '音效',
   shotFieldCamera: '运镜',
   shotFieldBlocking: '角色站位',
   shotFieldTrajectory: '角色轨迹',
+  shotBlockingPresets: '站位短语',
+  shotLensPresets: '镜头语言短语',
   shotFieldFinalPrompt: '最终提示词',
   shotComposePrompt: '合成最终提示词',
   shotComposeDone: '最终提示词已合成',

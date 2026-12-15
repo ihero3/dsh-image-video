@@ -115,6 +115,24 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-episode-script{display:flex;flex-direction:column;gap:8px}
 .iv .iv-episode-script-head{display:flex;align-items:center;gap:8px;justify-content:flex-end}
 .iv .iv-episode-script-editor{display:block;width:100%;min-height:180px;line-height:1.7;font-size:13px}
+.iv .iv-episode-card{display:flex;flex-wrap:wrap;gap:8px}
+.iv .iv-episode-card>.iv-sb-field{flex:1 1 220px;min-width:0}
+.iv .iv-outline-toolbar{display:flex;gap:8px;align-items:center;margin:8px 0}
+.iv .iv-outline-count{width:150px}
+.iv .iv-outline-warnings{margin:0 0 8px;padding-left:18px}
+.iv .iv-outline-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.iv .iv-outline-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.iv .iv-outline-row>.iv-sb-field{flex:1 1 220px;min-width:0}
+.iv .iv-outline-row>.iv-outline-more{flex:1 1 100%}
+.iv .iv-outline-actions{flex:0 0 auto}
+.iv .iv-rhythm-findings{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.iv .iv-rhythm-finding{display:flex;gap:8px;align-items:flex-start}
+.iv .iv-scene-heading{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.iv .iv-scene-heading>.iv-sb-field{flex:1 1 140px;min-width:0}
+.iv .iv-role-card-setup{display:flex;flex-direction:column;gap:6px}
+.iv .iv-role-card-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.iv .iv-role-card-fields>.iv-sb-field{min-width:0}
+.iv .iv-blocking-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .iv .iv-seg-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
 .iv .iv-seg-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,28%,300px)}
 .iv .iv-seg-ref-side{display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:0}
