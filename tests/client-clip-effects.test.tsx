@@ -89,6 +89,24 @@ describe('clip keyframes in the inspector (P1-3)', () => {
     })
   })
 
+  it('writes per-keyframe easing and clears it back to linear', async () => {
+    const { host, view } = await renderTimelineWithVideoClip()
+    fireEvent.click(view.container.querySelector('[data-timeline-kf-add="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-timeline-kf-row]')).toHaveLength(1) })
+
+    const ease = view.container.querySelector('[data-timeline-kf-field="ease"]') as HTMLSelectElement
+    expect(ease).toBeTruthy()
+    expect(ease.value).toBe('')
+    fireEvent.change(ease, { target: { value: 'in-out' } })
+    const frame = () => host.timelines[0]?.tracks.find(track => track.kind === 'video')?.clips[0]?.keyframes?.[0]
+    await waitFor(() => { expect(frame()?.ease).toBe('in-out') })
+
+    // 改回「线性」= 删字段（旧文档口径：缺省即线性），同帧其它属性保留
+    fireEvent.change(ease, { target: { value: '' } })
+    await waitFor(() => { expect(frame()?.ease).toBeUndefined() })
+    expect(frame()?.opacity).toBe(1)
+  })
+
   it('writes a color preset and clears it back to none', async () => {
     const { host, view } = await renderTimelineWithVideoClip()
     const preset = view.container.querySelector('[data-timeline-color-preset="true"]') as HTMLSelectElement

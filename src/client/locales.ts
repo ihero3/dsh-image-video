@@ -1096,6 +1096,11 @@ export type WorkbenchLocaleKey =
   | 'kfOffsetX'
   | 'kfOffsetY'
   | 'kfVolume'
+  | 'kfEase'
+  | 'kfEaseLinear'
+  | 'kfEaseIn'
+  | 'kfEaseOut'
+  | 'kfEaseInOut'
   | 'kfHint'
   | 'colorPreset'
   | 'colorPreset_none'
@@ -3014,7 +3019,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: 'Pan X (%)',
   kfOffsetY: 'Pan Y (%)',
   kfVolume: 'Volume',
-  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Exported as ffmpeg expressions.',
+  kfEase: 'Ease',
+  kfEaseLinear: 'Linear',
+  kfEaseIn: 'Ease in',
+  kfEaseOut: 'Ease out',
+  kfEaseInOut: 'In-out',
+  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Ease applies from this keyframe to the next; exported as ffmpeg expressions.',
   colorPreset: 'Look',
   colorPreset_none: 'None',
   colorPreset_warm: 'Warm',
@@ -4886,7 +4896,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: '横移(%)',
   kfOffsetY: '纵移(%)',
   kfVolume: '音量',
-  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。导出为 ffmpeg 表达式。',
+  kfEase: '缓动',
+  kfEaseLinear: '线性',
+  kfEaseIn: '缓入',
+  kfEaseOut: '缓出',
+  kfEaseInOut: '缓入缓出',
+  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。缓动作用于本帧到下一帧这一段；导出为 ffmpeg 表达式。',
   colorPreset: '调色',
   colorPreset_none: '不调色',
   colorPreset_warm: '暖调',

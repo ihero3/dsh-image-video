@@ -73,7 +73,7 @@
 
 > 时间轴片段支持 `speed`(0.25–4) / `fade`(0–2000ms) / `crop{x,y,width,height}` / `transition`(`fade|wipeleft|circleopen`) + `transitionDurationMs`(0–2000，缺省 400)（`A13`/`A13b`，可选字段，不改变 schemaVersion）。
 > **表现力加法字段（`P1-3`，2026-12-04，可选、不改变 schemaVersion）**：
-> - 视频/音频片段 `keyframes?: ClipKeyframe[]`（**≤24 条**，`atMs` 升序、同一时间点不许重复、落在 0–有效时长内；每帧至少要有一个属性；`opacity` 0–1 / `scale` 1–3（只放大不缩小）/ `x`·`y` ±50（百分比）/ `volume` 0–2。**稀疏**：同一帧只写设了的属性，各属性独立成曲线；只有一帧 = 该属性全程常量）。越界/重复/超出数量一律**拒收**，不做静默截断。
+> - 视频/音频片段 `keyframes?: ClipKeyframe[]`（**≤24 条**，`atMs` 升序、同一时间点不许重复、落在 0–有效时长内；每帧至少要有一个属性；`opacity` 0–1 / `scale` 1–3（只放大不缩小）/ `x`·`y` ±50（百分比）/ `volume` 0–2。**稀疏**：同一帧只写设了的属性，各属性独立成曲线；只有一帧 = 该属性全程常量）。`ease?: in|out|in-out` 是加法字段：二次缓动，作用于**本帧到下一帧**这一段；缺省不写 = 线性，旧文档插值与导出表达式逐字节不变。越界/重复/超出数量/未知缓动一律**拒收**，不做静默截断。
 > - 视频片段 `color?: ClipColorGrade{preset?: warm|cool|mono|vivid|film|none, brightness −1–1, contrast 0–2, saturation 0–3, hue −180–180}`；恒等值（亮度 0 / 对比 1 / 饱和 1 / 色相 0）不落库，全为缺省时该字段整体不写。
 > - 字幕片段 `style` 增补 `outlineWidth`(0–20) / `outlineColor`(`#rrggbb`) / `backgroundColor`(`#rrggbb`) / `backgroundOpacity`(0–1) / `boxPadding`(0–40)：`outlineColor` 只在同一样式里有 `outlineWidth` 时才保留（否则无效果、直接丢弃，不报错）；`backgroundColor` 存在时缺省的 `backgroundOpacity`/`boxPadding` 分别补 0.6 / 8，保证「设了底色就有可见色块」。
 >

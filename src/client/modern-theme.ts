@@ -382,6 +382,9 @@ font-size:13px;line-height:1.55;
 .iv .iv-kf-row>span{flex:1 1 0;min-width:0;font-size:var(--iv-fs-micro);color:var(--iv-tx3);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .iv .iv-kf-row .iv-input{flex:1 1 0;min-width:0;width:100%;height:24px;padding:0 4px;font-size:var(--iv-fs-micro)}
+/* P2：缓动下拉在关键帧行里占固定一列，与表头对齐 */
+.iv .iv-kf-row .iv-select{flex:0 0 52px;width:52px;min-width:0;height:24px;padding:0 14px 0 3px;font-size:var(--iv-fs-micro)}
+.iv .iv-kf-row--head .iv-kf-ease-col{flex:0 0 52px;text-align:center}
 .iv .iv-kf-row .iv-btn{flex:none;width:24px;height:24px;padding:0;justify-content:center}
 .iv .iv-kf-row--head .iv-btn{visibility:hidden}
 .iv .iv-kf-hint{margin:0}

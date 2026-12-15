@@ -1,3 +1,13 @@
+## 新增：关键帧缓动（P2，2026-12-15）
+
+体检报告 11.2 剪辑层最后几项之一：关键帧插值此前只有线性，运镜 / 淡入到点会「一顿」。本轮补二次缓动，预览插值与 ffmpeg 表达式共用同一公式。
+
+- **文档字段**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `ClipKeyframe.ease?`（`in` / `out` / `in-out`，加法字段；作用于本帧到下一帧这一段，同一行多个属性共用；缺省不写 = 线性，旧文档零迁移；白名单之外拒收）。
+- **同一条曲线**：`easeRatio` 定义插值口径，`interpolateKeyframes` 与 `keyframeExpression` 都走它；表达式用四则运算复刻（`in` = r²、`out` = 1-(1-r)²、`in-out` = 两段二次），不引入 `pow` 等版本相关函数。
+- **界面**：[ClipEffectsEditor.tsx](file:///d:/li/dsh-image-video/src/client/panels/ClipEffectsEditor.tsx) 关键帧表新增「缓动」列（线性 / 缓入 / 缓出 / 缓入缓出，`data-timeline-kf-field="ease"`），选「线性」即删字段；中英文案与提示同步。
+- **没做（如实）**：不做贝塞尔手柄 / 自定义曲线编辑器（需要新的坐标模型与导出近似，收益低于当前固定三档），也不做逐属性的段级缓动（同一帧的属性共用一档）。
+- **验证**：两仓 typecheck 0 错；`keyframe-easing` 8/8（含**真机 ffmpeg** 解析嵌套 `if` 表达式）、`client-clip-effects` 8/8、`clip-effects` 20/20、`timeline-effects` 4/4、`client-timeline-effects` 4/4、`client-i18n` 4/4。
+
 ## 新增：人声增强三档预设（P2，2026-12-15）
 
 体检报告 13.3「人声增强仍成立」与 11.2 剪辑层缺口：导出音频链此前只有 `loudnorm`，手机录的旁白底噪、齿音、忽大忽小只能去外部软件处理。本轮补一条固定、可预期的人声链，零模型零付费。
