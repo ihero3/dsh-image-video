@@ -4,15 +4,15 @@
 import { describe, expect, it } from 'vitest'
 import { estimateMaxCharsForWidth, wrapSubtitleLines } from '../src/workbench/subtitles.ts'
 import { buildRenderArgs, freezeTimeline } from '../src/media/render.ts'
-import type { TimelineRecord } from '../src/workbench/timeline.ts'
+import type { SubtitleStyle, TimelineRecord } from '../src/workbench/timeline.ts'
 
-const timeline = (text: string, fontSize = 32): TimelineRecord => ({
+const timeline = (text: string, fontSize = 32, position: NonNullable<SubtitleStyle['position']> = 'bottom'): TimelineRecord => ({
   schemaVersion: 3, id: 'tml-wrap', projectId: 'prj-1', name: '折行', frameRate: 30, burnSubtitles: true,
   tracks: [{
     id: 'v1', kind: 'video', clips: [{ id: 'v', assetPath: '/tmp/v.mp4', startMs: 0, durationMs: 3000 }],
   }, {
     id: 's1', kind: 'subtitle',
-    clips: [{ id: 'c1', text, startMs: 0, durationMs: 3000, style: { fontSize, color: '#ffffff', position: 'bottom' } }],
+    clips: [{ id: 'c1', text, startMs: 0, durationMs: 3000, style: { fontSize, color: '#ffffff', position } }],
   }],
   createdAt: '', updatedAt: '',
 })
@@ -47,5 +47,15 @@ describe('multi-line drawtext (A25)', () => {
     const filter = args[args.indexOf('-filter_complex') + 1] ?? ''
     expect(filter).toContain('line_spacing=')
     expect(filter).toContain('\\n') // drawtext 的换行序列
+  })
+
+  it('lifts bottom-safe subtitles above the platform UI band and keeps old positions intact', () => {
+    const filterOf = (record: TimelineRecord): string => {
+      const args = buildRenderArgs(freezeTimeline(record), { outputPath: '/tmp/out.mp4' })
+      return args[args.indexOf('-filter_complex') + 1] ?? ''
+    }
+    expect(filterOf(timeline('竖屏字幕', 48, 'bottom-safe'))).toContain('y=h*0.78')
+    // 旧位置出片坐标不变
+    expect(filterOf(timeline('旧字幕', 48))).toContain('y=h*0.85')
   })
 })

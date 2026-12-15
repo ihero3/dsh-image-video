@@ -363,6 +363,7 @@ export type WorkbenchLocaleKey =
   | 'ffmpegRecheck'
   | 'ffmpegOk'
   | 'stylePosition'
+  | 'stylePositionBottomSafe'
   | 'styleColor'
   | 'styleFontSize'
   | 'playhead'
@@ -1114,6 +1115,7 @@ export type WorkbenchLocaleKey =
   | 'subtitlePreset_outline'
   | 'subtitlePreset_box'
   | 'subtitlePreset_flower'
+  | 'subtitlePreset_vertical'
   | 'subtitlePresetApplyAll'
   | 'subtitlePresetApplyAllHint'
   | 'subtitlePresetApplyAllDone'
@@ -2252,6 +2254,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: 'Re-check ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: 'Position',
+  stylePositionBottomSafe: 'Bottom safe area',
   styleColor: 'Color',
   styleFontSize: 'Size',
   playhead: 'Playhead',
@@ -3009,8 +3012,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_outline: 'Outline',
   subtitlePreset_box: 'Box',
   subtitlePreset_flower: 'Pop',
+  subtitlePreset_vertical: 'Vertical-safe',
   subtitlePresetApplyAll: 'Apply "{preset}" to all ({count})',
-  subtitlePresetApplyAllHint: 'Styles only — every clip keeps its own font size and position',
+  subtitlePresetApplyAllHint: 'Style presets only touch styles; the vertical-safe layout template also sets size and position',
   subtitlePresetApplyAllDone: 'Applied "{preset}" to {count} subtitle clips',
   subtitlePresetApplyAllDoneSame: 'Applied "{preset}" to {count} subtitle clips; {same} already used it',
   subtitlePresetApplyAllNoop: 'All {count} subtitle clips already use "{preset}" — nothing changed',
@@ -4104,6 +4108,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: '重新检查 ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: '位置',
+  stylePositionBottomSafe: '底部安全区（竖屏）',
   styleColor: '颜色',
   styleFontSize: '字号',
   playhead: '播放头',
@@ -4861,8 +4866,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_outline: '描边',
   subtitlePreset_box: '底色块',
   subtitlePreset_flower: '花字',
+  subtitlePreset_vertical: '竖屏安全区',
   subtitlePresetApplyAll: '「{preset}」套到全部（{count}）',
-  subtitlePresetApplyAllHint: '只套样式：每条字幕的字号与位置保留',
+  subtitlePresetApplyAllHint: '样式预设只套样式；版式模板（竖屏安全区）会同时改字号与位置',
   subtitlePresetApplyAllDone: '已把「{preset}」套用到 {count} 条字幕',
   subtitlePresetApplyAllDoneSame: '已把「{preset}」套用到 {count} 条字幕，另 {same} 条本来就是该样式',
   subtitlePresetApplyAllNoop: '{count} 条字幕本来就是「{preset}」，没有改动',

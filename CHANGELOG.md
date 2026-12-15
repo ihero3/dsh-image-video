@@ -1,3 +1,13 @@
+## 新增：竖屏安全区字幕模板（P2，2026-12-15）
+
+短剧默认分镜已是 9:16（F-50），但字幕只有 top/middle/bottom 三个位置，`bottom` 落在画面 85% 处、正文会压进平台底部 UI 的遮挡区。本轮补一个版式模板，纯规则、零付费。
+
+- **版式模板**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `SUBTITLE_PRESETS` 新增 `vertical`（字号 48 + `bottom-safe` + 6px 描边）；`SubtitlePreset.layout` 是唯一会覆盖字号 / 位置的字段，其余四套样式预设行为不变，旧文档输出逐字节不变。
+- **位置**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `SubtitleStyle.position` 增加 `bottom-safe`，[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 落到 `h*0.78`（给平台底部 UI 留遮挡区）；top/middle/bottom 坐标原样保留。
+- **界面**：字幕位置下拉新增「底部安全区（竖屏）」，预设行出现「竖屏安全区」；「套到全部」提示改为说明版式模板会同时改字号与位置。
+- **没做（如实）**：只做底部安全区，没有引入逐平台安全区配置（抖音 / 视频号 UI 高度不同），需要真实平台截图测量再定。
+- **验证**：两仓 typecheck 0 错；`clip-effects` 20/20、`subtitle-wrap` 5/5、`client-timeline-subtitle-preset-all` 4/4、`client-i18n` 4/4。
+
 ## 新增：字幕花字预设 + 说话人分色（P2 剪辑层缺口，2026-12-15）
 
 体检报告 11.2「仍成立」清单里的一项：字幕此前只有纯白 / 描边 / 底色块三套「能读」样式，没有花字模板，也无法按「谁在说」区分。纯规则、零模型、零付费；旧预设与旧文档输出逐字节不变。

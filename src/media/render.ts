@@ -452,9 +452,13 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     for (const clip of subtitleTracks.flatMap(track => track.clips)) {
       const fontSize = clip.style?.fontSize ?? 32
       const color = (clip.style?.color ?? '#ffffff').replace('#', '0x')
+      // 竖屏安全区（`P2`）：bottom-safe 抬到 78% 处，给平台底部 UI 留遮挡区；
+      // 其余位置保持旧坐标，旧时间轴出片逐字节不变。
       const y = clip.style?.position === 'top'
         ? 'h*0.08'
-        : clip.style?.position === 'middle' ? '(h-text_h)/2' : 'h*0.85'
+        : clip.style?.position === 'middle'
+          ? '(h-text_h)/2'
+          : clip.style?.position === 'bottom-safe' ? 'h*0.78' : 'h*0.85'
       // 字体族（`P1-3`）：片段指定了自己的字体且文件存在就用它，否则退回全局探测到的字体。
       // 存在性在 start 里验过，这里只查表；浏览器预览不需要字体文件（drawtext 只在导出时生效）。
       const chosenFont = clip.id === undefined ? undefined : options.clipFontFiles?.[clip.id] ?? options.fontFile

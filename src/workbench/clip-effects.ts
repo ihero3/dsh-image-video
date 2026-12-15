@@ -417,33 +417,49 @@ export function normalizeFontFile(raw: unknown, clipId: string): string | undefi
 /* -------------------------------------------------------------- 字幕预设 */
 
 /** 字幕预设 id。 */
-export type SubtitlePresetId = 'plain' | 'outline' | 'box' | 'flower'
+export type SubtitlePresetId = 'plain' | 'outline' | 'box' | 'flower' | 'vertical'
 
 /** 一套字幕预设（点一下就整组套用，避免用户逐项调）。 */
 export interface SubtitlePreset {
   readonly id: SubtitlePresetId
   readonly style: SubtitleStyle
+  /**
+   * 版式（字号 / 位置）：只有**版式模板**才带，套用时覆盖片段自己的字号与位置。
+   * 普通样式预设不写它，「套用不改版式」的承诺对它们仍然成立。
+   */
+  readonly layout?: {
+    readonly fontSize?: number
+    readonly position?: SubtitleStyle['position']
+  }
 }
 
 /**
- * 四套字幕预设：纯白 / 描边 / 底色块 / 花字。
+ * 五套字幕预设：纯白 / 描边 / 底色块 / 花字 / 竖屏安全区。
  *
- * 只覆盖**样式字段**，字号与位置沿用片段已有的值（套预设不该把用户排好的版式打乱）。
- * 花字（`flower`）走「高饱和字色 + 粗深色描边」：drawtext 没有渐变与投影，粗描边是
- * 短剧字幕在亮背景上仍然可读、又比纯描边更「综艺」的确定性做法，不依赖额外资源。
+ * 样式预设只覆盖**样式字段**，字号与位置沿用片段已有的值（套预设不该把用户排好的版式打乱）。
+ * 花字（`flower`）走「高饱和字色 + 粗深色描边」；竖屏安全区（`vertical`）是唯一的版式模板：
+ * 字号 48 + `bottom-safe`（导出时字幕落在画面 78% 处，给平台底部 UI 留出遮挡区）。
  */
 export const SUBTITLE_PRESETS: readonly SubtitlePreset[] = [
   { id: 'plain', style: { color: '#ffffff' } },
   { id: 'outline', style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 } },
   { id: 'box', style: { color: '#ffffff', backgroundColor: '#000000', backgroundOpacity: 0.6, boxPadding: 8 } },
   { id: 'flower', style: { color: '#ffe14d', outlineColor: '#2b1400', outlineWidth: 8 } },
+  {
+    id: 'vertical',
+    style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 6 },
+    layout: { fontSize: 48, position: 'bottom-safe' },
+  },
 ]
 
 /**
  * 把预设套到现有样式上：去掉预设不带的字段（否则描边套回纯白会残留黑边）。
+ *
+ * 字号 / 位置 / 字体默认沿用片段已有的值；带 `layout` 的版式模板（竖屏安全区）
+ * 会覆盖字号与位置——这是它和其它预设唯一的差别。
  * @param current - 现有样式。
  * @param presetId - 预设 id。
- * @returns 新样式（字号/位置保留）。
+ * @returns 新样式。
  */
 export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId: SubtitlePresetId): SubtitleStyle {
   const preset = SUBTITLE_PRESETS.find(item => item.id === presetId)
@@ -453,7 +469,7 @@ export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId
     // 字体是独立于预设的选择（换描边/底色不该把用户选的字体清掉）
     ...current?.fontFile === undefined ? {} : { fontFile: current.fontFile },
   }
-  return { ...base, ...preset?.style }
+  return { ...base, ...preset?.layout, ...preset?.style }
 }
 
 /**
@@ -496,7 +512,8 @@ function sameSubtitleStyle(left: SubtitleStyle | undefined, right: SubtitleStyle
  *
  * 口径与单条 {@link applySubtitlePreset} **完全一致**：只覆盖样式字段，字号 / 位置 / 字体
  * 沿用每条自己的值——批量套用不会把用户逐条排好的位置与字号抹平，这是它和「把这条的样式
- * 复制给全部」的关键差别（后者会把位置一起刷平）。
+ * 复制给全部」的关键差别（后者会把位置一起刷平）。唯一例外是带 `layout` 的版式模板
+ * （竖屏安全区）：它会按模板统一字号与位置。
  *
  * 已经是该样式的片段原样返回（同一个对象引用），`changed` 只数真正改了的条数；
  * `changed === 0` 时连数组都原样返回，界面据此如实说「本来就是这套，无需套用」。

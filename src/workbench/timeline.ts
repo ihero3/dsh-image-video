@@ -16,7 +16,11 @@ export type TrackKind = 'video' | 'audio' | 'subtitle'
 export interface SubtitleStyle {
   readonly fontSize?: number
   readonly color?: string
-  readonly position?: 'top' | 'middle' | 'bottom'
+  /**
+   * 字幕位置：`bottom-safe` 是竖屏安全区（9:16 底部留出平台 UI 遮挡区，`P2`），
+   * 只有显式选它才改变 y 坐标，旧的 top/middle/bottom 渲染位置逐字节不变。
+   */
+  readonly position?: 'top' | 'middle' | 'bottom' | 'bottom-safe'
   /** 描边宽度（像素，0–20；`P1-3`）。导出用 drawtext 的 `borderw`。 */
   readonly outlineWidth?: number
   /** 描边颜色（`#rrggbb`；只在有描边宽度时生效）。 */
@@ -493,7 +497,7 @@ export const SUBTITLE_FONT_SIZE_RANGE = { min: 8, max: 200 } as const
 /** 字幕描边/色块内边距范围（`P1-3`）。 */
 export const SUBTITLE_OUTLINE_RANGE = { min: 0, max: 20 } as const
 export const SUBTITLE_BOX_PADDING_RANGE = { min: 0, max: 40 } as const
-const SUBTITLE_POSITIONS: readonly NonNullable<SubtitleStyle['position']>[] = ['top', 'middle', 'bottom']
+const SUBTITLE_POSITIONS: readonly NonNullable<SubtitleStyle['position']>[] = ['top', 'middle', 'bottom', 'bottom-safe']
 
 /**
  * 校验并归一化字幕样式。
@@ -534,7 +538,7 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
   }
   if (style.position !== undefined) {
     if (typeof style.position !== 'string' || !SUBTITLE_POSITIONS.includes(style.position as NonNullable<SubtitleStyle['position']>)) {
-      throw new Error(`subtitle clip ${clipId} position must be one of top/middle/bottom`)
+      throw new Error(`subtitle clip ${clipId} position must be one of ${SUBTITLE_POSITIONS.join('/')}`)
     }
     normalized.position = style.position as SubtitleStyle['position']
   }

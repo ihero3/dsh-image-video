@@ -126,6 +126,7 @@ describe('一键把字幕预设套到全部字幕（P1-7 套用这一跳）', ()
     expandAdvanced(view)
     // 单条的字幕预设按钮照常在
     expect(view.container.querySelector('[data-timeline-subtitle-preset="box"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-timeline-subtitle-preset="vertical"]')).toBeTruthy()
     expect(view.container.querySelector('[data-timeline-subtitle-preset-all="true"]')).toBeNull()
   })
 

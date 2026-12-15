@@ -25,7 +25,7 @@ import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRu
 import { episodeWorkflowId, shotFieldsSignature } from '../workbench/storyboard-workflow.ts'
 import {
   activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
-  timelineDurationMs, type ClipTransition, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
+  timelineDurationMs, type ClipTransition, type SubtitleStyle, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
 } from '../workbench/timeline.ts'
 import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbench/edits.ts'
 import { cutTimelineRange } from '../workbench/timeline-cut.ts'
@@ -6993,7 +6993,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     aria-label={`${t('stylePosition')} ${inspClip.id}`}
                                     onChange={event => {
                                       claim()
-                                      const position = event.target.value as 'top' | 'middle' | 'bottom'
+                                      const position = event.target.value as NonNullable<SubtitleStyle['position']>
                                       patchTrack(inspTrack.id, current => ({
                                         ...current,
                                         clips: current.clips.map(item => (item.id === inspClip.id ? { ...item, style: { ...item.style, position } } : item)),
@@ -7002,6 +7002,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     <option value="top">top</option>
                                     <option value="middle">middle</option>
                                     <option value="bottom">bottom</option>
+                                    <option value="bottom-safe">{t('stylePositionBottomSafe')}</option>
                                   </select>
                                 </label>
                                 <SubtitleStylePresets
