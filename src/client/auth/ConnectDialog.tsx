@@ -16,6 +16,7 @@ import type { AuthHealthValue, AuthKeyState, AuthProvider } from '../../host/aut
 import type { WorkbenchApi } from '../api.ts'
 import { useAuthStyle } from '../auth-style.ts'
 import { useDialogFocus } from '../use-dialog-focus.ts'
+import { notifyAuthChanged } from './auth-events.ts'
 
 /** 弹层属性。 */
 export interface ConnectDialogProps {
@@ -154,6 +155,7 @@ export function ConnectDialog({ api, t, onClose }: ConnectDialogProps): ReactNod
     }
     void run('login', async () => {
       const result = await api.authLogin({ email: email.trim(), password })
+      notifyAuthChanged()
       setPassword('')
       await refresh()
       return {
@@ -166,6 +168,7 @@ export function ConnectDialog({ api, t, onClose }: ConnectDialogProps): ReactNod
   const signOut = (): void => {
     void run('logout', async () => {
       await api.authLogout()
+      notifyAuthChanged()
       await refresh()
       return { kind: 'ok', text: t('logoutSuccess') }
     })

@@ -8,9 +8,11 @@
  * 设计口径：
  * - **Key 只进凭证缝**：登录拿到的 Key 写进 `THREEVIDEO_API_KEY` 引用（生成工具按
  *   `apiKeyEnv` 引用解析），本模块的所有回包都**不含 Key 明文**，只给末四位。
- * - **会话记录独立命名空间**：跨重启的登录态写本插件自己的
- *   `credentialKey('image-video', 'auth')`，不读也不覆盖兄弟插件的
- *   `threevideo-integration/session`。
+ * - **账号态与左下胶囊共用一份凭证**：threevideo 账号的唯一真源是
+ *   `credentialKey('threevideo-integration', 'session')`（左下登录胶囊 dsh-plugin-threevideo
+ *   写的那份）。本插件只读/更新这一份，让右上登录态与左下胶囊双向跟随——过去两边各写
+ *   `image-video/auth` 与 `threevideo-integration/session`，出现「一处登录另一处未登录」。
+ *   API Key 仍按引用名 `THREEVIDEO_API_KEY` 存（两插件共享同一引用，不重复配置）。
  * - **只导出 dispatcher**：`auth/*` 端点的 RPC 通道注册由插件入口负责（见
  *   `src/host/rpc.ts`）；本模块不碰通道，便于单测与入口接线。
  *
@@ -51,10 +53,14 @@ export const LOCAL_DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
 export const LOCAL_API_KEY_ENV = 'LOCAL_MODEL_API_KEY'
 
 /**
- * 本插件的登录会话记录。`scope` 必须是本插件注册名，`id` 由本插件自选，
- * 与兄弟插件的 `threevideo-integration/session` 互不相干。
+ * threevideo 账号的唯一凭证记录，与左下角的登录胶囊（dsh-plugin-threevideo）共用。
+ * 这是「一处登录、两处跟随」的单一真源：谁写这份记录，另一边通过
+ * `credentials/record-updated` 事件重读并同步内存态。
+ *
+ * 保留旧导出名以兼容测试与调用方；值已改为共享 key（原 `'image-video','auth'`
+ * 是导致两边登录态打架的旧独立命名空间，不再使用）。
  */
-export const IMAGE_VIDEO_AUTH_SESSION_KEY = credentialKey('image-video', 'auth')
+export const IMAGE_VIDEO_AUTH_SESSION_KEY = credentialKey('threevideo-integration', 'session')
 
 /** 本插件支持的服务商标识（与 `Config.provider` 同一套枚举，外加本地模型服务）。 */
 export type AuthProvider = 'threevideo' | 'wanx' | 'minimax' | 'seedance' | 'local'
@@ -168,12 +174,20 @@ export interface RawLoginData {
   user?: unknown
 }
 
-/** 凭证缝里保存的跨重启会话（本插件自己的格式）。 */
+/**
+ * 凭证缝里的 threevideo 会话。与左下登录胶囊共用 `threevideo-integration/session`，
+ * 那份记录比本插件需要的多几个字段（apiKey / expiresAt / apiKeys）。
+ *
+ * `extra` 原样保存这些字段，写回时合并进去——否则 image-video 一刷新就把胶囊要求的
+ * `apiKey` 抹掉，胶囊会把凭证判为无效、把用户踢成未登录。
+ */
 interface StoredAuthSession {
   accessToken: string
   refreshToken: string
   profile: UserProfile
   affCode: string
+  /** 胶囊凭证里的额外字段，写回时原样保留。 */
+  extra?: Record<string, unknown>
 }
 
 /** 已登录账号资料（camelCase，回包用）。 */
@@ -362,8 +376,11 @@ function mapUser(raw: unknown): UserProfile | undefined {
   const { id, email, username, role, balance } = raw
   if (typeof id !== 'number' || typeof email !== 'string' || typeof username !== 'string') return undefined
   if (typeof role !== 'string' || typeof balance !== 'number') return undefined
-  const allowedGroups = Array.isArray(raw.allowed_groups)
-    ? raw.allowed_groups.filter((entry): entry is number => typeof entry === 'number')
+  // 上游 API 给 snake_case（allowed_groups）；胶囊写进共享凭证的是 camelCase（allowedGroups）。
+  // 两边都要认，否则读共享凭证时权限组会被清空。
+  const groupsRaw = Array.isArray(raw.allowed_groups) ? raw.allowed_groups : raw.allowedGroups
+  const allowedGroups = Array.isArray(groupsRaw)
+    ? groupsRaw.filter((entry): entry is number => typeof entry === 'number')
     : []
   return { id, email, username, role, balance, allowedGroups }
 }
@@ -377,12 +394,44 @@ function rawApiKey(value: unknown): { key: string, status?: string } | undefined
 /** 读取跨重启会话记录；形状不认识就当作没登录。 */
 function asStoredSession(value: unknown): StoredAuthSession | undefined {
   if (!isRecord(value)) return undefined
-  const { accessToken, refreshToken, affCode, profile } = value
+  const { accessToken, refreshToken, affCode, profile, ...rest } = value
   if (typeof accessToken !== 'string' || accessToken === '') return undefined
   if (typeof refreshToken !== 'string' || typeof affCode !== 'string') return undefined
   const restoredProfile = mapUser(profile)
   if (restoredProfile === undefined) return undefined
-  return { accessToken, refreshToken, profile: restoredProfile, affCode }
+  // 胶囊凭证特有的字段（apiKey / expiresAt 等）原样留住；原始 profile 也留一份
+  // （含 apiKeys），写回时合并，避免本插件刷新把胶囊要求的字段抹掉。
+  const extra: Record<string, unknown> = { ...rest }
+  if (profile !== undefined) extra.rawProfile = profile
+  return { accessToken, refreshToken, profile: restoredProfile, affCode, ...Object.keys(extra).length > 0 ? { extra } : {} }
+}
+
+/**
+ * 把会话写回凭证缝的载荷。胶囊的 `asStoredState` 要求顶层 `apiKey`（字符串）、
+ * `profile.apiKeys`（数组）都在，且 profile 用 camelCase。extra 里已包含胶囊写入时的
+ * `apiKey` / `expiresAt` / `profile.apiKeys`，spread 后再覆盖本插件更新的字段即可原样保留。
+ */
+function sessionPayload(session: StoredAuthSession): Record<string, unknown> {
+  const capsuleProfile = session.extra?.rawProfile as Record<string, unknown> | undefined
+  const { rawProfile: _rawProfile, ...extraRest } = session.extra ?? {}
+  void _rawProfile
+  return {
+    apiKey: '',
+    ...extraRest,
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    affCode: session.affCode,
+    profile: {
+      apiKeys: [],
+      ...capsuleProfile,
+      id: session.profile.id,
+      email: session.profile.email,
+      username: session.profile.username,
+      role: session.profile.role,
+      balance: session.profile.balance,
+      allowedGroups: session.profile.allowedGroups,
+    },
+  }
 }
 
 /** 载荷守卫：登录请求。 */
@@ -625,12 +674,50 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
     }
   }
 
-  /** 把登录态写进凭证缝（跨重启）。 */
+  /**
+   * 共享凭证被兄弟插件（左下登录胶囊）改动时，从凭证缝重读并同步内存态。
+   * 只在关键字段真变了才替换：本插件自己写凭证也会触发同一个事件，读到相同内容就不动，
+   * 避免登录/刷新流程中途把刚写好的 session 换掉。
+   */
+  async function syncFromCredentialSeam(): Promise<void> {
+    const credentials = credentialsService()
+    if (credentials === undefined) return
+    try {
+      const record = await credentials.readRecord(sessionKey)
+      const restored = record?.kind === 'grant' ? asStoredSession(record.payload) : undefined
+      if (restored === undefined) {
+        // 凭证没了（胶囊登出）：本进程也跟着退出登录
+        if (session !== null) {
+          session = null
+          restoreAttempted = true
+          ctx.logger.info('image-video auth: session cleared by credential seam (signed out elsewhere)')
+        }
+        return
+      }
+      if (session === null
+        || session.accessToken !== restored.accessToken
+        || session.refreshToken !== restored.refreshToken) {
+        session = restored
+        restoreAttempted = true
+        ctx.logger.info('image-video auth: session synced from credential seam (signed in elsewhere)')
+      }
+    } catch (error) {
+      ctx.logger.warn('image-video auth: could not sync session from credential seam', error)
+    }
+  }
+
+  // 订阅共享凭证变更：任一端（本插件 / 左下胶囊）登录、登出、刷新写这份记录都会广播，
+  // 让右上登录态跟着左下走。dispatcher 生命期=宿主进程，无需手动 dispose。
+  ctx.on('credentials/record-updated', (key: CredentialKey) => {
+    if (String(key) === String(sessionKey)) void syncFromCredentialSeam()
+  })
+
+  /** 把登录态写进凭证缝（跨重启）；保留胶囊凭证的额外字段。 */
   async function persistSession(): Promise<void> {
     const credentials = credentialsService()
     if (credentials === undefined || session === null) return
-    const current = session
-    await credentials.modifyRecord(sessionKey, async () => ({ kind: 'grant', payload: current }))
+    const written = session
+    await credentials.modifyRecord(sessionKey, async () => ({ kind: 'grant', payload: sessionPayload(written) }))
   }
 
   /** 删除跨重启会话记录。 */
@@ -696,6 +783,17 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
    * （账号密码错误的可读原因就在那里）。
    */
   async function threevideoRequest<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<T> {
+    // 发请求前把临近过期的 token 保鲜（未过期零网络），避免 /auth/me 等带旧 token 吃 401。
+    // 与云同步共用同一刷新入口，内存 session 与凭证缝写回同一份新 token。
+    if (session !== null && tokenNearExpiry(session.accessToken)) {
+      const fresh = await readFreshThreevideoToken(ctx, {
+        sessionKey,
+        baseUrl,
+        fetch: fetchImpl,
+        timeoutMs,
+      })
+      if (fresh !== undefined) session.accessToken = fresh
+    }
     const envelope = await requestJson<ThreevideoEnvelope<T>>(`${baseUrl}/api/v1${path}`, {
       method,
       ...session?.accessToken === undefined ? {} : { token: session.accessToken },
@@ -816,6 +914,23 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
     balance?: number
   }> {
     if (session === null) return { signedIn: false }
+    // 顶栏不能再「只要内存里有 session 就说已登录」：access token 过期、refresh 又失败时，
+    // 云同步那条路会删掉凭证缝记录并报未登录，顶栏必须跟着变，否则两处状态打架。
+    // 用与云同步同一个刷新入口（同 fetch/baseUrl/sessionKey），并把它写回的 token 同步进内存。
+    if (tokenNearExpiry(session.accessToken)) {
+      const fresh = await readFreshThreevideoToken(ctx, {
+        sessionKey,
+        baseUrl,
+        fetch: fetchImpl,
+        timeoutMs,
+      })
+      if (fresh === undefined) {
+        session = null
+        restoreAttempted = true
+        return { signedIn: false }
+      }
+      session.accessToken = fresh
+    }
     // 上游账号可能没有昵称（username 为空串）：空串一并省略，别让界面把空串当有效值。
     const email = session.profile.email.trim()
     const username = session.profile.username.trim()
@@ -890,6 +1005,7 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
           }
 
           // 资料 + 邀请码：失败不影响登录本身（权限/网络抖动时仍算登录成功）
+          let rawMe: Record<string, unknown> | undefined
           try {
             const [me, aff] = await Promise.all([
               threevideoRequest<unknown>('/auth/me'),
@@ -897,6 +1013,7 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
             ])
             const refreshed = mapUser(me)
             if (refreshed !== undefined) session.profile = refreshed
+            if (isRecord(me)) rawMe = me
             if (isRecord(aff) && typeof aff.aff_code === 'string') session.affCode = aff.aff_code
           } catch (error) {
             ctx.logger.warn('image-video auth: profile refresh failed after login (non-fatal)', error)
@@ -913,6 +1030,20 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
           } catch (error) {
             ctx.logger.warn('image-video auth: API key provisioning failed (non-fatal)', error)
           }
+
+          // 共享凭证要满足左下胶囊的 asStoredState 校验（顶层 apiKey + profile.apiKeys + expiresAt）。
+          // 把这些胶囊字段补进 session.extra，写回时原样保留，胶囊才不会把用户判成未登录。
+          const extra: Record<string, unknown> = { ...session.extra }
+          if (provisionedKey !== undefined) extra.apiKey = provisionedKey
+          // /auth/me 的 api_keys（snake_case）→ 胶囊 profile.apiKeys（camelCase）
+          const rawApiKeys = rawMe?.api_keys
+          if (Array.isArray(rawApiKeys)) {
+            const capsuleProfile: Record<string, unknown> = isRecord(extra.rawProfile) ? { ...extra.rawProfile } : {}
+            capsuleProfile.apiKeys = rawApiKeys
+            extra.rawProfile = capsuleProfile
+          }
+          if (typeof loginData.expires_in === 'number') extra.expiresAt = Date.now() + loginData.expires_in * 1000
+          session.extra = extra
 
           try {
             await persistSession()
@@ -1123,30 +1254,144 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
 }
 
 /**
- * 读取已持久化的 www 登录态，供其他宿主模块复用（当前用于审片建包）。
+ * 刷新 www access token 的单飞表：key 是会话键字符串，value 是「这次刷新」的 Promise。
  *
- * 只读凭证缝、不触发登录、不刷新、不写回：调用方要的是「现在手里有没有 token」，
- * 没有就自己报错让用户去登录，而不是替用户重走一遍登录流程。
- * 记录缺失或解析不出来一律当未登录（`undefined`），不抛异常——调用方的错误文案
- * 比这里抛出去的更有context。
+ * 为什么要单飞：云同步一次刷新会并发打 `cloud-list` / `cloud-media-list` / `pull` 等多个端点，
+ * 它们都读同一份 token。若各自发现过期各自刷新，refresh token 会轮换（服务端每刷一次作废旧的），
+ * 后到的刷新会拿旧 refresh token 失败，把已经成功的登录态清掉。合并成一次，人人拿同一份新 token。
+ */
+const tokenRefreshInFlight = new Map<string, Promise<string | undefined>>()
+
+/** JWT 的 `exp`（秒）解析；解不出来返回 `undefined`，调用方据此「不猜、交给服务端判」。 */
+function jwtExpSeconds(token: string): number | undefined {
+  const parts = token.split('.')
+  if (parts.length !== 3) return undefined
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as unknown
+    if (!isRecord(payload) || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return undefined
+    return payload.exp
+  } catch {
+    return undefined
+  }
+}
+
+/** access token 是否临近过期（`exp` 解不出时保守返回 false：不擅自刷新）。 */
+function tokenNearExpiry(token: string, skewSeconds = 60): boolean {
+  const exp = jwtExpSeconds(token)
+  if (exp === undefined) return false
+  return exp <= Date.now() / 1000 + skewSeconds
+}
+
+/** 刷新选项：baseUrl/fetch 可注入，测试用本地假服务隔离，不碰真 threevideo。 */
+interface TokenRefreshOptions {
+  readonly sessionKey?: CredentialKey
+  readonly baseUrl?: string
+  readonly fetch?: AuthFetch
+  readonly timeoutMs?: number
+}
+
+/**
+ * 读凭证缝里的 www 会话；access token 临近过期时用 refresh token 换新并写回。
+ *
+ * 这是所有「借 www 登录态」路径（云端项目 / 成片库 / 审片建包 / 技能库）共用的入口。
+ * 过去它只读不刷：JWT 过期后 `auth/health` 仍看内存 session 显示「已登录」，而真发请求的
+ * 云同步拿到 401 TOKEN_EXPIRED 报「未登录」——同一个人两处状态打架。现在读的时候顺手
+ * 保鲜：未过期零网络，过期才刷一次；refresh token 也失效就删记录，让顶栏下次也如实显示未登录。
+ *
+ * 不抛异常：任何失败都回落成 `undefined`（未登录），调用方的「请先登录」文案更有 context。
+ */
+export async function readFreshThreevideoToken(
+  ctx: Context,
+  options: TokenRefreshOptions = {},
+): Promise<string | undefined> {
+  const credentials = ctx.get('credentials')
+  if (credentials === undefined) return undefined
+  const sessionKey = options.sessionKey ?? IMAGE_VIDEO_AUTH_SESSION_KEY
+  const key = String(sessionKey)
+  try {
+    const record = await credentials.readRecord(sessionKey)
+    if (record?.kind !== 'grant') return undefined
+    const session = asStoredSession(record.payload)
+    if (session === undefined) return undefined
+    // 没过期（或 exp 解不出来）直接用，零网络开销。
+    if (!tokenNearExpiry(session.accessToken)) return session.accessToken
+
+    // 单飞：并发的云请求共用同一次刷新。
+    const existing = tokenRefreshInFlight.get(key)
+    if (existing !== undefined) return existing
+    const refresh = (async (): Promise<string | undefined> => {
+      try {
+        const baseUrl = (options.baseUrl ?? THREEVIDEO_BASE_URL).replace(/\/+$/, '')
+        const fetchImpl = options.fetch ?? (globalThis as { fetch?: AuthFetch }).fetch
+        if (fetchImpl === undefined) return undefined
+        const timeoutMs = options.timeoutMs ?? 20_000
+        const response = await fetchImpl(`${baseUrl}/api/v1/auth/refresh`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: session.refreshToken }),
+          ...typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(timeoutMs) } : {},
+        })
+        if (!response.ok) {
+          // refresh token 过期 / 被撤销：本地会话已经是废的，删掉让顶栏也统一显示未登录。
+          await credentials.deleteRecord(sessionKey).catch(() => undefined)
+          return undefined
+        }
+        const envelope = await response.json() as unknown
+        if (!isRecord(envelope) || envelope.code !== 0 || !isRecord(envelope.data)) {
+          await credentials.deleteRecord(sessionKey).catch(() => undefined)
+          return undefined
+        }
+        const accessToken = envelope.data.access_token
+        const nextRefresh = envelope.data.refresh_token
+        if (typeof accessToken !== 'string' || accessToken === '') {
+          await credentials.deleteRecord(sessionKey).catch(() => undefined)
+          return undefined
+        }
+        // 服务端会轮换 refresh token：新 token 没下发就留旧的，否则下次刷新会用掉已作废的旧的。
+        // expiresAt 也要更新：左下胶囊靠它判断何时续期，不更新会让胶囊一直以为没过期。
+        const expiresIn = envelope.data.expires_in
+        const extra = { ...session.extra }
+        if (typeof expiresIn === 'number' && Number.isFinite(expiresIn)) extra.expiresAt = Date.now() + expiresIn * 1000
+        const nextSession: StoredAuthSession = {
+          ...session,
+          ...Object.keys(extra).length > 0 ? { extra } : {},
+          accessToken,
+          ...typeof nextRefresh === 'string' && nextRefresh !== '' ? { refreshToken: nextRefresh } : {},
+        }
+        await credentials.modifyRecord(sessionKey, async () => ({ kind: 'grant', payload: sessionPayload(nextSession) }))
+        ctx.logger?.info('image-video auth: access token refreshed')
+        return accessToken
+      } catch {
+        // 网络抖动 / 存储失败不删记录（下次还能再试）；本次当未登录返回。
+        return undefined
+      } finally {
+        tokenRefreshInFlight.delete(key)
+      }
+    })()
+    tokenRefreshInFlight.set(key, refresh)
+    return refresh
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 读取已持久化的 www 登录态，供其他宿主模块复用（当前用于审片建包、云端项目同步）。
+ *
+ * 现在会在 access token 临近过期时自动刷新（见 {@link readFreshThreevideoToken}），不再因为
+ * JWT 过期就让「顶栏已登录 / 云同步未登录」两处打架。仍不触发交互式登录：refresh 也失败时
+ * 返回 `undefined`，调用方照旧提示用户去登录。
+ * 记录缺失或解析不出来一律当未登录（`undefined`），不抛异常。
  *
  * @param ctx - 宿主上下文（只读 `credentials`）。
  * @param options.sessionKey - 隔离测试用的会话键，缺省与登录闭环同一个。
- * @returns access token；未登录时 `undefined`。
+ * @returns 有效 access token；未登录或刷新失败时 `undefined`。
  */
 export async function readThreevideoAccessToken(
   ctx: Context,
   options: { sessionKey?: CredentialKey } = {},
 ): Promise<string | undefined> {
-  const credentials = ctx.get('credentials')
-  if (credentials === undefined) return undefined
-  try {
-    const record = await credentials.readRecord(options.sessionKey ?? IMAGE_VIDEO_AUTH_SESSION_KEY)
-    if (record?.kind !== 'grant') return undefined
-    return asStoredSession(record.payload)?.accessToken
-  } catch {
-    return undefined
-  }
+  return readFreshThreevideoToken(ctx, options)
 }
 
 /**

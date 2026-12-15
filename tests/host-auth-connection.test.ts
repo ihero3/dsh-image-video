@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAuthDispatcher, IMAGE_VIDEO_AUTH_SESSION_KEY, type AuthHealthValue, type AuthTestKeyValue } from '../src/host/auth.ts'
+import { createAuthDispatcher, IMAGE_VIDEO_AUTH_SESSION_KEY, readFreshThreevideoToken, type AuthHealthValue, type AuthTestKeyValue } from '../src/host/auth.ts'
 import { createAuthSettingsStore } from '../src/host/auth-settings.ts'
 
 const roots: string[] = []
@@ -26,8 +26,8 @@ async function settingsFile(): Promise<string> {
   return join(root, 'auth-settings.json')
 }
 
-/** 内存凭证服务：只需要 dispatcher 用到的几个方法。 */
-function fakeCredentials() {
+/** 内存凭证服务：只需要 dispatcher 用到的几个方法；写入时模仿真实服务广播 record-updated。 */
+function fakeCredentials(onChanged?: (key: string) => void) {
   const secrets = new Map<string, string>()
   const records = new Map<string, { kind: string, payload: unknown }>()
   return {
@@ -43,16 +43,18 @@ function fakeCredentials() {
     async modifyRecord(key: string, update: (current: unknown) => Promise<{ kind: string, payload: unknown }>) {
       const next = await update(records.get(key))
       records.set(key, next)
+      onChanged?.(key)
       return next
     },
-    async deleteRecord(key: string) { records.delete(key) },
+    async deleteRecord(key: string) { records.delete(key); onChanged?.(key) },
   }
 }
 
 /** 组装一个带凭证服务的宿主上下文。 */
 function host() {
   const ctx = new Context()
-  const credentials = fakeCredentials()
+  // 真实凭证服务写入时会在共享事件总线广播；测试用 ctx.emit 复刻，验证跨插件跟随。
+  const credentials = fakeCredentials(key => { void ctx.emit('credentials/record-updated' as never, key as never) })
   ctx.provide('credentials', credentials as never)
   return { ctx, credentials }
 }
@@ -224,5 +226,215 @@ describe('auth session restore', () => {
     // 空串 username 不下发：界面按非空优先回落到邮箱，不会回落到「登录三视」
     expect(second.username).toBeUndefined()
     expect(second.email).toBe('tester@example.com')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// www access token 自动刷新：顶栏（auth/health）与云同步（readFreshThreevideoToken）
+// 必须共用同一份有效 token，不能出现「已登录 / TOKEN_EXPIRED」两处打架。
+// ---------------------------------------------------------------------------
+
+/** 造一个带 exp 的假 JWT（三段式，payload 里放过期秒数）。 */
+function fakeJwt(expSeconds: number): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
+  const payload = Buffer.from(JSON.stringify({ sub: 7, exp: expSeconds })).toString('base64url')
+  return `${header}.${payload}.sig`
+}
+
+/** 凭证缝里的一份会话，token 的过期时间可指定。 */
+function sessionRecord(accessToken: string, refreshToken = 'rt-1') {
+  return {
+    kind: 'grant',
+    payload: {
+      accessToken,
+      refreshToken,
+      affCode: '',
+      profile: {
+        id: 7,
+        email: 'tester@example.com',
+        username: 'tester',
+        role: 'user',
+        balance: 12.5,
+        allowedGroups: [],
+      },
+    },
+  }
+}
+
+describe('www access token auto-refresh', () => {
+  const future = () => Math.floor(Date.now() / 1000) + 3600
+
+  it('未过期的 token 直接用，零网络请求', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(future())))
+    const fetch = vi.fn(async () => { throw new Error('should not fetch') })
+    const token = await readFreshThreevideoToken(ctx, { fetch })
+    expect(token).toContain('.')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('过期的 token 刷新后写回凭证缝（含轮换的 refresh token），并供下次直接读取', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(1), 'rt-old'))
+    const fresh = fakeJwt(future())
+    let refreshCalls = 0
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toContain('/api/v1/auth/refresh')
+      expect(JSON.parse(String(init?.body))).toEqual({ refresh_token: 'rt-old' })
+      refreshCalls += 1
+      return new Response(JSON.stringify({ code: 0, data: { access_token: fresh, refresh_token: 'rt-new', expires_in: 3600 } }))
+    })
+    const token = await readFreshThreevideoToken(ctx, { fetch, baseUrl: 'https://www.threevideo.com' })
+    expect(token).toBe(fresh)
+    expect(refreshCalls).toBe(1)
+    const stored = credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)?.payload as { accessToken: string, refreshToken: string }
+    expect(stored.accessToken).toBe(fresh)
+    // refresh token 被轮换：下次刷新必须用新的，不能用已作废的旧的
+    expect(stored.refreshToken).toBe('rt-new')
+    const again = await readFreshThreevideoToken(ctx, { fetch })
+    expect(again).toBe(fresh)
+    expect(refreshCalls).toBe(1) // 新 token 未过期，不再刷
+  })
+
+  it('并发读取只刷一次（单飞），所有人拿同一份新 token', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(1)))
+    const fresh = fakeJwt(future())
+    let refreshCalls = 0
+    const fetch = vi.fn(async () => {
+      refreshCalls += 1
+      await new Promise(r => setTimeout(r, 10)) // 拉开窗口，制造并发
+      return new Response(JSON.stringify({ code: 0, data: { access_token: fresh, refresh_token: 'rt-2' } }))
+    })
+    const results = await Promise.all(Array.from({ length: 5 }, () => readFreshThreevideoToken(ctx, { fetch })))
+    expect(refreshCalls).toBe(1)
+    expect(results.every(t => t === fresh)).toBe(true)
+  })
+
+  it('refresh token 也失效（401）时删掉本地会话，返回未登录', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(1)))
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 401, message: 'refresh token expired' }), { status: 401 }))
+    expect(await readFreshThreevideoToken(ctx, { fetch })).toBeUndefined()
+    expect(credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)).toBeUndefined()
+  })
+
+  it('auth/health 跟随刷新结果：token 过期且刷新失败时顶栏显示未登录（与云同步一致）', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(1)))
+    // dispatcher 用的是注入的 fetch；401 让其判未登录
+    const dispatch = createAuthDispatcher(ctx, {
+      fetch: vi.fn(async () => new Response(JSON.stringify({ code: 401, message: 'expired' }), { status: 401 })),
+      baseUrl: 'https://www.threevideo.com',
+    })
+    const health = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(health.signedIn).toBe(false)
+    // 凭证缝也被清掉：云同步那条路同样看到未登录
+    expect(credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)).toBeUndefined()
+  })
+
+  it('auth/health 跟随刷新成功：token 过期但 refresh 有效时顶栏保持已登录，凭证缝写回新 token', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(IMAGE_VIDEO_AUTH_SESSION_KEY, sessionRecord(fakeJwt(1), 'rt-live'))
+    const fresh = fakeJwt(future())
+    let refreshCalls = 0
+    const dispatch = createAuthDispatcher(ctx, {
+      fetch: vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes('/auth/refresh')) {
+          refreshCalls += 1
+          expect(JSON.parse(String(init?.body))).toEqual({ refresh_token: 'rt-live' })
+          return new Response(JSON.stringify({ code: 0, data: { access_token: fresh, refresh_token: 'rt-rotated', expires_in: 3600 } }))
+        }
+        throw new Error('unexpected fetch in auth/health: ' + url)
+      }),
+      baseUrl: 'https://www.threevideo.com',
+    })
+    const health = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(refreshCalls).toBe(1)
+    expect(health.signedIn).toBe(true)
+    expect(health.username).toBe('tester')
+    // 凭证缝已写回新 access token 与轮换后的 refresh token，下次云同步直接可用
+    const stored = credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)?.payload as { accessToken: string, refreshToken: string }
+    expect(stored.accessToken).toBe(fresh)
+    expect(stored.refreshToken).toBe('rt-rotated')
+    // 再查一次 auth/health：新 token 未过期，不再刷新，仍显示已登录
+    const health2 = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(refreshCalls).toBe(1)
+    expect(health2.signedIn).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 共享凭证双向跟随：左下胶囊（dsh-plugin-threevideo）与本插件共用
+// `threevideo-integration/session`，任一端登录/登出写凭证缝都要让另一端跟随。
+// ---------------------------------------------------------------------------
+
+/** 左下胶囊写入的凭证形状（它的 asStoredState 要求的超集格式）。 */
+function capsuleSessionRecord(accessToken: string) {
+  return {
+    kind: 'grant',
+    payload: {
+      accessToken,
+      refreshToken: 'rt-capsule',
+      affCode: 'AFF1',
+      apiKey: 'sk-capsule-key',
+      expiresAt: Date.now() + 3_600_000,
+      profile: {
+        id: 7,
+        email: 'capsule@example.com',
+        username: 'capsule',
+        role: 'user',
+        balance: 12.5,
+        allowedGroups: [1, 2],
+        apiKeys: [{ key: 'sk-capsule-key', status: 'active' }],
+      },
+    },
+  }
+}
+
+const settle = () => new Promise<void>(r => setTimeout(r, 30))
+
+describe('shared credential seam (two-way follow)', () => {
+  it('共享凭证为空时 auth/health 显示未登录', async () => {
+    const { ctx } = host()
+    const dispatch = createAuthDispatcher(ctx, { fetch: vi.fn(async () => new Response('{}')) })
+    expect(valueOf<AuthHealthValue>(await dispatch('auth/health', {})).signedIn).toBe(false)
+  })
+
+  it('胶囊写入共享凭证后，本插件收到事件跟随为已登录（含 camelCase profile）', async () => {
+    const { ctx, credentials } = host()
+    const dispatch = createAuthDispatcher(ctx, { fetch: vi.fn(async () => new Response('{}')) })
+    // 胶囊登录：写共享凭证 → 真实服务广播 record-updated（fakeCredentials 已复刻）
+    await credentials.modifyRecord(IMAGE_VIDEO_AUTH_SESSION_KEY, async () => capsuleSessionRecord(fakeJwt(Math.floor(Date.now() / 1000) + 3600)))
+    await settle()
+    const health = valueOf<AuthHealthValue>(await dispatch('auth/health', {}))
+    expect(health.signedIn).toBe(true)
+    expect(health.email).toBe('capsule@example.com')
+    expect(health.username).toBe('capsule')
+  })
+
+  it('胶囊删除共享凭证（登出）后，本插件收到事件跟随为未登录', async () => {
+    const { ctx, credentials } = host()
+    const dispatch = createAuthDispatcher(ctx, { fetch: vi.fn(async () => new Response('{}')) })
+    await credentials.modifyRecord(IMAGE_VIDEO_AUTH_SESSION_KEY, async () => capsuleSessionRecord(fakeJwt(Math.floor(Date.now() / 1000) + 3600)))
+    await settle()
+    expect(valueOf<AuthHealthValue>(await dispatch('auth/health', {})).signedIn).toBe(true)
+    await credentials.deleteRecord(IMAGE_VIDEO_AUTH_SESSION_KEY)
+    await settle()
+    expect(valueOf<AuthHealthValue>(await dispatch('auth/health', {})).signedIn).toBe(false)
+  })
+
+  it('本插件刷新写回共享凭证时保留胶囊字段（apiKey / apiKeys / expiresAt）', async () => {
+    const { ctx, credentials } = host()
+    await credentials.modifyRecord(IMAGE_VIDEO_AUTH_SESSION_KEY, async () => capsuleSessionRecord(fakeJwt(1)))
+    const fresh = fakeJwt(Math.floor(Date.now() / 1000) + 3600)
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 0, data: { access_token: fresh, refresh_token: 'rt-new', expires_in: 3600 } })))
+    const token = await readFreshThreevideoToken(ctx, { fetch })
+    expect(token).toBe(fresh)
+    const stored = credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)?.payload as Record<string, unknown>
+    // 胶囊要求的字段一个都不能丢，否则胶囊会把用户判成未登录，双向跟随反向失效
+    expect(stored.apiKey).toBe('sk-capsule-key')
+    expect(stored.expiresAt).toBeTypeOf('number')
+    expect((stored.profile as Record<string, unknown>).apiKeys).toHaveLength(1)
   })
 })

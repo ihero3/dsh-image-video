@@ -1,3 +1,39 @@
+## 修复：登录态恢复后云端技能库面板自动重拉（插件，2026-12-14）
+
+用户截图反馈：顶栏与左下胶囊都已登录，但 Skill libraries 面板仍显示「还没登录 threevideo 网站：先登录再拉取云端技能库」和「Could not load your teams」，看起来技能库没有同步。真机直调 `skills/cloud-list` / `cloud-definitions` / `cloud-teams` 都正常返回（官方入门包 + 907 条散条 + team_6），说明宿主侧没问题——面板是在登出期间拉取失败后，把错误留在了 state 里，后来任一侧登录只刷新了顶栏（`AUTH_CHANGED_EVENT` 只接到 Workbench 顶栏），不会重拉云端页签。
+
+修法（`src/client/panels/SkillLibraryPanel.tsx`）：云端页签激活时监听 `dsh-threevideo-auth-changed`（本仓或左下胶囊任一侧登录/登出都会广播），收到后清空旧账号的包/订阅/团队/待审列表并重拉 `loadCloud` + `loadTeams` + `loadDefinitions(true)`；不切到云端页签不打扰。
+
+验证：`tests/client-skill-cloud.test.tsx` 新增 1 例（列包失败留下未登录错误 → 派发事件后自动重拉成功、错误消失），共 **18/18**；typecheck 0 错；`tsdown` 重建客户端产物后真机重载，云端库恢复显示「官方入门包 v1.0.0」与「已显示 30 / 907 条」，无任何未登录/团队加载告警。
+
+## 修复：三方登录态统一到单一凭证源，左下胶囊 ↔ 右上/云同步双向跟随（宿主 + 兄弟插件，2026-12-14）
+
+用户进一步报：左下胶囊登录时右上显示未登录，右上登录时左下显示未登录。真机深挖推翻了上一节"左下是另一套 DeepSeek 账号"的判断——左下 `button.trAuthPill`（title="Sign in to your Threevideo account"，点击弹 Email/Password 登录）其实是**兄弟插件 `dsh-plugin-threevideo` 的 threevideo 账号胶囊**，和本仓右上/云同步是同一个 threevideo 账号，但两套登录代码各写各的凭证：胶囊写 `credentialKey('threevideo-integration','session')`，本仓写 `credentialKey('image-video','auth')`。这就是"一处登录另一处不知道"的根因。
+
+修法（按用户拍板的"统一单一凭证源"）：
+- **本仓 `src/host/auth.ts`**：`IMAGE_VIDEO_AUTH_SESSION_KEY` 的值改为共享 key `threevideo-integration/session`（保留导出名）；`asStoredSession`/`mapUser` 兼容胶囊凭证超集格式（camelCase `allowedGroups` + `apiKey`/`expiresAt`/`profile.apiKeys`），`sessionPayload` 写回时原样保留这些字段——否则本仓刷新会把胶囊要求的 `apiKey` 抹掉，反向把用户踢下线；订阅 `credentials/record-updated`，共享凭证被胶囊改动时重读并同步内存 session（只在关键字段真变了才替换，避免自己写自己触发抖动）。
+- **兄弟插件 `dsh-plugin-threevideo/src/host/threevideo-auth.ts`**：同样订阅 `credentials/record-updated`，本仓登录/登出/刷新写共享凭证时，原地更新 `storedState`（保持对象引用，兼容在途请求）并重开 restore 闩。两边凭证结构互认，一处登录/登出/刷新，另一处跟随。
+- 两边共享同一个 `apiKey` 凭证引用（`THREEVIDEO_API_KEY`），不重复配置；API key 仍只进凭证缝、回包只有末四位。
+
+验证：本仓 `host-auth-connection.test.ts` +4 例（胶囊写凭证→本仓跟随登录 / 胶囊删凭证→本仓跟随登出 / 本仓刷新保留胶囊字段 / 空凭证显示未登录），共 **19/19**；兄弟插件 `threevideo-auth.test.ts` +2 例（对端写共享凭证→胶囊跟随登录 / 对端删→跟随登出），共 **9/9**；两仓 typecheck 0 错；本仓 `check:bundle` 93%/93%。两边 lib 重建后重启宿主，真机 `auth/health` 正常（`signedIn:false` 与左下胶囊 `Sign in` 一致，两处未登录态统一）。**双向跟随的真机触发需一次真实登录**（当前凭证缝为空、无密码），单测已完整覆盖事件路径。
+
+## 修复：www 登录态两处打架（顶栏已登录 / 云同步未登录），改为 token 自动保鲜（宿主，2026-12-14）
+
+用户报：顶栏显示 `Welcome, l3plug`，云同步却报 `Not signed in to the threevideo site`；左下角 `Sign in` 又是第三套。真机直调 RPC 拿到铁证：`auth/health` → `signedIn:true, username:"l3plug"`，`projects/cloud-list` → `TOKEN_EXPIRED`。
+
+根因：access token 是 JWT、会过期，但两条路径口径不同——顶栏 `auth/health` 只看内存里有没有 session 记录、从不验证 token 是否有效；云同步拿 token 真请求 `www.threevideo.com/v1/projects`，过期就 401。平日生图生视频走 API Key 不消耗 access token，所以一直没暴露。登录时其实存了 `refreshToken`（后端 30 天有效），后端也有 `POST /api/v1/auth/refresh`（契约已核对：body `{refresh_token}`、回包 `code:0,data:{access_token,refresh_token,expires_in,token_type}`），但插件**从没实现刷新**，401 直接抛。
+
+修法（`src/host/auth.ts`）：所有"借 www 登录态"的路径（云同步 / 成片库 / 审片建包 / 技能库）共用 `readThreevideoAccessToken` → 现走新的 `readFreshThreevideoToken`：
+- 读凭证缝 session，JWT `exp` 临近过期（60s 缓冲）才刷，未过期零网络；解析不出 exp 保守不刷。
+- 刷新调 `/auth/refresh`，成功把新 access + 轮换后的 refresh token **写回凭证缝**，下次直接可用；refresh token 也失效/被撤销则删记录并返回未登录。
+- 模块级 `Map<sessionKey, Promise>` 单飞，并发云请求合并成一次刷新，避免 refresh token 轮换竞争。
+- `auth/health` 的 `sessionFields()` 与 dispatcher 的 `threevideoRequest` 也走同一刷新入口：刷新失败清内存 session → 顶栏如实显示未登录，与云同步彻底同源；刷新成功把新 token 同步进内存，顶栏保持已登录。
+- 任何失败回落 `undefined`（未登录），不抛异常、不触发交互式登录。
+
+> 更正（见本文开头一节）：当时判"左下 `Sign in` 是宿主 DeepSeek/Feishu 账号、另一体系"是**错的**。真机 DOM 证实左下是兄弟插件 `dsh-plugin-threevideo` 的 threevideo 账号胶囊，与本仓同一个账号。三方登录态已在开头那节统一到共享凭证源。
+
+验证：`tests/host-auth-connection.test.ts` 新增 6 例（未过期零网络 / 过期写回含轮换 / 并发单飞 / refresh 失效删记录 / auth-health 跟随失败显示未登录 / 跟随成功保持已登录），连同原有共 **15/15 通过**；typecheck 0 错。重建 `lib/` 重启宿主后真机复测：`auth/health` 从"只要 session 在就 signedIn:true"变为跟随 token 有效性——本机 refresh token 也已失效，现返回 `signedIn:false`，`cloud-list` 同样报未登录，**两处已统一**（旧逻辑下顶栏永远显示已登录，这个变化本身就是刷新逻辑生效的证据）。真机 refreshToken 过期属预期数据状态，重新登录一次即可；之后 token 过期会自动保鲜。
+
 ## 真机验收日（插件，2026-12-14）：宿主点验 + 覆盖率实跑 + 强调门禁，顺带修一个级联回归
 
 按上一轮收口，把三件"卡真机"的事做了：重建 `lib/` 后重启宿主（CDP 9222 拉起，加载 `f7e4404` 之后的 bundle），覆盖率真机跑一次，`check:emphasis` 真机跑一次。

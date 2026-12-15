@@ -20,6 +20,7 @@ import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecor
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { mediaKindForPreview as kindForPath } from './media-kind.ts'
+import { AUTH_CHANGED_EVENT } from './auth/auth-events.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
 import { episodeWorkflowId, shotFieldsSignature } from '../workbench/storyboard-workflow.ts'
 import {
@@ -1353,6 +1354,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
     window.addEventListener('focus', onFocus)
     return () => { window.removeEventListener('focus', onFocus) }
+  }, [loadAuthLabel])
+
+  // 左下账号胶囊（兄弟插件）登录/登出后会在同一个 window 广播变更事件：
+  // 立刻重拉顶栏登录态，不用等窗口重新获得焦点（顶栏与云同步同源凭证）。
+  useEffect(() => {
+    const onAuthChanged = (): void => {
+      authProbeRef.current = 0
+      void loadAuthLabel()
+    }
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged)
+    return () => { window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged) }
   }, [loadAuthLabel])
 
   // `L1`：分辨率下拉要按「当前生效视频模型」决定显隐。模型名不在浏览器包里硬编码，
