@@ -67,6 +67,28 @@ describe('episode plan', () => {
     expect(prompt).toContain('一句话创意：外卖员卷入一场雨夜追逐')
   })
 
+  it('对白结构化：speaker 进提示词与解析，正反打规则写进拆镜要求', () => {
+    const prompt = buildEpisodePlanPrompt(request)
+    expect(prompt).toContain('speaker')
+    expect(prompt).toContain('正反打')
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '正文', segments: [{
+          promptText: '雨夜街头',
+          shots: [{
+            shot: '过肩近景', imagePrompt: '雨夜街口', videoPrompt: '缓慢推近',
+            speaker: '林夏', dialogue: '你终于来了',
+          }],
+        }],
+      }],
+    })
+    const shot = parseEpisodePlan(raw, request)[0]!.segments[0]!.shots[0]!
+    expect(shot.speaker).toBe('林夏')
+    expect(shot.dialogue).toBe('你终于来了')
+    // 最终提示词把说话人与台词合成一行，配音与下游都能直接读到
+    expect(shot.finalPrompt).toContain('对白/旁白：林夏：你终于来了')
+  })
+
   it('解析台词里含未转义英文引号的 JSON', () => {
     // 模型在 dialogue 里直接写了 "御猫"，未转义导致 JSON 破损
     const raw = '{"episodes":[{"title":"雨夜","script":"正文","segments":[{"promptText":"雨中","shots":[{"shot":"抬头","imagePrompt":"雨","videoPrompt":"抬","durationSec":5,"dialogue":"他说"御猫"来了"}]}]}]}'

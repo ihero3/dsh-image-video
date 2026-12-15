@@ -102,6 +102,25 @@ describe('逐秒关键帧提示词模板', () => {
     for (const sentence of sentences) expect(texts.join(' ')).toContain(sentence)
   })
 
+  it('规则拆分超长画面时把每帧截到 800 字并如实告警（不拖垮整镜保存）', () => {
+    const long = '画面描述'.repeat(300) // 1200 字、无句末标点，会整句落到每一秒
+    const result = fallbackFramePrompts({ ...input, durationSec: 2, imagePrompt: long, videoPrompt: '' }, '规则拆分')
+    expect(result.frames).toHaveLength(2)
+    for (const frame of result.frames) expect(frame.framePrompt.length).toBeLessThanOrEqual(800)
+    expect(result.warnings.some(warning => warning.includes('已按上限截断'))).toBe(true)
+  })
+
+  it('模型返回的超长帧同样截断到 800 字并告警', () => {
+    const text = JSON.stringify({
+      frames: [{ second: 1, frame_prompt: '甲'.repeat(1200) }, { second: 2, frame_prompt: '乙'.repeat(1200) }],
+      final_prompt: 'x',
+    })
+    const parsed = parseFramePromptOutput(text, 2)
+    expect(parsed).not.toBeNull()
+    for (const frame of parsed!.frames) expect(frame.framePrompt.length).toBeLessThanOrEqual(800)
+    expect(parsed!.warnings.some(warning => warning.includes('已按上限截断'))).toBe(true)
+  })
+
   it('手动合并只保留手改秒数，不生成图片 URL', () => {
     const generated = [1, 2, 3].map(second => ({ second, framePrompt: `自动 ${second}` }))
     const merged = mergeFramePrompts([

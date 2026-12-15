@@ -28,6 +28,8 @@ export interface StoryboardShot {
   /** 以下五字段对应 LiblibTV 分镜表；生成时有据可依才写，缺信息就留空。 */
   readonly shotSize?: string
   readonly lighting?: string
+  /** 说话人（对白结构化）：模型给了才写；配音行优先用它。 */
+  readonly speaker?: string
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string

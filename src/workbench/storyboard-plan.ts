@@ -57,6 +57,8 @@ export interface StoryboardShotDraft {
   /** 分镜表结构化字段：模型给了才写，没给就留空，不编造剧情信息。 */
   readonly shotSize?: string
   readonly lighting?: string
+  /** 说话人（对白结构化）：与 dialogue 配套，台词只说这一句、不带「名字：」前缀。 */
+  readonly speaker?: string
   readonly dialogue?: string
   readonly sound?: string
 }
@@ -101,10 +103,11 @@ const STEP_SYSTEM: Readonly<Record<StoryboardStep, string>> = {
   shots: [
     '你是短剧与短视频的分镜师。第四步：基于已确定的角色、道具、场景，把剧本拆成按剧情顺序排列的分镜。',
     '每个分镜要能单独生成 5–30 秒的画面：写清动作与表情、景别与运镜。',
-    '每个分镜尽量同时给出 shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）；没有的字段留空字符串，不要编造。',
+    '对白驱动拆镜：台词是拆镜的第一依据，一句话一个镜头。两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词，也不要把一句台词拆到两个镜头。',
+    '每个分镜尽量同时给出 shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不要带「名字：」前缀）、sound（音效）、camera（运镜）；没有的字段留空字符串，不要编造。',
     'roles / props / scene 只能引用给定名单里的名字，不要重新描述角色长相、服装或场景细节（那会导致画面穿帮）。',
     '只输出 JSON 数组，不要 Markdown 代码块，不要任何前后缀文字。格式：',
-    '[{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近"}]',
+    '[{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你终于来了","sound":"雨声","camera":"过肩近景，缓慢推近"}]',
   ].join('\n'),
 }
 
@@ -276,7 +279,7 @@ export function parseStoryboardDrafts(raw: string): StoryboardShotDraft[] {
       ...readText(record, 'scene') === undefined ? {} : { scene: readText(record, 'scene') as string },
       action: readText(record, 'action') ?? shot,
       camera: readText(record, 'camera') ?? '中景，固定机位',
-      ...readOptionalTexts(record, ['shotSize', 'lighting', 'dialogue', 'sound']),
+      ...readOptionalTexts(record, ['shotSize', 'lighting', 'speaker', 'dialogue', 'sound']),
     })
   }
   if (drafts.length === 0) throw new Error('模型没有给出可用的分镜')
@@ -305,9 +308,10 @@ export function buildShotRewritePrompt(input: {
     system: withSkill([
       '你是短剧与短视频的分镜师。只重写指定的**一个**镜头，不要动其他镜头，不要输出数组。',
       'roles / props / scene 只能引用给定名单里的名字，不要重新描述角色长相或场景细节。',
-      '同时给出 shotSize / lighting / dialogue / sound / camera；原镜有值就沿用或改写，没有的留空字符串，不要编造。',
+      '同时给出 shotSize / lighting / speaker / dialogue / sound / camera；原镜有值就沿用或改写，没有的留空字符串，不要编造。',
+      '台词一句话一个镜头；两人对话用正反打（过肩 / 反应镜头）交替，不要把同一句台词写进两个镜头。',
       '只输出一个 JSON 对象，不要 Markdown 代码块，不要任何前后缀文字。格式：',
-      '{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近"}',
+      '{"shot":"镜头一句话描述","roles":["角色名"],"props":["道具名"],"scene":"场景名","action":"动作与表情","shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你终于来了","sound":"雨声","camera":"过肩近景，缓慢推近"}',
     ].join('\n'), input.skillPrompt),
     input: [
       `剧本：\n\n${script}`,
@@ -326,6 +330,7 @@ export function buildShotRewritePrompt(input: {
         camera: input.current.camera,
         shotSize: input.current.shotSize ?? '',
         lighting: input.current.lighting ?? '',
+        speaker: input.current.speaker ?? '',
         dialogue: input.current.dialogue ?? '',
         sound: input.current.sound ?? '',
       })}`,
@@ -363,7 +368,7 @@ export function parseShotRewrite(raw: string): StoryboardShotDraft {
     ...readText(record, 'scene') === undefined ? {} : { scene: readText(record, 'scene') as string },
     action: readText(record, 'action') ?? shot,
     camera: readText(record, 'camera') ?? '中景，固定机位',
-    ...readOptionalTexts(record, ['shotSize', 'lighting', 'dialogue', 'sound']),
+    ...readOptionalTexts(record, ['shotSize', 'lighting', 'speaker', 'dialogue', 'sound']),
   }
 }
 
@@ -407,7 +412,7 @@ export function assembleStoryboardShots(
       characters: draft.roles,
       ...draft.scene === undefined ? {} : { scene: draft.scene },
       camera: draft.camera,
-      ...readOptionalTexts({ ...draft }, ['shotSize', 'lighting', 'dialogue', 'sound']),
+      ...readOptionalTexts({ ...draft }, ['shotSize', 'lighting', 'speaker', 'dialogue', 'sound']),
       imagePrompt: `${parts.join('；')}；${IMAGE_SUFFIX}`,
       videoPrompt: `动作与表情：${draft.action}；镜头：${draft.camera}；${VIDEO_SUFFIX}`,
     })

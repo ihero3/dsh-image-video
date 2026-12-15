@@ -15,6 +15,11 @@ import {
   resizeShotFrames,
   shotDefaultText,
 } from '../src/workbench/shot-defaults.ts'
+import {
+  MAX_SEGMENT_PROMPT_LENGTH,
+  normalizeShotFrames,
+  withShotFieldFallback,
+} from '../src/workbench/episodes.ts'
 import type { ShotRecord, StoryboardRecord } from '../src/workbench/episodes.ts'
 import type { ResourceRecord } from '../src/workbench/records.ts'
 
@@ -42,6 +47,25 @@ function shot(patch: Partial<ShotRecord> = {}): ShotRecord {
     ...patch,
   }
 }
+
+describe('超长画面提示词不再让整镜落库失败', () => {
+  it('规则逐秒帧每帧不超过 800 字，normalizeShotFrames 可直接通过', () => {
+    const long = '林夏在雨夜天台撑伞，霓虹倒影在水里。'.repeat(80)
+    const defaults = prepareShotDefaults(long, [], 5)
+    expect(defaults.frames.length).toBeGreaterThan(0)
+    for (const frame of defaults.frames) expect(frame.framePrompt.length).toBeLessThanOrEqual(800)
+    expect(() => normalizeShotFrames(defaults.frames, 5)).not.toThrow()
+  })
+
+  it('30 秒满帧时自动合成的最终提示词也不会超过 20000 字上限', () => {
+    const frames = Array.from({ length: 30 }, (_, index) => ({
+      second: index + 1,
+      framePrompt: '长'.repeat(800),
+    }))
+    const next = withShotFieldFallback(shot({ durationSec: 30, frames }))
+    expect(next.finalPrompt!.length).toBeLessThanOrEqual(MAX_SEGMENT_PROMPT_LENGTH)
+  })
+})
 
 function storyboard(shots: readonly ShotRecord[]): StoryboardRecord {
   return {

@@ -8,7 +8,7 @@
  *
  * 台词是自由文本，因此这里做两件确定性的清洗（都不猜内容）：
  * 1. 剥掉包裹的引号/书名号，以及「旁白：」「林夏：」这类**显式**说话人前缀；
- * 2. 说话人前缀拆出来后作为 `speaker` 返回，界面据此选中对应的音色卡；
+ * 2. 说话人优先用结构化字段 `ShotRecord.speaker`（对白结构化，P1）；没有字段时才从前缀拆，
  *    拆不出就不给 `speaker`（不按「第一个词」瞎猜，避免把台词当人名）。
  *
  * @module dsh-image-video/workbench/dub-lines
@@ -24,7 +24,7 @@ export interface DubLine {
   readonly shotId: string
   /** 镜号（展示用；同号按镜头 id 排序兜底）。 */
   readonly order: number
-  /** 说话人（从台词前缀解析出来才给；旁白统一为「旁白」）。 */
+  /** 说话人（优先用镜头的 `speaker` 字段，其次从「名字：」前缀解析；旁白统一为「旁白」）。 */
   readonly speaker?: string
   /** 真正要念的文本（已剥引号与说话人前缀）。 */
   readonly text: string
@@ -120,6 +120,9 @@ export function planDubLines(shots: readonly ShotRecord[]): DubLinePlan {
   for (const shot of ordered) {
     const raw = (shot.dialogue ?? '').replace(/\r\n/gu, '\n').trim()
     const parsed = splitDialogue(raw)
+    // 台词仍按同一口径剥引号与前缀；说话人字段给了就优先用它（结构化字段优先于文本猜测）。
+    const declared = (shot.speaker ?? '').trim()
+    const speaker = declared !== '' ? declared : parsed.speaker
     const chars = effectiveChars(parsed.text)
     if (chars === 0) {
       silentShots.push(shot.id)
@@ -135,7 +138,7 @@ export function planDubLines(shots: readonly ShotRecord[]): DubLinePlan {
       id: `dub-${shot.id}`,
       shotId: shot.id,
       order: shot.order,
-      ...parsed.speaker === undefined ? {} : { speaker: parsed.speaker },
+      ...speaker === undefined ? {} : { speaker },
       text: parsed.text,
       chars,
       slotMs,

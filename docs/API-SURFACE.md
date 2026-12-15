@@ -268,7 +268,7 @@
 | `segments/reorder` | `{episodeId,order}` | `{segments}` |
 | `storyboards/list` | `{episodeId}` | `{storyboards}` |
 | `storyboards/get` | `{id}` | `{storyboard}` |
-| `storyboards/save` | `{segmentId,id?,episodeId?,skillId?,skillIds?,skillDigest?,shots}` | `{storyboard}`（无 `id` 新建、有 `id` 整组替换；回填分段的 `storyboardId`；镜头可带 `blocking` 站位短文本，空串不写，进 `finalPrompt` 合成与工作流分镜节点） |
+| `storyboards/save` | `{segmentId,id?,episodeId?,skillId?,skillIds?,skillDigest?,shots}` | `{storyboard}`（无 `id` 新建、有 `id` 整组替换；回填分段的 `storyboardId`；镜头可带 `blocking` 站位短文本，空串不写，进 `finalPrompt` 合成与工作流分镜节点；可带 `speaker` 说话人（对白结构化，去空白、空串不写），有值时最终提示词合成「对白/旁白：说话人：台词」，旧镜头无该字段合成结果逐字节不变；`episodes/generate` / `episodes/expand` 在模型只给「林夏：你来了」前缀时复用 `splitDialogue` 拆出 `speaker`，配音行优先读该字段） |
 | `storyboards/remove` | `{id}` | `{removed}`（清掉分段的 `storyboardId` 回填） |
 
 **多技能叠加字段口径（P0+P1，覆盖所有调模型的技能入口）**：`skillIds` 是按注入顺序排列的技能 id 列表（第一条为主技能，最多 3 条，合计正文 40,000 字上限）；`skillIds` 出现（含空数组）时完全以它为准，未提供才回落旧的单值 `skillId`。未知 / 禁用 / kind 不符的技能跳过并把原因写进 `warnings`，不静默丢弃；`usedSkillIds` 与 `skillDigest`（sha256）回报实际注入的技能与正文摘要，落库到分段 / 分镜只在新字段出现时写，旧工程零迁移。各端点白名单写死在宿主：创作类端点（剧本 / 富化 / 拆段 / 分镜 / 逐秒帧 / 提示词生成与改写 / 一键编排）接受 `production` 或历史 `director`——界面选择器统一读 `production` 库（内置制作技能在内），只认 `director` 会误伤默认技能；`prompts/extract` 只接受 `reverse`。此处 `skillIds` 与 `skills/export-pack` 的同名字段**语义不同**：后者表示「打包哪些技能」，两者不会出现在同一载荷里。详细协议见 `docs/多技能叠加协议详细设计.md`。

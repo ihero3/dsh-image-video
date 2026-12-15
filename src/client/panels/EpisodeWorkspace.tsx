@@ -134,13 +134,14 @@ const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titl
   { kind: 'costume', titleKey: 'segmentRefCostumes' },
 ]
 
-/** LiblibTV 分镜表的五个结构化字段 + 站位；卡片与表格视图共用同一组键。 */
+/** LiblibTV 分镜表的五个结构化字段 + 说话人 + 站位；卡片与表格视图共用同一组键。 */
 const SHOT_META_FIELDS: readonly {
-  readonly key: 'shotSize' | 'lighting' | 'dialogue' | 'sound' | 'camera' | 'blocking'
+  readonly key: 'shotSize' | 'lighting' | 'speaker' | 'dialogue' | 'sound' | 'camera' | 'blocking'
   readonly labelKey: WorkbenchLocaleKey
 }[] = [
   { key: 'shotSize', labelKey: 'shotFieldShotSize' },
   { key: 'lighting', labelKey: 'shotFieldLighting' },
+  { key: 'speaker', labelKey: 'shotFieldSpeaker' },
   { key: 'dialogue', labelKey: 'shotFieldDialogue' },
   { key: 'sound', labelKey: 'shotFieldSound' },
   { key: 'camera', labelKey: 'shotFieldCamera' },
@@ -1020,6 +1021,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             refs: [],
             ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
             ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+            ...shot.speaker === undefined ? {} : { speaker: shot.speaker },
             ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
             ...shot.sound === undefined ? {} : { sound: shot.sound },
             ...shot.camera === undefined ? {} : { camera: shot.camera },
@@ -1155,6 +1157,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         refs: segment.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
         ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
         ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+        ...shot.speaker === undefined ? {} : { speaker: shot.speaker },
         ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
         ...shot.sound === undefined ? {} : { sound: shot.sound },
         ...shot.camera === undefined ? {} : { camera: shot.camera },

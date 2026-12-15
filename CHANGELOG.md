@@ -1,3 +1,14 @@
+## 新增：对白结构化 `speaker`（P1，2026-12-15）
+
+体检报告 9.4 P1：把「谁在说」从台词前缀里提成可选字段，拆镜提示词加正反打规则；纯字段 + 提示词，零付费。
+
+- [episodes.ts](file:///d:/li/dsh-image-video/src/workbench/episodes.ts)：`ShotRecord.speaker?`（去空白、空串不写，旧数据零迁移）；`composeFinalPrompt` 在 `dialogue` 前拼「说话人：」，没有 `speaker` 时输出与旧口径逐字节一致。
+- [storyboard-plan.ts](file:///d:/li/dsh-image-video/src/workbench/storyboard-plan.ts)：拆镜系统提示加「对白驱动拆镜：一句台词一个镜头；双人对话过肩 / 反应镜头正反打交替」，JSON 增加 `speaker`，解析、重建与改写提示词同步带上。
+- [episode-plan.ts](file:///d:/li/dsh-image-video/src/workbench/episode-plan.ts)：生成剧本 / 单集展开的提示词与解析同样支持 `speaker`（含 JSON 示例）。
+- [rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts)：生成落库时用 `splitGeneratedDialogue` 收尾——模型只给「林夏：你来了」这类前缀时，复用 [dub-lines.ts](file:///d:/li/dsh-image-video/src/workbench/dub-lines.ts) 的 `splitDialogue` 拆出 `speaker` 并洗掉前缀；配音行优先读 `speaker`，没有才从前缀解析。
+- 界面：分镜详情与表格新增「说话人」输入（`shotFieldSpeaker`，中英文案），跟着 `storyboards/save` 落库。
+- 验证：`episode-plan` 31/31、`episode-shot-fields` 10/10、`storyboard-plan` 6/6、`dub-lines` 14/14、`workflow-storyboard-node` 12/12、`host-episode-expand` 4/4、`host-episode-outline` 5/5、`rpc-episode-generate-order` 6/6、`client-episode-workspace` 65/65、`client-i18n` 4/4、`store-write-batching` 4/4、`frame-prompt` 9/9；两仓 typecheck 0 错。
+
 ## 新增：单集目标时长 `episodeTargetSec`（P0，2026-12-15）
 
 体检报告 9.4-2：单集时长要把「一集多长」变成一等输入，修掉 15 秒/镜与「一集 3 分钟是假象」。纯参数与规则改动，零付费。
@@ -130,6 +141,35 @@ P0 之后把多技能铺到其余调模型的入口：`episodes/split`、`storyb
 - 界面多选、其余端点迁移、云端 `production` 散条通路属后续 P1/P2，本轮未做。
 - 验证：`tests/skill-compose.test.ts` 10/10、`tests/host-skill-stack.test.ts` 4/4（假 llm 断言真正送进模型的提示词含两条正文且顺序正确，而非只验 payload）、`tests/rpc-episode-generate-order.test.ts` 4/4；typecheck 0 错。
 
+## 修复：逐秒关键帧超过 800 字导致整集生成失败（插件，2026-12-15）
+
+用户复测生成剧本报「已生成 0 集后失败：逐秒关键帧[0].framePrompt 最多 800 个字符」。这是上一轮 OOM 修复后新暴露的落库校验瓶颈：`prepareShotDefaults` 用整段分镜提示词（imagePrompt + videoPrompt）按句生成规则逐秒帧，旧 `fallbackFramePrompts` 明确「长文本不截断」，而 `normalizeShotFrames` 单帧上限 800 字；模型给的画面提示词一长，`upsertStoryboard` 就整批拒收。
+
+修法（在生成侧收敛，而不是放宽校验，避免用户手改的帧被静默改短）：
+- `src/workbench/episodes.ts`：导出 `MAX_FRAME_PROMPT_LENGTH`（800），供生成层共用；`withGeneratedFinalPrompt` 自动合成的最终提示词超过 `MAX_SEGMENT_PROMPT_LENGTH`（20k）时截断到上限（30 秒满帧 × 800 字会超），避免第二个隐藏失败点。
+- `src/workbench/frame-prompt.ts`：新增 `clipFramePrompt`，规则回落 `fallbackFramePrompts` 与模型输出 `parseFramePromptOutput` 都把单帧收敛到 800 字（保留前 799 字 + 省略号），并在 `warnings` 如实写明「已按上限截断；完整描述仍在分镜提示词 / 视频提示词里」。手改帧仍走原校验、超长照旧报错，不静默改用户输入。
+- 新增回归：`tests/frame-prompt.test.ts` +2（规则 / 模型超长帧均 ≤800 且告警）、`tests/shot-defaults.test.ts` +2（超长画面生成的规则帧可直接通过 `normalizeShotFrames`；30 秒满帧合成 finalPrompt ≤20000）、`tests/rpc-episode-generate-order.test.ts` +1（复现用户现场：模型给 >800 字分镜提示词，`episodes/generate` 不再整批失败，帧与最终提示词都在上限内）。
+
+验证：`pnpm run typecheck` 0 错；定向 `frame-prompt` 9/9、`shot-defaults` 17/17、`rpc-episode-generate-order` 6/6、`episode-shot-fields` 8/8、`client-shot-fields` 5/5；全量 `npx vitest run`：308 文件通过 / 4 失败 / 5 跳过（317），2315 用例通过 / 6 失败 / 9 跳过（2330），6 条失败仍为 `origin/main` 既有无关项（见上一条）；`npx tsdown` 构建成功；`pnpm run check:bundle` 通过（总产物 raw 2,272,475 B / 93%，gzip 521,566 B / 94%）。**macOS 实测，Windows 未实机运行**（本轮无平台相关 API 变更）。
+
+## 修复：宿主写盘风暴导致生成剧本时 OOM 崩溃（插件，2026-12-15）
+
+用户发来桌面端崩溃截图反馈：点「生成剧本」后弹出 `Uncaught Exception / Error invoking remote method 'mcp:list-tools': Failed to fetch`，红条显示「生成剧本 Failed to fetch」。排查本机 `~/Library/Logs/Harness Dev/` 两份宿主崩溃报告：`FATAL ERROR: MarkCompactCollector: young object promotion failed — JavaScript heap out of memory`，堆已到 **4002–4092 MB**（约 4 GB 上限），启动后仅 **195 s / 207 s**，`source: host`；壳侧只在 `ChildProcess._handle.onexit` 收到 host 退出，插件日志无报错——不是网络或业务抛错，是宿主 JS 堆被吃满。
+
+静态排查定位到触发链：
+1. `episodes/generate` 落库 `materializeEpisodePlan` 在循环里逐条 `createEpisode` / `updateEpisode` / `createSegment` / `upsertStoryboard`，每步都是一次整份 `workbench.json` 全量写盘（12 集 × 20 段约 500+ 次）；
+2. 旧 `WorkbenchStore.save()` 在入队前就 `JSON.stringify(document, null, 2)` 一份整文档字符串并挂在 promise 链上，几百份同时驻留（每份按 UTF-16 算约 2× 字节数，当时文档已达 3.8 MB），再叠加 `writeFile` 副本与 `.bak` `copyFile` 翻倍 I/O；
+3. 宿主返回后客户端 `backfillEpisodeShots` 用 `Promise.all` 对所有分镜表并发 `storyboards/save`，因为宿主落库没补齐 `shotSize/lighting/camera/finalPrompt` 兜底字段，每张表都被判定"有变化"从而再发几百次整文档写盘。
+
+修法（按用户要求「最好的方案、一劳永逸、直接改到位」）：
+- **`src/workbench/store.ts`**：`save()` 改为单飞合并——不再在调用时序列化，只置脏并挂 waiter，由唯一 `drain` 循环串行写；同一时刻最多 1 份在途序列化字符串 + 最多 1 次尾写合并并发保存；改紧凑 JSON（`JSON.stringify(document)`，不美化）并按 sha256 摘要判重（只留摘要不长期持有整串）；写临时文件后 `renameWithRetry`（Windows 目标被占用/杀软挡住时退避重试 4 次）原子替换；`.bak` 改用 `copyFile(..., COPYFILE_FICLONE)`（APFS 写时复制克隆近乎零成本且与主文件互相独立，其他文件系统由 Node 自动退回普通复制；不用硬链接——原地覆写主文件会连带改坏备份）。新增 `batch<T>(work)` 写事务：批内所有 save 只置脏不写盘，最外层结束统一落盘一次；批内异常也先落盘已改内容再把原错误抛出。
+- **`src/host/rpc.ts`**：`materializeEpisodePlan`、`splitEpisode`（集生成段）、`createEpisodeAssetsFromScript`（批量建资源）、`enrichEpisodeAssets`（分镜引用回填）、`assets/attach-many`、`assets/remove-many`、`media/import`、云端拉取导入、`packages/import`、`packages/import-resources`、技能包工作流导入等批量写入全部包进 `store.batch()`，循环 N 次写盘压成 1 次；生成/拆段落库即用 `withShotFieldFallback` 补齐字段与 `finalPrompt`，消除客户端兜底回写。
+- **`src/client/api.ts`**：`backfillEpisodeShots` 改为只对有变化的分镜表发保存，且 worker 池限并发 4（兼容旧宿主缺字段时的回写，不再一次并发几百个）。
+- **Skill**：按用户要求把「跨平台兼容（macOS + Windows，每次改动必查）」写入 `.workbuddy/skills/dsh-image-video-dev/SKILL.md`（路径一律 `node:path`、宿主不调 shell/POSIX 命令、临时名带 pid+序号、Windows rename 重试、文件系统能力回退、UTF-8/换行、测试用 `tmpdir`+`maxRetries` 清理、汇报写明验证环境），并在 `references/project-notes.md` 记录写盘风暴坑位。
+
+取舍：`.bak` 放弃硬链接，改用 `COPYFILE_FICLONE`——硬链接虽省空间但测试模拟原地覆写主文件时把 `.bak` 也写坏了，无法满足损坏恢复语义；克隆在 APFS 上仍是 O(1) 且保持独立。`batch()` 内异常仍落盘已改内容，保持"部分已生成不丢"的既有追加语义。
+
+验证：`pnpm run typecheck` 0 错；定向 `tests/store-write-batching.test.ts`（4 例：40 并发保存合并为 1–2 次写 / `batch` 30 次变 1 次 / 批内异常保留已改内容 / 无改动不写盘）、`tests/store-durability.test.ts`、`tests/store-scale.test.ts`、`tests/rpc-episode-generate-order.test.ts`（新增 1 例：3 集生成写盘 ≤2 次且每镜字段齐全）全过；全量 `npx vitest run`：308 文件通过 / 4 文件失败 / 5 跳过（317），2310 用例通过 / 6 失败 / 9 跳过（2325）。6 条失败均在变基前 `origin/main` 已存在、与本轮无关：`rpc-new-endpoints` 3 条（`titleWithEpisodeNumber` 给集名加「第一集：」前缀旧断言仍期望裸标题 ×2；多技能改造后 `materializeEpisodePlan` 只写 `skillIds/skillDigest` 不写旧 `skillId`，旧断言仍期望 `skillId` ×1）、`host-workbench-rpc` 1 条（`handle` 未调用，宿主 RPC 通道注册相关）、`host-skill-pack` 1 条（P2 后 `counts` 多了 `production` 字段，旧断言未更新）、`skill-seed-parity` 1 条（内置技能常量 5 条，旧断言写死 4 条）。`npx tsdown` 构建成功；`pnpm run check:bundle` 通过（入口 raw 35,175 B / 98%，gzip 11,302 B / 93%；总产物 raw 2,270,949 B / 93%，gzip 520,995 B / 94%）。**本机 macOS 实测，Windows 未实机运行**，Windows 相关兼容点（`renameWithRetry`、`COPYFILE_FICLONE` 回退、`tmpdir` 清理重试）由代码路径与测试覆盖，真机需同事 Windows 环境复核。
 ## 修复：登录态恢复后云端技能库面板自动重拉（插件，2026-12-14）
 
 用户截图反馈：顶栏与左下胶囊都已登录，但 Skill libraries 面板仍显示「还没登录 threevideo 网站：先登录再拉取云端技能库」和「Could not load your teams」，看起来技能库没有同步。真机直调 `skills/cloud-list` / `cloud-definitions` / `cloud-teams` 都正常返回（官方入门包 + 907 条散条 + team_6），说明宿主侧没问题——面板是在登出期间拉取失败后，把错误留在了 state 里，后来任一侧登录只刷新了顶栏（`AUTH_CHANGED_EVENT` 只接到 Workbench 顶栏），不会重拉云端页签。

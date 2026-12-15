@@ -1686,6 +1686,7 @@ export type WorkbenchLocaleKey =
   | 'shotFieldShotSize'
   | 'shotFieldLighting'
   | 'shotFieldDialogue'
+  | 'shotFieldSpeaker'
   | 'shotFieldSound'
   | 'shotFieldCamera'
   | 'shotFieldBlocking'
@@ -3412,6 +3413,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldShotSize: 'Shot size',
   shotFieldLighting: 'Lighting',
   shotFieldDialogue: 'Dialogue',
+  shotFieldSpeaker: 'Speaker',
   shotFieldSound: 'Sound',
   shotFieldCamera: 'Camera',
   shotFieldBlocking: 'Blocking',
@@ -5137,6 +5139,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldShotSize: '景别',
   shotFieldLighting: '光照氛围',
   shotFieldDialogue: '对白/旁白',
+  shotFieldSpeaker: '说话人',
   shotFieldSound: '音效',
   shotFieldCamera: '运镜',
   shotFieldBlocking: '站位',
