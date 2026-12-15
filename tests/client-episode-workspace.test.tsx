@@ -559,6 +559,14 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       expect(host.calls).toContain('episodes/export')
       expect(view.container.textContent).toContain(en.episodeExportDone.replace('{path}', '/tmp/outputs/episodes/ep-1/episode.json'))
     })
+
+    // 编剧协作包：分集表 / 人物小传 / 场景表 / 连续性清单一次导出，回显落盘路径
+    fireEvent.click(view.container.querySelector('[data-episode-screenplay-export="true"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.calls).toContain('episodes/export-screenplay')
+      expect(view.container.textContent)
+        .toContain(en.screenplayExportDone.replace('{path}', '/tmp/outputs/screenplay/prj-1/screenplay.md'))
+    })
   })
 
   it('imports an episode.json into a new episode without touching the current one', async () => {

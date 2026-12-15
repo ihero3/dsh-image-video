@@ -260,6 +260,7 @@
 | `episodes/resources` | `{id,action,resourceId?,category?,order?}` | `{refs}`（`action` = `list/add/remove/move`；剧集级资源库引用，只存 id） |
 | `episodes/assets` | `{id,action,assetId?,category?,order?}` | `{refs}`（全局素材库引用，只存 id） |
 | `episodes/export` | `{episodeId}` | `{export}`（只导这一集：`outputs/episodes/<id>/episode.json` + `files/` 里被本集镜头引用的素材副本；缺失文件记进 `missing`；清单 v2 含 `storyboards` 与两类引用，v1 只有分段） |
+| `episodes/export-screenplay` | `{projectId}` | `{screenplay:{path,markdown,episodes}}`（**编剧协作包**：`outputs/screenplay/<projectId>/screenplay.md`，一份 Markdown 含分集表 / 人物小传 / 场景表 / 连续性清单；纯文本、零模型、零付费，缺字段写「—」或「未填」不阻断；分集表取分集卡、人物小传取角色资源 `roleCard`+`note`、场景表取分段 `sceneHeading`/`charactersPresent`/镜头数、连续性清单按场次生成「谁知道什么 / 道具在谁手 / 服装伤痕 / 时间线」核对模板） |
 | `episodes/import` | `{projectId,base64?,path?}` | `{imported: {episode,warnings}}`（导入单集 JSON：浏览器传 `base64` 文本，桌面壳可传 `path`；**只新建集**、集号追加、实例 id 全量重发，不覆盖现有集；v1 清单缺分镜时给 warning；非合法 JSON / 格式版本不符如实报错） |
 | `segments/list` | `{episodeId}` | `{segments}` |
 | `segments/create` | `{episodeId,promptText?,sceneHeading?,charactersPresent?,durationSec?,order?,imageModel?,videoModel?,skillId?,skillIds?,skillDigest?,refs?}` | `{segment}`（时长 1–180 秒，缺省 30；`sceneHeading` = `{intExt?:int|ext|int-ext,location?≤40,timeOfDay?:day|night|dawn|dusk}`，接受内景 / 外景 / 内外景与日 / 夜 / 黎明 / 黄昏别名并归一；`charactersPresent` = 角色名数组，去重、≤12 个、单项 ≤20 字；缺省不写，镜头继承场次属性） |

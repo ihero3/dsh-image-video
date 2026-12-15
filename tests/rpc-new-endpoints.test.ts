@@ -5,7 +5,7 @@
  * 这里补上：assets/usage、assets/size-report、assets/project-stats、maintenance/integrity、
  * maintenance/archive、renders/overview、diagnostics、subtitles/export|import、timelines/estimate|preflight。
  */
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -650,5 +650,33 @@ describe('entities/extract (B-23)', () => {
     expect(shots.reduce((sum, shot) => sum + shot.durationSec, 0)).toBe(result.created[0]!.durationSec)
     expect(shots.every(shot => shot.shotSize === '中景' && shot.sound === '雨声')).toBe(true)
     expect(shots.every(shot => shot.finalPrompt?.includes('光照氛围：冷蓝月光') === true)).toBe(true)
+  })
+
+  it('exports the screenplay pack (episode table / characters / scenes / continuity) as Markdown', async () => {
+    const { ok, store, project } = await harness()
+    await store.createResource({
+      projectId: project.id, kind: 'role', name: '林夏', note: '湿发，米色风衣',
+      roleCard: { identity: '便利店员', secret: '她能听见猫说话' },
+    })
+    const episode = await store.createEpisode(project.id, {
+      title: '雨夜的猫',
+      card: { logline: '主角捡到一只会说话的猫', goal: '把猫带回家', paywall: true },
+    })
+    await store.createSegment(episode.id, {
+      promptText: '雨夜街口，林夏推门而入。',
+      sceneHeading: { intExt: 'ext', location: '街口', timeOfDay: 'night' },
+      charactersPresent: ['林夏'],
+    })
+    const result = await ok<{ screenplay: { path: string, markdown: string, episodes: number } }>(
+      'episodes/export-screenplay', { projectId: project.id },
+    )
+    expect(result.screenplay.episodes).toBe(1)
+    const markdown = await readFile(result.screenplay.path, 'utf8')
+    expect(markdown).toContain('# 覆盖测试 · 编剧协作包')
+    expect(markdown).toContain('| 第 1 集 | 雨夜的猫 | 主角捡到一只会说话的猫 | 把猫带回家 | — | — | — | 是 |')
+    expect(markdown).toContain('### 林夏')
+    expect(markdown).toContain('| 第 1 集 | 1 | 外景 · 街口 · night | 林夏 | 0 |')
+    expect(markdown).toContain('**谁知道什么**')
+    expect(markdown).toContain('**时间线**')
   })
 })

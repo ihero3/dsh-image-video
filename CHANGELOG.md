@@ -1,3 +1,11 @@
+## 新增：编剧协作包导出 + 连续性清单（P2，2026-12-15）
+
+体检报告 9.4 P2：零付费清单模板 + 纯文本导出，全部复用已有数据，不新增字段与画布（报告 13.4 口径）。
+
+- 新模块 [screenplay-export.ts](file:///d:/li/dsh-image-video/src/workbench/screenplay-export.ts)：`buildEpisodeTableMarkdown`（分集卡六字段 + 付费卡点）、`buildCharacterSheetMarkdown`（人设卡五项 + 外观 + 出场集）、`buildSceneTableMarkdown`（场次标头 / 出场角色 / 镜数 / 时长）、`buildContinuityChecklistMarkdown`（谁知道什么 / 道具在谁手 / 服装伤痕 / 时间线，按场次给已有线索）、`buildScreenplayPackMarkdown`（四块合成一份）。缺字段写「—」或「未填」，导出不阻断。
+- 新端点 `episodes/export-screenplay`：把整包写到 `outputs/screenplay/<projectId>/screenplay.md`，零模型、零付费；客户端 `api.exportScreenplay` 与分集表工具栏「导出编剧包」按钮接线，回显落盘路径。
+- 验证：`screenplay-export` 5/5、`rpc-new-endpoints` 28/28（含端点落盘与内容断言）、`client-episode-workspace` 65/65、`rpc-contract-drift` + `workbench-rpc-endpoints` 35/35；两仓 typecheck 0 错。
+
 ## 新增：对白结构化 `speaker`（P1，2026-12-15）
 
 体检报告 9.4 P1：把「谁在说」从台词前缀里提成可选字段，拆镜提示词加正反打规则；纯字段 + 提示词，零付费。

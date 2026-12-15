@@ -51,6 +51,7 @@ import {
 } from '../workbench/project-cloud.ts'
 import { ProjectMediaUploadError, uploadCloudMedia, type MediaSpec } from '../workbench/project-media-upload.ts'
 import { exportEpisode } from '../workbench/episode-export.ts'
+import { buildScreenplayPackMarkdown } from '../workbench/screenplay-export.ts'
 import { duplicateClip, splitClipAt } from '../workbench/edits.ts'
 import { copyFile } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -3025,6 +3026,24 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           targetDir: join(deps.outputsDir, 'episodes', episodeId),
         }),
       }
+    }
+    // 编剧协作包（体检报告 9.4 P2）：分集表 / 人物小传 / 场景表 / 连续性清单，一份 Markdown。
+    // 纯文本、零模型、零付费；缺字段照实写占位，导出永远不拦创作。
+    case 'episodes/export-screenplay': {
+      const projectId = text(payload, 'projectId')
+      const episodes = await deps.store.listEpisodes(projectId)
+      const resources = await deps.store.listResources(projectId)
+      const project = (await deps.store.listProjects()).find(item => item.id === projectId)
+      const markdown = buildScreenplayPackMarkdown({
+        projectName: project?.name ?? '未命名项目',
+        episodes,
+        resources,
+      })
+      const dir = join(deps.outputsDir, 'screenplay', projectId)
+      await mkdir(dir, { recursive: true })
+      const path = join(dir, 'screenplay.md')
+      await writeFile(path, markdown, 'utf8')
+      return { screenplay: { path, markdown, episodes: episodes.length } }
     }
     // 单集导入：浏览器没有真实路径，走 base64 文本；桌面壳也可传 path。
     case 'episodes/import': {

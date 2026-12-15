@@ -25,6 +25,7 @@ import type { LocalSyncSnapshot, SyncBaseRecord } from '../workbench/project-syn
 import type { ImportResult as PackageImportResult, PackageInspection } from '../workbench/package.ts'
 import type { ExtractCategory, ExtractItem } from '../workbench/entity-extract.ts'
 import type { EpisodeExportResult } from '../workbench/episode-export.ts'
+import type { ScreenplayExportResult } from '../workbench/screenplay-export.ts'
 import type { EpisodeOutlineItem } from '../workbench/episode-plan.ts'
 import type { RhythmReport } from '../workbench/rhythm-check.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
@@ -1275,6 +1276,11 @@ export interface WorkbenchApi {
   promoteCloudSkillPack: (input: { readonly packId: string }) => Promise<CloudSkillReviewView>
   /** 导出单集（剧本 + 分段 + 分镜 + 引用素材副本）到输出目录。 */
   exportEpisode: (episodeId: string) => Promise<EpisodeExportResult>
+  /**
+   * 导出编剧协作包（分集表 / 人物小传 / 场景表 / 连续性清单 Markdown）到输出目录。
+   * 纯文本、零模型：缺失字段写占位，不阻断创作。
+   */
+  exportScreenplay: (projectId: string) => Promise<ScreenplayExportResult>
   /** 导入单集清单，在目标剧集下新建一集（不覆盖现有集）。 */
   importEpisode: (input: { readonly projectId: string; readonly base64: string }) => Promise<EpisodeImportResult>
   /** 把本集分镜同步成固定的工作流文档（幂等）。 */
@@ -1924,6 +1930,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     reviewCloudSkillSubmission: async input => call<CloudSkillReviewView>('skills/cloud-review', input),
     promoteCloudSkillPack: async input => call<CloudSkillReviewView>('skills/cloud-promote', input),
     exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
+    exportScreenplay: async projectId =>
+      (await call<{ screenplay: ScreenplayExportResult }>('episodes/export-screenplay', { projectId })).screenplay,
     importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,
     syncShotFields: async workflowId => (await call<{ updated: number }>('workflows/sync-shot-fields', { workflowId })).updated,

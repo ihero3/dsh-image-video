@@ -942,6 +942,9 @@ export type WorkbenchLocaleKey =
   | 'episodeExport'
   | 'episodeExportDone'
   | 'episodeExportFailed'
+  | 'screenplayExport'
+  | 'screenplayExportHint'
+  | 'screenplayExportDone'
   | 'episodeImport'
   | 'episodeImportHint'
   | 'episodeImportDone'
@@ -2827,6 +2830,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeExport: 'Export this episode',
   episodeExportDone: 'Episode exported to {path}',
   episodeExportFailed: 'Export failed',
+  screenplayExport: 'Export screenplay pack',
+  screenplayExportHint: 'Write episode table, character sheets, scene table and continuity checklist as one Markdown file (text only, no model; missing fields show a dash).',
+  screenplayExportDone: 'Screenplay pack written to {path}',
   episodeImport: 'Import episode',
   episodeImportHint: 'Pick the episode.json from "Export this episode"; import always creates a new episode and never overwrites existing ones',
   episodeImportDone: 'Imported as episode {no} · {title}',
@@ -4670,6 +4676,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeExport: '导出本集',
   episodeExportDone: '本集已导出到 {path}',
   episodeExportFailed: '导出失败',
+  screenplayExport: '导出编剧包',
+  screenplayExportHint: '把分集表、人物小传、场景表与连续性清单写成一份 Markdown（纯文本、不调模型；缺字段显示占位）',
+  screenplayExportDone: '编剧包已导出到 {path}',
   episodeImport: '导入本集',
   episodeImportHint: '选择「导出本集」生成的 episode.json；导入会新建一集，不覆盖现有内容',
   episodeImportDone: '已导入为第{no}集 · {title}',

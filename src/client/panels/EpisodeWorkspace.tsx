@@ -2718,6 +2718,29 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             >
               {outlineBusy ? t('episodeOutlineGenerating') : t('episodeOutlineGenerate')}
             </button>
+            {/* 编剧协作包：分集表 / 人物小传 / 场景表 / 连续性清单，纯文本导出，不调模型 */}
+            <button
+              type="button"
+              className="iv-btn iv-btn--ghost iv-btn--sm"
+              data-episode-screenplay-export="true"
+              title={t('screenplayExportHint')}
+              disabled={busy || outlineBusy}
+              onClick={() => {
+                void (async () => {
+                  setBusy(true)
+                  try {
+                    const result = await api.exportScreenplay(projectId)
+                    onNotice(t('screenplayExportDone').replace('{path}', result.path), 'info')
+                  } catch (error) {
+                    onNotice(`${t('episodeExportFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
+                  } finally {
+                    setBusy(false)
+                  }
+                })()
+              }}
+            >
+              <Icon name="download" size={11} />{t('screenplayExport')}
+            </button>
           </div>
           {outlineWarnings.length > 0 && (
             <ul className="iv-outline-warnings" data-episode-outline-warnings="true">

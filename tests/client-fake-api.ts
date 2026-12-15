@@ -1443,6 +1443,14 @@ export function fakeApi(options: {
         },
       }
     },
+    exportScreenplay: async projectId => {
+      calls.push('episodes/export-screenplay')
+      return {
+        path: `/tmp/outputs/screenplay/${projectId}/screenplay.md`,
+        markdown: '# 编剧协作包\n',
+        episodes: episodeRecords.length,
+      }
+    },
     syncEpisodeWorkflow: async episodeId => {
       calls.push('workflows/sync-episode')
       const existing = workflows.find(item => item.id === `wfl-ep-${episodeId}`)
