@@ -17,7 +17,7 @@ import type { WorkbenchOptions } from '../../workbench-contract.ts'
 import type { TextModelOption, WorkbenchApi } from '../api.ts'
 import { Icon } from '../icons.tsx'
 import { useWorkbenchField } from '../workbench-store.ts'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, activeSkillId, activeSkillIds, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { SharedScriptInput } from './SharedScriptInput.tsx'
 import { RoleCardsPanel } from './RoleCardsPanel.tsx'
@@ -142,7 +142,7 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
           name: resource.name,
           prompt: resource.note ?? '',
           defaultPrompt: resource.note ?? '',
-          imageModel: '', skillId: '', size: '', style: '',
+          imageModel: '', skillId: '', skillIds: [], size: '', style: '',
           pose: '', lens: '', styleNote: '', cropEnabled: false,
           crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
         }))
@@ -174,14 +174,14 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
     setBusy(true); setError(undefined)
     try {
       const instructions = stripSkillTokens(roleExtractPrompt, skills)
-      const skillId = activeSkillId(roleExtractPrompt, skills)
+      const skillIds = activeSkillIds(roleExtractPrompt, skills)
       const result = await api.extractEntities({
         script: source,
         category,
         provider: extractModel.provider,
         model: extractModel.model,
         ...instructions === '' ? {} : { instructions },
-        ...skillId === '' ? {} : { skillId },
+        ...skillIds.length === 0 ? {} : skillStackPayload(skillIds),
       })
       setItems(result.items)
       if (category === 'role') {
@@ -196,7 +196,8 @@ export function ScriptExtractPanel(props: ScriptExtractPanelProps) {
               prompt: item.note,
               defaultPrompt: item.note,
               imageModel: '',
-              skillId: '',
+              skillId: skillIds[0] ?? '',
+              skillIds,
               size: '',
               style: '',
               pose: '',

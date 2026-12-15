@@ -141,6 +141,10 @@ export interface StoryboardRecord {
   readonly episodeId: string
   readonly segmentId: string
   readonly skillId?: string
+  /** 多技能叠加：本次拆镜实际注入的技能 id（第一条为主），缺省看 `skillId`。 */
+  readonly skillIds?: readonly string[]
+  /** 合成正文的 sha256 摘要，便于复现；旧记录没有该字段。 */
+  readonly skillDigest?: string
   readonly shots: readonly ShotRecord[]
   readonly updatedAt: string
 }
@@ -157,6 +161,10 @@ export interface SegmentRecord {
   /** 段级文本模型（`provider::model`）：拆本段分镜时调用它；空/缺省走规则。 */
   readonly textModel?: string
   readonly skillId?: string
+  /** 多技能叠加：本次拆段实际注入的技能 id（第一条为主），缺省看 `skillId`。 */
+  readonly skillIds?: readonly string[]
+  /** 合成正文的 sha256 摘要，便于复现；旧记录没有该字段。 */
+  readonly skillDigest?: string
   readonly refs: readonly SegmentRef[]
   readonly storyboardId?: string
 }
@@ -193,6 +201,8 @@ export interface SegmentInput {
   readonly videoModel?: unknown
   readonly textModel?: unknown
   readonly skillId?: unknown
+  readonly skillIds?: unknown
+  readonly skillDigest?: unknown
   readonly refs?: unknown
 }
 
@@ -227,6 +237,8 @@ export interface StoryboardInput {
   readonly episodeId?: string
   readonly segmentId: string
   readonly skillId?: unknown
+  readonly skillIds?: unknown
+  readonly skillDigest?: unknown
   readonly shots: unknown
 }
 

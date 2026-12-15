@@ -36,6 +36,40 @@ import {
   type EpisodeRefAction, type EpisodeRefInput, type EpisodeRefCategory, type EpisodeResourceRef,
   type SegmentInput, type SegmentPatch, type SegmentRecord, type StoryboardInput, type StoryboardRecord,
 } from './episodes.ts'
+import { normalizeSkillIdList } from './skill-compose.ts'
+
+/**
+ * 技能栈落库字段：新字段 `skillIds` 优先，旧 `skillId` 保留兼容。
+ *
+ * 有 `skillIds` 时把主技能同时写进 `skillId`，让尚未迁移的旧界面仍显示主技能；
+ * 只有旧字段时完全照旧，不写新字段（单技能记录保持逐字节不变）。
+ */
+function skillStackFields(input: {
+  readonly skillId?: unknown
+  readonly skillIds?: unknown
+  readonly skillDigest?: unknown
+}, label: string): {
+  readonly skillId?: string
+  readonly skillIds?: readonly string[]
+  readonly skillDigest?: string
+  readonly clearSkill: boolean
+} {
+  const digest = normalizeOptionalId(input.skillDigest, '技能摘要')
+  if (input.skillIds === undefined) {
+    const skillId = normalizeOptionalId(input.skillId, label)
+    return {
+      ...skillId === undefined ? {} : { skillId },
+      ...digest === undefined ? {} : { skillDigest: digest },
+      clearSkill: false,
+    }
+  }
+  const ids = normalizeSkillIdList(input.skillIds)
+  return {
+    ...ids.length === 0 ? {} : { skillId: ids[0], skillIds: ids },
+    ...digest === undefined ? {} : { skillDigest: digest },
+    clearSkill: ids.length === 0,
+  }
+}
 
 /** One stored document: every project and asset the workbench knows about. */
 interface WorkbenchDocument {
@@ -1442,7 +1476,7 @@ export class WorkbenchStore {
     const imageModel = normalizeOptionalId(input.imageModel, '图片模型')
     const videoModel = normalizeOptionalId(input.videoModel, '视频模型')
     const textModel = normalizeOptionalId(input.textModel, '文本模型')
-    const skillId = normalizeOptionalId(input.skillId, 'director 技能')
+    const skill = skillStackFields(input, 'director 技能')
     const segment: SegmentRecord = {
       ...emptySegment(episodeId),
       order: resolveOrder(input.order, nextOrder(current.segments)),
@@ -1451,7 +1485,9 @@ export class WorkbenchStore {
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
       ...textModel === undefined ? {} : { textModel },
-      ...skillId === undefined ? {} : { skillId },
+      ...skill.skillId === undefined ? {} : { skillId: skill.skillId },
+      ...skill.skillIds === undefined ? {} : { skillIds: skill.skillIds },
+      ...skill.skillDigest === undefined ? {} : { skillDigest: skill.skillDigest },
       refs: normalizeSegmentRefs(input.refs),
     }
     const segments = insertSegment(current.segments, segment)
@@ -1474,7 +1510,7 @@ export class WorkbenchStore {
     const imageModel = normalizeOptionalId(patch.imageModel, '图片模型')
     const videoModel = normalizeOptionalId(patch.videoModel, '视频模型')
     const textModel = normalizeOptionalId(patch.textModel, '文本模型')
-    const skillId = normalizeOptionalId(patch.skillId, 'director 技能')
+    const skill = skillStackFields(patch, 'director 技能')
     const next: SegmentRecord = {
       ...segment,
       ...patch.promptText === undefined ? {} : { promptText: normalizePromptText(patch.promptText) },
@@ -1482,7 +1518,11 @@ export class WorkbenchStore {
       ...patch.imageModel === undefined ? {} : { imageModel },
       ...patch.videoModel === undefined ? {} : { videoModel },
       ...patch.textModel === undefined ? {} : { textModel },
-      ...patch.skillId === undefined ? {} : { skillId },
+      // 空 skillIds 是显式「本次无技能」：清掉旧主技能，而不是静默沿用。
+      ...skill.clearSkill ? { skillId: undefined, skillIds: undefined, skillDigest: undefined } : {},
+      ...skill.skillId === undefined ? {} : { skillId: skill.skillId },
+      ...skill.skillIds === undefined ? {} : { skillIds: skill.skillIds },
+      ...skill.skillDigest === undefined ? {} : { skillDigest: skill.skillDigest },
       ...patch.refs === undefined ? {} : { refs: normalizeSegmentRefs(patch.refs) },
     }
     const rest = episode.segments.filter(candidate => candidate.id !== segmentId)
@@ -1555,14 +1595,16 @@ export class WorkbenchStore {
     }
     const existing = input.id === undefined ? undefined : episode.storyboards.find(storyboard => storyboard.id === input.id)
     if (input.id !== undefined && existing === undefined) throw new Error(`未知的分镜：${input.id}`)
-    const skillId = normalizeOptionalId(input.skillId, 'reverse 技能')
+    const skill = skillStackFields(input, 'reverse 技能')
     const stamp = this.now().toISOString()
     const storyboard: StoryboardRecord = {
       schemaVersion: WORKBENCH_SCHEMA_VERSION,
       id: existing?.id ?? newWorkbenchId('sb'),
       episodeId: episode.id,
       segmentId: input.segmentId,
-      ...skillId === undefined ? {} : { skillId },
+      ...skill.skillId === undefined ? {} : { skillId: skill.skillId },
+      ...skill.skillIds === undefined ? {} : { skillIds: skill.skillIds },
+      ...skill.skillDigest === undefined ? {} : { skillDigest: skill.skillDigest },
       shots: normalizeShots(input.shots),
       updatedAt: stamp,
     }

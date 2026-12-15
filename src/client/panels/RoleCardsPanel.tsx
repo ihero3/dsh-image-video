@@ -22,7 +22,7 @@ import type { RoleCard } from '../workbench-store.ts'
 import { readAssetDragData } from '../asset-drag.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
 import { Icon } from '../icons.tsx'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, activeSkillIds, stripSkillTokens } from '../skill-tokens.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 
 export interface RoleCardsPanelProps {
@@ -132,7 +132,9 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
         ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
         ...promptInstructions === undefined || promptInstructions.trim() === ''
           ? {} : { instructions: promptInstructions.trim() },
-        ...promptSkillId === undefined || promptSkillId === '' ? {} : { skillId: promptSkillId },
+        ...card.skillIds.length > 0
+          ? { skillId: card.skillIds[0]!, skillIds: card.skillIds }
+          : promptSkillId === undefined || promptSkillId === '' ? {} : { skillId: promptSkillId },
         provider: promptModel.provider,
         model: promptModel.model,
       })
@@ -346,7 +348,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                           value={card.prompt}
                           onChange={event => {
                             const prompt = event.target.value
-                            patch(card.id, { prompt, skillId: activeSkillId(prompt, skills) })
+                            patch(card.id, { prompt, skillId: activeSkillIds(prompt, skills)[0] ?? '', skillIds: activeSkillIds(prompt, skills) })
                           }}
                         />
                       </label>
@@ -370,7 +372,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                             t={t}
                             label={t('skillInsert')}
                             onTextChange={prompt => {
-                              patch(card.id, { prompt, skillId: activeSkillId(prompt, skills) })
+                              patch(card.id, { prompt, skillId: activeSkillIds(prompt, skills)[0] ?? '', skillIds: activeSkillIds(prompt, skills) })
                             }}
                             selectAttrs={{ 'data-role-card-skill': card.id }}
                           />

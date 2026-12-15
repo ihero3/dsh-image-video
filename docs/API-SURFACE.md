@@ -34,9 +34,9 @@
 | `assets/remove-many` | `{ids[],force?}` | `{removed,skipped[{id,reason}]}` | **`A-2`** 批量删除素材（单次 ≤200；不存在的 id 进 skipped 而不报错）|
 | `assets/attach-many` | `{projectId,items[{path,kind?,bytes?}]}` | `{created,assets}` | **`A152`** 批量登记素材（单次 ≤200；kind 缺省按扩展名推断）|
 | `media/import` | `{projectId,paths[]}` | `{imported,assets,skipped[{path,reason}]}` | **`A152`** 从本地路径批量导入媒体：**复制进 outputs**（保证 `/outputs` 预览可用），跳过不支持的类型并说明原因 |
-| `storyboard/plan` | `{projectId,script,shots?,provider?,model?,skillId?}` | `{shots[],referencedResourceIds[],source,warnings[],entities?}` | **`A-7` / `B-20`** 剧本→分镜表：不传模型走确定性拆解（切句→分组→识别资源）；传 `provider`+`model` 走文本模型四步拆解（角色→道具→场景→分镜，实体提示词独立、分镜只引用名字）；每镜尽量带 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`（没有就留空，最后一项一定补上）；模型失败如实回落规则拆解并在 `warnings` 说明 |
-| `storyboard/replan` | `{script,index,shots[],provider,model,entities?,skillId?}` | `{shots[]}` | **`B-20`** 局部重拆：只重写指定的一镜，其余镜头原样保留；镜号越界/无模型/无文本模型服务时如实报错 |
-| `storyboard/frame-prompts` | `{durationSec,imagePrompt,videoPrompt?,shotSize?,lighting?,camera?,dialogue?,sound?,roles?,scenes?,props?,trajectories?,skillId?,provider?,model?}` | `{frames:[{second,framePrompt}],finalPrompt,source:'llm'\|'rule',warnings[]}` | 逐秒关键帧提示词：`second` 从 1 连续到 `durationSec`（1..30）；**只生成文本，不生成图片**；有文本模型走 JSON 契约解析，无模型/输出不合法时按规则回落并在 `warnings` 如实说明；资产名只从入参取，不自行编造 |
+| `storyboard/plan` | `{projectId,script,shots?,provider?,model?,skillId?,skillIds?}` | `{shots[],referencedResourceIds[],source,warnings[],entities?}` | **`A-7` / `B-20`** 剧本→分镜表：不传模型走确定性拆解（切句→分组→识别资源）；传 `provider`+`model` 走文本模型四步拆解（角色→道具→场景→分镜，实体提示词独立、分镜只引用名字）；每镜尽量带 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`（没有就留空，最后一项一定补上）；模型失败如实回落规则拆解并在 `warnings` 说明 |
+| `storyboard/replan` | `{script,index,shots[],provider,model,entities?,skillId?,skillIds?}` | `{shots[],warnings?}` | **`B-20`** 局部重拆：只重写指定的一镜，其余镜头原样保留；镜号越界/无模型/无文本模型服务时如实报错 |
+| `storyboard/frame-prompts` | `{durationSec,imagePrompt,videoPrompt?,shotSize?,lighting?,camera?,dialogue?,sound?,roles?,scenes?,props?,trajectories?,skillId?,skillIds?,provider?,model?}` | `{frames:[{second,framePrompt}],finalPrompt,source:'llm'\|'rule',warnings[]}` | 逐秒关键帧提示词：`second` 从 1 连续到 `durationSec`（1..30）；**只生成文本，不生成图片**；有文本模型走 JSON 契约解析，无模型/输出不合法时按规则回落并在 `warnings` 如实说明；资产名只从入参取，不自行编造 |
 | `scripts/import` | `{path}` 或 `{fileName,base64}`（浏览器上传无真实路径） | `{script{fileName,text,bytes}}` | **`B-20`** 剧本文件导入：宿主解析 txt/md/docx/pdf；PDF 由 `pdfjs-dist` 经字体 `ToUnicode` 解码（中文不再乱码），无文字层的扫描件明确拒绝；单份文本上限 200 万字 |
 | `exports/list` | `{projectId?,limit?}` | `{exports[]}` | **`A-11`** 导出历史（独立 `exports.json`，按项目过滤、默认 50 条）|
 | `exports/record` | `{projectId,timelineId}` | `{export}` | **`A-11`** 记录一次导出（初始 `queued`）|
@@ -45,12 +45,12 @@
 | `prompts/list` | `{projectId?,episodeId?}` | `{prompts[]}` | **`A-5`** 提示词库（工作台目录下的独立 `prompts.json`，不动项目 schema；老版本 outputs 父目录的 `prompts.json` 自动只读迁移）；`category` 为单值分类（缺省「通用」）；**`episodeId` 只列本集提示词**（集重构 M4）|
 | `prompts/save` | `{id?,name,text,category?,source?,projectId?,episodeId?}` | `{prompt}` | **`A-5`** 新增/更新提示词（名称/内容不能为空）；带 `episodeId` 即落本集提示词库 |
 | `prompts/remove` | `{id}` | `{removed}` | **`A-5`** 删除 |
-| `prompts/generate` | `{subject,kind?,note?,instructions?,skillId?,provider?,model?}` | `{text}` | **`A-5`** 补充：给**单个主体**（角色 / 场景 / 道具）写一段可直接出图的提示词；`subject` 必填，`provider`+`model` 成对时由该文本模型生成，缺任一项如实报错。**宿主不落库**——存进本集提示词库 / 写进角色卡由界面决定 |
-| `prompts/extract` | `{path,skillId?}` | `{text}` | **`A-5`** 图片→提示词；`skillId` 取逆向库技能正文作为提取指令（不传即适配器默认口径）；**宿主未注入视觉模型时如实报错**（`R-BND-4` 不伪造）|
+| `prompts/generate` | `{subject,kind?,note?,instructions?,skillId?,skillIds?,provider?,model?}` | `{text,warnings?}` | **`A-5`** 补充：给**单个主体**（角色 / 场景 / 道具）写一段可直接出图的提示词；`subject` 必填，`provider`+`model` 成对时由该文本模型生成，缺任一项如实报错。**宿主不落库**——存进本集提示词库 / 写进角色卡由界面决定 |
+| `prompts/extract` | `{path,skillId?,skillIds?}` | `{text,warnings?}` | **`A-5`** 图片→提示词；`skillId` 取逆向库技能正文作为提取指令（不传即适配器默认口径）；**宿主未注入视觉模型时如实报错**（`R-BND-4` 不伪造）|
 | `prompts/check` | `{text}` | `{report:{level:ok|warn|block,hits[],advice[]}}` | **`B-6`** 提示词风险校验 |
 | `models/catalog` | `{refresh?: boolean}` | `{cards[],consistencyIssues[],generatedAt,live?}` | **`B-6`** 模型能力卡（与运行时能力常量自检）。`live` = **实时可用性**：`{probe:{attemptedAt,ok,ids[],reason?},targets{cardId:{status:available|missing|unknown,detail?}}}`；`refresh:true` 绕过 60s 缓存，**现场探测服务商 `GET /models`**；探测失败如实返回 `ok:false`+原因，不伪造可用 |
 | `defaults/options` | — | `{options}` | 默认值编辑器白名单（服务商/尺寸/风格/比例/时长范围，以及分辨率档位 `videoResolutions` 与可选模型 `videoResolutionModels`），与 `health.options` 同源；编辑器打开时现取一次 |
-| `media/rewrite-prompt` | `{prompt,skillId,mediaMode,provider?,model?}` | `{text}` | 快速创建：按导演技能把提示词改写成纯文本；技能正文只当创作口径，输出格式压回纯文本。`provider`+`model` 可省略，宿主自动挑第一个可用文本模型；没有文本模型或技能不可用时如实报错，不静默退回原文 |
+| `media/rewrite-prompt` | `{prompt,skillId,skillIds?,mediaMode,provider?,model?}` | `{text}` | 快速创建：按导演技能把提示词改写成纯文本；技能正文只当创作口径，输出格式压回纯文本。`provider`+`model` 可省略，宿主自动挑第一个可用文本模型；没有文本模型或技能不可用时如实报错，不静默退回原文 |
 | `media/compose` | `{projectId,prompt,resourceIds[],size?,model?}` | `{path,asset,referencedImages,resourceIds}` | **`A-4`** 融合生图：按创作资源收集参考图（`assetPaths` 优先，回退 `assetPath`）与描述，一次生成并登记素材；**无生成适配器时如实报错** |
 | `media/generate` | `{prompt,mediaMode?,size?,model?,image?,images?,duration?,aspectRatio?,resolution?,projectId?,wait?,continuation?,episodeId?,segmentId?,shotId?}` | `{mediaMode,path,bytes?,provider?,model?,notes?,asset?,taskId?}` | **`A145`** 工作台内直接生成（复用对话同一对工具；给 `projectId` 时产物自动登记素材并写任务账本；**不自动重试**；**可取消**（`tasks/running` 取 id → `tasks/cancel`，取消后任务落 `cancelled`）；`wait:false` 立即返回 `{pending:true,taskId}`（**必须带 projectId**，视频这类长任务用它避免 RPC 干等）；**`continuation:true` 为显式「续写」意图（`B-4`，视频模式必须有参考视频，宿主校验，不静默降级）**；`episodeId/segmentId/shotId` 为**集归属**（就地生成时写进任务账本）；**`provider`/`model`/`notes` 是 `P2-1` 的 provider 回执**——工具自报的**实际**执行方与降级说明（如「模型自动路由回退」），任务账本结算时同步改写成实际值；工具没回报时**这三个字段不出现**（客户端按「未知」处理，别拿激活服务商顶替） |
 | `media/ffmpeg` | `{path?}` | `{ffmpeg:probe}` | 带 `path` 时严格只查该副本（诊断） |
@@ -250,23 +250,25 @@
 | `episodes/update` | `{id,no?,title?,remark?,script?}` | `{episode}`（`no` 可改，按剧集内唯一校验；`script` 可传正文或 `{text}`；`remark:null` 清空备注） |
 | `episodes/remove` | `{id,force?}` | `{removed}`（有归属任务时需 `force`；只删元引用，`outputs` 文件保留） |
 | `episodes/reorder` | `{projectId,order}` | `{episodes}`（集号重编为 0..n-1） |
-| `episodes/split` | `{episodeId,provider,model,script?,segments?,imageModel?,videoModel?,skillId?}` | `{episode,created}`（把剧本交给所选文本模型按剧情拆段并逐段落库；`script` 缺省用已保存的正文，`segments` 给定时要求模型严格拆成 1–40 段、多给截断少给不编造；新段继承传入的模型/Skill，并**顺带自动拆出该段分镜**，每镜带上分镜表结构与最终提示词；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；输出不可解析或宿主无文本模型时如实报错，已落库的段保留） |
-| `episodes/generate` | `{projectId,episodeId?,script?,brief?,provider?,model?,episodes?,segments?,shots?,shotDurationSec?,imageModel?,videoModel?,skillId?}` | `{episodes}`（剧本 → 集 → 分段 → 分镜一次落库；有文本模型时由模型写剧本并拆分，数量缺省 1 集 / 3 段 / 4 镜；没有模型时按规则拆已有剧本，只有 `brief` 则如实报错；**有文本模型时先跑资产富化再落分镜**（角色/场景/服装/道具提取 → 建资源并写提示词 → 按名称补分镜引用），因此分镜落库时资源库已有新资产可引；没选模型时跳过富化，不脑补引用；每镜尽量写 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`，没有就留空；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；集号从 0 起、段 / 镜顺序 1..n；结果是追加语义，不覆盖已有分段 / 分镜） |
-| `entities/extract` | `{script,category,provider,model}` | `{items}`（剧本实体提取：`category` = `role/scene/prop`，把当前集剧本交给文本模型，返回 `{name,note}` 候选；同名去重、最多 20 条；剧本为空、无文本模型、输出不可解析时如实报错） |
-| `episodes/enrich-assets` | `{projectId,episodeIds,provider,model,categories?}` | `{resources,prompts,linkedShots,warnings}`（**`F-20`** 生成剧本后的资产自动富化：读这些集的剧本（`script.text` 为空时用分段拼接）→ 逐类走 `entities/extract` → 同名同种资源跳过、其余 `resources/create` 并把 `prompts/generate` 的结果写进 `note` → 再按分镜提示词文本用 `autoLinkResourceRefs` 补 `shot.refs` 并落库。**全程只产文本、不出图**；单类提取或单条提示词失败只进 `warnings` 不中断；`categories` 缺省 `role/scene/costume/prop`，出现未知值如实报错；没有剧本、没有选模型如实报错，不静默返回空） |
+| `episodes/split` | `{episodeId,provider,model,script?,segments?,imageModel?,videoModel?,skillId?,skillIds?}` | `{episode,created}`（把剧本交给所选文本模型按剧情拆段并逐段落库；`script` 缺省用已保存的正文，`segments` 给定时要求模型严格拆成 1–40 段、多给截断少给不编造；新段继承传入的模型/Skill，并**顺带自动拆出该段分镜**，每镜带上分镜表结构与最终提示词；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；输出不可解析或宿主无文本模型时如实报错，已落库的段保留） |
+| `episodes/generate` | `{projectId,episodeId?,script?,brief?,provider?,model?,episodes?,segments?,shots?,shotDurationSec?,imageModel?,videoModel?,skillId?,skillIds?}` | `{episodes,warnings?,usedSkillIds?,skillDigest?}`（剧本 → 集 → 分段 → 分镜一次落库；有文本模型时由模型写剧本并拆分，数量缺省 1 集 / 3 段 / 4 镜；没有模型时按规则拆已有剧本，只有 `brief` 则如实报错；**有文本模型时先跑资产富化再落分镜**（角色/场景/服装/道具提取 → 建资源并写提示词 → 按名称补分镜引用），因此分镜落库时资源库已有新资产可引；没选模型时跳过富化，不脑补引用；每镜尽量写 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`finalPrompt`，没有就留空；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；集号从 0 起、段 / 镜顺序 1..n；结果是追加语义，不覆盖已有分段 / 分镜） |
+| `entities/extract` | `{script,category,provider,model,instructions?,skillId?,skillIds?}` | `{items,warnings?}`（剧本实体提取：`category` = `role/scene/prop`，把当前集剧本交给文本模型，返回 `{name,note}` 候选；同名去重、最多 20 条；剧本为空、无文本模型、输出不可解析时如实报错） |
+| `episodes/enrich-assets` | `{projectId,episodeIds,provider,model,categories?,skillId?,skillIds?}` | `{resources,prompts,linkedShots,warnings,usedSkillIds?,skillDigest?}`（**`F-20`** 生成剧本后的资产自动富化：读这些集的剧本（`script.text` 为空时用分段拼接）→ 逐类走 `entities/extract` → 同名同种资源跳过、其余 `resources/create` 并把 `prompts/generate` 的结果写进 `note` → 再按分镜提示词文本用 `autoLinkResourceRefs` 补 `shot.refs` 并落库。**全程只产文本、不出图**；单类提取或单条提示词失败只进 `warnings` 不中断；`categories` 缺省 `role/scene/costume/prop`，出现未知值如实报错；没有剧本、没有选模型如实报错，不静默返回空） |
 | `episodes/resources` | `{id,action,resourceId?,category?,order?}` | `{refs}`（`action` = `list/add/remove/move`；剧集级资源库引用，只存 id） |
 | `episodes/assets` | `{id,action,assetId?,category?,order?}` | `{refs}`（全局素材库引用，只存 id） |
 | `episodes/export` | `{episodeId}` | `{export}`（只导这一集：`outputs/episodes/<id>/episode.json` + `files/` 里被本集镜头引用的素材副本；缺失文件记进 `missing`；清单 v2 含 `storyboards` 与两类引用，v1 只有分段） |
 | `episodes/import` | `{projectId,base64?,path?}` | `{imported: {episode,warnings}}`（导入单集 JSON：浏览器传 `base64` 文本，桌面壳可传 `path`；**只新建集**、集号追加、实例 id 全量重发，不覆盖现有集；v1 清单缺分镜时给 warning；非合法 JSON / 格式版本不符如实报错） |
 | `segments/list` | `{episodeId}` | `{segments}` |
-| `segments/create` | `{episodeId,promptText?,durationSec?,order?,imageModel?,videoModel?,skillId?,refs?}` | `{segment}`（时长 1–180 秒，缺省 30） |
-| `segments/update` | `{id,promptText?,durationSec?,order?,imageModel?,videoModel?,skillId?,refs?}` | `{segment}`（改 `order` 即移动位置） |
+| `segments/create` | `{episodeId,promptText?,durationSec?,order?,imageModel?,videoModel?,skillId?,skillIds?,skillDigest?,refs?}` | `{segment}`（时长 1–180 秒，缺省 30） |
+| `segments/update` | `{id,promptText?,durationSec?,order?,imageModel?,videoModel?,skillId?,skillIds?,skillDigest?,refs?}` | `{segment}`（改 `order` 即移动位置） |
 | `segments/remove` | `{id}` | `{removed}`（同段分镜一并删除） |
 | `segments/reorder` | `{episodeId,order}` | `{segments}` |
 | `storyboards/list` | `{episodeId}` | `{storyboards}` |
 | `storyboards/get` | `{id}` | `{storyboard}` |
-| `storyboards/save` | `{segmentId,id?,episodeId?,skillId?,shots}` | `{storyboard}`（无 `id` 新建、有 `id` 整组替换；回填分段的 `storyboardId`） |
+| `storyboards/save` | `{segmentId,id?,episodeId?,skillId?,skillIds?,skillDigest?,shots}` | `{storyboard}`（无 `id` 新建、有 `id` 整组替换；回填分段的 `storyboardId`） |
 | `storyboards/remove` | `{id}` | `{removed}`（清掉分段的 `storyboardId` 回填） |
+
+**多技能叠加字段口径（P0+P1，覆盖所有调模型的技能入口）**：`skillIds` 是按注入顺序排列的技能 id 列表（第一条为主技能，最多 3 条，合计正文 40,000 字上限）；`skillIds` 出现（含空数组）时完全以它为准，未提供才回落旧的单值 `skillId`。未知 / 禁用 / kind 不符的技能跳过并把原因写进 `warnings`，不静默丢弃；`usedSkillIds` 与 `skillDigest`（sha256）回报实际注入的技能与正文摘要，落库到分段 / 分镜只在新字段出现时写，旧工程零迁移。各端点白名单写死在宿主：剧本 / 富化接受 `production` 或 `director`（界面历来传 director 技能），分镜 / 提示词改写接受 `director`，逆向提取接受 `reverse`。此处 `skillIds` 与 `skills/export-pack` 的同名字段**语义不同**：后者表示「打包哪些技能」，两者不会出现在同一载荷里。详细协议见 `docs/多技能叠加协议详细设计.md`。
 
 ### 文本模型（剧本自动拆段）
 

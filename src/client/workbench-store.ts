@@ -52,6 +52,8 @@ export interface RoleCard {
   readonly defaultPrompt: string
   readonly imageModel: string
   readonly skillId: string
+  /** 多技能叠加：角色卡提示词绑定全部选中技能，第一条为主；旧记录缺省为空。 */
+  readonly skillIds: readonly string[]
   readonly size: string
   readonly style: string
   /** 融合生图参数：姿态 / 镜头预设 id（空 = 自由）。 */
@@ -208,8 +210,10 @@ export interface WorkbenchUiState {
   readonly pipelineManualPick: readonly string[]
   /** 一键成片：拆分镜用的文本模型（`provider::model`）；空串 = 只用规则拆解。 */
   readonly pipelineTextModel: string
-  /** 一键成片：增强分镜提示词的导演技能 id；空串 = 不叠加技能。 */
+  /** 一键成片：增强分镜提示词的导演技能 id；空串 = 不叠加技能（旧字段）。 */
   readonly pipelineSkillId: string
+  /** 一键成片：按注入顺序排列的技能 id；缺省时回落 `pipelineSkillId`。 */
+  readonly pipelineSkillIds: readonly string[]
 }
 
 /** 初始值。 */
@@ -255,6 +259,7 @@ const INITIAL: WorkbenchUiState = {
   pipelineManualPick: [],
   pipelineTextModel: '',
   pipelineSkillId: '',
+  pipelineSkillIds: [],
 }
 
 /**
@@ -413,7 +418,7 @@ export function setWorkbenchField<K extends keyof WorkbenchUiState>(
 export type PipelineFieldSnapshot = Pick<
   WorkbenchUiState,
   'pipelineShots' | 'pipelineDuration' | 'pipelineManualPick' | 'pipelineTextModel' | 'pipelineSkillId'
-  | 'pipelineScript' | 'pipelineImportedFiles'
+  | 'pipelineSkillIds' | 'pipelineScript' | 'pipelineImportedFiles'
 >
 
 /**
@@ -426,6 +431,7 @@ const PIPELINE_FIELDS_INITIAL: PipelineFieldSnapshot = {
   pipelineManualPick: [],
   pipelineTextModel: '',
   pipelineSkillId: '',
+  pipelineSkillIds: [],
   pipelineScript: '',
   pipelineImportedFiles: [],
 }
@@ -451,6 +457,7 @@ function snapshotPipelineFields(state: WorkbenchUiState): PipelineFieldSnapshot 
     pipelineManualPick: state.pipelineManualPick,
     pipelineTextModel: state.pipelineTextModel,
     pipelineSkillId: state.pipelineSkillId,
+    pipelineSkillIds: state.pipelineSkillIds,
     pipelineScript: state.pipelineScript,
     pipelineImportedFiles: state.pipelineImportedFiles,
   }
@@ -473,7 +480,8 @@ export function switchPipelineProject(owner: object, projectId: string): void {
   }
   const firstProject = store.state.pipelineProjectId === ''
   const persisted = readSeriesDraft(projectId, firstProject)
-  const restored = { ...(snapshots.get(projectId) ?? PIPELINE_FIELDS_INITIAL), ...persisted }
+  // 旧草稿可能没有新字段（pipelineSkillIds）：始终以初值打底，避免恢复出 undefined。
+  const restored = { ...PIPELINE_FIELDS_INITIAL, ...(snapshots.get(projectId) ?? {}), ...persisted }
   // 首次进入系统：内存里可能还留着「未选项目」时写的剧本，或从旧按集草稿迁移来的内容。
   // 目标项目既没有快照也没有落盘草稿时，别用初值把它冲掉。项目之间切换则不继承。
   const keepCurrent = firstProject && persisted === undefined && snapshots.get(projectId) === undefined

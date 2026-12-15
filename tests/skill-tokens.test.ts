@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SkillRecord } from '../src/workbench/skills.ts'
-import { activeSkillId, insertSkillToken, removeSkillToken, stripSkillTokens } from '../src/client/skill-tokens.tsx'
+import { activeSkillId, activeSkillIds, insertSkillToken, removeSkillToken, skillStackPayload, stripSkillTokens } from '../src/client/skill-tokens.tsx'
 
 const skill = (id: string, name: string): SkillRecord => ({
   schemaVersion: 1, id, kind: 'director', name, description: '', prompt: 'prompt',
@@ -15,7 +15,9 @@ describe('Skill token 交互', () => {
     expect(withFirst).toBe('开场 【@电影感分镜】')
     const withSecond = insertSkillToken(withFirst, skills[1]!, skills)
     expect(withSecond).toBe('开场 【@电影感分镜】 【@写实广告】')
-    // 单 Skill 口沿用第一个生效的技能
+    // 多技能口返回全部（按技能库顺序），单 Skill 口仍取第一条
+    expect(activeSkillIds(withSecond, skills)).toEqual(['skl-1', 'skl-2'])
+    expect(skillStackPayload(activeSkillIds(withSecond, skills))).toEqual({ skillId: 'skl-1', skillIds: ['skl-1', 'skl-2'] })
     expect(activeSkillId(withSecond, skills)).toBe('skl-1')
     // 重复选同一个不会插入第二份
     expect(insertSkillToken(withSecond, skills[1]!, skills)).toBe(withSecond)
@@ -25,6 +27,8 @@ describe('Skill token 交互', () => {
     const text = insertSkillToken(insertSkillToken('开场', skills[0]!, skills), skills[1]!, skills)
     expect(removeSkillToken(text, skills[0]!)).toBe('开场 【@写实广告】')
     expect(activeSkillId(removeSkillToken(text, skills[0]!), skills)).toBe('skl-2')
+    // 删掉主技能后，原第二条自动升级为主技能
+    expect(skillStackPayload(activeSkillIds(removeSkillToken(text, skills[0]!), skills))).toEqual({ skillId: 'skl-2', skillIds: ['skl-2'] })
     const textWithSecondOnly = removeSkillToken(text, skills[0]!)
     expect(removeSkillToken(textWithSecondOnly, skills[1]!)).toBe('开场')
     expect(activeSkillId(removeSkillToken(textWithSecondOnly, skills[1]!), skills)).toBe('')

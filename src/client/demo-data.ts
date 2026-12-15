@@ -382,7 +382,7 @@ export function buildDemoRoleCards(): readonly RoleCard[] {
     name: '小雨',
     prompt: '小雨，二十多岁，短发，米色风衣，雨夜霓虹街头，中近景，浅景深，电影感',
     defaultPrompt: '短发，米色风衣，眼神克制，五官在全部镜头保持一致',
-    imageModel: '', skillId: '', size: '', style: '', pose: '', lens: '',
+    imageModel: '', skillId: '', skillIds: [], size: '', style: '', pose: '', lens: '',
     styleNote: '冷调霓虹，青紫双色打光',
     cropEnabled: false,
   }]

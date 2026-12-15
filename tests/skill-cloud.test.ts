@@ -77,6 +77,17 @@ describe('云端技能库协议层（B3）', () => {
     })).rejects.toThrow('skills[0].kind')
   })
 
+  it('散条技能接受 production，用于云端制作技能导入', async () => {
+    const fetchImpl = vi.fn(async () => response({
+      skills: [{ kind: 'production', id: 'prod-1', slug: 'prod-1', name: '分集导演', prompt: '正文', version: '1.0.0' }],
+    }))
+    const entries = await listCloudDefinitions({
+      baseUrl: 'https://example.test', bearer: 'tok-1', fetch: fetchImpl as unknown as typeof fetch,
+    })
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ slug: 'prod-1', kind: 'production', name: '分集导演', prompt: '正文' })
+  })
+
   it('取包时 version 走查询串，空 category / fields 不下发，nodes / edges 落成数组', async () => {
     const fetchImpl = vi.fn(async () => response({
       pack: PACK, name: '入门包', version: '1.0.0',

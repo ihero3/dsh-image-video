@@ -668,6 +668,36 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => { expect(host.storyboardPayloads[0]?.skillId).toBe('skl-seg') })
   })
 
+  it('分段技能可 1 主 + 2 增强叠加，删主技能后原第二条升为主并随分镜拆解送出', async () => {
+    const make = (id: string, name: string): SkillRecord => ({
+      schemaVersion: 1, id, kind: 'production', name,
+      description: '', prompt: `${name}规则`, builtin: false, enabled: true,
+      createdAt: STAMP, updatedAt: STAMP,
+    })
+    const { host, view } = await renderWorkspace({
+      skills: [make('skl-a', '主技能'), make('skl-b', '增强甲'), make('skl-c', '增强乙')],
+    })
+    const slot = (index: number): HTMLSelectElement => view.container.querySelector(
+      `select[data-segment-skill-slot="seg-1"][data-segment-skill-index="${index}"]`,
+    ) as HTMLSelectElement
+
+    fireEvent.change(slot(0), { target: { value: 'skl-a' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.skillIds).toEqual(['skl-a']) })
+    fireEvent.change(slot(1), { target: { value: 'skl-b' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.skillIds).toEqual(['skl-a', 'skl-b']) })
+    expect(host.episodes[0]?.segments[0]?.skillId).toBe('skl-a')
+
+    fireEvent.click(view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.storyboardPayloads[0]?.skillIds).toEqual(['skl-a', 'skl-b']) })
+    expect(host.storyboardPayloads[0]?.skillId).toBe('skl-a')
+    await waitFor(() => { expect(host.episodes[0]?.storyboards[0]?.skillIds).toEqual(['skl-a', 'skl-b']) })
+
+    fireEvent.change(slot(0), { target: { value: '' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.skillIds).toEqual(['skl-b']) })
+    expect(host.episodes[0]?.segments[0]?.skillId).toBe('skl-b')
+    expect(slot(0).value).toBe('skl-b')
+  })
+
   it('picks the image model on the segment, not at module level', async () => {
     const { host, view } = await renderWorkspace()
     fireEvent.click(view.container.querySelector('[data-segment-add]') as HTMLElement)

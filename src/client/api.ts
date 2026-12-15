@@ -210,6 +210,8 @@ export interface ExtractedPrompt {
   readonly details?: string
   /** 宿主拼好的整段提示词（有则优先使用）。 */
   readonly text?: string
+  /** 技能被跳过等非阻断说明。 */
+  readonly warnings?: readonly string[]
 }
 
 /** 提示词库记录（`A-5` `prompts/list|save|remove`）。 */
@@ -556,8 +558,10 @@ export interface PipelineRunInput {
   readonly provider?: string
   /** `B-20`：用于拆分镜的文本模型 id。 */
   readonly model?: string
-  /** `B-20`：增强分镜提示词的导演技能 id（缺省不叠加技能）。 */
+  /** `B-20`：增强分镜提示词的导演技能 id（缺省不叠加技能；`skillIds` 存在时以它为准）。 */
   readonly skillId?: string
+  /** 多技能叠加：按注入顺序排列的导演技能 id，第一条为主。 */
+  readonly skillIds?: readonly string[]
 }
 
 /** 一键流水线编排结果（已落库的工作流 + 诊断）。 */
@@ -656,6 +660,8 @@ export interface SplitEpisodeInput {
   readonly videoModel?: string
   /** 新分段继承的导演 Skill。 */
   readonly skillId?: string
+  /** 多技能叠加：新分段继承的技能 id 列表，第一条为主。 */
+  readonly skillIds?: readonly string[]
 }
 
 /** 自动拆段的结果：新建的分段与最新集记录。 */
@@ -673,6 +679,9 @@ export interface EnrichEpisodeAssetsInput {
   readonly model: string
   /** 只跑哪几类；缺省 role / scene / costume / prop。 */
   readonly categories?: readonly ('role' | 'scene' | 'costume' | 'prop')[]
+  /** 多技能叠加：按顺序注入的制作技能 id，第一条为主；`skillId` 仅作旧字段兼容。 */
+  readonly skillIds?: readonly string[]
+  readonly skillId?: string
 }
 
 export interface EnrichEpisodeAssetsResult {
@@ -689,6 +698,9 @@ export interface EnrichEpisodeAssetsResult {
   readonly linkedShots: number
   /** 失败原因（单类提取或单条提示词失败），不阻断其余实体。 */
   readonly warnings: readonly string[]
+  /** 本次实际注入的技能与正文摘要（无技能时缺省）。 */
+  readonly usedSkillIds?: readonly string[]
+  readonly skillDigest?: string
 }
 
 /** 剧本结构生成：一段剧本或一句话创意 → 集 → 分段 → 分镜。 */
@@ -712,7 +724,10 @@ export interface GenerateEpisodesInput {
   /** 新分段继承的图片 / 视频模型与导演 Skill。 */
   readonly imageModel?: string
   readonly videoModel?: string
+  /** 旧字段：单技能 id，仅在 `skillIds` 未提供时生效。 */
   readonly skillId?: string
+  /** 多技能叠加：按顺序注入的制作技能 id，第一条为主；上限 3 条，超出报错。 */
+  readonly skillIds?: readonly string[]
 }
 
 /** 剧本结构生成的结果：受影响集的完整记录（含新分段与分镜）与富化警告。 */
@@ -720,6 +735,9 @@ export interface GenerateEpisodesResult {
   readonly episodes: readonly EpisodeRecord[]
   /** 生成时资产自动富化的警告（选了模型才富化；没选模型会提示跳过原因）。 */
   readonly warnings?: readonly string[]
+  /** 本次实际注入的技能与正文摘要（无技能时缺省），用于复现与界面提示。 */
+  readonly usedSkillIds?: readonly string[]
+  readonly skillDigest?: string
 }
 
 /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数。 */
@@ -753,11 +771,14 @@ export interface ExtractEntitiesInput {
   readonly instructions?: string
   /** 选中的 Skill：宿主把它的提示词并入提取要求。 */
   readonly skillId?: string
+  readonly skillIds?: readonly string[]
 }
 
 /** 提取结果：同名已去重、条数已截断。 */
 export interface ExtractEntitiesResult {
   readonly items: readonly ExtractItem[]
+  /** 技能被跳过等非阻断说明。 */
+  readonly warnings?: readonly string[]
 }
 
 /** 技能包导出参数（`P2-2`）。 */
@@ -1251,6 +1272,7 @@ export interface WorkbenchApi {
   extractPrompt: (input: {
     readonly path: string
     readonly skillId?: string
+    readonly skillIds?: readonly string[]
     /** 提取要点与大纲；为空时用内置口径。 */
     readonly instructions?: string
     readonly provider?: string
@@ -1266,9 +1288,10 @@ export interface WorkbenchApi {
     readonly note?: string
     readonly instructions?: string
     readonly skillId?: string
+    readonly skillIds?: readonly string[]
     readonly provider?: string
     readonly model?: string
-  }) => Promise<{ readonly text: string }>
+  }) => Promise<{ readonly text: string; readonly warnings?: readonly string[] }>
   /** 逐秒关键帧提示词：只生成文本与下游视频节点核心 Prompt，不生成图片。 */
   generateFramePrompts: (input: {
     readonly durationSec: number
@@ -1284,6 +1307,7 @@ export interface WorkbenchApi {
     readonly props?: readonly string[]
     readonly trajectories?: readonly string[]
     readonly skillId?: string
+    readonly skillIds?: readonly string[]
     readonly provider?: string
     readonly model?: string
   }) => Promise<{
@@ -1299,6 +1323,7 @@ export interface WorkbenchApi {
   rewriteMediaPrompt: (input: {
     readonly prompt: string
     readonly skillId: string
+    readonly skillIds?: readonly string[]
     readonly mediaMode: 'image' | 'video'
     readonly provider?: string
     readonly model?: string
@@ -1312,6 +1337,7 @@ export interface WorkbenchApi {
     model?: string
     /** 选中的导演 Skill：宿主的 storyboard/plan 已支持，客户端此前漏传导致选了不生效。 */
     skillId?: string
+    skillIds?: readonly string[]
   }) => Promise<StoryboardPlan>
   /** 局部重拆（`B-20`）：只重写指定的一镜，其余镜头原样保留。 */
   replanStoryboard: (input: {
@@ -1322,7 +1348,8 @@ export interface WorkbenchApi {
     model?: string
     entities?: StoryboardEntityLibraryView
     skillId?: string
-  }) => Promise<{ shots: readonly StoryboardShot[] }>
+    skillIds?: readonly string[]
+  }) => Promise<{ shots: readonly StoryboardShot[]; warnings?: readonly string[] }>
   /**
    * 导入剧本文件（`B-20`）：txt / md / docx / pdf，由宿主解析成纯文本。
    * 浏览器上传交 `fileName` + `base64`（没有真实路径）；本地路径仍可用 `path`。

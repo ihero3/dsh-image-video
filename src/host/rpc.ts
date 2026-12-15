@@ -34,7 +34,7 @@ import {
   FRAME_PROMPT_MAX_TOKENS, FRAME_PROMPT_SYSTEM, buildFramePromptUserMessage, fallbackFramePrompts, parseFramePromptOutput,
   type FramePromptAssets, type FramePromptInput, type FramePromptResult,
 } from '../workbench/frame-prompt.ts'
-import { SkillLibrary } from '../workbench/skills.ts'
+import { SkillLibrary, type SkillKind } from '../workbench/skills.ts'
 import {
   buildSkillPack, inspectSkillPack, planSkillPackImport, skillPackFileName,
 } from '../workbench/skill-pack.ts'
@@ -129,6 +129,7 @@ import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory, type ExtractItem,
 } from '../workbench/entity-extract.ts'
 import { mapWithConcurrency } from '../workbench/concurrency.ts'
+import { requestedSkillIds, resolveSkillStack, type SkillStackResolution } from '../workbench/skill-compose.ts'
 import type { StoryboardShot } from '../workbench/storyboard.ts'
 import type { StoryboardEntityLibrary } from '../workbench/storyboard-plan.ts'
 import { planStoryboardWithModel, replanStoryboardShot, type StoryboardModelCaller } from './storyboard-llm.ts'
@@ -373,8 +374,7 @@ async function composePipeline(
   // `B-20`：选了文本模型就让模型拆分镜；失败如实回落规则拆解并写进诊断
   const warnings: string[] = []
   const choice = optionalModelChoice(payload)
-  const skill = await resolveSkillPrompt(deps, payload)
-  if (skill.warning !== undefined) warnings.push(skill.warning)
+  const skill = await resolveEndpointSkills(deps, payload, 'director', warnings)
   if (skill.prompt !== undefined && choice === undefined) {
     warnings.push('技能只在文本模型拆解时生效：本次用规则拆解，技能未应用')
   }
@@ -729,28 +729,50 @@ async function skillPackExistingFor(deps: WorkbenchRpcDeps, projectId: string | 
   }
 }
 
+/** 上游已解析好的合成正文：同一次生成链路内避免各步骤重复读库 / 重复告警。 */
+function precomposedSkillPrompt(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const value = (payload as Record<string, unknown>)['skillPrompt']
+  return typeof value === 'string' ? value : undefined
+}
+
 /**
- * 取请求里选中的导演技能正文（`B-20`）。
+ * 端点统一技能栈解析：按端点期望 kind 校验，跳过原因原地追加到 warnings。
  *
- * 技能只增强**文本模型**拆解：没选模型时规则拆解照旧，并如实说明技能未生效；
- * 技能缺失或已禁用不阻断编排，只给一条可照做的提醒。
  * @param deps - RPC 依赖（技能库）。
- * @param payload - RPC 载荷（`skillId`）。
- * @returns 技能正文与可选提醒。
+ * @param payload - RPC 载荷（`skillIds` / `skillId`）。
+ * @param kind - 端点期望的技能类型，用户不能伪造。
+ * @param warnings - 调用方的警告汇总（原地追加）。
+ * @param requiredLabel - 给出时表示「没有可用技能」必须报错（如提示词改写）。
+ * @returns 合成正文、实际注入的技能与摘要。
  */
-async function resolveSkillPrompt(
+async function resolveEndpointSkills(
   deps: WorkbenchRpcDeps,
   payload: unknown,
-): Promise<{ readonly prompt?: string; readonly warning?: string }> {
-  const skillId = optionalText(payload, 'skillId')
-  if (skillId === undefined || skillId === '') return {}
-  try {
-    const skill = await skillLibraryFor(deps).get(skillId)
-    if (!skill.enabled) return { warning: `技能「${skill.name}」已禁用：本次按内置导演口径拆解` }
-    return { prompt: skill.prompt }
-  } catch (error) {
-    return { warning: `技能 ${skillId} 不可用：${error instanceof Error ? error.message : String(error)}；本次按内置导演口径拆解` }
-  }
+  kind: SkillKind | readonly SkillKind[],
+  warnings?: string[],
+  requiredLabel?: string,
+): Promise<SkillStackResolution> {
+  const stack = await resolveSkillStack(skillLibraryFor(deps), payload, {
+    kind,
+    ...requiredLabel === undefined ? {} : { required: true, fallbackLabel: requiredLabel },
+  })
+  if (warnings !== undefined) warnings.push(...stack.warnings)
+  return stack
+}
+
+/**
+ * 剧本 / 富化端点的技能栈。
+ *
+ * 界面历来把这些入口的技能选择器绑到 `directorSkills`，而技能库另有内置 `production`
+ * 技能；只认其中一类会让现有技能突然失效，因此两类都接受，仍由端点写死白名单。
+ */
+async function resolveProductionSkillStack(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  warnings: string[],
+): Promise<SkillStackResolution> {
+  return await resolveEndpointSkills(deps, payload, ['production', 'director'], warnings)
 }
 
 /** 需要让浏览器半边按 code 分支（如 409 冲突三选一）时，用这个错误保留 code 与附加数据。 */
@@ -845,9 +867,11 @@ async function splitEpisode(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ episode: EpisodeRecord, created: readonly SegmentRecord[] }> {
+): Promise<{ episode: EpisodeRecord, created: readonly SegmentRecord[]; warnings: readonly string[] }> {
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法自动拆段')
+  const warnings: string[] = []
+  const skill = await resolveEndpointSkills(deps, payload, 'director', warnings)
   const episodeId = text(payload, 'episodeId')
   const provider = text(payload, 'provider')
   const model = text(payload, 'model')
@@ -861,7 +885,10 @@ async function splitEpisode(
   const prepared = await llm.prepareCall({ provider, model, maxTokens: SPLIT_MAX_TOKENS }, signal)
   const options: GenerateOptions = {
     ...prepared.config,
-    messages: [createUserMessage({ content: [{ type: 'text', text: input }], source: { kind: 'user' } })],
+    messages: [createUserMessage({
+      content: [{ type: 'text', text: skill.prompt === undefined ? input : `${input}\n\n${skill.prompt}` }],
+      source: { kind: 'user' },
+    })],
     system: requestedCount === undefined ? SCRIPT_SPLIT_SYSTEM : SCRIPT_SPLIT_SYSTEM_EXACT,
     ...signal === undefined ? {} : { signal },
   }
@@ -880,6 +907,11 @@ async function splitEpisode(
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
   const skillId = optionalText(payload, 'skillId')
+  const hasNewSkillField = typeof payload === 'object' && payload !== null
+    && Array.isArray((payload as Record<string, unknown>)['skillIds'])
+  const skillFields = hasNewSkillField && skill.skills.length > 0
+    ? { skillIds: skill.skills.map(entry => entry.id), ...skill.digest === undefined ? {} : { skillDigest: skill.digest } }
+    : {}
   const fullResources = await deps.store.listResources(episode.projectId)
   const resources = fullResources.map(resource => ({
     id: resource.id, kind: resource.kind, name: resource.name,
@@ -894,6 +926,7 @@ async function splitEpisode(
         ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
         ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
         ...skillId === undefined || skillId === '' ? {} : { skillId },
+        ...skillFields,
       })
       created.push(segment)
       // 「集生成段」顺带出分镜：段落提示词走确定性拆解，模型给的五个字段整段继承，
@@ -929,13 +962,14 @@ async function splitEpisode(
         episodeId,
         segmentId: segment.id,
         ...skillId === undefined || skillId === '' ? {} : { skillId },
+        ...skillFields,
         shots,
       })
     }
   } catch (error) {
     throw new Error(`已创建 ${created.length} 段后失败：${error instanceof Error ? error.message : String(error)}`)
   }
-  return { episode: await deps.store.getEpisode(episodeId), created }
+  return { episode: await deps.store.getEpisode(episodeId), created, warnings }
 }
 
 /** 分镜拆解单步的模型输出上限：一条提示词几十字，60 条也远低于该预算。 */
@@ -1043,6 +1077,7 @@ async function draftEpisodePlan(
   payload: unknown,
   signal?: AbortSignal,
   warnings?: string[],
+  skillStack?: SkillStackResolution,
 ): Promise<readonly EpisodePlanEpisode[]> {
   const request = readEpisodePlanRequest(payload)
   if (request.script.trim() === '' && request.brief.trim() === '') {
@@ -1065,8 +1100,9 @@ async function draftEpisodePlan(
   if (choice === undefined || llm === undefined) {
     throw new Error('请先配置文本模型，再生成剧本')
   }
-  // 制作技能正文注入生成剧本提示词；技能不可用时 resolveSkillPrompt 只给 warning，不阻断。
-  const skill = await resolveSkillPrompt(deps, payload)
+  // 制作技能正文注入生成剧本提示词；技能不可用时只给 warning，不阻断。
+  // 同一条生成链路只在入口解析一次，避免同一条跳过原因重复上报。
+  const skill = skillStack ?? await resolveProductionSkillStack(deps, payload, warnings ?? [])
   /** 一次模型调用：只发一段提示词，返回纯文本。逐集与整稿两条路径共用。 */
   const callPlanModel = async (prompt: string): Promise<string> => {
     const prepared = await llm.prepareCall(
@@ -1172,11 +1208,18 @@ async function generateEpisodesWithAssets(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ episodes: EpisodeRecord[]; warnings: readonly string[] }> {
+): Promise<{
+  episodes: EpisodeRecord[]
+  warnings: readonly string[]
+  usedSkillIds?: readonly string[]
+  skillDigest?: string
+}> {
   const choice = optionalModelChoice(payload)
   const warnings: string[] = []
+  // 一次解析，供草案 / 富化 / 落库共用；跳过的技能只在这里记一次 warning。
+  const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
   // 先出结构草案：逐集失败的原因由 draftEpisodePlan 写进 warnings，如实显示给用户。
-  const plan = await draftEpisodePlan(deps, payload, signal, warnings)
+  const plan = await draftEpisodePlan(deps, payload, signal, warnings, skillStack)
   if (choice !== undefined && deps.llm !== undefined) {
     const script = plan.map(entry => entry.script).join('\n').trim()
     if (script !== '') {
@@ -1185,7 +1228,7 @@ async function generateEpisodesWithAssets(
           projectId: text(payload, 'projectId'),
           script,
           choice,
-          ...optionalText(payload, 'skillId') === undefined ? {} : { skillId: optionalText(payload, 'skillId') as string },
+          skillStack,
           signal,
         })
         warnings.push(...enriched.warnings)
@@ -1195,7 +1238,15 @@ async function generateEpisodesWithAssets(
       }
     }
   }
-  return { episodes: await materializeEpisodePlan(deps, payload, plan), warnings }
+  const episodes = await materializeEpisodePlan(deps, payload, plan, skillStack)
+  return {
+    episodes,
+    warnings,
+    ...skillStack.skills.length === 0 ? {} : {
+      usedSkillIds: skillStack.skills.map(skill => skill.id),
+      ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
+    },
+  }
 }
 
 /**
@@ -1254,12 +1305,22 @@ async function materializeEpisodePlan(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   plan: readonly EpisodePlanEpisode[],
+  skillStack?: SkillStackResolution,
 ): Promise<EpisodeRecord[]> {
   const projectId = text(payload, 'projectId')
   let targetId = optionalText(payload, 'episodeId')
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
-  const skillId = optionalText(payload, 'skillId')
+  const skillIds = skillStack?.skills.map(skill => skill.id) ?? []
+  const skillDigest = skillStack?.digest
+  // 只有新字段 `skillIds` 显式出现时才落新记录字段：旧 payload 只给 skillId 时
+  // 记录逐字节保持原样，旧工程 / 旧项目包零迁移。
+  const hasNewSkillField = typeof payload === 'object' && payload !== null
+    && Array.isArray((payload as Record<string, unknown>)['skillIds'])
+  const skillFields = hasNewSkillField && skillIds.length > 0 ? {
+    skillIds,
+    ...skillDigest === undefined ? {} : { skillDigest },
+  } : {}
   const resources = await deps.store.listResources(projectId)
   const created: EpisodeRecord[] = []
   try {
@@ -1277,13 +1338,13 @@ async function materializeEpisodePlan(
           durationSec: segment.durationSec,
           ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
           ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
-          ...skillId === undefined || skillId === '' ? {} : { skillId },
+          ...skillFields,
         })
         if (segment.shots.length === 0) continue
         await deps.store.upsertStoryboard({
           episodeId: episode.id,
           segmentId: saved.id,
-          ...skillId === undefined || skillId === '' ? {} : { skillId },
+          ...skillFields,
           shots: segment.shots.map((shot, index) => {
             const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot)
             return {
@@ -1368,7 +1429,8 @@ async function createEpisodeAssetsFromScript(
     projectId: string
     script: string
     choice: { provider: string; model: string }
-    skillId?: string
+    /** 已解析的技能栈；`prompt` 是合成正文，内部步骤不再各自读库。 */
+    skillStack?: SkillStackResolution
     categories?: readonly ExtractCategory[]
     signal?: AbortSignal
   },
@@ -1376,7 +1438,7 @@ async function createEpisodeAssetsFromScript(
   resources: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }>
   warnings: string[]
 }> {
-  const { projectId, script, choice, skillId, signal } = input
+  const { projectId, script, choice, skillStack, signal } = input
   const warnings: string[] = []
   const existing: ResourceRecord[] = [...await deps.store.listResources(projectId)]
   const categories = input.categories ?? ENRICH_CATEGORIES
@@ -1388,6 +1450,7 @@ async function createEpisodeAssetsFromScript(
       category,
       provider: choice.provider,
       model: choice.model,
+      ...skillStack?.prompt === undefined ? {} : { skillPrompt: skillStack.prompt },
     }, signal)).items
   })
   categories.forEach((category, index) => {
@@ -1419,7 +1482,7 @@ async function createEpisodeAssetsFromScript(
       note: entry.item.note,
       provider: choice.provider,
       model: choice.model,
-      ...skillId === undefined || skillId === '' ? {} : { skillId },
+      ...skillStack?.prompt === undefined ? {} : { skillPrompt: skillStack.prompt },
     }, signal)).text
   })
 
@@ -1461,6 +1524,8 @@ async function enrichEpisodeAssets(
   prompts: number
   linkedShots: number
   warnings: readonly string[]
+  usedSkillIds?: readonly string[]
+  skillDigest?: string
 }> {
   const projectId = text(payload, 'projectId')
   const episodeIds = stringArray(payload, 'episodeIds')
@@ -1475,14 +1540,18 @@ async function enrichEpisodeAssets(
     .join('\n')
     .trim()
   if (script === '') throw new Error('这些集还没有剧本，无法提取角色 / 场景 / 道具')
-  const { resources: created, warnings } = await createEpisodeAssetsFromScript(deps, {
+  const warnings: string[] = []
+  const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
+  const enriched = await createEpisodeAssetsFromScript(deps, {
     projectId,
     script,
     choice,
-    ...optionalText(payload, 'skillId') === undefined ? {} : { skillId: optionalText(payload, 'skillId') as string },
+    skillStack,
     categories: readEnrichCategories(payload),
     signal,
   })
+  const created = enriched.resources
+  warnings.push(...enriched.warnings)
   let linkedShots = 0
   const all = await deps.store.listResources(projectId)
   for (const episode of episodes) {
@@ -1502,6 +1571,8 @@ async function enrichEpisodeAssets(
         episodeId: episode.id,
         segmentId: storyboard.segmentId,
         ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
+        ...storyboard.skillIds === undefined ? {} : { skillIds: storyboard.skillIds },
+        ...storyboard.skillDigest === undefined ? {} : { skillDigest: storyboard.skillDigest },
         shots,
       })
     }
@@ -1511,6 +1582,10 @@ async function enrichEpisodeAssets(
     prompts: created.filter(resource => resource.prompt !== '').length,
     linkedShots,
     warnings,
+    ...skillStack.skills.length === 0 ? {} : {
+      usedSkillIds: skillStack.skills.map(skill => skill.id),
+      ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
+    },
   }
 }
 
@@ -1526,7 +1601,7 @@ async function extractEntities(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ items: readonly ExtractItem[] }> {
+): Promise<{ items: readonly ExtractItem[]; warnings?: readonly string[] }> {
   const script = optionalText(payload, 'script')?.trim() ?? ''
   if (script === '') throw new Error('请先把剧本写进当前集')
   const category = readExtractCategory(payload)
@@ -1534,7 +1609,9 @@ async function extractEntities(
   const llm = deps.llm
   if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再提取')
   // 角色提取选的 Skill 真正参与提示词：技能不可用时不阻断，按内置口径提取
-  const skill = await resolveSkillPrompt(deps, payload)
+  const composed = precomposedSkillPrompt(payload)
+  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, ['production', 'director']) : undefined
+  const skill = { prompt: composed ?? stack?.prompt }
   const extra = [optionalText(payload, 'instructions'), skill.prompt]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join('\n')
@@ -1556,7 +1633,7 @@ async function extractEntities(
     .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
     .map(block => block.text)
     .join('\n')
-  return { items: parseExtractItems(raw) }
+  return { items: parseExtractItems(raw), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
 }
 
 /** 提示词生成的输出上限：一段定妆描述远低于该预算。 */
@@ -1585,14 +1662,16 @@ async function generatePromptText(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ text: string }> {
+): Promise<{ text: string; warnings?: readonly string[] }> {
   const subject = optionalText(payload, 'subject')?.trim() ?? ''
   if (subject === '') throw new Error('先给一个主体名称（角色 / 场景 / 道具），再生成提示词')
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
   if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再生成提示词')
   // 技能不可用时不阻断：生成提示词是纯文本任务，按内置口径也能出结果
-  const skill = await resolveSkillPrompt(deps, payload)
+  const composed = precomposedSkillPrompt(payload)
+  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, ['production', 'director']) : undefined
+  const skill = { prompt: composed ?? stack?.prompt }
   const kind = optionalText(payload, 'kind')?.trim() ?? ''
   const note = optionalText(payload, 'note')?.trim() ?? ''
   const instructions = optionalText(payload, 'instructions')?.trim() ?? ''
@@ -1624,7 +1703,7 @@ async function generatePromptText(
     .join('')
     .trim()
   if (text === '') throw new Error('模型没有返回提示词结果')
-  return { text }
+  return { text, ...stack === undefined || stack.warnings.length === 0 ? {} : { warnings: stack.warnings } }
 }
 
 /** 从载荷里读资产名数组；只接受字符串数组，缺项按空数组，不猜资源。 */
@@ -1671,7 +1750,7 @@ async function generateFramePrompts(
   if (choice === undefined || llm === undefined) {
     throw new Error('请先配置文本模型，再生成逐秒关键帧')
   }
-  const skill = await resolveSkillPrompt(deps, payload)
+  const skill = await resolveEndpointSkills(deps, payload, 'director')
   const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
     .filter(part => part.trim() !== '').join('\n')
   const prepared = await llm.prepareCall(
@@ -1692,10 +1771,12 @@ async function generateFramePrompts(
       .map(block => block.text)
       .join('')
       .trim()
-    return parseFramePromptOutput(text, durationSec)
+    const parsed = parseFramePromptOutput(text, durationSec)
       ?? fallbackFramePrompts(input, '模型输出不符合逐秒帧 JSON 契约，已按规则回落')
+    return skill.warnings.length === 0 ? parsed : { ...parsed, warnings: [...parsed.warnings, ...skill.warnings] }
   } catch (error) {
-    return fallbackFramePrompts(input, `模型生成逐秒帧失败：${error instanceof Error ? error.message : String(error)}`)
+    const fallback = fallbackFramePrompts(input, `模型生成逐秒帧失败：${error instanceof Error ? error.message : String(error)}`)
+    return skill.warnings.length === 0 ? fallback : { ...fallback, warnings: [...fallback.warnings, ...skill.warnings] }
   }
 }
 
@@ -1757,11 +1838,11 @@ async function rewriteMediaPrompt(
 ): Promise<{ text: string }> {
   const rawPrompt = optionalText(payload, 'prompt')?.trim() ?? ''
   if (rawPrompt === '') throw new Error('先写提示词，再按技能改写')
-  if ((optionalText(payload, 'skillId')?.trim() ?? '') === '') throw new Error('请先选择一个导演技能')
+  if (requestedSkillIds(payload).length === 0) throw new Error('请先选择一个导演技能')
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法按技能改写提示词')
-  const skill = await resolveSkillPrompt(deps, payload)
-  if (skill.prompt === undefined) throw new Error(skill.warning ?? '技能不可用，无法改写提示词')
+  const skill = await resolveEndpointSkills(deps, payload, 'director', undefined, '没有可用技能，无法按技能改写提示词')
+  if (skill.prompt === undefined) throw new Error('技能不可用，无法改写提示词')
   const choice = optionalModelChoice(payload) ?? await pickDefaultTextModel(llm)
   if (choice === undefined) throw new Error('当前没有可用的文本模型，无法按技能改写提示词')
 
@@ -1890,10 +1971,11 @@ async function extractPromptByPath(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ text: string }> {
+): Promise<{ text: string; warnings?: readonly string[] }> {
   const path = text(payload, 'path')
-  const skillId = optionalText(payload, 'skillId')
-  const skillPrompt = skillId === undefined ? undefined : (await skillLibraryFor(deps).get(skillId)).prompt
+  // 原来绕过 resolver 直连 get()：禁用 / kind 不符的技能也会进提示词，未知 id 直接抛错。
+  const skill = await resolveEndpointSkills(deps, payload, 'reverse')
+  const skillPrompt = skill.prompt
   const points = optionalText(payload, 'instructions')?.trim()
   const guidance = [skillPrompt?.trim(), points === undefined || points === '' ? undefined : points]
     .filter((part): part is string => part !== undefined && part !== '')
@@ -1911,7 +1993,7 @@ async function extractPromptByPath(
     )
     const outcome = extractOutcome(value)
     if (outcome.outputPath === undefined) throw new Error('视觉模型没有返回提示词结果')
-    return { text: outcome.outputPath }
+    return { text: outcome.outputPath, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
   }
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法提取提示词')
@@ -1944,7 +2026,7 @@ async function extractPromptByPath(
       .join('')
       .trim()
     if (raw === '') throw new Error('模型没有返回提示词结果')
-    return { text: raw }
+    return { text: raw, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
   } finally {
     await frame.cleanup?.()
   }
@@ -2569,6 +2651,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           ...field(payload, 'episodeId') === undefined ? {} : { episodeId: text(payload, 'episodeId') },
           segmentId: text(payload, 'segmentId'),
           ...field(payload, 'skillId') === undefined ? {} : { skillId: field(payload, 'skillId') },
+          ...field(payload, 'skillIds') === undefined ? {} : { skillIds: field(payload, 'skillIds') },
+          ...field(payload, 'skillDigest') === undefined ? {} : { skillDigest: field(payload, 'skillDigest') },
           shots: field(payload, 'shots') ?? [],
         }),
       }
@@ -3669,8 +3753,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const resources = await deps.store.listResources(projectId)
       const target = optionalNumber(payload, 'shots')
       const choice = optionalModelChoice(payload)
-      const skill = await resolveSkillPrompt(deps, payload)
-      const skillWarnings = skill.warning === undefined ? [] : [skill.warning]
+      const skill = await resolveEndpointSkills(deps, payload, 'director')
+      const skillWarnings = [...skill.warnings]
       if (choice !== undefined) {
         try {
           const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
@@ -3741,7 +3825,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
       if (caller === undefined) throw new Error('当前宿主未提供文本模型服务，无法局部重拆')
       const entities = readEntityLibrary(field(payload, 'entities'))
-      const skill = await resolveSkillPrompt(deps, payload)
+      const skill = await resolveEndpointSkills(deps, payload, 'director')
       const next = await replanStoryboardShot(caller, {
         script,
         shots,
@@ -3750,7 +3834,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...skill.prompt === undefined ? {} : { skillPrompt: skill.prompt },
         ...signal === undefined ? {} : { signal },
       })
-      return { shots: next }
+      return { shots: next, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
     }
     // `A-11`：导出历史（独立 exports.json；按项目可查，供界面展示成功/失败/重试）
     case 'exports/list': {
@@ -4453,7 +4537,7 @@ function refInput(payload: unknown): EpisodeRefInput {
 
 /** Read the optional fields shared by segment create and update. */
 function segmentInput(payload: unknown): SegmentInput {
-  const keys = ['promptText', 'durationSec', 'order', 'imageModel', 'videoModel', 'textModel', 'skillId', 'refs'] as const
+  const keys = ['promptText', 'durationSec', 'order', 'imageModel', 'videoModel', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
   const input: Record<string, unknown> = {}
   for (const key of keys) {
     const value = field(payload, key)

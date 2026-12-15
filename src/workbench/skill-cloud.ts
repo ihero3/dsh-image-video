@@ -217,8 +217,8 @@ function definitionFrom(raw: unknown, path: string): CloudDefinition {
   const item = record(raw, path)
   const slug = text(item.slug ?? item.id, `${path}.slug`)
   const kind = text(item.kind, `${path}.kind`)
-  if (kind !== 'director' && kind !== 'reverse') {
-    throw new Error(`云端技能库返回的 ${path}.kind 不是 director / reverse`)
+  if (kind !== 'director' && kind !== 'reverse' && kind !== 'production') {
+    throw new Error(`云端技能库返回的 ${path}.kind 不是 director / reverse / production`)
   }
   const sourceUrl = optionalText(item.sourceUrl, `${path}.sourceUrl`)
   const labels = item.labels === undefined || item.labels === null

@@ -15,7 +15,7 @@ import type { TextModelOption, WorkbenchApi } from '../api.ts'
 import { Icon } from '../icons.tsx'
 import { useWorkbenchField } from '../workbench-store.ts'
 import type { MotionCard, MotionPreset } from '../workbench-store.ts'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, activeSkillIds, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { SharedScriptInput } from './SharedScriptInput.tsx'
 
@@ -101,14 +101,14 @@ export function MotionPanel(props: MotionPanelProps) {
     setBusy(true); setError(undefined)
     try {
       const instructions = stripSkillTokens(extractPrompt, skills)
-      const skillId = activeSkillId(extractPrompt, skills)
+      const skillIds = activeSkillIds(extractPrompt, skills)
       const result = await api.extractEntities({
         script: source,
         category: 'motion',
         provider: chosen.provider,
         model: chosen.model,
         ...instructions === '' ? {} : { instructions },
-        ...skillId === '' ? {} : { skillId },
+        ...skillIds.length === 0 ? {} : skillStackPayload(skillIds),
       })
       setCards(current => {
         const known = new Set(current.map(card => card.name))

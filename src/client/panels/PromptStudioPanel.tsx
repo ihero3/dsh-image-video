@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, activeSkillIds, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import type { WorkbenchApi, ExtractedPrompt, PromptRecord, TextModelOption } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
@@ -110,7 +110,7 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
         .map(file => ({ key: file.path, path: file.path, kind: file.kind, raw: true }))
     })(),
   ]
-  const skillId = activeSkillId(rules, skills)
+  const skillIds = activeSkillIds(rules, skills)
   /** 默认提示词名：进入本页就有名字，不必等到提取或保存才补。 */
   const defaultName = episode === undefined ? '' : `${episode.title} ${t('studioDraftNameSuffix')}`.trim()
 
@@ -202,7 +202,7 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
       try {
         const piece = promptText(await api.extractPrompt({
           path,
-          ...skillId === '' ? {} : { skillId },
+          ...skillIds.length === 0 ? {} : skillStackPayload(skillIds),
           ...instructions === '' ? {} : { instructions },
           ...choice === undefined ? {} : choice,
         })).trim()

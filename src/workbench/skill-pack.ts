@@ -140,6 +140,7 @@ export interface SkillPackInspection {
     readonly skills: number
     readonly director: number
     readonly reverse: number
+    readonly production: number
     readonly prompts: number
     readonly workflows: number
   }
@@ -516,7 +517,7 @@ export function inspectSkillPack(raw: unknown, existing: SkillPackExisting = {})
       reason: error instanceof Error ? error.message : String(error),
       formatVersion: 0, name: '', version: '',
       checksum: { actual: '', matches: false },
-      counts: { skills: 0, director: 0, reverse: 0, prompts: 0, workflows: 0 },
+      counts: { skills: 0, director: 0, reverse: 0, production: 0, prompts: 0, workflows: 0 },
       conflicts: [], rejected: [], warnings: [],
     }
   }
@@ -558,6 +559,7 @@ export function inspectSkillPack(raw: unknown, existing: SkillPackExisting = {})
       skills: parsed.skills.length,
       director: parsed.skills.filter(skill => skill.kind === 'director').length,
       reverse: parsed.skills.filter(skill => skill.kind === 'reverse').length,
+      production: parsed.skills.filter(skill => skill.kind === 'production').length,
       prompts: parsed.prompts.length,
       workflows: parsed.workflows.length,
     },

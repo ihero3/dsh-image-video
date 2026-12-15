@@ -18,9 +18,23 @@ export function selectedSkillIds(text: string, skills: readonly SkillRecord[]): 
   return skills.filter(skill => text.includes(skillToken(skill.name))).map(skill => skill.id)
 }
 
-/** 当前生效的 Skill id；没有 token 时返回空串。 */
+/**
+ * 当前生效的全部 Skill id（按技能库顺序）。多条时按顺序注入，第一条为主技能。
+ *
+ * 单技能旧调用点继续用 `activeSkillId`，新调用点传 `skillIds` 给宿主。
+ */
+export function activeSkillIds(text: string, skills: readonly SkillRecord[]): readonly string[] {
+  return selectedSkillIds(text, skills)
+}
+
+/** 当前生效的第一条 Skill id；没有 token 时返回空串（旧调用点兼容）。 */
 export function activeSkillId(text: string, skills: readonly SkillRecord[]): string {
-  return selectedSkillIds(text, skills)[0] ?? ''
+  return activeSkillIds(text, skills)[0] ?? ''
+}
+
+/** 把界面选中的多条技能转成宿主载荷；`skillId` 保留为主技能兼容旧字段。 */
+export function skillStackPayload(ids: readonly string[]): { skillId: string; skillIds: readonly string[] } {
+  return { skillId: ids[0] ?? '', skillIds: [...ids] }
 }
 
 /** 清掉文本里的全部 Skill token，供生成 / 拆解 / 提取接口使用。 */

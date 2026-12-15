@@ -818,6 +818,11 @@ export function fakeApi(options: {
     listSegments: async episodeId => (await api.getEpisode(episodeId)).segments,
     createSegment: async (episodeId, input) => {
       const episode = await api.getEpisode(episodeId)
+      const requestedIds = Array.isArray(input?.skillIds)
+        ? input.skillIds.filter((id): id is string => typeof id === 'string' && id !== '')
+        : undefined
+      const legacySkill = typeof input?.skillId === 'string' && input.skillId !== '' ? input.skillId : undefined
+      const skillId = requestedIds === undefined ? legacySkill : requestedIds[0]
       const segment: SegmentRecord = {
         schemaVersion: 1, id: `seg-${episode.segments.length + 1}`, episodeId,
         order: episode.segments.length + 1,
@@ -825,7 +830,8 @@ export function fakeApi(options: {
         promptText: String(input?.promptText ?? ''),
         ...typeof input?.imageModel === 'string' && input.imageModel !== '' ? { imageModel: input.imageModel } : {},
         ...typeof input?.videoModel === 'string' && input.videoModel !== '' ? { videoModel: input.videoModel } : {},
-        ...typeof input?.skillId === 'string' && input.skillId !== '' ? { skillId: input.skillId } : {},
+        ...skillId === undefined ? {} : { skillId },
+        ...requestedIds === undefined || requestedIds.length === 0 ? {} : { skillIds: requestedIds },
         refs: [],
       }
       episodeRecords[episodeRecords.indexOf(episode)] = { ...episode, segments: [...episode.segments, segment] }
@@ -835,13 +841,25 @@ export function fakeApi(options: {
       for (const [index, episode] of episodeRecords.entries()) {
         const segment = episode.segments.find(candidate => candidate.id === id)
         if (segment === undefined) continue
+        const requestedIds = Array.isArray(patch.skillIds)
+          ? patch.skillIds.filter((value): value is string => typeof value === 'string' && value !== '')
+          : undefined
+        const stackField = requestedIds === undefined
+          ? {}
+          : requestedIds.length === 0
+            ? { skillId: undefined, skillIds: undefined }
+            : { skillId: requestedIds[0], skillIds: requestedIds }
+        const legacySkill = requestedIds !== undefined
+          ? {}
+          : typeof patch.skillId === 'string' ? { skillId: patch.skillId === '' ? undefined : patch.skillId } : {}
         const updated: SegmentRecord = {
           ...segment,
           ...typeof patch.promptText === 'string' ? { promptText: patch.promptText } : {},
           ...typeof patch.durationSec === 'number' ? { durationSec: patch.durationSec } : {},
           ...typeof patch.imageModel === 'string' ? { imageModel: patch.imageModel === '' ? undefined : patch.imageModel } : {},
           ...typeof patch.videoModel === 'string' ? { videoModel: patch.videoModel === '' ? undefined : patch.videoModel } : {},
-          ...typeof patch.skillId === 'string' ? { skillId: patch.skillId === '' ? undefined : patch.skillId } : {},
+          ...legacySkill,
+          ...stackField,
           ...patch.refs === undefined ? {} : { refs: patch.refs },
         }
         episodeRecords[index] = {
@@ -1050,10 +1068,15 @@ export function fakeApi(options: {
             }]
           })
         : []
+      const storyboardIds = Array.isArray(input.skillIds)
+        ? input.skillIds.filter((value): value is string => typeof value === 'string' && value !== '')
+        : undefined
       const storyboard: StoryboardRecord = {
         schemaVersion: 1, id: input.id ?? `sb-${episode.storyboards.length + 1}`,
         episodeId: episode.id, segmentId: input.segmentId,
-        ...typeof input.skillId === 'string' ? { skillId: input.skillId } : {},
+        ...storyboardIds === undefined
+          ? typeof input.skillId === 'string' && input.skillId !== '' ? { skillId: input.skillId } : {}
+          : storyboardIds.length === 0 ? {} : { skillId: storyboardIds[0], skillIds: storyboardIds },
         shots,
         updatedAt: '2026-11-09T00:00:00.000Z',
       }

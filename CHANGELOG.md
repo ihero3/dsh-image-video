@@ -1,3 +1,31 @@
+## 新增：云端技能库支持制作技能（插件，2026-12-15）
+
+多技能叠加协议 P2 的云端通路：`skill-cloud.ts` 散条解析允许 `production`（云端制作技能可导入），`SkillLibraryPanel` 本地库与云端散条筛选都改为 `SKILL_KINDS`（补上「制作库」页签，条目 chip 按真实 kind 显示，分类跳过「制作库」标签），`inspectSkillPack` 的 counts 补 `production` 计数。
+
+- 验证：`skill-cloud` 24/24（新增 production 散条用例）、`skill-pack` 24/24、`client-skills` 3/3、`client-skill-cloud` 18/18；typecheck 0 错。
+- 结构化 `rules` 字段仍属独立协议升级，未做。
+
+## 新增：多技能叠加协议 P1（宿主 + 插件，2026-12-15）
+
+P0 之后把多技能铺到其余调模型的入口：`episodes/split`、`storyboard/plan`、`storyboard/replan`、`storyboard/frame-prompts`、`entities/extract`、`prompts/generate`、`prompts/extract`、`media/rewrite-prompt`、`pipelines/compose` 全部改走统一 `resolveEndpointSkills`，按端点写死 kind 白名单，跳过原因进各端点 `warnings`；`prompts/extract` 不再绕过 resolver（禁用 / 异 kind 不再混进提示词），`media/rewrite-prompt` 认 `skillIds`（空数组不再靠旧 `skillId` 蒙混）。
+
+- **回归修正**：界面历来把这些入口绑到 `directorSkills`，P0 若只认 `production` 会让现有技能突然失效。剧本 / 富化端点改为同时接受 `production` 与 `director`；新增用法仍可用内置 production 技能，旧 director 技能照常生效。
+- 界面：`skill-tokens` 新增 `activeSkillIds` / `skillStackPayload`；一键成片改为「1 主 + ≤2 增强」三槽位并写 `pipelineSkillIds`（旧字段同步）；剧本提取、角色卡、音色、轨迹、提示词工作台都把选中的全部 token 传给宿主。
+- `EpisodeWorkspace` 补完 P1 尾项：分段技能改为同样的三槽位（`data-segment-skill` 仍在主槽），删主槽后原第二条升为主；分段 / 分镜的规划、保存、逐秒提示词与时长提交全部改带 `skillId` + `skillIds`，旧记录按单值 `skillId` 回落。
+- 契约：`api.ts` 相关输入加 `skillIds`，返回加 `warnings?`；`RoleCard.skillIds` 与 `pipelineSkillIds` 加法字段，旧草稿恢复时以初值打底不出现 undefined。
+- 验证：`skill-compose` 11/11、`host-skill-stack` 6/6、`skill-tokens` 2/2、`client-pipeline-card` 14/14、`client-pipeline-plan` 7/7、`client-skill-cloud` 18/18、`rpc-episode-generate-order` 4/4、`client-skills` 3/3、`client-episode-workspace` 60/60；typecheck 0 错。
+- 仍未做：云端 `production` 散条通路与结构化 `rules` 属 P2。
+
+## 新增：多技能叠加协议 P0（宿主 + 插件，2026-12-15）
+
+`episodes/generate` 现在接受有序 `skillIds`（第一条为主技能，最多 3 条，合计正文 40,000 字上限），一次模型调用按选择顺序注入多条制作技能正文；主技能原文放最前并声明「冲突以主技能为准」，附加技能按序补充。旧的单值 `skillId` 完全兼容：正文逐字节不变，旧 payload 落库不写新字段，旧工程 / 项目包零迁移。
+
+- 新增纯函数层 `src/workbench/skill-compose.ts`：归一化 / 拼接 / sha256 摘要 / 依赖注入的解析；未知、禁用、kind 不符的技能跳过并把可照做的 reason 写进 `warnings`，不静默丢弃。单技能输出与旧版完全一致。
+- 宿主把 P0 链路（草案 → 资产富化 → 落分段 / 分镜）收口到一次解析；分段 / 分镜新增可选 `skillIds` + `skillDigest`，富化回填原分镜时不再抹掉这两个字段。
+- 返回 `usedSkillIds` / `skillDigest` 供界面核对本次真正注入了哪些技能；API-SURFACE 已注明此处 `skillIds` 与 `skills/export-pack` 同名字段语义不同。
+- 界面多选、其余端点迁移、云端 `production` 散条通路属后续 P1/P2，本轮未做。
+- 验证：`tests/skill-compose.test.ts` 10/10、`tests/host-skill-stack.test.ts` 4/4（假 llm 断言真正送进模型的提示词含两条正文且顺序正确，而非只验 payload）、`tests/rpc-episode-generate-order.test.ts` 4/4；typecheck 0 错。
+
 ## 修复：登录态恢复后云端技能库面板自动重拉（插件，2026-12-14）
 
 用户截图反馈：顶栏与左下胶囊都已登录，但 Skill libraries 面板仍显示「还没登录 threevideo 网站：先登录再拉取云端技能库」和「Could not load your teams」，看起来技能库没有同步。真机直调 `skills/cloud-list` / `cloud-definitions` / `cloud-teams` 都正常返回（官方入门包 + 907 条散条 + team_6），说明宿主侧没问题——面板是在登出期间拉取失败后，把错误留在了 state 里，后来任一侧登录只刷新了顶栏（`AUTH_CHANGED_EVENT` 只接到 Workbench 顶栏），不会重拉云端页签。

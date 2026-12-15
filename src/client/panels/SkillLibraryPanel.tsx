@@ -13,7 +13,7 @@ import { Icon } from '../icons.tsx'
 import { AUTH_CHANGED_EVENT } from '../auth/auth-events.ts'
 import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
-import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
+import { SKILL_KINDS, type SkillKind, type SkillRecord } from '../../workbench/skills.ts'
 import type {
   CloudSkillDefinitionImportView, CloudSkillDefinitionView, CloudSkillPackSyncView, CloudSkillReviewView,
   CloudSkillSubmissionView, CloudSkillSubmitView, SkillPackExportView, SkillPackImportView,
@@ -541,7 +541,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     const counts = new Map<string, number>()
     for (const entry of definitions) {
       for (const label of entry.labels) {
-        if (label.startsWith('作者:') || label === '导演库' || label === '逆向库' || label === '内置') continue
+        if (label.startsWith('作者:') || label === '导演库' || label === '逆向库' || label === '制作库' || label === '内置') continue
         counts.set(label, (counts.get(label) ?? 0) + 1)
       }
     }
@@ -571,7 +571,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
 
       <div className="iv-skill-bar">
         <div className="iv-skill-tabs" role="tablist" aria-label={t('skillsPaneTitle')}>
-          {(['director', 'reverse'] as const).map(candidate => (
+          {SKILL_KINDS.map(candidate => (
             <button
               key={candidate}
               type="button"
@@ -692,7 +692,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               >
                 {t('skillCloudCategoryAll')}
               </button>
-              {(['director', 'reverse'] as const).map(candidate => (
+              {SKILL_KINDS.map(candidate => (
                 <button
                   key={candidate}
                   type="button" role="tab" aria-selected={defKind === candidate}
@@ -741,7 +741,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                   : filteredDefinitions.slice(0, defVisible).map(entry => {
                       const category = entry.labels.find(label =>
                         !label.startsWith('作者:') && label !== 'liblib.tv' && label !== '内置'
-                        && label !== '导演库' && label !== '逆向库')
+                        && label !== '导演库' && label !== '逆向库' && label !== '制作库')
                       return (
                         <div className="iv-prompt-row" key={entry.slug} data-skill-cloud-def-item={entry.slug}>
                           <span
@@ -751,7 +751,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                             {entry.name}
                           </span>
                           <span className="iv-chip">
-                            {t(entry.kind === 'director' ? 'skillKindDirector' : 'skillKindReverse')}
+                            {t(KIND_META[entry.kind].label)}
                           </span>
                           <span className="iv-chip">{category ?? entry.origin}</span>
                           <button

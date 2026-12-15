@@ -29,6 +29,7 @@ describe('skill pack build (P2-2)', () => {
     })
     expect(pack.skills[0]!.kind).toBe('production')
     expect(inspectSkillPack(pack).counts.skills).toBe(1)
+    expect(inspectSkillPack(pack).counts.production).toBe(1)
   })
 
   it('is byte-for-byte stable across runs and entry order', () => {
@@ -95,7 +96,7 @@ describe('skill pack inspection (P2-2)', () => {
     const inspection = inspectSkillPack(pack)
     expect(inspection.compatible).toBe(true)
     expect(inspection.formatVersion).toBe(SKILL_PACK_FORMAT_VERSION)
-    expect(inspection.counts).toEqual({ skills: 2, director: 1, reverse: 1, prompts: 1, workflows: 1 })
+    expect(inspection.counts).toEqual({ skills: 2, director: 1, reverse: 1, production: 0, prompts: 1, workflows: 1 })
     expect(inspection.checksum.matches).toBe(true)
     expect(inspection.conflicts).toEqual([])
     expect(inspection.rejected).toEqual([])

@@ -10,7 +10,7 @@ import { flushSync } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
-import { SkillTokenSelect, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import { ShotRefSuggestions } from './ShotRefSuggestions.tsx'
 import { bytesToBase64 } from '../script-import-shared.ts'
 import type { WorkbenchApi } from '../api.ts'
@@ -476,6 +476,12 @@ function RefPicker(props: RefPickerProps) {
   )
 }
 
+/** 分段 / 分镜记录上的技能栈：新字段优先，旧记录回落单值 `skillId`。 */
+export function recordSkillStack(record: { readonly skillId?: string; readonly skillIds?: readonly string[] }): readonly string[] {
+  if (record.skillIds !== undefined) return record.skillIds
+  return record.skillId === undefined || record.skillId === '' ? [] : [record.skillId]
+}
+
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
 
@@ -603,9 +609,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   }
 
   /** 新分段继承的模块级选择：只有导演 Skill；图像 / 视频 / 文本模型由段级自己选。 */
-  const inherited = (): { skillId?: string } => ({
-    ...defaults.skillId === undefined || defaults.skillId === '' ? {} : { skillId: defaults.skillId },
-  })
+  const inherited = (): { skillId?: string; skillIds?: readonly string[] } =>
+    defaults.skillId === undefined || defaults.skillId === '' ? {} : { skillId: defaults.skillId, skillIds: [defaults.skillId] }
 
   /**
    * 保存总输入框：有分段时按空行拆回所有分段（多出来的行新建分段），
@@ -623,23 +628,25 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         for (const [index, segment] of segments.entries()) {
           // 本地已同步过 promptText，所以这里不能拿本地值做「没变」判断，否则不会落库。
           const promptText = cleanParts[index] ?? ''
-          // 分段技能由下拉直接写入 segment.skillId，不再从正文 token 反推——
+          // 分段技能由段内多选写入 segment.skillIds，不再从正文 token 反推——
           // 否则保存正文时会把没写 token 的技能清空。
-          const skillId = segment.skillId === undefined || segment.skillId === ''
-            ? defaults.skillId ?? '' : segment.skillId
+          const ownStack = recordSkillStack(segment)
+          const skillIds = ownStack.length > 0
+            ? ownStack
+            : defaults.skillId === undefined || defaults.skillId === '' ? [] : [defaults.skillId]
           if (pendingNewSegments.current.has(segment.id)) {
             if (promptText.trim() !== '') {
               const created = await api.createSegment(episode.id, {
                 promptText,
                 durationSec: segment.durationSec,
-                ...skillId === '' ? {} : { skillId },
+                ...skillIds.length === 0 ? {} : skillStackPayload(skillIds),
               })
               applySegment(created)
             }
             pendingNewSegments.current.delete(segment.id)
             continue
           }
-          const saved = await api.updateSegment(segment.id, { promptText, skillId })
+          const saved = await api.updateSegment(segment.id, { promptText, ...skillStackPayload(skillIds) })
           applySegment(saved)
         }
         await api.updateEpisode(episode.id, { script: { text } })
@@ -740,7 +747,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         durationSec: next.durationSec,
         imageModel: next.imageModel ?? '',
         videoModel: next.videoModel ?? '',
-        skillId: next.skillId ?? '',
+        ...skillStackPayload(recordSkillStack(next)),
         refs: next.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
         ...extra,
       })
@@ -940,11 +947,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       const separator = selectedTextModel.indexOf('::')
       const provider = separator > 0 ? selectedTextModel.slice(0, separator) : ''
       const model = separator > 0 ? selectedTextModel.slice(separator + 2) : ''
+      const segmentStack = recordSkillStack(segment)
       const plan = await api.planStoryboard({
         projectId,
         script: cleanPrompt,
         ...provider !== '' && model !== '' ? { provider, model } : {},
-        ...segment.skillId === undefined || segment.skillId === '' ? {} : { skillId: segment.skillId },
+        ...segmentStack.length === 0 ? {} : skillStackPayload(segmentStack),
       })
       const existing = storyboards.find(storyboard => storyboard.segmentId === segment.id)
       // 精确平分：余数给靠前镜头，保证所有分镜之和 == 段时长
@@ -969,7 +977,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         ...existing === undefined ? {} : { id: existing.id },
         episodeId: episode.id,
         segmentId: segment.id,
-        ...segment.skillId === undefined ? {} : { skillId: segment.skillId },
+        ...segmentStack.length === 0 ? {} : skillStackPayload(segmentStack),
         shots,
       })
       setStoryboards(current => (existing === undefined
@@ -987,11 +995,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   /** 写入一整组分镜（逐镜编辑的持久化）。 */
   const persistStoryboard = async (storyboard: StoryboardRecord): Promise<void> => {
     try {
+      const stack = recordSkillStack(storyboard)
       const saved = await api.saveStoryboard({
         id: storyboard.id,
         episodeId: episode.id,
         segmentId: storyboard.segmentId,
-        ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
+        ...stack.length === 0 ? {} : skillStackPayload(stack),
         shots: storyboard.shots,
       })
       setStoryboards(current => current.map(candidate => (candidate.id === saved.id ? saved : candidate)))
@@ -1076,6 +1085,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     const framesModel = textModels.find(model => `${model.provider}::${model.id}` === framesTextModelKey)
     setGeneratingFramesShotId(shot.id)
     try {
+      const storyboardStack = recordSkillStack(storyboard)
       const result = await api.generateFramePrompts({
         durationSec: shot.durationSec,
         imagePrompt: shot.imagePrompt,
@@ -1090,7 +1100,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         props: shotAssetNames(shot, ['costume', 'prop', 'brand', 'style']),
         trajectories: shotAssetNames(shot, ['motion-track']),
         ...framesModel === undefined ? {} : { provider: framesModel.provider, model: framesModel.id },
-        ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
+        ...storyboardStack.length === 0 ? {} : skillStackPayload(storyboardStack),
       })
       if (result.frames.length === 0) throw new Error(result.warnings.join('；') || '没有生成逐秒帧')
       updateStoryboard(segmentId, current => ({
@@ -1142,22 +1152,24 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       if (shots !== undefined) {
         const storyboard = storyboards.find(candidate => candidate.segmentId === segment.id)
         if (storyboard !== undefined) {
+          const storyboardStack = recordSkillStack(storyboard)
           const saved = await api.saveStoryboard({
             id: storyboard.id,
             episodeId: episode.id,
             segmentId: segment.id,
-            ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
+            ...storyboardStack.length === 0 ? {} : skillStackPayload(storyboardStack),
             shots: [...shots],
           })
           setStoryboards(list => list.map(candidate => (candidate.id === saved.id ? saved : candidate)))
         }
       }
+      const segmentStack = recordSkillStack(segment)
       const savedSegment = await api.updateSegment(segment.id, {
         promptText: segment.promptText,
         durationSec: segment.durationSec,
         imageModel: segment.imageModel ?? '',
         videoModel: segment.videoModel ?? '',
-        skillId: segment.skillId ?? '',
+        ...skillStackPayload(segmentStack),
         refs: segment.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
       })
       applySegment(savedSegment)
@@ -1589,26 +1601,50 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               ))}
             </select>
           </label>
-          <label className="iv-sb-field">
-            <span className="iv-meta">{t('segmentSkillLabel')}</span>
-            <select
-              className="iv-input"
-              data-segment-skill={segment.id}
-              aria-label={t('segmentSkillLabel')}
-              disabled={planningId === segment.id}
-              value={segment.skillId === undefined || segment.skillId === '' ? defaults.skillId ?? '' : segment.skillId}
-              onChange={event => {
-                const next = { ...segment, skillId: event.target.value }
-                patchSegment(next)
-                void commitSegment(next)
-              }}
-            >
-              <option value="">{t('skillInsert')}</option>
-              {skills.map(skill => (
-                <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
-              ))}
-            </select>
-          </label>
+          {(() => {
+            // 1 主 + ≤2 增强：顺序即注入顺序，第一条为主技能；旧单值字段同步写回。
+            const own = recordSkillStack(segment)
+            const stack = own.length > 0 ? own : defaults.skillId === undefined || defaults.skillId === '' ? [] : [defaults.skillId]
+            const visible = stack.filter(id => skills.some(skill => skill.id === id))
+            const update = (slot: number, value: string) => {
+              const next = [...visible]
+              if (value === '') next.splice(slot, 1)
+              else {
+                const existing = next.indexOf(value)
+                if (existing >= 0) next.splice(existing, 1)
+                next.splice(Math.min(slot, next.length), 0, value)
+              }
+              const unique = [...new Set(next)].slice(0, 3)
+              const updated = { ...segment, skillId: unique[0] ?? '', skillIds: unique }
+              patchSegment(updated)
+              void commitSegment(updated)
+            }
+            return [0, 1, 2].map(slot => (
+              <label key={slot} className="iv-sb-field">
+                <span className="iv-meta">{t('segmentSkillLabel')}{slot === 0 ? '' : ` ${slot + 1}`}</span>
+                <select
+                  className="iv-input"
+                  data-segment-skill={slot === 0 ? segment.id : undefined}
+                  data-segment-skill-slot={segment.id}
+                  data-segment-skill-index={String(slot)}
+                  aria-label={`${t('segmentSkillLabel')} ${slot + 1}`}
+                  disabled={planningId === segment.id}
+                  value={visible[slot] ?? ''}
+                  onChange={event => { update(slot, event.target.value) }}
+                >
+                  <option value="">{t('skillInsert')}</option>
+                  {skills.map(skill => (
+                    <option
+                      key={skill.id}
+                      value={skill.id}
+                      title={skill.description}
+                      disabled={visible.includes(skill.id) && visible[slot] !== skill.id}
+                    >{skill.name}</option>
+                  ))}
+                </select>
+              </label>
+            ))
+          })()}
         </div>
           </div>
         </details>

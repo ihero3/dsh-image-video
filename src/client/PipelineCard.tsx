@@ -75,8 +75,10 @@ export function PipelineCard(props: PipelineCardProps) {
     const timer = setInterval(() => { setGenerateElapsedSec(Math.floor((Date.now() - started) / 1000)) }, 1000)
     return () => { clearInterval(timer) }
   }, [generatingScript])
-  /** 制作技能：下拉直接选，选中 id 随生成请求传给宿主。 */
+  /** 制作技能：1 主 + ≤2 增强；旧 `pipelineSkillId` 保留为单技能回落。 */
   const [skillId, setSkillId] = useWorkbenchField(api, 'pipelineSkillId')
+  const [rawSkillIds, setSkillIds] = useWorkbenchField(api, 'pipelineSkillIds')
+  const skillIds = rawSkillIds ?? []
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   // 切换剧集：表单按项目保存/恢复；导入文件与剧本一起走，文件名和原文都不丢
   useEffect(() => {
@@ -111,16 +113,19 @@ export function PipelineCard(props: PipelineCardProps) {
         if (stale) return
         setSkills(rows)
         // 默认选中内置制作技能；用户可在下拉里改成别的技能。
-        if (skillId === '') {
+        if (skillIds.length === 0 && skillId === '') {
           const builtin = rows.find(row => row.id === 'builtin-production-short-drama')
-          if (builtin !== undefined) setSkillId(builtin.id)
+          if (builtin !== undefined) {
+            setSkillIds([builtin.id])
+            setSkillId(builtin.id)
+          }
         }
       } catch {
         // 技能库拿不到时剧本照常生成，只是没有技能增强
       }
     })()
     return () => { stale = true }
-  }, [api, skillId, setSkillId])
+  }, [api, skillId, skillIds.length, setSkillId, setSkillIds])
   /** 一次性操作反馈（生成）。 */
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -219,7 +224,7 @@ export function PipelineCard(props: PipelineCardProps) {
         script: cleanScript,
         ...selectedModel === undefined ? {} : { provider: selectedModel.provider, model: selectedModel.model },
         ...planPayload,
-        ...skillId === '' ? {} : { skillId },
+        ...skillIds.length > 0 ? { skillId: skillIds[0]!, skillIds } : skillId === '' ? {} : { skillId },
       }, controller.signal)
       await props.onEpisodesGenerated?.(result.episodes)
       // 先报成功集数，让"生成了几集"一眼可见（此前用户看到 Failed to fetch 以为整批失败，
@@ -313,23 +318,42 @@ export function PipelineCard(props: PipelineCardProps) {
               ))}
             </select>
           </label>
-          <label className="iv-plan-field" title={skills.length === 0 ? t('pipelineSkillMissing') : t('pipelineSkillHint')}>
-            {t('pipelineSkill')}
-            <select
-              className="iv-input"
-              data-pipeline-skill="true"
-              aria-label={t('pipelineSkill')}
-              title={t('pipelineSkillHint')}
-              disabled={generatingScript}
-              value={skillId}
-              onChange={event => { setSkillId(event.target.value) }}
-            >
-              <option value="">{t('skillInsert')}</option>
-              {skills.map(skill => (
-                <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
-              ))}
-            </select>
-          </label>
+          {(() => {
+            // 1 主 + ≤2 增强：顺序即注入顺序，第一条为主技能；旧单值字段同步写回。
+            const update = (slot: number, value: string) => {
+              const next = [...skillIds]
+              if (value === '') next.splice(slot, 1)
+              else next[slot] = value
+              const unique = [...new Set(next.filter(id => id !== ''))].slice(0, 3)
+              setSkillIds(unique)
+              setSkillId(unique[0] ?? '')
+            }
+            return [0, 1, 2].map(slot => (
+              <label key={slot} className="iv-plan-field" title={skills.length === 0 ? t('pipelineSkillMissing') : t('pipelineSkillHint')}>
+                {t('pipelineSkill')}{slot === 0 ? '' : ` ${slot + 1}`}
+                <select
+                  className="iv-input"
+                  data-pipeline-skill={slot === 0 ? 'true' : undefined}
+                  data-pipeline-skill-slot={String(slot)}
+                  aria-label={`${t('pipelineSkill')} ${slot + 1}`}
+                  title={t('pipelineSkillHint')}
+                  disabled={generatingScript}
+                  value={skillIds[slot] ?? ''}
+                  onChange={event => { update(slot, event.target.value) }}
+                >
+                  <option value="">{t('skillInsert')}</option>
+                  {skills.map(skill => (
+                    <option
+                      key={skill.id}
+                      value={skill.id}
+                      title={skill.description}
+                      disabled={skillIds.includes(skill.id) && skillIds[slot] !== skill.id}
+                    >{skill.name}</option>
+                  ))}
+                </select>
+              </label>
+            ))
+          })()}
         </div>
         </div>
         {/* 唯一动作：主按钮独占一行，和整块输入的视觉层级分开 */}
