@@ -1,3 +1,10 @@
+## 修复：创作类端点误按 `director` 校验技能，默认制作技能被跳过（宿主，2026-12-15）
+
+P1 按设计单给各端点写死 kind 白名单时，把拆段 / 分镜 / 逐秒帧 / 提示词改写 / 一键编排仍限定为 `director`；而 9672251「技能下拉统一」后界面所有选择器读的是 `production` 库（变量名仍叫 `directorSkills`，内置「短剧全流程制作导演」也在其中）。结果选中制作技能会被当作异 kind 跳过，提示词改写更会因「没有可用技能」直接报错。现统一为 `CREATIVE_SKILL_KINDS = ['production','director']`（创作类全接受 production + 历史 director，`prompts/extract` 仍只认 `reverse`）。
+
+- 新增回归：`media/rewrite-prompt` 与 `storyboard/plan` 用 production 技能，断言技能正文真送进模型系统提示且无跳过告警。
+- 验证：`host-skill-stack` 8/8、`skill-compose` 11/11、`skill-tokens` 2/2；typecheck 0 错。
+
 ## 新增：云端技能库支持制作技能（插件，2026-12-15）
 
 多技能叠加协议 P2 的云端通路：`skill-cloud.ts` 散条解析允许 `production`（云端制作技能可导入），`SkillLibraryPanel` 本地库与云端散条筛选都改为 `SKILL_KINDS`（补上「制作库」页签，条目 chip 按真实 kind 显示，分类跳过「制作库」标签），`inspectSkillPack` 的 counts 补 `production` 计数。

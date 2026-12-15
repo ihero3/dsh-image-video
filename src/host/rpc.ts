@@ -374,7 +374,7 @@ async function composePipeline(
   // `B-20`：选了文本模型就让模型拆分镜；失败如实回落规则拆解并写进诊断
   const warnings: string[] = []
   const choice = optionalModelChoice(payload)
-  const skill = await resolveEndpointSkills(deps, payload, 'director', warnings)
+  const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
   if (skill.prompt !== undefined && choice === undefined) {
     warnings.push('技能只在文本模型拆解时生效：本次用规则拆解，技能未应用')
   }
@@ -737,6 +737,15 @@ function precomposedSkillPrompt(payload: unknown): string | undefined {
 }
 
 /**
+ * 创作类端点的合法技能类型。
+ *
+ * 界面各技能选择器统一读 `production` 库（9672251 起「技能下拉统一」，内置制作技能就在其中）；
+ * 历史 `director` 技能仍允许，避免旧工程 / 旧草稿突然失效。`reverse` 不属于创作类。
+ * kind 白名单写死在宿主，用户不能通过 payload 伪造。
+ */
+const CREATIVE_SKILL_KINDS: readonly SkillKind[] = ['production', 'director']
+
+/**
  * 端点统一技能栈解析：按端点期望 kind 校验，跳过原因原地追加到 warnings。
  *
  * @param deps - RPC 依赖（技能库）。
@@ -764,15 +773,14 @@ async function resolveEndpointSkills(
 /**
  * 剧本 / 富化端点的技能栈。
  *
- * 界面历来把这些入口的技能选择器绑到 `directorSkills`，而技能库另有内置 `production`
- * 技能；只认其中一类会让现有技能突然失效，因此两类都接受，仍由端点写死白名单。
+ * 剧本 / 富化端点的技能栈（与其余创作类端点同一白名单：production + 历史 director）。
  */
 async function resolveProductionSkillStack(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   warnings: string[],
 ): Promise<SkillStackResolution> {
-  return await resolveEndpointSkills(deps, payload, ['production', 'director'], warnings)
+  return await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
 }
 
 /** 需要让浏览器半边按 code 分支（如 409 冲突三选一）时，用这个错误保留 code 与附加数据。 */
@@ -871,7 +879,7 @@ async function splitEpisode(
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法自动拆段')
   const warnings: string[] = []
-  const skill = await resolveEndpointSkills(deps, payload, 'director', warnings)
+  const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
   const episodeId = text(payload, 'episodeId')
   const provider = text(payload, 'provider')
   const model = text(payload, 'model')
@@ -1610,7 +1618,7 @@ async function extractEntities(
   if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再提取')
   // 角色提取选的 Skill 真正参与提示词：技能不可用时不阻断，按内置口径提取
   const composed = precomposedSkillPrompt(payload)
-  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, ['production', 'director']) : undefined
+  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
   const skill = { prompt: composed ?? stack?.prompt }
   const extra = [optionalText(payload, 'instructions'), skill.prompt]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
@@ -1670,7 +1678,7 @@ async function generatePromptText(
   if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再生成提示词')
   // 技能不可用时不阻断：生成提示词是纯文本任务，按内置口径也能出结果
   const composed = precomposedSkillPrompt(payload)
-  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, ['production', 'director']) : undefined
+  const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
   const skill = { prompt: composed ?? stack?.prompt }
   const kind = optionalText(payload, 'kind')?.trim() ?? ''
   const note = optionalText(payload, 'note')?.trim() ?? ''
@@ -1750,7 +1758,7 @@ async function generateFramePrompts(
   if (choice === undefined || llm === undefined) {
     throw new Error('请先配置文本模型，再生成逐秒关键帧')
   }
-  const skill = await resolveEndpointSkills(deps, payload, 'director')
+  const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
   const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
     .filter(part => part.trim() !== '').join('\n')
   const prepared = await llm.prepareCall(
@@ -1841,7 +1849,7 @@ async function rewriteMediaPrompt(
   if (requestedSkillIds(payload).length === 0) throw new Error('请先选择一个导演技能')
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法按技能改写提示词')
-  const skill = await resolveEndpointSkills(deps, payload, 'director', undefined, '没有可用技能，无法按技能改写提示词')
+  const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, undefined, '没有可用技能，无法按技能改写提示词')
   if (skill.prompt === undefined) throw new Error('技能不可用，无法改写提示词')
   const choice = optionalModelChoice(payload) ?? await pickDefaultTextModel(llm)
   if (choice === undefined) throw new Error('当前没有可用的文本模型，无法按技能改写提示词')
@@ -3753,7 +3761,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const resources = await deps.store.listResources(projectId)
       const target = optionalNumber(payload, 'shots')
       const choice = optionalModelChoice(payload)
-      const skill = await resolveEndpointSkills(deps, payload, 'director')
+      const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
       const skillWarnings = [...skill.warnings]
       if (choice !== undefined) {
         try {
@@ -3825,7 +3833,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
       if (caller === undefined) throw new Error('当前宿主未提供文本模型服务，无法局部重拆')
       const entities = readEntityLibrary(field(payload, 'entities'))
-      const skill = await resolveEndpointSkills(deps, payload, 'director')
+      const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
       const next = await replanStoryboardShot(caller, {
         script,
         shots,

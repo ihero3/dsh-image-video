@@ -27,8 +27,9 @@ const PLAN = JSON.stringify({
   }],
 })
 
-function fakeLlm(): { llm: unknown; prompts: string[] } {
+function fakeLlm(): { llm: unknown; prompts: string[]; systems: string[] } {
   const prompts: string[] = []
+  const systems: string[] = []
   const categories: ReadonlyArray<{ marker: string; items: Array<{ name: string; note: string }> }> = [
     { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }] },
     { marker: '场景与地点', items: [{ name: '天台', note: '雨夜霓虹' }] },
@@ -37,15 +38,21 @@ function fakeLlm(): { llm: unknown; prompts: string[] } {
   ]
   return {
     prompts,
+    systems,
     llm: {
       prepareCall: async () => ({
         config: {},
         stream: async function* (options: unknown) {
           const messages = (options as { messages?: Array<{ content?: Array<{ text?: string }> }> }).messages ?? []
           const prompt = messages[0]?.content?.[0]?.text ?? ''
+          const system = (options as { system?: string }).system ?? ''
           prompts.push(prompt)
+          systems.push(system)
           let reply: string
-          if (prompt.includes('编剧兼分镜师')) reply = PLAN
+          if (system.includes('第一步')) reply = JSON.stringify([{ name: '林夏', prompt: '红围巾' }])
+          else if (system.includes('第二步') || system.includes('第三步')) reply = '[]'
+          else if (system.includes('第四步')) reply = JSON.stringify([{ shot: '撑伞', roles: ['林夏'], props: [], scene: '', action: '撑伞', shotSize: '中景', lighting: '冷蓝', dialogue: '', sound: '雨声', camera: '缓慢推近' }])
+          else if (prompt.includes('编剧兼分镜师')) reply = PLAN
           else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
           else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
           yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -203,6 +210,31 @@ describe('episodes/generate · 多技能叠加', () => {
     expect(result.warnings).toEqual([])
     expect(result.usedSkillIds).toEqual([director.id])
     expect(fake.prompts[0]).toContain('DIRECT_RULE_甲')
+  })
+
+  it('提示词改写端点接受 production 技能：界面下拉读的就是制作库', async () => {
+    const fake = fakeLlm()
+    const { call, library } = await setup(fake.llm)
+    const prod = await library.save({ kind: 'production', name: '制作技能', prompt: 'PROD_REWRITE_丙' })
+    const result = await call('media/rewrite-prompt', {
+      prompt: '雨夜天台', skillIds: [prod.id], mediaMode: 'image',
+      provider: 'deepseek', model: 'deepseek-chat',
+    }) as { ok: boolean; value?: { text?: string }; error?: { message: string } }
+    expect(result.ok).toBe(true)
+    expect(fake.systems.some(line => line.includes('PROD_REWRITE_丙')) || fake.prompts.some(line => line.includes('PROD_REWRITE_丙'))).toBe(true)
+  })
+
+  it('分镜规划接受 production 技能：技能正文真送进模型系统提示', async () => {
+    const fake = fakeLlm()
+    const { call, projectId, library } = await setup(fake.llm)
+    const prod = await library.save({ kind: 'production', name: '制作技能', prompt: 'PROD_PLAN_丁' })
+    const result = await call('storyboard/plan', {
+      projectId, script: '林夏在天台撑伞。', skillIds: [prod.id],
+      provider: 'deepseek', model: 'deepseek-chat',
+    }) as { ok: boolean; value?: { warnings?: readonly string[] }; error?: { message: string } }
+    expect(result.ok).toBe(true)
+    expect(result.value?.warnings?.some(text => text.includes('不能用于本次'))).toBe(false)
+    expect(fake.systems.some(line => line.includes('PROD_PLAN_丁'))).toBe(true)
   })
 
   it('多技能端点认 skillIds：空数组时不靠旧 skillId 蒙混过关', async () => {
