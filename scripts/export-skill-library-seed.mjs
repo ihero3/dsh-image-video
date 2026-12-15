@@ -1,8 +1,8 @@
 /**
  * 生成云端技能库 B2 的官方种子数据。
  *
- * 真源是本仓的 `src/workbench/skills.ts`（4 条内置技能）与
- * `src/workbench/workflow.ts`（内置工作流模板）。用 Node 22 的
+ * 真源是本仓的 `src/workbench/skills.ts`（5 条内置技能，云端协议只收 director / reverse 4 条）
+ * 与 `src/workbench/workflow.ts`（内置工作流模板）。用 Node 22 的
  * `--experimental-strip-types` 直接导入 TypeScript，避免手抄正文导致漂移：
  * 逐字一致性由 `tests/skill-seed-parity.test.ts` 再钉一道门禁。
  *
@@ -33,10 +33,20 @@ const { values } = parseArgs({
 
 const temp = await mkdtemp(join(tmpdir(), 'skill-library-seed-'))
 const library = new SkillLibrary({ directory: temp })
-const builtins = (await library.list()).filter(record => record.builtin)
+const allBuiltins = (await library.list()).filter(record => record.builtin)
+
+// 云端种子协议目前只认 director / reverse 两类（见相邻仓 domain.IsValidSkillKind）。
+// production（短剧全流程制作导演）是本仓内置默认技能；云端加类之前不进官方种子，
+// 否则云端整包校验会把这条拒收。等云端协议支持 production 时，这里放开即可。
+const CLOUD_SKILL_KINDS = ['director', 'reverse']
+const builtins = allBuiltins.filter(record => CLOUD_SKILL_KINDS.includes(record.kind))
+const localOnly = allBuiltins.filter(record => !CLOUD_SKILL_KINDS.includes(record.kind))
 
 if (builtins.length !== 4) {
-  throw new Error(`内置技能应为 4 条，实际 ${builtins.length} 条；请先核对 skills.ts`)
+  throw new Error(`云端种子应为 4 条内置技能（director / reverse），实际 ${builtins.length} 条；请先核对 skills.ts`)
+}
+if (localOnly.length > 0) {
+  console.log(`跳过 ${localOnly.length} 条云端协议未收录的技能：${localOnly.map(record => record.id).join('、')}`)
 }
 
 const definitions = builtins.map(record => ({

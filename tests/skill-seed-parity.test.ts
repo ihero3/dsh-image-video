@@ -55,14 +55,18 @@ async function builtinSkills() {
 }
 
 describe('官方种子逐字比对（B2）', () => {
-  it('四条内置技能的 name/description/prompt 与代码常量相同', async () => {
+  it('云端可收录的内置技能（director / reverse）与代码常量逐字相同', async () => {
     const seed = await loadSeed()
     if (seed === undefined) return
     const builtins = await builtinSkills()
-    expect(seed.definitions).toHaveLength(4)
-    expect(builtins).toHaveLength(4)
+    // 云端种子协议只认 director / reverse（相邻仓 domain.IsValidSkillKind）；
+    // production 是本仓内置默认技能，云端加类之前不进官方种子，这里只比对可收录的那部分。
+    const cloudKinds = new Set(['director', 'reverse'])
+    const exportable = builtins.filter(record => cloudKinds.has(record.kind))
+    expect(seed.definitions).toHaveLength(exportable.length)
+    expect(exportable).toHaveLength(4)
 
-    for (const record of builtins) {
+    for (const record of exportable) {
       const entry = seed.definitions.find(candidate => candidate.slug === record.id)
       expect(entry, `种子缺内置技能 ${record.id}`).toBeDefined()
       expect(entry!.kind).toBe(record.kind)
@@ -70,6 +74,8 @@ describe('官方种子逐字比对（B2）', () => {
       expect(entry!.description).toBe(record.description)
       expect(entry!.prompt).toBe(record.prompt)
     }
+    // 云端协议还没收录的 kind 不许混进种子，否则云端整包校验会把整份种子拒收。
+    expect(seed.definitions.every(entry => cloudKinds.has(entry.kind))).toBe(true)
   })
 
   it('内置与 liblib.tv 种子都能被本地 buildSkillPack 逐条接受', async () => {

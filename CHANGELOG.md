@@ -1,3 +1,11 @@
+## 修复：云端技能种子门禁口径（2026-12-15）
+
+`skill-seed-parity` 之前拿**全部**内置技能去比云端种子，而云端协议只认 `director` / `reverse`（相邻仓 `domain.IsValidSkillKind`），新增的 production 内置技能必然让门禁变红。
+
+- [export-skill-library-seed.mjs](file:///d:/li/dsh-image-video/scripts/export-skill-library-seed.mjs)：只导出云端协议收录的 kind（director / reverse），跳过项打印出来；其余生成逻辑不变。
+- [skill-seed-parity.test.ts](file:///d:/li/dsh-image-video/tests/skill-seed-parity.test.ts)：改为比对「可收录的内置技能」并断言种子不许混入未知 kind；重跑脚本后云端 `seed.generated.json` 逐字未变（4 条），相邻仓 Go 门禁无需改动。
+- 验证：`skill-seed-parity` 6/6。
+
 ## 新增：编剧协作包导出 + 连续性清单（P2，2026-12-15）
 
 体检报告 9.4 P2：零付费清单模板 + 纯文本导出，全部复用已有数据，不新增字段与画布（报告 13.4 口径）。
