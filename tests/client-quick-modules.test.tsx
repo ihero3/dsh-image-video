@@ -197,10 +197,10 @@ describe('页面 · 模块化分区', () => {
     await waitFor(() => { expect(moduleSelect().value).toBe('fake::fake-text') })
   })
 
-  it('inserts a pipeline skill into the script and hides it from the dropdown', async () => {
+  it('pipeline 技能下拉列出制作技能，选中后不往正文插标记', async () => {
     const stamp = '2026-11-24T00:00:00.000Z'
     const skill: SkillRecord = {
-      schemaVersion: 1, id: 'skl-p', kind: 'director', name: '镜头感', description: '',
+      schemaVersion: 1, id: 'skl-p', kind: 'production', name: '镜头感', description: '',
       prompt: 'prompt', builtin: false, enabled: true, createdAt: stamp, updatedAt: stamp,
     }
     const host = fakeApi({ skills: [skill] })
@@ -210,12 +210,11 @@ describe('页面 · 模块化分区', () => {
     const select = () => view.container.querySelector('[data-pipeline-skill]') as HTMLSelectElement
     const script = () => view.container.querySelector('[data-pipeline-script]') as HTMLTextAreaElement
     await waitFor(() => { expect([...select().options].map(option => option.value)).toContain('skl-p') })
-    fireEvent.change(select(), { target: { value: 'skl-p' } })
-    await waitFor(() => {
-      expect(script().value).toContain('【@镜头感】')
-      expect([...select().options].map(option => option.value)).not.toContain('skl-p')
-    })
     fireEvent.change(script(), { target: { value: '纯剧本' } })
-    await waitFor(() => { expect([...select().options].map(option => option.value)).toContain('skl-p') })
+    fireEvent.change(select(), { target: { value: 'skl-p' } })
+    // 选中只改下拉值，正文保持干净；技能仍在下拉候选里
+    await waitFor(() => { expect(select().value).toBe('skl-p') })
+    expect(script().value).toBe('纯剧本')
+    expect([...select().options].map(option => option.value)).toContain('skl-p')
   })
 })

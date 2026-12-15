@@ -60,12 +60,28 @@ export const DEFAULT_PLAN_SHOTS = 4
 /** 一段分镜对应的镜头时长缺省（秒）。 */
 export const DEFAULT_PLAN_SHOT_SEC = 6
 
+/**
+ * AI 规划单镜时长的允许区间（秒）。上限 15 是可控的短剧节奏，
+ * 且远低于逐秒帧上限 30 条（episodes.ts 的 MAX_SHOT_FRAMES），不会落库失败。
+ */
+export const MIN_AI_SHOT_SEC = 2
+export const MAX_AI_SHOT_SEC = 15
+
+/** 一镜认领的节拍：动作或台词，以及它占用的秒数。 */
+export interface EpisodePlanBeat {
+  readonly kind: 'action' | 'dialogue'
+  readonly text: string
+  readonly sec: number
+}
+
 /** 一镜草案。 */
 export interface EpisodePlanShot {
   readonly shot: string
   readonly imagePrompt: string
   readonly videoPrompt: string
   readonly durationSec: number
+  /** 模型给的节拍；合法才采纳，否则忽略并保留 durationSec。 */
+  readonly beats?: readonly EpisodePlanBeat[]
   /** 分镜表结构化字段：模型/规则给了才写，最终提示词交给工作流节点。 */
   readonly shotSize?: string
   readonly lighting?: string
@@ -98,8 +114,12 @@ export interface EpisodePlanRequest {
   readonly episodes: number
   readonly segments: number
   readonly shots: number
-  /** 每镜时长（秒），用于反推分段时长。 */
+  /** 每镜时长（秒）：手动指定时作为上限参考，未指定时由 AI 按剧情决定。 */
   readonly shotDurationSec: number
+  /** 用户是否显式指定了三级数量与每镜时长；为 true 时 AI 规划不得覆盖。 */
+  readonly manualOverride?: boolean
+  /** 自动模式下的集数下限（字数安全线）：AI 可以更多，不能更少。 */
+  readonly minEpisodes?: number
 }
 
 /** 整数夹取。 */
@@ -158,25 +178,36 @@ export function autoCountsForScript(script: string): { episodes: number, segment
 /**
  * 生成模型提示词。
  *
- * 数量写死在提示词里：模型漏写时解析层会补齐，但提示词先讲清目标规模，
- * 免得模型只给一集一镜。
+ * 数量与每镜时长默认交给模型按剧情判断（给区间防失控）；用户显式指定时改为硬性要求。
  * @param request - 剧本 / 创意与三级数量。
  * @returns 系统提示词。
  */
-export function buildEpisodePlanPrompt(request: EpisodePlanRequest): string {
+export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?: string, highlightsRule?: string): string {
   const { episodes, segments, shots } = countsOf(request)
   const source = request.script.trim() === ''
     ? `一句话创意：${request.brief.trim()}`
     : `已有剧本（可在保持剧情的基础上按集切分）：\n${request.script.trim()}`
+  // 手动模式：照填；自动模式：让模型按剧情定，但给出防失控的区间。
+  const episodeFloor = clampInt(request.minEpisodes ?? 1, 1, MAX_PLAN_EPISODES)
+  const countRule = request.manualOverride === true
+    ? `严格按要求：共 ${episodes} 集；每集 ${segments} 段；每段 ${shots} 个分镜。`
+    : `按剧情节奏自行决定集数（${episodeFloor}-${MAX_PLAN_EPISODES}，不要少于 ${episodeFloor}，这是长剧本的落库安全线）、每集段数（1-${MAX_PLAN_SEGMENTS}）、每段分镜数（1-${MAX_PLAN_SHOTS}，通常 2–6 个较自然）；不要一律等分。`
+  const durationRule = request.manualOverride === true
+    ? `每个分镜的 durationSec 一律为 ${clampInt(request.shotDurationSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)}。`
+    : `每个分镜给一个 durationSec（整数秒，${MIN_AI_SHOT_SEC}-${MAX_AI_SHOT_SEC}）：按动作多少与对白长短决定，简单特写可短、复杂动作可长，不要所有镜头都一样；长镜头请拆成几个连续短镜，不要给超过 ${MAX_AI_SHOT_SEC} 秒的单个镜头。`
   return [
     '你是短剧的编剧兼分镜师。把素材整理成可以直接开拍的层级结构：集 → 分段 → 分镜。',
-    `要求：共 ${episodes} 集；每集 ${segments} 段；每段 ${shots} 个分镜。`,
+    ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
+    ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
+    countRule,
     '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
-    '每个分镜尽量同时给出 shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空字符串，不要编造。',
+    durationRule,
+    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","shotSize":"中景","lighting":"冷蓝月光","dialogue":"","sound":"雨声","camera":"缓慢推近","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -213,6 +244,90 @@ function readOptionalFields(record: Record<string, unknown>, keys: readonly stri
   return result
 }
 
+/** 读一镜的节拍：kind/text/sec 都合法才收；任何一条坏掉就整镜忽略（回落 durationSec）。 */
+function readBeats(value: unknown): readonly EpisodePlanBeat[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const beats: EpisodePlanBeat[] = []
+  for (const raw of value) {
+    if (typeof raw !== 'object' || raw === null) return undefined
+    const record = raw as { kind?: unknown, text?: unknown, sec?: unknown }
+    if (record.kind !== 'action' && record.kind !== 'dialogue') return undefined
+    const text = readText(record.text)
+    if (text === '') return undefined
+    if (typeof record.sec !== 'number' || !Number.isFinite(record.sec) || record.sec < 1 || !Number.isInteger(record.sec)) return undefined
+    beats.push({ kind: record.kind, text, sec: record.sec })
+  }
+  return beats
+}
+
+/** 台词秒数下限：按 4.5 字/秒折算，至少 1 秒。 */
+function dialogueSec(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4.5))
+}
+
+/**
+ * 用节拍校验并修正一镜的时长与台词。
+ * 合法节拍的秒数之和作为时长；台词（beats 或 dialogue 字段）装不下时加秒；
+ * 任何一项越界或结构非法就整镜回落，不使用模型给的节拍。
+ * @returns 时长与可用的节拍（非法时节拍为 undefined）
+ */
+function reconcileShotTiming(
+  modelSec: number,
+  beats: readonly EpisodePlanBeat[] | undefined,
+  dialogue: string,
+): { sec: number, beats?: readonly EpisodePlanBeat[] } {
+  const bounded = Math.max(MIN_AI_SHOT_SEC, Math.min(MAX_AI_SHOT_SEC, modelSec))
+  if (beats === undefined) {
+    // 没有合法节拍：仅用 dialogue 字段做保守加秒，不改变时长来源。
+    const needed = dialogue.trim() === '' ? 0 : dialogueSec(dialogue.trim())
+    return { sec: Math.min(MAX_AI_SHOT_SEC, Math.max(bounded, needed)) }
+  }
+  // 台词节拍装不下时补足它的秒数；补足后若超出单镜上限，才整镜回落。
+  const adjusted = beats.map(beat => beat.kind === 'dialogue'
+    ? { ...beat, sec: Math.max(beat.sec, dialogueSec(beat.text)) }
+    : beat)
+  const sum = adjusted.reduce((total, beat) => total + beat.sec, 0)
+  if (sum < MIN_AI_SHOT_SEC || sum > MAX_AI_SHOT_SEC) return { sec: bounded }
+  // dialogue 字段若比所有台词节拍加起来还长，也视为装不下 → 回落
+  if (dialogue.trim() !== '') {
+    const dialogueTotal = dialogueSec(dialogue.trim())
+    const beatTotal = adjusted.filter(beat => beat.kind === 'dialogue').reduce((total, beat) => total + beat.sec, 0)
+    if (dialogueTotal > Math.max(beatTotal, sum)) return { sec: bounded }
+  }
+  return { sec: sum, beats: adjusted }
+}
+
+/** 一段内所有镜头秒数是否完全相同（两个及以下不算病）。 */
+function allSameDuration(shots: readonly EpisodePlanShot[]): boolean {
+  return shots.length > 2 && shots.every(shot => shot.durationSec === shots[0]!.durationSec)
+}
+
+/**
+ * 治"均匀病"：在总秒数不变的前提下让各镜时长错落（6,5,7,6…）。
+ * 只在时长全相同时调用；回落不改变任何内容之外的字段。
+ */
+function varyDurations(shots: readonly EpisodePlanShot[], fallback: number): readonly EpisodePlanShot[] {
+  const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
+  const pattern = [fallback, fallback - 1, fallback + 1]
+  let assigned = 0
+  return shots.map((shot, index) => {
+    if (index === shots.length - 1) return { ...shot, durationSec: total - assigned }
+    const next = Math.max(MIN_AI_SHOT_SEC, Math.min(MAX_AI_SHOT_SEC, pattern[index % pattern.length]!))
+    assigned += next
+    return { ...shot, durationSec: next }
+  })
+}
+
+/**
+ * 读模型给的每镜时长：合法整数夹到 2-15 秒，漏写/非数字/超界一律回落到兜底值。
+ * 手动模式下模型被要求逐镜照填兜底值，这里的结果自然等于手动值。
+ */
+function readShotDuration(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) return fallback
+  if (value < MIN_AI_SHOT_SEC || value > MAX_AI_SHOT_SEC) return fallback
+  return value
+}
+
 /**
  * 解析模型输出。
  *
@@ -226,8 +341,13 @@ function readOptionalFields(record: Record<string, unknown>, keys: readonly stri
 export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): EpisodePlanEpisode[] {
   const parsed = extractJson(raw)
   const { episodes: maxEpisodes, segments: maxSegments, shots: maxShots } = countsOf(request)
-  const shotSec = clampInt(request.shotDurationSec, 1, 60)
+  // 兜底时长：手动模式用手动值，自动模式用缺省值；AI 给了合法值就覆盖它。
+  const fallbackSec = request.manualOverride === true
+    ? clampInt(request.shotDurationSec, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC)
+    : DEFAULT_PLAN_SHOT_SEC
   const root = parsed as { episodes?: unknown }
+  // 自动模式下模型可能少给集数；下限由字数安全线决定，不能让长剧本溢出落库上限。
+  const episodeFloor = request.manualOverride === true ? 1 : clampInt(request.minEpisodes ?? 1, 1, maxEpisodes)
   const episodes = readArray(root.episodes)
     .slice(0, maxEpisodes)
     .map((episode): EpisodePlanEpisode | undefined => {
@@ -242,25 +362,38 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
           const shots = readArray(entry.shots)
             .slice(0, maxShots)
             .map((shot): EpisodePlanShot | undefined => {
-              const draft = shot as { shot?: unknown, imagePrompt?: unknown, videoPrompt?: unknown }
+              const draft = shot as { shot?: unknown, imagePrompt?: unknown, videoPrompt?: unknown, durationSec?: unknown, beats?: unknown }
               const imagePrompt = readText(draft.imagePrompt)
               const videoPrompt = readText(draft.videoPrompt)
               if (imagePrompt === '' && videoPrompt === '') return undefined
+              const optional = readOptionalFields(draft as Record<string, unknown>, [
+                'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt',
+              ])
+              const timing = reconcileShotTiming(
+                readShotDuration(draft.durationSec, fallbackSec),
+                readBeats(draft.beats),
+                optional.dialogue ?? '',
+              )
               return withGeneratedFinalPrompt({
                 shot: readText(draft.shot),
                 imagePrompt: imagePrompt === '' ? videoPrompt : imagePrompt,
                 videoPrompt: videoPrompt === '' ? imagePrompt : videoPrompt,
-                durationSec: shotSec,
-                ...readOptionalFields(draft as Record<string, unknown>, [
-                  'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt',
-                ]),
+                durationSec: timing.sec,
+                ...timing.beats === undefined ? {} : { beats: timing.beats },
+                ...optional,
               })
             })
             .filter((entry): entry is EpisodePlanShot => entry !== undefined)
+          // 校验：自动模式下同一段内时长若全相同（模型偷懒的"均匀病"），改为确定性错落分配；
+          // 手动模式是用户明确要求的等长，不打散。总秒数不变，段时长仍为各镜之和。
+          const finalShots = request.manualOverride !== true && allSameDuration(shots)
+            ? varyDurations(shots, fallbackSec) : shots
+          // 段时长 = 各镜真实秒数之和；单镜 2-15 秒、每段最多 20 镜，理论上限 300 秒，
+          // 但落库段时长上限为 60，这里夹到 60 并如实留痕（warnings 由调用层处理）。
           return {
             promptText,
-            durationSec: Math.min(60, Math.max(1, shots.length * shotSec)),
-            shots,
+            durationSec: Math.min(60, Math.max(1, finalShots.reduce((sum, shot) => sum + shot.durationSec, 0))),
+            shots: finalShots,
           }
         })
         .filter((entry): entry is EpisodePlanSegment => entry !== undefined)
@@ -269,6 +402,11 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
     })
     .filter((entry): entry is EpisodePlanEpisode => entry !== undefined)
   if (episodes.length === 0) throw new Error('模型返回的结构里没有可用的集 / 分段')
+  // 自动模式下模型若少于字数安全线要求的集数，长剧本会落库失败；
+  // 这里判为不可用，交给调用方回落规则拆分（规则拆分会先切足集数）。
+  if (episodes.length < episodeFloor) {
+    throw new Error(`模型只给了 ${episodes.length} 集，少于剧本长度所需的最少 ${episodeFloor} 集`)
+  }
   return episodes
 }
 

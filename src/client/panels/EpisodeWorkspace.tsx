@@ -10,7 +10,7 @@ import { flushSync } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, stripSkillTokens } from '../skill-tokens.tsx'
 import { ShotRefSuggestions } from './ShotRefSuggestions.tsx'
 import { bytesToBase64 } from '../script-import-shared.ts'
 import type { WorkbenchApi } from '../api.ts'
@@ -477,7 +477,7 @@ function RefPicker(props: RefPickerProps) {
 }
 
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
-  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onSkillChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
+  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
 
   // 目录由宿主过滤成纯文本模型；已移除「默认规则」，旧持久化值失效时清空
   const activeTextModelKey = textModels.some(model => `${model.provider}::${model.id}` === textModelKey) ? textModelKey : ''
@@ -623,7 +623,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         for (const [index, segment] of segments.entries()) {
           // 本地已同步过 promptText，所以这里不能拿本地值做「没变」判断，否则不会落库。
           const promptText = cleanParts[index] ?? ''
-          const skillId = activeSkillId(parts[index] ?? '', skills)
+          // 分段技能由下拉直接写入 segment.skillId，不再从正文 token 反推——
+          // 否则保存正文时会把没写 token 的技能清空。
+          const skillId = segment.skillId === undefined || segment.skillId === ''
+            ? defaults.skillId ?? '' : segment.skillId
           if (pendingNewSegments.current.has(segment.id)) {
             if (promptText.trim() !== '') {
               const created = await api.createSegment(episode.id, {
@@ -700,10 +703,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     void persistScriptDraft(text)
   }
 
-  /** 总输入框编辑：本地同步下方各段，并把 Skill token 状态回传给模块级默认值。 */
+  /** 总输入框编辑：本地同步下方各段；技能由下拉独立管理，不从正文 token 反推。 */
   const updateScriptDraft = (value: string): void => {
     setScriptDraft(value)
-    onSkillChange(activeSkillId(value, skills))
     if (segments.length === 0) return
     const parts = splitSegmentText(value)
     setSegments(current => {
@@ -1451,7 +1453,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               disabled={busy}
               onChange={event => {
                 const promptText = event.target.value
-                patchSegment({ ...segment, promptText, skillId: activeSkillId(promptText, skills) })
+                patchSegment({ ...segment, promptText })
               }}
               onBlur={() => { void commitSegment(segments.find(candidate => candidate.id === segment.id) ?? segment) }}
             />
@@ -1589,20 +1591,23 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           </label>
           <label className="iv-sb-field">
             <span className="iv-meta">{t('segmentSkillLabel')}</span>
-            <SkillTokenSelect
-              skills={skills}
-              text={segment.promptText}
-              t={t}
-              label={t('segmentSkillLabel')}
-              disabled={planningId === segment.id}
+            <select
               className="iv-input"
-              selectAttrs={{ 'data-segment-skill': segment.id }}
-              onTextChange={promptText => {
-                const next = { ...segment, promptText, skillId: activeSkillId(promptText, skills) }
+              data-segment-skill={segment.id}
+              aria-label={t('segmentSkillLabel')}
+              disabled={planningId === segment.id}
+              value={segment.skillId === undefined || segment.skillId === '' ? defaults.skillId ?? '' : segment.skillId}
+              onChange={event => {
+                const next = { ...segment, skillId: event.target.value }
                 patchSegment(next)
                 void commitSegment(next)
               }}
-            />
+            >
+              <option value="">{t('skillInsert')}</option>
+              {skills.map(skill => (
+                <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
+              ))}
+            </select>
           </label>
         </div>
           </div>

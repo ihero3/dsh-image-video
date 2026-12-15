@@ -1601,21 +1601,26 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     }
   }
 
-  /** 宿主直接落库的分镜（剧生成 / 集生成）也要把兜底字段写回去，工作流才拿得到提示词。 */
-  async function backfillEpisodeShots(episodes: readonly EpisodeRecord[]): Promise<void> {
-    for (const episode of episodes) {
-      for (const storyboard of episode.storyboards) {
-        const shots = storyboard.shots.map(shot => withShotFieldFallback(shot))
-        if (shots.every((shot, index) => shot === storyboard.shots[index])) continue
-        await call('storyboards/save', {
-          id: storyboard.id,
-          episodeId: episode.id,
-          segmentId: storyboard.segmentId,
-          ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
-          shots,
-        })
-      }
-    }
+  /**
+   * 宿主直接落库的分镜（剧生成 / 集生成）也要把兜底字段写回去，工作流才拿得到提示词。
+   * 并发保存，且单条失败不抛——这步是收尾补全，不该让"剧本已生成"显示成 Failed to fetch。
+   * @returns 保存失败的分镜数；0 表示全部成功。
+   */
+  async function backfillEpisodeShots(episodes: readonly EpisodeRecord[]): Promise<number> {
+    const saves = episodes.flatMap(episode => episode.storyboards.map(storyboard => {
+      const shots = storyboard.shots.map(shot => withShotFieldFallback(shot))
+      if (shots.every((shot, index) => shot === storyboard.shots[index])) return undefined
+      return call('storyboards/save', {
+        id: storyboard.id,
+        episodeId: episode.id,
+        segmentId: storyboard.segmentId,
+        ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
+        shots,
+      }).then(() => false, () => true)
+    })).filter((entry): entry is Promise<boolean> => entry !== undefined)
+    if (saves.length === 0) return 0
+    const results = await Promise.all(saves)
+    return results.filter(failed => failed).length
   }
 
   return {
@@ -1719,11 +1724,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     splitEpisode: async input => {
       const result = await call<SplitEpisodeResult>('episodes/split', input)
       // 回填要用宿主原样返回的镜头比对，先用归一化结果就永远「没变化」了。
+      // 回填失败只影响兜底字段，不阻断已完成的拆分。
       await backfillEpisodeShots([result.episode])
       return { ...result, episode: normalizeEpisode(result.episode) }
     },
     generateEpisodes: async (input, signal) => {
       const result = await call<GenerateEpisodesResult>('episodes/generate', { ...input }, signal)
+      // 收尾补全失败不该让"剧本已生成"变成 Failed to fetch——backfill 内部已吞掉单条失败。
       await backfillEpisodeShots(result.episodes)
       return { ...result, episodes: result.episodes.map(normalizeEpisode) }
     },

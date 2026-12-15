@@ -1439,13 +1439,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [voiceCards] = useWorkbenchField(api, 'voiceCards')
   /** 素材提取页当前要提取的类型，切到别的 tab 再回来仍保持。 */
   const [extractCategory, setExtractCategory] = useState<'role' | 'scene' | 'costume' | 'prop'>('role')
-  // 导演库里启用中的技能：分段的 Skill 选择器只列这些（技能管理页改动后一起刷新）。
+  // 启用中的制作技能：生成剧本页与分段页共用这一份，两处下拉始终同步。
+  // 以后新增 production 技能会自动出现在两个地方；其他类型不在这两处下拉里显示。
   const [directorSkills, setDirectorSkills] = useState<readonly SkillRecord[]>([])
 
-  /** 拉取启用中的导演 Skill；失败时退回默认 Skill，不阻断主链路。 */
+  /** 拉取启用中的制作 Skill；失败时退回空列表，不阻断主链路。 */
   const reloadDirectorSkills = useCallback(async (): Promise<void> => {
     try {
-      setDirectorSkills(await apiRef.current.listSkills('director', true))
+      setDirectorSkills(await apiRef.current.listSkills('production', true))
     } catch {
       setDirectorSkills([])
     }
@@ -1460,6 +1461,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [scriptModels, setScriptModels] = useState<readonly TextModelOption[]>([])
   const [scriptTextModel, setScriptTextModel] = useState('')
   const [scriptSkillId, setScriptSkillId] = useState('')
+  // 分段技能与生成剧本页同源：默认选中内置制作技能，新分段继承它。
+  useEffect(() => {
+    if (scriptSkillId !== '') return
+    const builtin = directorSkills.find(skill => skill.id === 'builtin-production-short-drama')
+    if (builtin !== undefined) setScriptSkillId(builtin.id)
+  }, [directorSkills, scriptSkillId])
   const scriptModelsLoaded = useRef(false)
 
   useEffect(() => {

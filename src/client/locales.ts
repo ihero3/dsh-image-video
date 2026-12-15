@@ -673,8 +673,10 @@ export type WorkbenchLocaleKey =
   | 'skillsPaneDesc'
   | 'skillKindDirector'
   | 'skillKindReverse'
+  | 'skillKindProduction'
   | 'skillKindDirectorDesc'
   | 'skillKindReverseDesc'
+  | 'skillKindProductionDesc'
   | 'skillImportLabel'
   | 'skillImportPlaceholder'
   | 'skillImportAction'
@@ -2485,8 +2487,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillsPaneDesc: 'The director library turns prompts into professional storyboards; the reverse library turns images and short clips into editable prompts.',
   skillKindDirector: 'Director library',
   skillKindReverse: 'Reverse library',
+  skillKindProduction: 'Production library',
   skillKindDirectorDesc: 'Prompt → professional storyboard',
   skillKindReverseDesc: 'Image / short clip → editable prompt',
+  skillKindProductionDesc: 'Script → episodes, segments, shots and entity setup',
   skillImportLabel: 'Import skill',
   skillImportPlaceholder: 'Local path, or https://…/skill.json',
   skillImportAction: 'Import',
@@ -4269,8 +4273,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillsPaneDesc: '导演库把提示词生成为专业分镜；逆向库把图片或短视频提取成可编辑提示词。',
   skillKindDirector: '导演库',
   skillKindReverse: '逆向库',
+  skillKindProduction: '制作库',
   skillKindDirectorDesc: '提示词 → 专业分镜',
   skillKindReverseDesc: '图片 / 短视频 → 可编辑提示词',
+  skillKindProductionDesc: '剧本 → 分集分段分镜与实体设定',
   skillImportLabel: '导入技能',
   skillImportPlaceholder: '本地路径，或 https://…/skill.json',
   skillImportAction: '导入',

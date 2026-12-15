@@ -656,8 +656,8 @@ function uniqueName(base: string, taken: ReadonlySet<string>, suffix: string): s
 
 /** 严格校验库类型（导出侧）。 */
 function normalizeKindStrict(value: unknown): SkillKind {
-  if (value === 'director' || value === 'reverse') return value
-  throw new Error(`技能库类型必须是 director 或 reverse（收到 ${String(value)}）`)
+  if (typeof value === 'string' && SKILL_KINDS.includes(value as SkillKind)) return value as SkillKind
+  throw new Error(`技能库类型必须是 ${SKILL_KINDS.join(' / ')}（收到 ${String(value)}）`)
 }
 
 /** 严格校验技能 id（导出侧）。 */

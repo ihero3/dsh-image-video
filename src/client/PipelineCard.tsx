@@ -20,7 +20,7 @@ import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
 import { switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
 import { SharedScriptInput } from './panels/SharedScriptInput.tsx'
-import { SkillTokenSelect, activeSkillId, stripSkillTokens } from './skill-tokens.tsx'
+import { stripSkillTokens } from './skill-tokens.tsx'
 import type { WorkbenchLocaleKey } from './locales.ts'
 
 /** 卡片 props：注入 api / 词典 / 当前项目 / 生成后的回调。 */
@@ -75,7 +75,7 @@ export function PipelineCard(props: PipelineCardProps) {
     const timer = setInterval(() => { setGenerateElapsedSec(Math.floor((Date.now() - started) / 1000)) }, 1000)
     return () => { clearInterval(timer) }
   }, [generatingScript])
-  /** 导演技能：从剧本里的 Skill token 反推，和所有技能入口同一套用法。 */
+  /** 制作技能：下拉直接选，选中 id 随生成请求传给宿主。 */
   const [skillId, setSkillId] = useWorkbenchField(api, 'pipelineSkillId')
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   // 切换剧集：表单按项目保存/恢复；导入文件与剧本一起走，文件名和原文都不丢
@@ -107,15 +107,20 @@ export function PipelineCard(props: PipelineCardProps) {
     let stale = false
     void (async () => {
       try {
-        const rows = await api.listSkills('director', true)
+        const rows = await api.listSkills('production', true)
         if (stale) return
         setSkills(rows)
+        // 默认选中内置制作技能；用户可在下拉里改成别的技能。
+        if (skillId === '') {
+          const builtin = rows.find(row => row.id === 'builtin-production-short-drama')
+          if (builtin !== undefined) setSkillId(builtin.id)
+        }
       } catch {
         // 技能库拿不到时剧本照常生成，只是没有技能增强
       }
     })()
     return () => { stale = true }
-  }, [api])
+  }, [api, skillId, setSkillId])
   /** 一次性操作反馈（生成）。 */
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -125,12 +130,6 @@ export function PipelineCard(props: PipelineCardProps) {
    * Skill token 只属于界面；发给模型的正文必须先清掉。
    */
   const cleanScript = useMemo(() => stripSkillTokens(script, skills), [script, skills])
-
-  /** Skill 下拉与文本区 token 双向一致：删掉 token 就等于取消选择。 */
-  useEffect(() => {
-    const next = activeSkillId(script, skills)
-    if (next !== skillId) setSkillId(next)
-  }, [script, skills, skillId, setSkillId])
 
   /** 选中的文本模型：`provider::model` 拆开；没选或模型已不在目录里就是"只用规则"。 */
   const selectedModel = useMemo((): { provider: string; model: string } | undefined => {
@@ -204,20 +203,30 @@ export function PipelineCard(props: PipelineCardProps) {
     setGeneratingScript(true); setError(undefined); setNotice(undefined)
     try {
       const counts = await resolveCounts()
+      // 自动模式：只把字数安全线作为集数下限交给模型，段数/镜数/每镜时长由生成剧本的模型按剧情决定。
+      // 手动模式：照用户填的数字传，模型不得覆盖。
+      const allAuto = planEpisodes === 'auto' && planSegments === 'auto' && planShots === 'auto'
+      const planPayload = allAuto
+        ? { minEpisodes: counts.episodes }
+        : {
+          ...planEpisodes === 'auto' ? {} : { episodes: planEpisodes },
+          ...planSegments === 'auto' ? {} : { segments: planSegments },
+          ...planShots === 'auto' ? {} : { shots: planShots },
+        }
       const result = await api.generateEpisodes({
         projectId,
         ...props.episodeId === undefined || props.episodeId === '' ? {} : { episodeId: props.episodeId },
         script: cleanScript,
         ...selectedModel === undefined ? {} : { provider: selectedModel.provider, model: selectedModel.model },
-        ...counts,
+        ...planPayload,
         ...skillId === '' ? {} : { skillId },
       }, controller.signal)
       await props.onEpisodesGenerated?.(result.episodes)
-      // 资产富化已内嵌到 episodes/generate：选了模型时先富化再落分镜，分镜一落库就带引用。
-      // 警告随生成结果一起返回（含没选模型时的跳过提示），照常显示；剧本已经落库，不阻断。
-      if (result.warnings !== undefined && result.warnings.length > 0) {
-        setNotice(result.warnings.join('；'))
-      }
+      // 先报成功集数，让"生成了几集"一眼可见（此前用户看到 Failed to fetch 以为整批失败，
+      // 其实 5 集已落库，只是收尾补全报错）。再附上 warnings，都是提示不阻断。
+      const summary = `已生成 ${result.episodes.length} 集`
+      const extra = result.warnings ?? []
+      setNotice([summary, ...extra].join('；'))
     } catch (cause) {
       if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))
@@ -306,16 +315,20 @@ export function PipelineCard(props: PipelineCardProps) {
           </label>
           <label className="iv-plan-field" title={skills.length === 0 ? t('pipelineSkillMissing') : t('pipelineSkillHint')}>
             {t('pipelineSkill')}
-            <SkillTokenSelect
-              skills={skills}
-              text={script}
-              t={t}
-              label={t('pipelineSkill')}
-              disabled={generatingScript}
+            <select
               className="iv-input"
-              selectAttrs={{ 'data-pipeline-skill': 'true' }}
-              onTextChange={setScript}
-            />
+              data-pipeline-skill="true"
+              aria-label={t('pipelineSkill')}
+              title={t('pipelineSkillHint')}
+              disabled={generatingScript}
+              value={skillId}
+              onChange={event => { setSkillId(event.target.value) }}
+            >
+              <option value="">{t('skillInsert')}</option>
+              {skills.map(skill => (
+                <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
+              ))}
+            </select>
           </label>
         </div>
         </div>

@@ -16,7 +16,7 @@ const STAMP = '2026-12-09T00:00:00.000Z'
 
 function skill(id: string, name: string, extra: Partial<SkillRecord> = {}): SkillRecord {
   return {
-    schemaVersion: 1, id, kind: 'director', name, description: '', prompt: `${id} prompt`,
+    schemaVersion: 1, id, kind: 'production', name, description: '', prompt: `${id} prompt`,
     builtin: false, enabled: true, createdAt: STAMP, updatedAt: STAMP, ...extra,
   }
 }
@@ -32,7 +32,7 @@ function renderQuick(skills: readonly SkillRecord[]) {
 }
 
 describe('quick create skill selection', () => {
-  it('只列启用中的导演技能，并把改写结果送去生成', async () => {
+  it('只列启用中的制作技能，并把改写结果送去生成', async () => {
     const { host, view } = renderQuick([
       skill('dir-a', '电影感技能'),
       skill('dir-off', '停用技能', { enabled: false }),

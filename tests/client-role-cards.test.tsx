@@ -31,7 +31,7 @@ async function renderRoles() {
   // 角色类已改为「以已有资源自动建卡」，不再显示候选框；夹具不预置角色资源，
   // 这样提取出的林夏才是列表里的第一张卡。「已在库」标记由场景类候选列表覆盖。
   host.skills.push({
-    schemaVersion: 1, id: 'skl-role', kind: 'director', name: '导演技能',
+    schemaVersion: 1, id: 'skl-role', kind: 'production', name: '导演技能',
     description: '', prompt: '导演提示词', builtin: false, enabled: true,
     createdAt: stamp, updatedAt: stamp,
   } as never)

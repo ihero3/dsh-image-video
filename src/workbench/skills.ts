@@ -16,11 +16,11 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 
-/** 技能库类型：生成分镜用 director，逆向提示词用 reverse。 */
-export type SkillKind = 'director' | 'reverse'
+/** 技能库类型：生成分镜用 director，逆向提示词用 reverse，全流程制作规划用 production。 */
+export type SkillKind = 'director' | 'reverse' | 'production'
 
-/** 两类技能库的固定顺序（界面按这个顺序排标签页）。 */
-export const SKILL_KINDS: readonly SkillKind[] = ['director', 'reverse']
+/** 三类技能库的固定顺序（界面按这个顺序排标签页）。 */
+export const SKILL_KINDS: readonly SkillKind[] = ['director', 'reverse', 'production']
 
 /** 单条技能清单的 schema 版本。 */
 export const SKILL_SCHEMA_VERSION = 1
@@ -161,8 +161,29 @@ const BUILTIN_REVERSE: readonly BuiltinSkill[] = [
   },
 ]
 
+/** 内置技能：全流程制作规划 1 条。生成剧本与实体富化共用同一条技能。 */
+const BUILTIN_PRODUCTION: readonly BuiltinSkill[] = [
+  {
+    id: 'builtin-production-short-drama',
+    kind: 'production',
+    name: '短剧全流程制作导演',
+    description: '生成剧本时按剧情规划集 / 段 / 镜与每镜时长，并规范角色、场景、服装、道具的定妆描述。',
+    prompt: [
+      '你是短剧全流程制作导演。你的规则同时作用于剧本分集分段分镜与实体设定。',
+      '一、分集：给了「第 N 集」标记时必须严格按标记分集，每集只用该集内容，不跨集、不压缩；没有标记时按剧情转折点划分，每集一个核心冲突与一个钩子，不许乱分。',
+      '二、重点认领：提示词若列出原文重点（引号里的诗句 / 对白 / 关键情节），每条都要在镜头里有所交代；可以改写措辞，但不得整条丢掉。',
+      '三、节拍：每个镜头写 beats，逐条记动作或台词及其秒数；镜头必须认领连续节拍，不跨场次；同一动作不要拆成两个镜头。',
+      '四、时长：每个镜头 durationSec 给 2-15 秒的整数，按动作多少与台词长短决定，简单特写短、复杂动作长，不要所有镜头都一样。',
+      '五、节奏：长短相间、景别深浅相间；镜头之间动作要能顺接，不跳轴。',
+      '六、实体设定分三层：固定本体（五官骨相、永久特征、空间布局、器物形制）跨镜不变；阶段状态（服装、妆发、光线时段、道具归属）标明起止；单镜动作（景别、视线、哪只手）只写在镜头里，不写进设定。外貌禁用「年轻漂亮」这类空话，要写到正侧背都能认人；道具带尺度参照。',
+      '七、一致性锁定：跨镜反复出现的外观写成能原样贴进提示词的固定短语（锁定词），同一角色 / 场景在所有镜头复用同一串描述，不换说法。',
+      '八、通用：只输出 JSON，不要 Markdown 代码块与前后缀；没有的字段留空字符串，不要编造。',
+    ].join('\n'),
+  },
+]
+
 /** 内置技能全集。 */
-const BUILTINS: readonly BuiltinSkill[] = [...BUILTIN_DIRECTOR, ...BUILTIN_REVERSE]
+const BUILTINS: readonly BuiltinSkill[] = [...BUILTIN_DIRECTOR, ...BUILTIN_REVERSE, ...BUILTIN_PRODUCTION]
 
 /** 构造选项。 */
 export interface SkillLibraryOptions {
@@ -178,11 +199,11 @@ export interface SkillLibraryOptions {
  * 校验技能库类型。
  * @param value - 原始输入。
  * @returns 类型。
- * @throws {Error} 不是 director/reverse 时。
+ * @throws {Error} 不是已知技能类型时。
  */
 export function normalizeSkillKind(value: unknown): SkillKind {
-  if (value === 'director' || value === 'reverse') return value
-  throw new Error('技能库类型必须是 director 或 reverse')
+  if (typeof value === 'string' && SKILL_KINDS.includes(value as SkillKind)) return value as SkillKind
+  throw new Error(`技能库类型必须是 ${SKILL_KINDS.join(' / ')}`)
 }
 
 /**
@@ -489,7 +510,7 @@ export class SkillLibrary {
         const entries = parsed.entries.filter((entry): entry is SkillIndexEntry =>
           typeof entry === 'object' && entry !== null
           && typeof (entry as SkillIndexEntry).id === 'string'
-          && ((entry as SkillIndexEntry).kind === 'director' || (entry as SkillIndexEntry).kind === 'reverse')
+          && SKILL_KINDS.includes((entry as SkillIndexEntry).kind)
           && typeof (entry as SkillIndexEntry).enabled === 'boolean'
           && typeof (entry as SkillIndexEntry).builtin === 'boolean')
         return { version: 1, entries }

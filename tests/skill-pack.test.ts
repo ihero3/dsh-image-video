@@ -22,6 +22,15 @@ function skill(overrides: Partial<SkillPackSkillEntry> = {}): SkillPackSkillEntr
 }
 
 describe('skill pack build (P2-2)', () => {
+  it('accepts the production skill kind', () => {
+    const pack = buildSkillPack({
+      title: '制作技能', author: 'tester', skills: [skill({ kind: 'production', id: 'prod-1', name: '制作导演' })],
+      prompts: [], workflows: [], now: NOW,
+    })
+    expect(pack.skills[0]!.kind).toBe('production')
+    expect(inspectSkillPack(pack).counts.skills).toBe(1)
+  })
+
   it('is byte-for-byte stable across runs and entry order', () => {
     const a = buildSkillPack({
       skills: [skill(), skill({ id: 'z-director', name: 'Z' }), skill({ kind: 'reverse', id: 'a-reverse', name: 'A' })],
