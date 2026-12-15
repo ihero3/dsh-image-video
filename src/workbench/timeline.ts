@@ -85,6 +85,12 @@ export interface TimelineClip {
   readonly missingAsset?: true
   /** 字幕文本（字幕轨必填）。 */
   readonly text?: string
+  /**
+   * 说话人（字幕轨，加法字段）：与分镜的 `speaker` 同一套口径（`P1` 对白结构化）。
+   * 旧时间轴没有，读取时按「无」处理；有它时「按说话人分色」优先用它，其次才认
+   * 字幕文本里的「名字：」前缀。
+   */
+  readonly speaker?: string
   /** 时间轴上的起点（毫秒）。 */
   readonly startMs: number
   /** 持续时长（毫秒）。 */
@@ -258,6 +264,8 @@ export const MAX_TIMELINE_CLIPS = 400
 export const MAX_CLIP_DURATION_MS = 30 * 60 * 1000
 /** 单条字幕文本上限。 */
 export const MAX_SUBTITLE_LENGTH = 2000
+/** 字幕说话人长度上限（与 `dub-lines` 的「名字：」前缀识别上限一致，防止整句台词被当人名）。 */
+export const MAX_SUBTITLE_SPEAKER_LENGTH = 12
 /** 素材引用路径上限（超过这个长度基本就是把字节塞进来了）。 */
 const MAX_ASSET_PATH_LENGTH = 1024
 
@@ -385,9 +393,23 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         if (text.trim() === '') throw new Error(`subtitle clip ${id} needs text`)
         if (text.length > MAX_SUBTITLE_LENGTH) throw new Error(`subtitle clip ${id} text is too long`)
         const style = normalizeSubtitleStyle(clip.style, id)
+        // 说话人（加法字段）：只收非空字符串，长度与 `dub-lines` 的前缀识别同口径；
+        // 空串视同没写（不写字段），与旧文档零差异。
+        let speaker: string | undefined
+        if (clip.speaker !== undefined) {
+          if (typeof clip.speaker !== 'string') throw new Error(`subtitle clip ${id} speaker must be a string`)
+          const trimmed = clip.speaker.trim()
+          if (trimmed !== '') {
+            if (trimmed.length > MAX_SUBTITLE_SPEAKER_LENGTH) {
+              throw new Error(`subtitle clip ${id} speaker must be at most ${MAX_SUBTITLE_SPEAKER_LENGTH} characters`)
+            }
+            speaker = trimmed
+          }
+        }
         return {
           id, text, startMs, durationMs,
           ...inMs === undefined ? {} : { inMs },
+          ...speaker === undefined ? {} : { speaker },
           ...extras,
           ...Object.keys(style).length === 0 ? {} : { style },
         }

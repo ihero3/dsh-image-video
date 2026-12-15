@@ -14,6 +14,7 @@ import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi } from './client-fake-api.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
+import { SPEAKER_SUBTITLE_COLORS } from '../src/workbench/subtitles.ts'
 
 afterEach(cleanup)
 
@@ -126,5 +127,42 @@ describe('一键把字幕预设套到全部字幕（P1-7 套用这一跳）', ()
     // 单条的字幕预设按钮照常在
     expect(view.container.querySelector('[data-timeline-subtitle-preset="box"]')).toBeTruthy()
     expect(view.container.querySelector('[data-timeline-subtitle-preset-all="true"]')).toBeNull()
+  })
+
+  it('按说话人分色：同一人同色、旁白保持白色、只改字色', async () => {
+    const base = timeline()
+    const withSpeakers: TimelineRecord = {
+      ...base,
+      tracks: [
+        base.tracks[0]!,
+        {
+          id: 'track-subtitle', kind: 'subtitle',
+          clips: [
+            { id: 's1', text: '林夏：快走', startMs: 1000, durationMs: 900, style: { fontSize: 44, position: 'top' } },
+            { id: 's2', text: '旁白：三年后', startMs: 1900, durationMs: 1100, style: { fontSize: 30, position: 'bottom' } },
+          ],
+        },
+      ],
+    }
+    const host = fakeApi({ timelines: [withSpeakers] })
+    const view = await openSubtitleClip(host)
+    expandAdvanced(view)
+
+    fireEvent.click(await waitFor(() => {
+      const button = view.container.querySelector('[data-timeline-subtitle-speaker-colors="true"]')
+      if (button === null) throw new Error('没有出现「按说话人分色」按钮')
+      return button as HTMLElement
+    }))
+
+    await waitFor(() => {
+      const clips = host.timelines[0]!.tracks[1]!.clips
+      expect(clips[0]!.style?.color).toBe(SPEAKER_SUBTITLE_COLORS[0])
+      // 旁白不分色：字色不被写死，字号与位置也没被顺手改掉
+      expect(clips[1]!.style?.color).toBeUndefined()
+      expect(clips[0]!.style).toMatchObject({ fontSize: 44, position: 'top' })
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('.iv-notice')?.textContent).toContain('Colored 1 subtitle clips across 1 speakers')
+    })
   })
 })

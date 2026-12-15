@@ -32,7 +32,7 @@ import { cutTimelineRange } from '../workbench/timeline-cut.ts'
 // `B2`：导出规格预览与宿主共用同一套档位换算，避免"显示 2K、实际 720p"
 import { resolveExportFormat } from '../workbench/export-selection.ts'
 import { DRAMA_TEMPLATES } from '../workbench/drama.ts'
-import { planSubtitleClips } from '../workbench/subtitles.ts'
+import { planSubtitleClips, applySpeakerColors, planSpeakerColors } from '../workbench/subtitles.ts'
 // `P2-4` 发布规格：平台表/文件名/元数据/交付清单都在域层，界面只做选择与预览
 import {
   PUBLISH_PLATFORMS, buildPublishMeta, charCount, planPublishBundle, type PlatformPreset,
@@ -2307,6 +2307,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         .replace('{count}', String(changed))
         .replace('{same}', String(same))
         .replace('{preset}', presetName),
+      tone: 'info',
+    })
+  }
+
+  /**
+   * 按说话人给全部字幕分色（剪辑层缺口的另一半：花字之外，让「谁在说」一眼可读）。
+   *
+   * 说话人取自片段 `speaker` 字段或字幕文本里的「名字：」前缀（与逐行配音同一口径）；
+   * 整条时间轴先算一次计划、再逐轨套，保证同一个人在不同字幕轨上也是同一个颜色。
+   * 只改字色，描边 / 底色 / 字号 / 位置原样保留；旁白不分色（保持白色）。
+   */
+  const applySpeakerColorsToAll = (): void => {
+    if (timeline === undefined) return
+    const subtitleTracks = timeline.tracks.filter(track => track.kind === 'subtitle')
+    const plan = planSpeakerColors(subtitleTracks.flatMap(track => track.clips))
+    if (plan.assignments.length === 0) {
+      setNotice({ text: t('subtitleSpeakerColorsNone'), tone: 'info' })
+      return
+    }
+    let changed = 0
+    const tracks = timeline.tracks.map(track => {
+      if (track.kind !== 'subtitle') return track
+      const result = applySpeakerColors(track.clips, plan)
+      changed += result.changed
+      return result.changed === 0 ? track : { ...track, clips: result.clips }
+    })
+    if (changed === 0) {
+      setNotice({
+        text: t('subtitleSpeakerColorsNoop').replace('{speakers}', String(plan.assignments.length)),
+        tone: 'info',
+      })
+      return
+    }
+    setTimeline(current => current === undefined ? current : { ...current, tracks })
+    setTimelineState('dirty')
+    setNotice({
+      text: t('subtitleSpeakerColorsDone')
+        .replace('{speakers}', String(plan.assignments.length))
+        .replace('{count}', String(changed)),
       tone: 'info',
     })
   }
@@ -6989,6 +7028,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         {t('subtitlePresetApplyAll')
                                           .replace('{preset}', t(`subtitlePreset_${subtitlePresetOf(inspClip.style)}` as WorkbenchLocaleKey))
                                           .replace('{count}', String(subtitleClipTotal))}
+                                      </button>
+                                    </div>
+                                  )
+                                  : null}
+                                {/* 说话人分色：说话人取自片段字段或「名字：」前缀，同一人同色，
+                                    旁白保持白色；只改字色，不动字号/位置/描边。 */}
+                                {subtitleClipTotal > 0
+                                  ? (
+                                    <div className="iv-preset-row" data-timeline-subtitle-speaker-colors-row="true">
+                                      <button type="button" className="iv-btn iv-btn--sm"
+                                        data-timeline-subtitle-speaker-colors="true"
+                                        title={t('subtitleSpeakerColorsHint')}
+                                        onClick={() => {
+                                          claim()
+                                          applySpeakerColorsToAll()
+                                        }}>
+                                        <Icon name="user" size={11} />
+                                        {t('subtitleSpeakerColors')}
                                       </button>
                                     </div>
                                   )

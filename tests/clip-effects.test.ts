@@ -97,13 +97,17 @@ describe('clip color grade (P1-3)', () => {
 })
 
 describe('subtitle presets (P1-3)', () => {
-  it('ships three presets that only touch style fields', () => {
-    expect(SUBTITLE_PRESETS.map(preset => preset.id)).toEqual(['plain', 'outline', 'box'])
+  it('ships four presets that only touch style fields', () => {
+    expect(SUBTITLE_PRESETS.map(preset => preset.id)).toEqual(['plain', 'outline', 'box', 'flower'])
     const styled = applySubtitlePreset({ fontSize: 48, position: 'top', color: '#ff0000' }, 'outline')
     expect(styled).toEqual({ fontSize: 48, position: 'top', color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 })
     // 套回纯白必须清掉描边/底色，否则会残留上一次的样式
     expect(applySubtitlePreset(styled, 'plain')).toEqual({ fontSize: 48, position: 'top', color: '#ffffff' })
     expect(applySubtitlePreset(styled, 'box').backgroundColor).toBe('#000000')
+    // 花字：高饱和字色 + 更粗的深色描边；字号/位置仍沿用片段已有的值
+    expect(applySubtitlePreset(styled, 'flower')).toEqual({
+      fontSize: 48, position: 'top', color: '#ffe14d', outlineColor: '#2b1400', outlineWidth: 8,
+    })
   })
 
   it('validates outline/box and fills defaults for a bare background color', () => {
@@ -227,5 +231,8 @@ describe('subtitle preset batch apply (P1-7 套用这一跳)', () => {
     // 描边优先：两套字段都在时按描边算，与单条按钮高亮同口径
     expect(subtitlePresetOf({ outlineWidth: 2, backgroundColor: '#000000' })).toBe('outline')
     expect(subtitlePresetOf({ backgroundColor: '#000000', backgroundOpacity: 0.6 })).toBe('box')
+    // 花字与描边都带描边宽度：精确比对要先命中花字，而不是回落成描边
+    expect(subtitlePresetOf({ color: '#ffe14d', outlineColor: '#2b1400', outlineWidth: 8 })).toBe('flower')
+    expect(subtitlePresetOf(applySubtitlePreset({ fontSize: 40 }, 'flower'))).toBe('flower')
   })
 })

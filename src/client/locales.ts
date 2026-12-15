@@ -1113,11 +1113,17 @@ export type WorkbenchLocaleKey =
   | 'subtitlePreset_plain'
   | 'subtitlePreset_outline'
   | 'subtitlePreset_box'
+  | 'subtitlePreset_flower'
   | 'subtitlePresetApplyAll'
   | 'subtitlePresetApplyAllHint'
   | 'subtitlePresetApplyAllDone'
   | 'subtitlePresetApplyAllDoneSame'
   | 'subtitlePresetApplyAllNoop'
+  | 'subtitleSpeakerColors'
+  | 'subtitleSpeakerColorsHint'
+  | 'subtitleSpeakerColorsDone'
+  | 'subtitleSpeakerColorsNoop'
+  | 'subtitleSpeakerColorsNone'
   | 'subtitleOutline'
   | 'subtitleOutlineColor'
   | 'subtitleBackground'
@@ -3002,11 +3008,17 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: 'Plain',
   subtitlePreset_outline: 'Outline',
   subtitlePreset_box: 'Box',
+  subtitlePreset_flower: 'Pop',
   subtitlePresetApplyAll: 'Apply "{preset}" to all ({count})',
   subtitlePresetApplyAllHint: 'Styles only — every clip keeps its own font size and position',
   subtitlePresetApplyAllDone: 'Applied "{preset}" to {count} subtitle clips',
   subtitlePresetApplyAllDoneSame: 'Applied "{preset}" to {count} subtitle clips; {same} already used it',
   subtitlePresetApplyAllNoop: 'All {count} subtitle clips already use "{preset}" — nothing changed',
+  subtitleSpeakerColors: 'Color by speaker',
+  subtitleSpeakerColorsHint: 'Same speaker, same color; speaker comes from the clip field or a "Name:" prefix, narration stays white',
+  subtitleSpeakerColorsDone: 'Colored {count} subtitle clips across {speakers} speakers',
+  subtitleSpeakerColorsNoop: 'Those {speakers} speakers already use these colors — nothing changed',
+  subtitleSpeakerColorsNone: 'No speaker found: clips have neither a speaker field nor a "Name:" prefix',
   subtitleOutline: 'Outline (px)',
   subtitleOutlineColor: 'Outline color',
   subtitleBackground: 'Background',
@@ -4848,11 +4860,17 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: '纯白',
   subtitlePreset_outline: '描边',
   subtitlePreset_box: '底色块',
+  subtitlePreset_flower: '花字',
   subtitlePresetApplyAll: '「{preset}」套到全部（{count}）',
   subtitlePresetApplyAllHint: '只套样式：每条字幕的字号与位置保留',
   subtitlePresetApplyAllDone: '已把「{preset}」套用到 {count} 条字幕',
   subtitlePresetApplyAllDoneSame: '已把「{preset}」套用到 {count} 条字幕，另 {same} 条本来就是该样式',
   subtitlePresetApplyAllNoop: '{count} 条字幕本来就是「{preset}」，没有改动',
+  subtitleSpeakerColors: '按说话人分色',
+  subtitleSpeakerColorsHint: '同一说话人同色；说话人取自片段字段或「名字：」前缀，旁白保持白色',
+  subtitleSpeakerColorsDone: '已按 {speakers} 位说话人给 {count} 条字幕分色',
+  subtitleSpeakerColorsNoop: '{speakers} 位说话人的字幕已经是这套配色，没有改动',
+  subtitleSpeakerColorsNone: '没有识别到说话人：字幕里既没有说话人字段，也没有「名字：」前缀',
   subtitleOutline: '描边(px)',
   subtitleOutlineColor: '描边颜色',
   subtitleBackground: '底色',

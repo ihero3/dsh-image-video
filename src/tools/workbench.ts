@@ -119,6 +119,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
       bitrateKbps: { type: 'integer', description: 'set-format 时视频码率（kbps，可选）' },
       track: { type: 'string', description: 'set-track 时的轨道：video / audio / subtitle（默认 audio）' },
       maxChars: { type: 'integer', description: 'add-subtitles 时单条字幕最多字数（默认 28）' },
+      speaker: { type: 'string', description: 'add-subtitles 时的说话人（写进字幕片段 speaker，供按说话人分色）' },
       clipId: { type: 'string', description: 'split-clip / copy-clip 的片段 id' },
       presetId: { type: 'string', description: 'set-format 时用导出预设（先看 presets/list，如 douyin-vertical / youtube-1080p）' },
       priority: { type: 'integer', description: 'export 时的队列优先级（数值大的先跑；同优先级 FIFO，默认 0）' },
@@ -340,6 +341,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
         const clips = planSubtitleClips(script, {
           startMs: windowStart, endMs: windowEnd,
           ...typeof input.maxChars === 'number' ? { maxChars: input.maxChars } : {},
+          ...typeof input.speaker === 'string' && input.speaker.trim() !== '' ? { speaker: input.speaker.trim() } : {},
         })
         if (clips.length === 0) throw new Error('这段文本切不出字幕：检查是否有内容')
         if (clips.length > MAX_TOOL_CLIPS) throw new Error(`一次最多生成 ${MAX_TOOL_CLIPS} 条字幕，收到 ${clips.length} 条：缩短文本或调大 maxChars`)
@@ -352,7 +354,10 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps) {
         })
         return json({
           timeline: { id: saved.id, added: clips.length, window: { startMs: windowStart, endMs: windowEnd } },
-          subtitles: clips.map(clip => ({ id: clip.id, text: clip.text, startMs: clip.startMs, durationMs: clip.durationMs })),
+          subtitles: clips.map(clip => ({
+            id: clip.id, text: clip.text, startMs: clip.startMs, durationMs: clip.durationMs,
+            ...clip.speaker === undefined ? {} : { speaker: clip.speaker },
+          })),
         })
       }
       if (action === 'validate') {

@@ -4,6 +4,7 @@
  * 为什么放在域层：切句与时间分配是**业务规则**（中英标点、长度上限、最短显示时长、
  * 不重叠、不越界），客户端与 Agent 必须用同一套，否则两边生成的字幕节奏会不一样。
  */
+import { splitDialogue } from './dub-lines.ts'
 import type { SubtitleStyle, TimelineClip } from './timeline.ts'
 
 /** 切句选项。 */
@@ -22,6 +23,8 @@ export interface PlanOptions extends SplitOptions {
   readonly minDurationMs?: number
   /** 统一套用的字幕样式。 */
   readonly style?: SubtitleStyle
+  /** 统一标注的说话人（加法字段；缺省不写，旧调用字节不变）。 */
+  readonly speaker?: string
   /** id 生成器（测试可注入）。 */
   readonly newId?: () => string
 }
@@ -96,6 +99,7 @@ export function planSubtitleClips(text: string, options: PlanOptions): TimelineC
   const kept = sentences.slice(0, fit)
   const weights = kept.map(sentence => Math.max(1, sentence.length))
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
+  const speaker = (options.speaker ?? '').trim()
 
   let newIdCounter = 0
     // `R7` 修真 bug：只靠时间戳+计数器时，两个同毫秒的独立批处理会生成**相同 id**
@@ -118,6 +122,7 @@ export function planSubtitleClips(text: string, options: PlanOptions): TimelineC
       text: sentence,
       startMs: cursor,
       durationMs,
+      ...speaker === '' ? {} : { speaker },
       ...options.style === undefined ? {} : { style: options.style },
     })
     cursor += durationMs
@@ -183,4 +188,119 @@ export function estimateMaxCharsForWidth(width: number, fontSize: number): numbe
   // 中文近似等宽；两侧各留 6% 边距，避免贴边
   const usable = Math.max(1, width * 0.88)
   return Math.max(6, Math.floor(usable / (fontSize * 1.05)))
+}
+
+/* ------------------------------------------------------ 说话人分色 */
+
+/**
+ * 说话人分色调色板（8 色，深色画面上都能读；顺序固定）。
+ *
+ * 顺序即分配顺序：超出 8 位说话人时按取模复用颜色（不新增配置项、不读模型）。
+ */
+export const SPEAKER_SUBTITLE_COLORS: readonly string[] = [
+  '#8ad7ff', '#ffd166', '#9ef0a8', '#ff9db1',
+  '#c8b4ff', '#ffb173', '#7ee8d8', '#f4c9ff',
+]
+
+/** 旁白类说话人：不参与分色（保持字幕默认白色），避免和角色抢同一个色号。 */
+const NARRATOR_SPEAKERS: readonly string[] = ['旁白', '画外音', '画外', 'narrator', 'narr', 'vo', 'v.o.', 'v/o']
+
+/**
+ * 是否是旁白类说话人（大小写不敏感）。
+ * @param speaker - 说话人。
+ */
+export function isNarratorSpeaker(speaker: string): boolean {
+  return NARRATOR_SPEAKERS.includes(speaker.trim().toLowerCase())
+}
+
+/** 一条「说话人 → 颜色」的分配。 */
+export interface SpeakerColorAssignment {
+  readonly speaker: string
+  readonly color: string
+}
+
+/** 一份说话人分色计划（纯数据，宿主/客户端可各自复算）。 */
+export interface SpeakerColorPlan {
+  readonly assignments: readonly SpeakerColorAssignment[]
+  /** 识别为旁白、**没有**分色的说话人。 */
+  readonly narrators: readonly string[]
+}
+
+/**
+ * 取一条字幕的说话人：结构化 `speaker` 字段优先，其次认文本里的「名字：」前缀。
+ *
+ * 前缀口径复用 {@link splitDialogue}（与逐行配音完全一致），不按首词瞎猜；
+ * 取不到就是 `undefined`，这条字幕不参与分色、也不会被改样式。
+ * @param clip - 字幕片段（只读）。
+ */
+export function subtitleSpeakerOf(clip: { readonly speaker?: string; readonly text?: string }): string | undefined {
+  const declared = (clip.speaker ?? '').trim()
+  if (declared !== '') return declared
+  if (typeof clip.text !== 'string') return undefined
+  return splitDialogue(clip.text).speaker
+}
+
+/**
+ * 按**首次出现顺序**给说话人分配颜色（同一个人同色、旁白不分色）。
+ *
+ * 确定性：同一批字幕、同一顺序 → 同一份计划；不依赖随机数、时间或模型。
+ * @param clips - 字幕片段（通常整条字幕轨或整个时间轴的字幕）。
+ * @returns 分配表 + 被跳过的旁白。
+ */
+export function planSpeakerColors(clips: readonly { readonly speaker?: string; readonly text?: string }[]): SpeakerColorPlan {
+  const assignments: SpeakerColorAssignment[] = []
+  const narrators: string[] = []
+  const seen = new Set<string>()
+  for (const clip of clips) {
+    const speaker = subtitleSpeakerOf(clip)
+    if (speaker === undefined || seen.has(speaker)) continue
+    seen.add(speaker)
+    if (isNarratorSpeaker(speaker)) {
+      narrators.push(speaker)
+      continue
+    }
+    assignments.push({
+      speaker,
+      color: SPEAKER_SUBTITLE_COLORS[assignments.length % SPEAKER_SUBTITLE_COLORS.length]!,
+    })
+  }
+  return { assignments, narrators }
+}
+
+/** 分色结果：新片段数组（无改动时原样返回入参）+ 真改动的条数 + 未分色条数。 */
+export interface SpeakerColorApplyResult<C> {
+  readonly clips: readonly C[]
+  readonly changed: number
+  /** 说话人缺失或属于旁白、颜色未动的条数。 */
+  readonly unlabeled: number
+}
+
+/**
+ * 把分色计划套到字幕片段上：只改 `style.color`，描边 / 底色 / 字号 / 位置原样保留。
+ *
+ * 同一个计划可以跨多条字幕轨复用（先在整条时间轴上算一次，再逐轨套），保证同一个人
+ * 在不同轨上也是同一个颜色。已经是对应颜色（或没有该颜色的说话人）的片段原样返回。
+ * @param clips - 字幕片段（只读，不改入参）。
+ * @param plan - {@link planSpeakerColors} 的结果。
+ */
+export function applySpeakerColors<C extends {
+  readonly speaker?: string
+  readonly text?: string
+  readonly style?: SubtitleStyle
+}>(clips: readonly C[], plan: SpeakerColorPlan): SpeakerColorApplyResult<C> {
+  const colors = new Map(plan.assignments.map(item => [item.speaker, item.color] as const))
+  let changed = 0
+  let unlabeled = 0
+  const next = clips.map(clip => {
+    const speaker = subtitleSpeakerOf(clip)
+    const color = speaker === undefined ? undefined : colors.get(speaker)
+    if (color === undefined) {
+      unlabeled += 1
+      return clip
+    }
+    if (clip.style?.color === color) return clip
+    changed += 1
+    return { ...clip, style: { ...clip.style, color } }
+  })
+  return { clips: changed === 0 ? clips : next, changed, unlabeled }
 }

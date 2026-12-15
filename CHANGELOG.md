@@ -1,3 +1,14 @@
+## 新增：字幕花字预设 + 说话人分色（P2 剪辑层缺口，2026-12-15）
+
+体检报告 11.2「仍成立」清单里的一项：字幕此前只有纯白 / 描边 / 底色块三套「能读」样式，没有花字模板，也无法按「谁在说」区分。纯规则、零模型、零付费；旧预设与旧文档输出逐字节不变。
+
+- **花字预设**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `SUBTITLE_PRESETS` 增加 `flower`（高饱和字色 `#ffe14d` + 8px 深色描边）。仍只覆盖样式字段，字号 / 位置 / 字体沿用每条自己的值；`subtitlePresetOf` 改为先逐套精确比对（花字与描边都带描边宽度，旧启发式分不开），未命中再回落旧口径，单条高亮与「套到全部」继续共用同一份判定。
+- **字幕说话人**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineClip.speaker?`（加法字段，保存时去空白、空串不写、超过 12 字拒收），[subtitles.ts](file:///d:/li/dsh-image-video/src/workbench/subtitles.ts) 的 `planSubtitleClips` 与 `workbench_timeline add-subtitles` 支持传入；旧时间轴零迁移、旧调用不写该字段。
+- **分色规则**：`subtitles.ts` 新增 `SPEAKER_SUBTITLE_COLORS`（8 色确定性调色板）、`subtitleSpeakerOf`（片段字段优先，其次复用 `splitDialogue` 的「名字：」前缀口径，不按首词猜）、`planSpeakerColors` / `applySpeakerColors`（整条时间轴先算一次计划再逐轨套，同一人同色；旁白 / 画外音不分色；只改 `style.color`，描边 / 底色 / 字号 / 位置不动）。
+- **界面**：字幕检视器新增「按说话人分色」（`data-timeline-subtitle-speaker-colors`，中英文案），结果分三种如实回报：已分色 n 条 / 本来就是这套配色 / 没识别到说话人。
+- **没做（如实）**：① 逐字动画与弹幕式排布需要逐字时间码与渲染层改造，不是样式字段能覆盖；② 竖屏安全区专用字号 / 边距模板会让「套预设不改版式」的承诺失效，需单独设计。
+- **验证**：两仓 typecheck 0 错；`subtitles-speaker-colors` 5/5、`clip-effects` 20/20、`subtitles-batch` 6/6、`client-timeline-subtitle-preset-all` 4/4。
+
 ## 新增：云端技能协议收录 `production` kind（2026-12-15）
 
 上一版把 production 内置技能挡在官方种子外；这次连同相邻仓 `threerouter-sub2api` 一起放开，短剧制作技能也能随官方种子进云端库。

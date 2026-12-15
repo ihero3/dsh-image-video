@@ -278,6 +278,27 @@ describe('agent tool surface (T6-3)', () => {
     expect((await store.findTimeline(timeline.id))!.tracks.find(track => track.kind === 'subtitle')!.clips).toHaveLength(4)
   })
 
+  it('writes the optional speaker through add-subtitles (P2 speaker colors)', async () => {
+    const { call, store } = await harness()
+    const project = await store.createProject('字幕说话人')
+    const timeline = await store.saveTimeline({
+      projectId: project.id, tracks: [
+        { id: 'v1', kind: 'video', clips: [] },
+        { id: 's1', kind: 'subtitle', clips: [] },
+      ],
+    })
+    const result = await call('workbench_timeline', {
+      action: 'add-subtitles', projectId: project.id, timelineId: timeline.id,
+      text: '快走。别回头。', startMs: 0, endMs: 2000, speaker: ' 林夏 ',
+    })
+    const value = result.value as { subtitles: Array<{ speaker?: string }> }
+    expect(value.subtitles).toHaveLength(2)
+    expect(value.subtitles.every(row => row.speaker === '林夏')).toBe(true)
+    const saved = (await store.findTimeline(timeline.id))!
+    const clips = saved.tracks.find(track => track.kind === 'subtitle')!.clips
+    expect(clips.every(clip => clip.speaker === '林夏')).toBe(true)
+  })
+
   it('lists and instantiates the drama template through the tool surface (A10)', async () => {
     const { call, store } = await harness()
     const project = await store.createProject('漫剧项目')

@@ -417,7 +417,7 @@ export function normalizeFontFile(raw: unknown, clipId: string): string | undefi
 /* -------------------------------------------------------------- 字幕预设 */
 
 /** 字幕预设 id。 */
-export type SubtitlePresetId = 'plain' | 'outline' | 'box'
+export type SubtitlePresetId = 'plain' | 'outline' | 'box' | 'flower'
 
 /** 一套字幕预设（点一下就整组套用，避免用户逐项调）。 */
 export interface SubtitlePreset {
@@ -426,14 +426,17 @@ export interface SubtitlePreset {
 }
 
 /**
- * 三套字幕预设：纯白 / 描边 / 底色块。
+ * 四套字幕预设：纯白 / 描边 / 底色块 / 花字。
  *
  * 只覆盖**样式字段**，字号与位置沿用片段已有的值（套预设不该把用户排好的版式打乱）。
+ * 花字（`flower`）走「高饱和字色 + 粗深色描边」：drawtext 没有渐变与投影，粗描边是
+ * 短剧字幕在亮背景上仍然可读、又比纯描边更「综艺」的确定性做法，不依赖额外资源。
  */
 export const SUBTITLE_PRESETS: readonly SubtitlePreset[] = [
   { id: 'plain', style: { color: '#ffffff' } },
   { id: 'outline', style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 } },
   { id: 'box', style: { color: '#ffffff', backgroundColor: '#000000', backgroundOpacity: 0.6, boxPadding: 8 } },
+  { id: 'flower', style: { color: '#ffe14d', outlineColor: '#2b1400', outlineWidth: 8 } },
 ]
 
 /**
@@ -454,13 +457,19 @@ export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId
 }
 
 /**
- * 反查一套样式当前属于哪套预设：有描边宽度即描边，其次有底色即色块，否则纯白。
+ * 反查一套样式当前属于哪套预设。
  *
- * 单条预设按钮的高亮（`SubtitleStylePresets`）与「套用到全部」按钮的文案都用这一份判定，
- * 避免两处各写一套、以后改预设就分叉。这是**启发式**（用户可能只手动设了描边色），
- * 结论只用于展示与批量套用，不影响导出。
+ * 先逐套精确比对（`applySubtitlePreset` 的产物与当前样式逐键相同即算命中），花字与描边
+ * 都带描边宽度、只靠「有没有描边」分不开；都没命中时回落到旧启发式——有描边宽度即描边，
+ * 其次有底色即色块，否则纯白。这是**启发式**（用户可能只手动设了描边色），结论只用于
+ * 展示与批量套用，不影响导出。
  */
 export function subtitlePresetOf(style: SubtitleStyle | undefined): SubtitlePresetId {
+  if (style !== undefined) {
+    for (const preset of SUBTITLE_PRESETS) {
+      if (sameSubtitleStyle(style, applySubtitlePreset(style, preset.id))) return preset.id
+    }
+  }
   if (style?.outlineWidth !== undefined) return 'outline'
   return style?.backgroundColor === undefined ? 'plain' : 'box'
 }
