@@ -1,8 +1,8 @@
 /**
  * 生成云端技能库 B2 的官方种子数据。
  *
- * 真源是本仓的 `src/workbench/skills.ts`（4 条内置技能）与
- * `src/workbench/workflow.ts`（内置工作流模板）。用 Node 22 的
+ * 真源是本仓的 `src/workbench/skills.ts`（5 条内置技能，云端协议已收录 director / reverse / production）
+ * 与 `src/workbench/workflow.ts`（内置工作流模板）。用 Node 22 的
  * `--experimental-strip-types` 直接导入 TypeScript，避免手抄正文导致漂移：
  * 逐字一致性由 `tests/skill-seed-parity.test.ts` 再钉一道门禁。
  *
@@ -33,11 +33,22 @@ const { values } = parseArgs({
 
 const temp = await mkdtemp(join(tmpdir(), 'skill-library-seed-'))
 const library = new SkillLibrary({ directory: temp })
-const builtins = (await library.list()).filter(record => record.builtin)
+const allBuiltins = (await library.list()).filter(record => record.builtin)
 
-if (builtins.length !== 4) {
-  throw new Error(`内置技能应为 4 条，实际 ${builtins.length} 条；请先核对 skills.ts`)
+// 云端种子协议收录 director / reverse / production（见相邻仓 domain.IsSkillKind）。
+// 这里保留白名单：以后本仓再加新 kind 时，先确认云端协议，避免整份种子被拒收。
+const CLOUD_SKILL_KINDS = ['director', 'reverse', 'production']
+const builtins = allBuiltins.filter(record => CLOUD_SKILL_KINDS.includes(record.kind))
+const localOnly = allBuiltins.filter(record => !CLOUD_SKILL_KINDS.includes(record.kind))
+
+if (builtins.length !== 5) {
+  throw new Error(`云端种子应为 5 条内置技能（director / reverse / production），实际 ${builtins.length} 条；请先核对 skills.ts`)
 }
+if (localOnly.length > 0) {
+  console.log(`跳过 ${localOnly.length} 条云端协议未收录的技能：${localOnly.map(record => record.id).join('、')}`)
+}
+
+const KIND_LABELS = { director: '导演库', reverse: '逆向库', production: '制作库' }
 
 const definitions = builtins.map(record => ({
   slug: record.id,
@@ -48,7 +59,7 @@ const definitions = builtins.map(record => ({
   version: VERSION,
   visibility: OFFICIAL,
   origin: BUILTIN,
-  labels: [record.kind === 'director' ? '导演库' : '逆向库', '内置'],
+  labels: [KIND_LABELS[record.kind] ?? '技能库', '内置'],
 }))
 
 // 典型提示词：本地 `prompts.ts` 是导出预设（尺寸/帧率），不是提示词预设。
@@ -127,7 +138,7 @@ const seed = {
     {
       slug: 'official-starter',
       name: '官方入门包',
-      description: '本地内置的 4 条技能、2 条提示词与 8 个工作流模板，开箱即用。',
+      description: '本地内置的 5 条技能、2 条提示词与 8 个工作流模板，开箱即用。',
       version: VERSION,
       visibility: OFFICIAL,
       origin: BUILTIN,

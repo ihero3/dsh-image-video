@@ -55,12 +55,14 @@ async function builtinSkills() {
 }
 
 describe('官方种子逐字比对（B2）', () => {
-  it('四条内置技能的 name/description/prompt 与代码常量相同', async () => {
+  it('五条内置技能的 name/description/prompt 与代码常量相同', async () => {
     const seed = await loadSeed()
     if (seed === undefined) return
     const builtins = await builtinSkills()
-    expect(seed.definitions).toHaveLength(4)
-    expect(builtins).toHaveLength(4)
+    // 云端协议已收录 director / reverse / production（相邻仓 domain.IsSkillKind），
+    // 本地内置技能应全部进种子；多出未知 kind 时同样按失败处理，避免云端整包拒收。
+    expect(seed.definitions).toHaveLength(builtins.length)
+    expect(builtins).toHaveLength(5)
 
     for (const record of builtins) {
       const entry = seed.definitions.find(candidate => candidate.slug === record.id)

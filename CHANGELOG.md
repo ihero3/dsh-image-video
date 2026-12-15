@@ -1,3 +1,21 @@
+## 新增：云端技能协议收录 `production` kind（2026-12-15）
+
+上一版把 production 内置技能挡在官方种子外；这次连同相邻仓 `threerouter-sub2api` 一起放开，短剧制作技能也能随官方种子进云端库。
+
+- 相邻仓（Go，`04b96dc49`）：`domain.SkillKindProduction = "production"` 并纳入 `IsSkillKind`；`cmd/skill-library-seed` 的 kind 校验接受 production；ent schema 的 kind 注释同步；`seed_test.go` 断言从 4 条改为 5 条（导演 2 / 逆向 2 / 制作 1），包成员 15 项、liblib 合计 908、builtin 来源 5 条。
+- 本仓：[export-skill-library-seed.mjs](file:///d:/li/dsh-image-video/scripts/export-skill-library-seed.mjs) 白名单加入 production，重生成 `seed.generated.json`（5 条技能 / 2 条提示词 / 8 个模板）；[skill-seed-parity.test.ts](file:///d:/li/dsh-image-video/tests/skill-seed-parity.test.ts) 改回全量逐字比对（5 条）。
+- 验证：相邻仓 `go test ./internal/domain/`、`go test ./cmd/skill-library-seed/`、`go test -run Skill ./internal/handler/` 全绿（内存紧张时用 `GOGC=20 GOMEMLIMIT=1400MiB` + `-gcflags=all=-l`）；本仓 `skill-seed-parity` 6/6。
+
+## 修复：云端技能种子门禁口径（2026-12-15）
+
+> 后续已由上一节的「云端协议收录 production」取代：云端现在支持 production，种子恢复 5 条并全量比对。本节保留为当时的中间态记录。
+
+`skill-seed-parity` 之前拿**全部**内置技能去比云端种子，而云端协议只认 `director` / `reverse`（相邻仓 `domain.IsValidSkillKind`），新增的 production 内置技能必然让门禁变红。
+
+- [export-skill-library-seed.mjs](file:///d:/li/dsh-image-video/scripts/export-skill-library-seed.mjs)：只导出云端协议收录的 kind（director / reverse），跳过项打印出来；其余生成逻辑不变。
+- [skill-seed-parity.test.ts](file:///d:/li/dsh-image-video/tests/skill-seed-parity.test.ts)：改为比对「可收录的内置技能」并断言种子不许混入未知 kind；重跑脚本后云端 `seed.generated.json` 逐字未变（4 条），相邻仓 Go 门禁无需改动。
+- 验证：`skill-seed-parity` 6/6。
+
 ## 新增：编剧协作包导出 + 连续性清单（P2，2026-12-15）
 
 体检报告 9.4 P2：零付费清单模板 + 纯文本导出，全部复用已有数据，不新增字段与画布（报告 13.4 口径）。
