@@ -8,7 +8,9 @@
  * a project) removes records only — deleting media is a separate, explicit act
  * (`D2`: hard delete with a confirmation, and never a cascade over user files).
  */
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   newWorkbenchId, normalizeMediaKind, normalizeProjectName, normalizeTaskStatus, WORKBENCH_SCHEMA_VERSION,
@@ -184,14 +186,20 @@ export class WorkbenchStore {
   private cache: WorkbenchDocument | undefined
   /** Shared first read: concurrent mutations must land on one document, not one copy each. */
   private loading: Promise<WorkbenchDocument> | undefined
-  /** Serializes writes so concurrent mutations cannot interleave on the same temporary file. */
-  private writes: Promise<void> = Promise.resolve()
   /** Distinguishes temporary files written by queued saves within this process. */
   private writeSequence = 0
   /** 真实落盘次数（压测与诊断用；`A8`/`A9`）。 */
   writeCount = 0
-  /** 上次成功落盘的内容（相同则跳过写盘） */
-  private lastSerialized: string | undefined
+  /** 上次成功落盘内容的摘要（相同则跳过写盘；只留摘要，不在内存里长期多挂一份整文档字符串）。 */
+  private lastDigest: string | undefined
+  /** 有未落盘的改动。并发 save 只置脏，由唯一的 drain 循环合并成最多一次在途写 + 一次尾写。 */
+  private dirty = false
+  /** 正在写盘的单飞 promise；`undefined` 表示当前没有写。 */
+  private saving: Promise<void> | undefined
+  /** 等待下一次成功落盘的调用方（同一批写共享结果，不再各自持有整份序列化字符串）。 */
+  private waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = []
+  /** `batch()` 嵌套深度；>0 时 save 只置脏不写盘，由最外层结束时统一落盘。 */
+  private batchDepth = 0
 
   /**
    * @param options - directory and optional clock.
@@ -200,6 +208,41 @@ export class WorkbenchStore {
     this.directory = options.directory
     this.file = join(options.directory, 'workbench.json')
     this.now = options.now ?? (() => new Date())
+  }
+
+  /**
+   * 批量写事务：批内所有 store 写操作只改内存并标记脏，最外层结束时只落盘一次。
+   *
+   * 用来把「循环里逐条 create/update」的 N 次整文档写盘压成 1 次——整份文档序列化 +
+   * 写临时文件 + rename + 镜像 `.bak` 的成本随每次调用线性叠加，几百次就是 GB 级临时字符串。
+   * 批内异常也会把已改内容落盘（追加语义），再把原错误抛给调用方。
+   * @param work - 批内要执行的写操作。
+   * @returns `work` 的返回值。
+   */
+  async batch<T>(work: () => Promise<T> | T): Promise<T> {
+    this.batchDepth += 1
+    let result: T | undefined
+    let failure: unknown
+    let failed = false
+    try {
+      result = await work()
+    } catch (error) {
+      failed = true
+      failure = error
+    }
+    this.batchDepth -= 1
+    if (this.batchDepth === 0 && this.dirty) {
+      try {
+        await this.flush()
+      } catch (error) {
+        if (!failed) {
+          failed = true
+          failure = error
+        }
+      }
+    }
+    if (failed) throw failure
+    return result as T
   }
 
   /** Read every project, newest first. */
@@ -1818,30 +1861,114 @@ export class WorkbenchStore {
     return this.cache
   }
 
-  /** Write the document atomically and refresh the cache. */
+  /**
+   * 标记改动并落盘。
+   *
+   * 关键点：**不在调用时序列化整份文档**。过去每次 save 都在入队前 `JSON.stringify`
+   * 一份整文档字符串，几百个并发保存同时驻留数百份（每份按 UTF-16 算约 2× 字节数），
+   * 宿主 4 GB 堆在生成剧本后的回写风暴里被瞬间打满。现改为：
+   * - 同一时刻只有一个 drain 循环在跑，最多 1 份在途序列化字符串；
+   * - 写盘期间到达的并发 save 只置脏并挂到同一个 waiter 列表，一次尾写一起落盘；
+   * - `batch()` 内所有 save 只置脏，事务结束统一写一次；
+   * - 摘要相同则跳过写盘（sha256 只留摘要，不长期持有整份字符串）。
+   */
   private async save(document: WorkbenchDocument): Promise<void> {
-    // 并发保存（后台运行收尾 + 新一轮 begin）曾共用 `<file>.<pid>.tmp`：先完成的那次
-    // rename 移走临时文件，后一次 rename 直接 ENOENT。写队列保证顺序，序号保证临时名唯一。
-    const serialized = `${JSON.stringify(document, null, 2)}\n`
-    // 没有变化就别碰磁盘（轮询/重复保存很常见，省掉无意义的写放大）
-    if (serialized === this.lastSerialized) return
-    const write = this.writes.then(async () => {
-      await mkdir(dirname(this.file), { recursive: true })
-      this.writeSequence += 1
-      const temporary = `${this.file}.${process.pid}.${this.writeSequence}.tmp`
-      await writeFile(temporary, serialized, 'utf8')
-      await rename(temporary, this.file)
-      this.writeCount += 1
-      // 成功落盘后再镜像一份 .bak：这是"损坏自动恢复"的数据来源，
-      // 且镜像的是**最新成功状态**（恢复时不丢最后一次保存）
-      await copyFile(this.file, `${this.file}.bak`).catch(() => undefined)
-      this.lastSerialized = serialized
-    })
-    // 队列不能因一次失败而中断；错误仍由下面的 `await write` 交给调用方
-    this.writes = write.then(() => undefined, () => undefined)
-    await write
     this.cache = document
+    this.dirty = true
+    if (this.batchDepth > 0) return
+    await this.flush()
   }
+
+  /** 请求一次落盘：与在途写合并，返回的 promise 在包含本次改动的写成功后 resolve。 */
+  private flush(): Promise<void> {
+    if (this.batchDepth > 0) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      this.waiters.push({ resolve, reject })
+      this.ensureDrain()
+    })
+  }
+
+  /** 保证有且只有一个 drain 在跑；drain 收尾瞬间新到的 save 会再拉起一轮，避免等待者悬空。 */
+  private ensureDrain(): void {
+    if (this.saving !== undefined) return
+    this.saving = this.drain().finally(() => {
+      this.saving = undefined
+      if (this.dirty) this.ensureDrain()
+    })
+  }
+
+  /** 单飞写循环：只要还有未落盘的脏标记，就串行写一次并唤醒这一批的等待者。 */
+  private async drain(): Promise<void> {
+    while (this.dirty) {
+      this.dirty = false
+      const waiters = this.waiters
+      this.waiters = []
+      try {
+        await this.writeOnce()
+        for (const waiter of waiters) waiter.resolve()
+      } catch (error) {
+        for (const waiter of waiters) waiter.reject(error)
+      }
+    }
+  }
+
+  /** 真正写一次磁盘：临时文件 + rename 原子替换，再用硬链接镜像 `.bak`。 */
+  private async writeOnce(): Promise<void> {
+    const document = this.cache
+    if (document === undefined) return
+    // 紧凑序列化：美化缩进对程序读取无价值，却让内存临时字符串与磁盘文件都大出三成。
+    const serialized = `${JSON.stringify(document)}\n`
+    const digest = createHash('sha256').update(serialized).digest('hex')
+    // 没有变化就别碰磁盘（轮询/重复保存很常见，省掉无意义的写放大）
+    if (digest === this.lastDigest) return
+    await mkdir(dirname(this.file), { recursive: true })
+    this.writeSequence += 1
+    const temporary = `${this.file}.${process.pid}.${this.writeSequence}.tmp`
+    try {
+      await writeFile(temporary, serialized, 'utf8')
+      // Windows 的 rename 在目标被占用（杀软/编辑器）时可能短暂失败，重试几次再放弃。
+      await renameWithRetry(temporary, this.file)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+    this.writeCount += 1
+    this.lastDigest = digest
+    // 成功落盘后再镜像一份 .bak：这是"损坏自动恢复"的数据来源，
+    // 且镜像的是**最新成功状态**（恢复时不丢最后一次保存）
+    await this.refreshBackup()
+  }
+
+  /**
+   * 把最新主文件镜像为 `.bak`。
+   *
+   * 用 `COPYFILE_FICLONE`：macOS/APFS 上走写时复制克隆（近乎零成本、不复制数据），且
+   * `.bak` 与主文件是**互相独立**的——别人原地覆写主文件不会连带改坏备份（硬链接做不到这点）；
+   * 不支持克隆的文件系统（如 Windows NTFS/FAT）由 Node 自动退回普通复制，仍保持独立与可用。
+   */
+  private async refreshBackup(): Promise<void> {
+    const backup = `${this.file}.bak`
+    await copyFile(this.file, backup, constants.COPYFILE_FICLONE).catch(() => undefined)
+  }
+}
+
+/**
+ * 跨平台原子替换：rename 失败（Windows 目标文件被占用 / 杀软扫描）时短暂退避重试。
+ * @param source - 已写好的临时文件。
+ * @param target - 目标文件。
+ */
+async function renameWithRetry(source: string, target: string): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      await rename(source, target)
+      return
+    } catch (error) {
+      lastError = error
+      await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)))
+    }
+  }
+  throw lastError
 }
 
 /**

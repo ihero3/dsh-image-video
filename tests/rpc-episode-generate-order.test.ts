@@ -108,7 +108,17 @@ async function harness(options: { llm?: unknown } = {}) {
 }
 
 interface GenerateResult {
-  readonly episodes: Array<{ id: string }>
+  readonly episodes: Array<{
+    readonly id: string
+    readonly storyboards: Array<{
+      readonly shots: Array<{
+        readonly shotSize?: string
+        readonly lighting?: string
+        readonly camera?: string
+        readonly finalPrompt?: string
+      }>
+    }>
+  }>
   readonly warnings: readonly string[]
 }
 
@@ -210,5 +220,29 @@ describe('episodes/generate · 先富化再落分镜', () => {
     expect(result.warnings.some(item => item.includes('提取失败'))).toBe(true)
     const episode = await store.getEpisode(result.episodes[0]!.id)
     expect(episode.storyboards[0]!.shots).toHaveLength(1)
+  })
+
+  it('多集落库折叠为极少写盘，且返回的镜头字段齐全（客户端兜底回写 0 次）', async () => {
+    const fake = fakeLlm()
+    const { ok, store, project } = await harness({ llm: fake.llm })
+    const before = store.writeCount
+    const result = await ok<GenerateResult>('episodes/generate', {
+      projectId: project.id,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 3, segments: 1, shots: 1,
+    })
+    // 旧实现逐条 create/update 全量写盘（3 集 × 多条 + 4 个资源）；现在富化、落库各一个写事务
+    expect(store.writeCount - before).toBeLessThanOrEqual(2)
+    for (const episode of result.episodes) {
+      for (const storyboard of episode.storyboards) {
+        for (const shot of storyboard.shots) {
+          expect(shot.shotSize).toBeTruthy()
+          expect(shot.lighting).toBeTruthy()
+          expect(shot.camera).toBeTruthy()
+          expect(shot.finalPrompt).toBeTruthy()
+        }
+      }
+    }
   })
 })

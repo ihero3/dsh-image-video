@@ -115,7 +115,7 @@ import {
   type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
-import { distributeDurationToShots, withGeneratedFinalPrompt } from '../workbench/episodes.ts'
+import { distributeDurationToShots, withShotFieldFallback } from '../workbench/episodes.ts'
 import { autoLinkResourceRefs } from '../workbench/auto-link.ts'
 import { prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults.ts'
 import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
@@ -926,57 +926,60 @@ async function splitEpisode(
     ...resource.note === undefined ? {} : { note: resource.note },
   }))
   const created: SegmentRecord[] = []
-  try {
-    for (const proposal of proposals) {
-      const segment = await deps.store.createSegment(episodeId, {
-        promptText: proposal.promptText,
-        ...proposal.durationSec === undefined ? {} : { durationSec: proposal.durationSec },
-        ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
-        ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
-        ...skillId === undefined || skillId === '' ? {} : { skillId },
-        ...skillFields,
-      })
-      created.push(segment)
-      // 「集生成段」顺带出分镜：段落提示词走确定性拆解，模型给的五个字段整段继承，
-      // 每镜都补上 finalPrompt，同步到工作流时直接可用，不必再点一次「生成分镜脚本」。
-      const planned = planStoryboard({ script: proposal.promptText, resources })
-      const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
-      const shots = planned.shots.map((shot, index) => {
-        const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, fullResources, durations[index]!, shot)
-        return withGeneratedFinalPrompt({
-          // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
-          finalPrompt: undefined,
-          id: newWorkbenchId('shot'),
-          order: index + 1,
-          durationSec: durations[index]!,
-          imagePrompt: shot.imagePrompt,
-          videoPrompt: shot.videoPrompt,
-          refs: defaults.refs,
-          frames: defaults.frames,
-          framesSource: 'rule' as const,
-          ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
-          ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
-          ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
-          ...shot.sound === undefined ? {} : { sound: shot.sound },
-          ...shot.camera === undefined ? {} : { camera: shot.camera },
-          ...proposal.shotSize === undefined ? {} : { shotSize: proposal.shotSize },
-          ...proposal.lighting === undefined ? {} : { lighting: proposal.lighting },
-          ...proposal.dialogue === undefined ? {} : { dialogue: proposal.dialogue },
-          ...proposal.sound === undefined ? {} : { sound: proposal.sound },
-          ...proposal.camera === undefined ? {} : { camera: proposal.camera },
+  // 一次拆段产生的所有分段 / 分镜在同一个写事务里落库，只写盘一次。
+  await deps.store.batch(async () => {
+    try {
+      for (const proposal of proposals) {
+        const segment = await deps.store.createSegment(episodeId, {
+          promptText: proposal.promptText,
+          ...proposal.durationSec === undefined ? {} : { durationSec: proposal.durationSec },
+          ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
+          ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
+          ...skillId === undefined || skillId === '' ? {} : { skillId },
+          ...skillFields,
         })
-      })
-      await deps.store.upsertStoryboard({
-        episodeId,
-        segmentId: segment.id,
-        ...skillId === undefined || skillId === '' ? {} : { skillId },
-        ...skillFields,
-        shots,
-      })
+        created.push(segment)
+        // 「集生成段」顺带出分镜：段落提示词走确定性拆解，模型给的五个字段整段继承，
+        // 每镜都补齐字段兜底与 finalPrompt，同步到工作流时直接可用，不必再点一次「生成分镜脚本」。
+        const planned = planStoryboard({ script: proposal.promptText, resources })
+        const durations = distributeDurationToShots(segment.durationSec, planned.shots.length)
+        const shots = planned.shots.map((shot, index) => {
+          const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, fullResources, durations[index]!, shot)
+          return withShotFieldFallback({
+            // 规则拆解自带的 finalPrompt 先丢掉：段落上模型给的字段要参与合成，否则会留着旧版本。
+            finalPrompt: undefined,
+            id: newWorkbenchId('shot'),
+            order: index + 1,
+            durationSec: durations[index]!,
+            imagePrompt: shot.imagePrompt,
+            videoPrompt: shot.videoPrompt,
+            refs: defaults.refs,
+            frames: defaults.frames,
+            framesSource: 'rule' as const,
+            ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+            ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+            ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+            ...shot.sound === undefined ? {} : { sound: shot.sound },
+            ...shot.camera === undefined ? {} : { camera: shot.camera },
+            ...proposal.shotSize === undefined ? {} : { shotSize: proposal.shotSize },
+            ...proposal.lighting === undefined ? {} : { lighting: proposal.lighting },
+            ...proposal.dialogue === undefined ? {} : { dialogue: proposal.dialogue },
+            ...proposal.sound === undefined ? {} : { sound: proposal.sound },
+            ...proposal.camera === undefined ? {} : { camera: proposal.camera },
+          })
+        })
+        await deps.store.upsertStoryboard({
+          episodeId,
+          segmentId: segment.id,
+          ...skillId === undefined || skillId === '' ? {} : { skillId },
+          ...skillFields,
+          shots,
+        })
+      }
+    } catch (error) {
+      throw new Error(`已创建 ${created.length} 段后失败：${error instanceof Error ? error.message : String(error)}`)
     }
-  } catch (error) {
-    throw new Error(`已创建 ${created.length} 段后失败：${error instanceof Error ? error.message : String(error)}`)
-  }
+  })
   return { episode: await deps.store.getEpisode(episodeId), created, warnings }
 }
 
@@ -1334,66 +1337,71 @@ async function materializeEpisodePlan(
   } : {}
   const resources = await deps.store.listResources(projectId)
   const created: EpisodeRecord[] = []
-  try {
-    for (const [index, entry] of plan.entries()) {
-      const target = targetId
-      // 只有第一集落在目标集上，后续集都新建
-      targetId = undefined
-      let episode = target === undefined || target === ''
-        ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
-        : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
-      // 标题统一加「第 N 集：」前缀，序号用本次生成的顺序（第一集、第二集…），
-      // 不用 episode.no——当前选中的集 no 可能不是 0，用 no 会让「第一集」变成「第二集」。
-      // 编剧骨架（钩子/冲突/爽点）落到 remark，沿用已有字段、不改数据结构；
-      // 界面在集的备注区可见，后续也能作为提示词来源。
-      const skeletonParts = [
-        ...entry.hook === undefined || entry.hook === '' ? [] : [`钩子：${entry.hook}`],
-        ...entry.conflict === undefined || entry.conflict === '' ? [] : [`冲突：${entry.conflict}`],
-        ...entry.payoff === undefined || entry.payoff === '' ? [] : [`爽点：${entry.payoff}`],
-      ]
-      episode = await deps.store.updateEpisode(episode.id, {
-        title: titleWithEpisodeNumber(entry.title, index),
-        ...skeletonParts.length === 0 ? {} : { remark: skeletonParts.join('\n') },
-      })
-      if (entry.script !== '') episode = await deps.store.updateEpisode(episode.id, { script: entry.script })
-      for (const segment of entry.segments) {
-        const saved = await deps.store.createSegment(episode.id, {
-          promptText: segment.promptText,
-          durationSec: segment.durationSec,
-          ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
-          ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
-          ...skillFields,
+  // 整份草案在一个写事务里落库：几百次 create/update 只落盘一次，避免生成后被全量写盘风暴打爆堆。
+  await deps.store.batch(async () => {
+    try {
+      for (const [index, entry] of plan.entries()) {
+        const target = targetId
+        // 只有第一集落在目标集上，后续集都新建
+        targetId = undefined
+        let episode = target === undefined || target === ''
+          ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
+          : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
+        // 标题统一加「第 N 集：」前缀，序号用本次生成的顺序（第一集、第二集…），
+        // 不用 episode.no——当前选中的集 no 可能不是 0，用 no 会让「第一集」变成「第二集」。
+        // 编剧骨架（钩子/冲突/爽点）落到 remark，沿用已有字段、不改数据结构；
+        // 界面在集的备注区可见，后续也能作为提示词来源。
+        const skeletonParts = [
+          ...entry.hook === undefined || entry.hook === '' ? [] : [`钩子：${entry.hook}`],
+          ...entry.conflict === undefined || entry.conflict === '' ? [] : [`冲突：${entry.conflict}`],
+          ...entry.payoff === undefined || entry.payoff === '' ? [] : [`爽点：${entry.payoff}`],
+        ]
+        episode = await deps.store.updateEpisode(episode.id, {
+          title: titleWithEpisodeNumber(entry.title, index),
+          ...skeletonParts.length === 0 ? {} : { remark: skeletonParts.join('\n') },
         })
-        if (segment.shots.length === 0) continue
-        await deps.store.upsertStoryboard({
-          episodeId: episode.id,
-          segmentId: saved.id,
-          ...skillFields,
-          shots: segment.shots.map((shot, index) => {
-            const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot)
-            return {
-              order: index + 1,
-              durationSec: shot.durationSec,
-              imagePrompt: shot.imagePrompt,
-              videoPrompt: shot.videoPrompt,
-              refs: defaults.refs,
-              frames: defaults.frames,
-              framesSource: 'rule' as const,
-              ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
-              ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
-              ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
-              ...shot.sound === undefined ? {} : { sound: shot.sound },
-              ...shot.camera === undefined ? {} : { camera: shot.camera },
-              ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
-            }
-          }),
-        })
+        if (entry.script !== '') episode = await deps.store.updateEpisode(episode.id, { script: entry.script })
+        for (const segment of entry.segments) {
+          const saved = await deps.store.createSegment(episode.id, {
+            promptText: segment.promptText,
+            durationSec: segment.durationSec,
+            ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
+            ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
+            ...skillFields,
+          })
+          if (segment.shots.length === 0) continue
+          await deps.store.upsertStoryboard({
+            episodeId: episode.id,
+            segmentId: saved.id,
+            ...skillFields,
+            shots: segment.shots.map((shot, index) => {
+              const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot)
+              // 生成落库即补齐兜底字段与最终提示词：否则客户端收尾补全会对每张分镜表各发一次
+              // storyboards/save，几百张并发回写把宿主堆吃满（见 store.save 注释）。
+              return withShotFieldFallback({
+                order: index + 1,
+                durationSec: shot.durationSec,
+                imagePrompt: shot.imagePrompt,
+                videoPrompt: shot.videoPrompt,
+                refs: defaults.refs,
+                frames: defaults.frames,
+                framesSource: 'rule' as const,
+                ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
+                ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
+                ...shot.dialogue === undefined ? {} : { dialogue: shot.dialogue },
+                ...shot.sound === undefined ? {} : { sound: shot.sound },
+                ...shot.camera === undefined ? {} : { camera: shot.camera },
+                ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
+              })
+            }),
+          })
+        }
+        created.push(await deps.store.getEpisode(episode.id))
       }
-      created.push(await deps.store.getEpisode(episode.id))
+    } catch (error) {
+      throw new Error(`已生成 ${created.length} 集后失败：${error instanceof Error ? error.message : String(error)}`)
     }
-  } catch (error) {
-    throw new Error(`已生成 ${created.length} 集后失败：${error instanceof Error ? error.message : String(error)}`)
-  }
+  })
   return created
 }
 
@@ -1511,24 +1519,27 @@ async function createEpisodeAssetsFromScript(
   })
 
   const created: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }> = []
-  for (let index = 0; index < pending.length; index += 1) {
-    const entry = pending[index]!
-    const result = prompts[index]!
-    let prompt = ''
-    if (result.ok) prompt = result.value
-    else warnings.push(`「${entry.item.name}」提示词生成失败：${messageOf(result.error)}`)
-    // 二次定妆提示词失败或为空时，用第一次提取已拿到的说明兜底——零 token，
-    // 且保证资源不因二次生成失败而丢掉描述（角色卡默认值/提示词就取自这个 note）。
-    const note = prompt.trim() === '' ? entry.item.note : prompt
-    const resource = await deps.store.createResource({
-      projectId,
-      kind: entry.kind,
-      name: entry.item.name,
-      ...note.trim() === '' ? {} : { note },
-    })
-    existing.push(resource)
-    created.push({ id: resource.id, name: resource.name, kind: entry.kind, prompt: note })
-  }
+  // 一批资产共用一个写事务：模型调用在外层，循环内只有内存写入与一次落盘。
+  await deps.store.batch(async () => {
+    for (let index = 0; index < pending.length; index += 1) {
+      const entry = pending[index]!
+      const result = prompts[index]!
+      let prompt = ''
+      if (result.ok) prompt = result.value
+      else warnings.push(`「${entry.item.name}」提示词生成失败：${messageOf(result.error)}`)
+      // 二次定妆提示词失败或为空时，用第一次提取已拿到的说明兜底——零 token，
+      // 且保证资源不因二次生成失败而丢掉描述（角色卡默认值/提示词就取自这个 note）。
+      const note = prompt.trim() === '' ? entry.item.note : prompt
+      const resource = await deps.store.createResource({
+        projectId,
+        kind: entry.kind,
+        name: entry.item.name,
+        ...note.trim() === '' ? {} : { note },
+      })
+      existing.push(resource)
+      created.push({ id: resource.id, name: resource.name, kind: entry.kind, prompt: note })
+    }
+  })
   return { resources: created, warnings }
 }
 
@@ -1578,29 +1589,32 @@ async function enrichEpisodeAssets(
   warnings.push(...enriched.warnings)
   let linkedShots = 0
   const all = await deps.store.listResources(projectId)
-  for (const episode of episodes) {
-    for (const storyboard of episode.storyboards) {
-      let changed = false
-      const shots = storyboard.shots.map(shot => {
-        const added = autoLinkResourceRefs(shotDefaultText(shot), all, shot.refs)
-        if (added.length === 0) return shot
-        changed = true
-        linkedShots += 1
-        return { ...shot, refs: [...shot.refs, ...added] }
-      })
-      if (!changed) continue
-      // 必须带 id：upsertStoryboard 不带 id 会新建一张分镜表，原表的 refs 就永远补不上。
-      await deps.store.upsertStoryboard({
-        id: storyboard.id,
-        episodeId: episode.id,
-        segmentId: storyboard.segmentId,
-        ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
-        ...storyboard.skillIds === undefined ? {} : { skillIds: storyboard.skillIds },
-        ...storyboard.skillDigest === undefined ? {} : { skillDigest: storyboard.skillDigest },
-        shots,
-      })
+  // 多集所有分镜表的引用回填合并为一次落盘。
+  await deps.store.batch(async () => {
+    for (const episode of episodes) {
+      for (const storyboard of episode.storyboards) {
+        let changed = false
+        const shots = storyboard.shots.map(shot => {
+          const added = autoLinkResourceRefs(shotDefaultText(shot), all, shot.refs)
+          if (added.length === 0) return shot
+          changed = true
+          linkedShots += 1
+          return { ...shot, refs: [...shot.refs, ...added] }
+        })
+        if (!changed) continue
+        // 必须带 id：upsertStoryboard 不带 id 会新建一张分镜表，原表的 refs 就永远补不上。
+        await deps.store.upsertStoryboard({
+          id: storyboard.id,
+          episodeId: episode.id,
+          segmentId: storyboard.segmentId,
+          ...storyboard.skillId === undefined || storyboard.skillId === '' ? {} : { skillId: storyboard.skillId },
+          ...storyboard.skillIds === undefined ? {} : { skillIds: storyboard.skillIds },
+          ...storyboard.skillDigest === undefined ? {} : { skillDigest: storyboard.skillDigest },
+          shots,
+        })
+      }
     }
-  }
+  })
   return {
     resources: created,
     prompts: created.filter(resource => resource.prompt !== '').length,
@@ -2372,11 +2386,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       try {
         // 复用项目包导入器：写一份 manifest.json，structure-only 让缺素材片段保留占位。
         await writeFile(join(directory, 'manifest.json'), `${JSON.stringify(parsed, null, 2)}\n`, 'utf8')
-        const imported = await importProjectPackage({
+        const imported = await deps.store.batch(() => importProjectPackage({
           store: deps.store, packageDir: directory, outputsDir: deps.outputsDir, promptLibrary: promptLibraryFor(deps),
           mode: 'structure-only',
           nameSuffix: optionalText(payload, 'nameSuffix') ?? '（云端）',
-        })
+        }))
         return { imported }
       } finally {
         await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
@@ -2393,21 +2407,23 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (!Array.isArray(items)) throw new Error('items 必须是数组')
       let created = 0
       const results: unknown[] = []
-      for (const item of items.slice(0, MAX_BULK_ATTACH)) {
-        const record = (item ?? {}) as Record<string, unknown>
-        const path = typeof record.path === 'string' ? record.path.trim() : ''
-        if (path === '') continue
-        const kind = typeof record.kind === 'string' && record.kind !== ''
-          ? record.kind
-          : mediaKindOf(path) ?? 'image'
-        const bytes = typeof record.bytes === 'number' ? record.bytes : undefined
-        const attached = await deps.store.attachAsset({
-          projectId, path, kind,
-          ...bytes === undefined ? {} : { bytes },
-        })
-        if (attached.created) created += 1
-        results.push(attached.asset)
-      }
+      await deps.store.batch(async () => {
+        for (const item of items.slice(0, MAX_BULK_ATTACH)) {
+          const record = (item ?? {}) as Record<string, unknown>
+          const path = typeof record.path === 'string' ? record.path.trim() : ''
+          if (path === '') continue
+          const kind = typeof record.kind === 'string' && record.kind !== ''
+            ? record.kind
+            : mediaKindOf(path) ?? 'image'
+          const bytes = typeof record.bytes === 'number' ? record.bytes : undefined
+          const attached = await deps.store.attachAsset({
+            projectId, path, kind,
+            ...bytes === undefined ? {} : { bytes },
+          })
+          if (attached.created) created += 1
+          results.push(attached.asset)
+        }
+      })
       return { created, assets: results }
     }
     case 'assets/attach': {
@@ -2499,15 +2515,17 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const force = field(payload, 'force') === true
       let removed = 0
       const skipped: Array<{ id: string; reason: string }> = []
-      for (const id of ids.slice(0, 200)) {
-        try {
-          const ok = await deps.store.removeAsset(id, force ? { force: true } : {})
-          if (ok) removed += 1
-          else skipped.push({ id, reason: '不存在' })
-        } catch (error) {
-          skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
+      await deps.store.batch(async () => {
+        for (const id of ids.slice(0, 200)) {
+          try {
+            const ok = await deps.store.removeAsset(id, force ? { force: true } : {})
+            if (ok) removed += 1
+            else skipped.push({ id, reason: '不存在' })
+          } catch (error) {
+            skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
+          }
         }
-      }
+      })
       return { removed, skipped }
     }
     case 'assets/remove':
@@ -2848,20 +2866,22 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           rejected.push({ path: `prompts:${prompt.id}`, reason: error instanceof Error ? error.message : String(error) })
         }
       }
-      for (const workflow of plan.workflows) {
-        // 计划里没有 projectId 时工作流已经进 rejected 了；这里再挡一次，避免把
-        // "undefined" 当项目 id 传给 store 变成一个看不懂的报错
-        if (projectId === undefined) continue
-        try {
-          await deps.store.saveWorkflow({
-            projectId, name: workflow.name,
-            nodes: workflow.nodes, edges: workflow.edges,
-          })
-          workflows += 1
-        } catch (error) {
-          rejected.push({ path: `workflows:${workflow.name}`, reason: error instanceof Error ? error.message : String(error) })
+      await deps.store.batch(async () => {
+        for (const workflow of plan.workflows) {
+          // 计划里没有 projectId 时工作流已经进 rejected 了；这里再挡一次，避免把
+          // "undefined" 当项目 id 传给 store 变成一个看不懂的报错
+          if (projectId === undefined) continue
+          try {
+            await deps.store.saveWorkflow({
+              projectId, name: workflow.name,
+              nodes: workflow.nodes, edges: workflow.edges,
+            })
+            workflows += 1
+          } catch (error) {
+            rejected.push({ path: `workflows:${workflow.name}`, reason: error instanceof Error ? error.message : String(error) })
+          }
         }
-      }
+      })
       return { imported: { skills, prompts, workflows, copied: plan.copied, rejected } }
     }
     // ---- 云端技能库（B3）：列包 → 取原料 → 本地拼包 → 复用现有导入纪律 ---------------
@@ -3440,26 +3460,28 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       await mkdir(root, { recursive: true })
       const imported: unknown[] = []
       const skipped: Array<{ path: string; reason: string }> = []
-      for (const source of sources) {
-        try {
-          const info = await stat(source)
-          if (!info.isFile()) { skipped.push({ path: source, reason: '不是普通文件' }); continue }
-          const extension = extname(source).toLowerCase()
-          const kind = mediaKindOf(source)
-          if (kind === undefined) { skipped.push({ path: source, reason: `不支持的扩展名 ${extension}` }); continue }
-          const safeName = basename(source).replace(/[^\w.-]/gu, '_')
-          const target = resolve(root, `${String(Date.now())}-${safeName}`)
-          if (target !== root && !target.startsWith(`${root}${sep}`)) {
-            skipped.push({ path: source, reason: '目标路径越界' })
-            continue
+      await deps.store.batch(async () => {
+        for (const source of sources) {
+          try {
+            const info = await stat(source)
+            if (!info.isFile()) { skipped.push({ path: source, reason: '不是普通文件' }); continue }
+            const extension = extname(source).toLowerCase()
+            const kind = mediaKindOf(source)
+            if (kind === undefined) { skipped.push({ path: source, reason: `不支持的扩展名 ${extension}` }); continue }
+            const safeName = basename(source).replace(/[^\w.-]/gu, '_')
+            const target = resolve(root, `${String(Date.now())}-${safeName}`)
+            if (target !== root && !target.startsWith(`${root}${sep}`)) {
+              skipped.push({ path: source, reason: '目标路径越界' })
+              continue
+            }
+            await copyFile(source, target)
+            const attached = await deps.store.attachAsset({ projectId, path: target, kind, bytes: info.size })
+            imported.push(attached.asset)
+          } catch (error) {
+            skipped.push({ path: source, reason: error instanceof Error ? error.message : String(error) })
           }
-          await copyFile(source, target)
-          const attached = await deps.store.attachAsset({ projectId, path: target, kind, bytes: info.size })
-          imported.push(attached.asset)
-        } catch (error) {
-          skipped.push({ path: source, reason: error instanceof Error ? error.message : String(error) })
         }
-      }
+      })
       return { imported: imported.length, assets: imported, skipped }
     }
     // `A145`：工作台内直接生成（「快速创作」的生成入口）——复用对话里同一对工具，
@@ -3716,13 +3738,13 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         }),
       }
     case 'packages/import': {
-      const result = await importProjectPackage({
+      const result = await deps.store.batch(() => importProjectPackage({
         store: deps.store,
         packageDir: text(payload, 'packageDir'),
         outputsDir: deps.outputsDir,
         promptLibrary: promptLibraryFor(deps),
         ...field(payload, 'mode') === 'structure-only' ? { mode: 'structure-only' as const } : {},
-      })
+      }))
       return { imported: result }
     }
     case 'packages/export-resources': {
@@ -3738,12 +3760,12 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     }
     case 'packages/import-resources': {
       const strategy = field(payload, 'strategy')
-      const result = await importResourcePackage({
+      const result = await deps.store.batch(() => importResourcePackage({
         store: deps.store,
         projectId: text(payload, 'projectId'),
         packageDir: text(payload, 'packageDir'),
         ...strategy === 'rename' || strategy === 'replace' || strategy === 'skip' ? { strategy } : {},
-      })
+      }))
       return { imported: result }
     }
     // ---- `B-6`：模型能力卡 + 提示词风险校验 -------------------------------------------

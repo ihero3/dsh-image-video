@@ -1603,6 +1603,9 @@ export type ProjectCloudConflictDetails = { readonly conflict: ProjectSyncConfli
  * @param connection - the client connection handle (`ctx.get('connection')`).
  * @returns the typed API.
  */
+/** 分镜兜底回写的最大并发：既避免旧版本兼容回写打爆宿主写盘，又不至于一次只发一条。 */
+const BACKFILL_CONCURRENCY = 4
+
 export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
   /** Call one endpoint and unwrap the connection result envelope. */
   async function call<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
@@ -1630,24 +1633,45 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
 
   /**
    * 宿主直接落库的分镜（剧生成 / 集生成）也要把兜底字段写回去，工作流才拿得到提示词。
-   * 并发保存，且单条失败不抛——这步是收尾补全，不该让"剧本已生成"显示成 Failed to fetch。
+   * 只对真正有变化的表发保存，且**限制并发**（`BACKFILL_CONCURRENCY`）：宿主旧版本缺字段时
+   * 几十上百张表一次性并发回写会放大成整文档写盘风暴。单条失败不抛——这步是收尾补全，
+   * 不该让"剧本已生成"显示成 Failed to fetch。
    * @returns 保存失败的分镜数；0 表示全部成功。
    */
   async function backfillEpisodeShots(episodes: readonly EpisodeRecord[]): Promise<number> {
-    const saves = episodes.flatMap(episode => episode.storyboards.map(storyboard => {
-      const shots = storyboard.shots.map(shot => withShotFieldFallback(shot))
-      if (shots.every((shot, index) => shot === storyboard.shots[index])) return undefined
-      return call('storyboards/save', {
-        id: storyboard.id,
-        episodeId: episode.id,
-        segmentId: storyboard.segmentId,
-        ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
-        shots,
-      }).then(() => false, () => true)
-    })).filter((entry): entry is Promise<boolean> => entry !== undefined)
-    if (saves.length === 0) return 0
-    const results = await Promise.all(saves)
-    return results.filter(failed => failed).length
+    const pending: Array<Record<string, unknown>> = []
+    for (const episode of episodes) {
+      for (const storyboard of episode.storyboards) {
+        const shots = storyboard.shots.map(shot => withShotFieldFallback(shot))
+        if (shots.every((shot, index) => shot === storyboard.shots[index])) continue
+        pending.push({
+          id: storyboard.id,
+          episodeId: episode.id,
+          segmentId: storyboard.segmentId,
+          ...storyboard.skillId === undefined ? {} : { skillId: storyboard.skillId },
+          shots,
+        })
+      }
+    }
+    if (pending.length === 0) return 0
+    let failed = 0
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+      while (cursor < pending.length) {
+        const entry = pending[cursor]!
+        cursor += 1
+        try {
+          await call('storyboards/save', entry)
+        } catch {
+          failed += 1
+        }
+      }
+    }
+    await Promise.all(Array.from(
+      { length: Math.min(BACKFILL_CONCURRENCY, pending.length) },
+      () => worker(),
+    ))
+    return failed
   }
 
   return {

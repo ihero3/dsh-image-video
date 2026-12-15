@@ -33,6 +33,24 @@ P0 之后把多技能铺到其余调模型的入口：`episodes/split`、`storyb
 - 界面多选、其余端点迁移、云端 `production` 散条通路属后续 P1/P2，本轮未做。
 - 验证：`tests/skill-compose.test.ts` 10/10、`tests/host-skill-stack.test.ts` 4/4（假 llm 断言真正送进模型的提示词含两条正文且顺序正确，而非只验 payload）、`tests/rpc-episode-generate-order.test.ts` 4/4；typecheck 0 错。
 
+## 修复：宿主写盘风暴导致生成剧本时 OOM 崩溃（插件，2026-12-15）
+
+用户发来桌面端崩溃截图反馈：点「生成剧本」后弹出 `Uncaught Exception / Error invoking remote method 'mcp:list-tools': Failed to fetch`，红条显示「生成剧本 Failed to fetch」。排查本机 `~/Library/Logs/Harness Dev/` 两份宿主崩溃报告：`FATAL ERROR: MarkCompactCollector: young object promotion failed — JavaScript heap out of memory`，堆已到 **4002–4092 MB**（约 4 GB 上限），启动后仅 **195 s / 207 s**，`source: host`；壳侧只在 `ChildProcess._handle.onexit` 收到 host 退出，插件日志无报错——不是网络或业务抛错，是宿主 JS 堆被吃满。
+
+静态排查定位到触发链：
+1. `episodes/generate` 落库 `materializeEpisodePlan` 在循环里逐条 `createEpisode` / `updateEpisode` / `createSegment` / `upsertStoryboard`，每步都是一次整份 `workbench.json` 全量写盘（12 集 × 20 段约 500+ 次）；
+2. 旧 `WorkbenchStore.save()` 在入队前就 `JSON.stringify(document, null, 2)` 一份整文档字符串并挂在 promise 链上，几百份同时驻留（每份按 UTF-16 算约 2× 字节数，当时文档已达 3.8 MB），再叠加 `writeFile` 副本与 `.bak` `copyFile` 翻倍 I/O；
+3. 宿主返回后客户端 `backfillEpisodeShots` 用 `Promise.all` 对所有分镜表并发 `storyboards/save`，因为宿主落库没补齐 `shotSize/lighting/camera/finalPrompt` 兜底字段，每张表都被判定"有变化"从而再发几百次整文档写盘。
+
+修法（按用户要求「最好的方案、一劳永逸、直接改到位」）：
+- **`src/workbench/store.ts`**：`save()` 改为单飞合并——不再在调用时序列化，只置脏并挂 waiter，由唯一 `drain` 循环串行写；同一时刻最多 1 份在途序列化字符串 + 最多 1 次尾写合并并发保存；改紧凑 JSON（`JSON.stringify(document)`，不美化）并按 sha256 摘要判重（只留摘要不长期持有整串）；写临时文件后 `renameWithRetry`（Windows 目标被占用/杀软挡住时退避重试 4 次）原子替换；`.bak` 改用 `copyFile(..., COPYFILE_FICLONE)`（APFS 写时复制克隆近乎零成本且与主文件互相独立，其他文件系统由 Node 自动退回普通复制；不用硬链接——原地覆写主文件会连带改坏备份）。新增 `batch<T>(work)` 写事务：批内所有 save 只置脏不写盘，最外层结束统一落盘一次；批内异常也先落盘已改内容再把原错误抛出。
+- **`src/host/rpc.ts`**：`materializeEpisodePlan`、`splitEpisode`（集生成段）、`createEpisodeAssetsFromScript`（批量建资源）、`enrichEpisodeAssets`（分镜引用回填）、`assets/attach-many`、`assets/remove-many`、`media/import`、云端拉取导入、`packages/import`、`packages/import-resources`、技能包工作流导入等批量写入全部包进 `store.batch()`，循环 N 次写盘压成 1 次；生成/拆段落库即用 `withShotFieldFallback` 补齐字段与 `finalPrompt`，消除客户端兜底回写。
+- **`src/client/api.ts`**：`backfillEpisodeShots` 改为只对有变化的分镜表发保存，且 worker 池限并发 4（兼容旧宿主缺字段时的回写，不再一次并发几百个）。
+- **Skill**：按用户要求把「跨平台兼容（macOS + Windows，每次改动必查）」写入 `.workbuddy/skills/dsh-image-video-dev/SKILL.md`（路径一律 `node:path`、宿主不调 shell/POSIX 命令、临时名带 pid+序号、Windows rename 重试、文件系统能力回退、UTF-8/换行、测试用 `tmpdir`+`maxRetries` 清理、汇报写明验证环境），并在 `references/project-notes.md` 记录写盘风暴坑位。
+
+取舍：`.bak` 放弃硬链接，改用 `COPYFILE_FICLONE`——硬链接虽省空间但测试模拟原地覆写主文件时把 `.bak` 也写坏了，无法满足损坏恢复语义；克隆在 APFS 上仍是 O(1) 且保持独立。`batch()` 内异常仍落盘已改内容，保持"部分已生成不丢"的既有追加语义。
+
+验证：`pnpm run typecheck` 0 错；定向 `tests/store-write-batching.test.ts`（4 例：40 并发保存合并为 1–2 次写 / `batch` 30 次变 1 次 / 批内异常保留已改内容 / 无改动不写盘）、`tests/store-durability.test.ts`、`tests/store-scale.test.ts`、`tests/rpc-episode-generate-order.test.ts`（新增 1 例：3 集生成写盘 ≤2 次且每镜字段齐全）全过；全量 `npx vitest run`：308 文件通过 / 4 文件失败 / 5 跳过（317），2310 用例通过 / 6 失败 / 9 跳过（2325）。6 条失败均在变基前 `origin/main` 已存在、与本轮无关：`rpc-new-endpoints` 3 条（`titleWithEpisodeNumber` 给集名加「第一集：」前缀旧断言仍期望裸标题 ×2；多技能改造后 `materializeEpisodePlan` 只写 `skillIds/skillDigest` 不写旧 `skillId`，旧断言仍期望 `skillId` ×1）、`host-workbench-rpc` 1 条（`handle` 未调用，宿主 RPC 通道注册相关）、`host-skill-pack` 1 条（P2 后 `counts` 多了 `production` 字段，旧断言未更新）、`skill-seed-parity` 1 条（内置技能常量 5 条，旧断言写死 4 条）。`npx tsdown` 构建成功；`pnpm run check:bundle` 通过（入口 raw 35,175 B / 98%，gzip 11,302 B / 93%；总产物 raw 2,270,949 B / 93%，gzip 520,995 B / 94%）。**本机 macOS 实测，Windows 未实机运行**，Windows 相关兼容点（`renameWithRetry`、`COPYFILE_FICLONE` 回退、`tmpdir` 清理重试）由代码路径与测试覆盖，真机需同事 Windows 环境复核。
 ## 修复：登录态恢复后云端技能库面板自动重拉（插件，2026-12-14）
 
 用户截图反馈：顶栏与左下胶囊都已登录，但 Skill libraries 面板仍显示「还没登录 threevideo 网站：先登录再拉取云端技能库」和「Could not load your teams」，看起来技能库没有同步。真机直调 `skills/cloud-list` / `cloud-definitions` / `cloud-teams` 都正常返回（官方入门包 + 907 条散条 + team_6），说明宿主侧没问题——面板是在登出期间拉取失败后，把错误留在了 state 里，后来任一侧登录只刷新了顶栏（`AUTH_CHANGED_EVENT` 只接到 Workbench 顶栏），不会重拉云端页签。
