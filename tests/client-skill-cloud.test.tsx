@@ -3,9 +3,10 @@
  * 云端库页签（B3）的界面闭环：列包 → 点导入 → 本地出现新技能。
  * 替身里真的拼包、真的走 planSkillPackImport，所以断言的是行为不是编的数字。
  */
-import { afterEach, describe, expect, it } from 'vitest'
-import { fireEvent, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
+import { AUTH_CHANGED_EVENT } from '../src/client/auth/auth-events.ts'
 import { createWorkbenchApi } from '../src/client/api.ts'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
@@ -91,6 +92,24 @@ describe('云端技能库页签（B3）', () => {
     expect(view.container.querySelector('[data-skill-cloud-error="true"]')?.textContent).toContain('服务不可用')
     expect(view.container.querySelector('[data-skill-cloud-empty="true"]')?.textContent).toBe(en.skillCloudEmpty)
     expect(host.skills).toHaveLength(0)
+  })
+
+  // 登出期间云端库留下「还没登录」；重新登录后另一侧广播 AUTH_CHANGED_EVENT，
+  // 面板必须自己重拉，而不是等用户手动点刷新。
+  it('登录态恢复后自动重拉云端技能库，不残留未登录错误', async () => {
+    const host = fakeApi({ cloudPacks: [SUMMARY] })
+    vi.spyOn(host.api, 'listCloudSkillPacks')
+      .mockRejectedValueOnce(new Error('还没登录 threevideo 网站：先登录再拉取云端技能库'))
+    const view = await openCloud(host)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-error="true"]')?.textContent).toContain('还没登录')
+    })
+
+    act(() => { window.dispatchEvent(new Event(AUTH_CHANGED_EVENT)) })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-item="starter"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-skill-cloud-error="true"]')).toBeNull()
   })
 })
 

@@ -8,8 +8,9 @@
  * 域层与宿主决定——界面只把预检结果摆出来（条数、会生成副本的条目、被拒条目），
  * 用户点"确认导入"才真的写。打包是写盘动作，导出后把落盘路径如实显示出来。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
+import { AUTH_CHANGED_EVENT } from '../auth/auth-events.ts'
 import type { WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { SkillKind, SkillRecord } from '../../workbench/skills.ts'
@@ -192,6 +193,32 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       setTeamError(`${t('skillCloudTeamsFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
     }
   }
+
+  /**
+   * 登录态变更（本仓或左下胶囊任一侧登录/登出）后自动重拉云端数据。
+   *
+   * 云端库把「还没登录」当成面板错误留在 state 里；重新登录只刷新顶栏的话，
+   * 这里会一直挂着旧的未登录提示，看起来像技能库没有同步。用 ref 持有最新
+   * 的加载函数，避免事件监听拿到第一帧的闭包。
+   */
+  const cloudReloadRef = useRef<() => void>(() => {})
+  cloudReloadRef.current = () => {
+    // 换账号或登出后旧账号的包、团队与待审列表不能继续当当前结果展示。
+    setCloudPacks([])
+    setCloudSubs([])
+    setTeams([])
+    setSubmissions([])
+    setTeamError(undefined)
+    void loadCloud()
+    void loadTeams()
+    void loadDefinitions(true)
+  }
+  useEffect(() => {
+    if (!cloud) return undefined
+    const onAuthChanged = (): void => { cloudReloadRef.current() }
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged)
+    return () => { window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged) }
+  }, [cloud])
 
   /** 展开 / 收起一份投稿的全文；收起时清掉审核意见，避免串到下一条。 */
   const toggleDetail = async (item: CloudPackSummary): Promise<void> => {
