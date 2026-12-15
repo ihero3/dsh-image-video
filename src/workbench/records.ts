@@ -439,3 +439,52 @@ export function normalizeMediaKind(value: unknown): MediaKind {
   if (value === 'image' || value === 'video' || value === 'audio') return value
   throw new Error('media kind must be "image", "video" or "audio"')
 }
+
+/**
+ * 批量生成任务（两阶段流水线）：一次点击建一条，跨 RPC 保存在工作台里，支持断点续跑。
+ * 阶段 A 先做全局实体提取；阶段 B 逐集处理，一集完成立刻落库。
+ */
+export interface GenerationJob {
+  readonly schemaVersion: number
+  readonly id: string
+  readonly projectId: string
+  readonly createdAt: string
+  readonly updatedAt: string
+  /** 剧本文本哈希，用于幂等判定：同一份剧本不应建两套任务。 */
+  readonly scriptHash: string
+  /** 状态：提取实体中 / 逐集生成中 / 校验中 / 完成 / 取消。 */
+  readonly status: 'preparing' | 'running' | 'reviewing' | 'completed' | 'cancelled'
+  /** 该任务用到的 skillId（用户选的，或内置默认）。 */
+  readonly skillId?: string
+  /** 原文切片快照：阶段 A 定死分集边界，续跑时不再重切。 */
+  readonly slices: readonly GenerationJobSlice[]
+  /** 每集一条处理结果；失败集保留错误信息供重放。 */
+  readonly items: readonly GenerationJobItem[]
+  /** 全部完成后 stage-review 的校验结果（按集号）。 */
+  readonly review?: readonly GenerationJobReview[]
+}
+
+/** 任务里的一集切片：只存必要字段，不重复存整本剧本。 */
+export interface GenerationJobSlice {
+  readonly no: number
+  readonly title: string
+  readonly script: string
+  readonly highlights: readonly string[]
+}
+
+/** 任务里的一集处理状态。 */
+export interface GenerationJobItem {
+  readonly no: number
+  readonly status: 'pending' | 'running' | 'succeeded' | 'failed'
+  readonly episodeId?: string
+  readonly error?: string
+  /** 已重试次数；超过上限进入失败清单。 */
+  readonly attempts: number
+}
+
+/** stage-review 对一集的校验结果。 */
+export interface GenerationJobReview {
+  readonly no: number
+  readonly passed: boolean
+  readonly issues: readonly string[]
+}

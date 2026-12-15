@@ -11,7 +11,7 @@
  * 整篇正文都作为生成剧本的输入。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { TextModelOption, WorkbenchApi } from './api.ts'
+import type { GenerationJobView, TextModelOption, WorkbenchApi } from './api.ts'
 import type { EpisodeRecord } from '../workbench/episodes.ts'
 import {
   MAX_EPISODE_TARGET_SEC, MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS, autoCountsForScript,
@@ -70,6 +70,10 @@ export function PipelineCard(props: PipelineCardProps) {
   /** 取消生成：宿主 RPC 已透传 AbortSignal，这里只负责把信号递下去。 */
   const generateAbort = useRef<AbortController | undefined>(undefined)
   const [generateElapsedSec, setGenerateElapsedSec] = useState(0)
+  /** 批量生成：任务进度（一集完成即更新），失败集可单独重放。 */
+  const [batchJob, setBatchJob] = useState<GenerationJobView | undefined>(undefined)
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [batchReview, setBatchReview] = useState<readonly { no: number; passed: boolean; issues: readonly string[] }[]>([])
   useEffect(() => {
     if (!generatingScript) return
     const started = Date.now()
@@ -250,6 +254,67 @@ export function PipelineCard(props: PipelineCardProps) {
   }
 
   /**
+   * 两阶段批量生成：先建任务（切片），再逐集调用 step——每集完成宿主立即落库，
+   * 界面轮询任务状态即时显示进度。全部完成后调 stage-review 做机械校验。
+   */
+  const runBatchScript = async (resumeJobId?: string, retryNo?: number): Promise<void> => {
+    if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
+    if (script.trim() === '' && resumeJobId === undefined) { setError(t('pipelineGenerateNeedsSource')); return }
+    const controller = new AbortController()
+    generateAbort.current = controller
+    setBatchRunning(true); setError(undefined); setNotice(undefined); setBatchReview([])
+    try {
+      const job = resumeJobId === undefined
+        ? await api.startGenerationJob({
+          projectId,
+          script: cleanScript,
+          ...textModelKey === '' ? {} : (() => {
+            const separator = textModelKey.indexOf('::')
+            return separator > 0
+              ? { provider: textModelKey.slice(0, separator), model: textModelKey.slice(separator + 2) }
+              : {}
+          })(),
+          ...skillId === '' ? {} : { skillId },
+        })
+        : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error('任务不存在') })()
+      setBatchJob(job)
+      // 逐集处理：每次只跑一集，完成即刷新任务快照；失败集保留在 items 里供重放。
+      for (let guard = 0; guard < job.slices.length + 10; guard += 1) {
+        if (controller.signal.aborted) break
+        const fresh = await api.getGenerationJob(job.id)
+        if (fresh === undefined) break
+        setBatchJob(fresh)
+        const todo = retryNo === undefined
+          ? fresh.items.find(item => item.status === 'pending')
+          : fresh.items.find(item => item.no === retryNo && item.status === 'failed')
+        if (todo === undefined) break
+        await api.runGenerationJobStep(
+          { jobId: fresh.id, ...retryNo === undefined ? {} : { retryNo } },
+          controller.signal,
+        )
+        // 指定集重放只跑这一集，不做全队列
+        if (retryNo !== undefined) break
+      }
+      const settled = await api.getGenerationJob(job.id)
+      if (settled === undefined) return
+      setBatchJob(settled)
+      const failed = settled.items.filter(item => item.status === 'failed').length
+      const done = settled.items.filter(item => item.status === 'succeeded').length
+      if (done > 0) {
+        const review = await api.reviewGenerationJob(job.id)
+        setBatchReview(review)
+      }
+      setNotice(`批量完成：成功 ${done} 集，失败 ${failed} 集`)
+    } catch (cause) {
+      if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
+      else setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      generateAbort.current = undefined
+      setBatchRunning(false)
+    }
+  }
+
+  /**
    * 生成设置常驻展开；摘要里数量带括号：自动时写「（自动）」，手填时写「（6）」。
    * 自动模式不回显推算出来的数字——那只是执行时的估算，不是用户选的档位。
    */
@@ -409,6 +474,57 @@ export function PipelineCard(props: PipelineCardProps) {
               </button>
             </>
             : null}
+        </div>
+        {/* 两阶段批量生成：先全局实体，再逐集队列；每集完成即落库并显示进度 */}
+        <div className="iv-plan-row" data-pipeline-batch="true">
+          <button
+            type="button"
+            className="iv-btn iv-btn--ghost iv-btn--sm"
+            data-pipeline-batch-generate="true"
+            disabled={!canGenerate || batchRunning || generatingScript}
+            onClick={() => { void runBatchScript() }}
+          >
+            <Icon name="sparkles" size={13} />
+            {t('pipelineBatchGenerate')}
+          </button>
+          {batchJob === undefined ? null : (
+            <>
+              <span className="iv-meta" data-pipeline-batch-progress="true" role="progressbar">
+                {t('pipelineBatchProgress')
+                  .replace('{done}', String(batchJob.items.filter(item => item.status === 'succeeded').length))
+                  .replace('{total}', String(batchJob.slices.length))
+                  .replace('{failed}', String(batchJob.items.filter(item => item.status === 'failed').length))}
+              </span>
+              {batchRunning ? (
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-pipeline-batch-cancel="true"
+                  onClick={() => { generateAbort.current?.abort() }}
+                >
+                  {t('pipelineGenerateCancel')}
+                </button>
+              ) : null}
+              {batchJob.items.some(item => item.status === 'failed') ? (
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--ghost iv-btn--sm"
+                  data-pipeline-batch-resume="true"
+                  onClick={() => {
+                    const failed = batchJob.items.find(item => item.status === 'failed')
+                    if (failed !== undefined) void runBatchScript(batchJob.id, failed.no)
+                  }}
+                >
+                  {t('pipelinePlanRetry')}
+                </button>
+              ) : null}
+              {batchReview.length > 0 ? (
+                <span className="iv-meta" data-pipeline-batch-review="true">
+                  {t('pipelineBatchReview').replace('{failed}', String(batchReview.filter(review => !review.passed).length))}
+                </span>
+              ) : null}
+            </>
+          )}
           {projectId === undefined || projectId === ''
             ? <span className="iv-meta">{t('pipelineNeedsProject')}</span>
             : null}

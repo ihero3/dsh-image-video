@@ -250,6 +250,12 @@
 | `episodes/update` | `{id,no?,title?,remark?,card?,script?}` | `{episode}`（`no` 可改，按剧集内唯一校验；`script` 可传正文或 `{text}`；`remark:null` 清空备注；`card` 是分集表卡片 `{logline,goal?,conflict?,payoff?,hook?,paywall?}`——`logline` 必填、文本字段上限 200 字、`paywall` 只收布尔，传 `card:null` 清空卡片、不传则不动） |
 | `episodes/remove` | `{id,force?}` | `{removed}`（有归属任务时需 `force`；只删元引用，`outputs` 文件保留） |
 | `episodes/reorder` | `{projectId,order}` | `{episodes}`（集号重编为 0..n-1） |
+| `jobs/start` | `{projectId,script,provider?,model?,skillId?}` | `{job}`（按集标记切片建任务，不调模型；同剧本重复调用返回同一任务） |
+| `jobs/step` | `{jobId,retryNo?,provider?,model?}` | `{item}`（一次只跑一集：出分段分镜→立即落库→写回状态；默认只跑 pending，`retryNo` 才重放失败集） |
+| `jobs/status` | `{jobId}` | `{job?}`（读进度：每集状态、episodeId、失败原因、校验结果） |
+| `jobs/list` | `{projectId}` | `{jobs}`（列出项目任务，供断点续跑） |
+| `jobs/stop` | `{jobId}` | `{job}`（取消任务） |
+| `jobs/review` | `{jobId}` | `{review}`（机械校验：段落缺失/重点未认领/时长越界，写回任务） |
 | `episodes/split` | `{episodeId,provider,model,script?,segments?,imageModel?,videoModel?,skillId?,skillIds?}` | `{episode,created}`（把剧本交给所选文本模型按剧情拆段并逐段落库；`script` 缺省用已保存的正文，`segments` 给定时要求模型严格拆成 1–40 段、多给截断少给不编造；新段继承传入的模型/Skill，并**顺带自动拆出该段分镜**，每镜带上分镜表结构与最终提示词；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；输出不可解析或宿主无文本模型时如实报错，已落库的段保留） |
 | `episodes/generate` | `{projectId,episodeId?,script?,brief?,provider?,model?,episodes?,segments?,shots?,shotDurationSec?,episodeTargetSec?,imageModel?,videoModel?,skillId?,skillIds?}` | `{episodes,warnings?,usedSkillIds?,skillDigest?}`（剧本 → 集 → 分段 → 分镜一次落库；有文本模型时由模型写剧本并拆分，数量缺省 1 集 / 3 段 / 4 镜；**单集目标时长 `episodeTargetSec`（30–300 秒，归一后）按「时长 ÷ 每镜秒数」反推每段镜数并写进提示词，镜头合计与目标偏差 >10% 只进 `warnings`、不改结构**；缺省镜长 4 秒（短剧 3–5 秒预设）；没有模型时按规则拆已有剧本，只有 `brief` 则如实报错；**有文本模型时先跑资产富化再落分镜**（角色/场景/服装/道具提取 → 建资源并写提示词 → 按名称补分镜引用），因此分镜落库时资源库已有新资产可引；没选模型时跳过富化，不脑补引用；每镜尽量写 `shotSize`/`lighting`/`dialogue`/`sound`/`camera`/`blocking`/`finalPrompt`，没有就留空；新建分镜**预填无歧义资源引用**（同名冲突跳过留用户手选）并**按规则生成逐秒帧**，`framesSource:'rule'`；集号从 0 起、段 / 镜顺序 1..n；结果是追加语义，不覆盖已有分段 / 分镜） |
 | `episodes/outline` | `{projectId?,script?,brief?,episodes?,provider?,model?,skillId?,skillIds?}` | `{episodes,warnings,source,usedSkillIds?,skillDigest?}`（**步一分集表**：只出每集 `{title,card}`，不写正文、不分段、不分镜、不落库；`card` 为 `{logline,goal?,conflict?,payoff?,hook?,paywall?}`，`logline` 必填；有模型按剧情切集（`episodes` 显式给出时按该集数），没模型但有剧本按原文「第 N 集」标记 / 句群规则切分并返回 `source:'rules'` + warning（只填标题与梗概），只有 `brief` 又没模型时如实报错；模型输出不可用且有剧本时回落规则并记 warning） |

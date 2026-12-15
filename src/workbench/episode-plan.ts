@@ -308,7 +308,7 @@ export function buildEpisodePlanPrompt(
   const { episodes, segments, shots } = counts
   const source = request.script.trim() === ''
     ? `一句话创意：${request.brief.trim()}`
-    : `已有剧本（可在保持剧情的基础上按集切分）：\n${request.script.trim()}`
+    : `已有剧本（原文逐字保留，只做分层，禁止改写 / 压缩 / 补写）：\n${request.script.trim()}`
   // 手动模式：照填；自动模式：让模型按剧情定，但给出防失控的区间。
   const episodeFloor = clampInt(request.minEpisodes ?? 1, 1, MAX_PLAN_EPISODES)
   const countRule = request.manualOverride === true
@@ -321,7 +321,7 @@ export function buildEpisodePlanPrompt(
     ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
     ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
     countRule,
-    '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '每集的 script 字段逐字照抄该集已有剧本原文，一段都不许省略 / 改写 / 压缩；正文由系统最终用原文覆盖，你写的 script 仅作参考。再按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
     '可选：每集再给一张分集表 card（logline 一句话梗概、goal 本集目标、conflict 核心矛盾、payoff 爽点兑现、hook 集尾钩子、paywall 是否付费卡点集）。给了 card 就必须有非空 logline（不超过 40 字），paywall 是布尔值；没有就不给 card，不要编造。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',

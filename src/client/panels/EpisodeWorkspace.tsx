@@ -20,8 +20,9 @@ import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
-  composeFinalPrompt, distributeDurationToShots, episodeDurationSec, shotsDurationSec, withGeneratedFinalPrompt,
-  GENERATED_FINAL_PROMPT_LABELS, MAX_SEGMENT_DURATION_SEC, MIN_SEGMENT_DURATION_SEC, SEGMENT_DURATION_PRESETS,
+  composeFinalPrompt, distributeDurationToShots, episodeDurationSec,
+  shotsDurationSec, withGeneratedFinalPrompt, GENERATED_FINAL_PROMPT_LABELS,
+  MAX_SEGMENT_DURATION_SEC, MIN_SEGMENT_DURATION_SEC, SEGMENT_DURATION_PRESETS,
 } from '../../workbench/episodes.ts'
 import { mergeFramePrompts } from '../../workbench/frame-prompt.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
@@ -134,9 +135,9 @@ const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titl
   { kind: 'costume', titleKey: 'segmentRefCostumes' },
 ]
 
-/** LiblibTV 分镜表的五个结构化字段 + 说话人 + 站位；卡片与表格视图共用同一组键。 */
+/** 分镜表结构化字段；卡片与表格视图共用同一组键（站位/轨迹/说话人）。 */
 const SHOT_META_FIELDS: readonly {
-  readonly key: 'shotSize' | 'lighting' | 'speaker' | 'dialogue' | 'sound' | 'camera' | 'blocking'
+  readonly key: 'shotSize' | 'lighting' | 'speaker' | 'dialogue' | 'sound' | 'camera' | 'blocking' | 'trajectory'
   readonly labelKey: WorkbenchLocaleKey
 }[] = [
   { key: 'shotSize', labelKey: 'shotFieldShotSize' },
@@ -146,6 +147,7 @@ const SHOT_META_FIELDS: readonly {
   { key: 'sound', labelKey: 'shotFieldSound' },
   { key: 'camera', labelKey: 'shotFieldCamera' },
   { key: 'blocking', labelKey: 'shotFieldBlocking' },
+  { key: 'trajectory', labelKey: 'shotFieldTrajectory' },
 ]
 
 /** 分集表的文本字段（顺序与宿主 `EPISODE_CARD_FIELDS` 一致）。 */
@@ -1216,6 +1218,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               ...frames.length === next.frames.length ? {} : { frames },
               finalPrompt: composeFinalPrompt({ ...next, frames }, GENERATED_FINAL_PROMPT_LABELS),
             }
+          }
+          // 角色站位 / 轨迹是提示词的一部分：改动时同步重算最终提示词，供下游生成节点取用。
+          if (patch.blocking !== undefined || patch.trajectory !== undefined) {
+            return { ...next, finalPrompt: composeFinalPrompt(next, GENERATED_FINAL_PROMPT_LABELS) }
           }
           return next
         }),
