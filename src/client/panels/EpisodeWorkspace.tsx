@@ -130,9 +130,9 @@ const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titl
   { kind: 'costume', titleKey: 'segmentRefCostumes' },
 ]
 
-/** LiblibTV 分镜表的五个结构化字段；卡片与表格视图共用同一组键。 */
+/** 分镜表结构化字段；卡片与表格视图共用同一组键（站位 / 轨迹为人工填写的空间约束）。 */
 const SHOT_META_FIELDS: readonly {
-  readonly key: 'shotSize' | 'lighting' | 'dialogue' | 'sound' | 'camera'
+  readonly key: 'shotSize' | 'lighting' | 'dialogue' | 'sound' | 'camera' | 'blocking' | 'trajectory'
   readonly labelKey: WorkbenchLocaleKey
 }[] = [
   { key: 'shotSize', labelKey: 'shotFieldShotSize' },
@@ -140,6 +140,8 @@ const SHOT_META_FIELDS: readonly {
   { key: 'dialogue', labelKey: 'shotFieldDialogue' },
   { key: 'sound', labelKey: 'shotFieldSound' },
   { key: 'camera', labelKey: 'shotFieldCamera' },
+  { key: 'blocking', labelKey: 'shotFieldBlocking' },
+  { key: 'trajectory', labelKey: 'shotFieldTrajectory' },
 ]
 
 /**
@@ -1026,6 +1028,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               ...frames.length === next.frames.length ? {} : { frames },
               finalPrompt: composeFinalPrompt({ ...next, frames }, GENERATED_FINAL_PROMPT_LABELS),
             }
+          }
+          // 角色站位 / 轨迹是提示词的一部分：改动时同步重算最终提示词，供下游生成节点取用。
+          if (patch.blocking !== undefined || patch.trajectory !== undefined) {
+            return { ...next, finalPrompt: composeFinalPrompt(next, GENERATED_FINAL_PROMPT_LABELS) }
           }
           return next
         }),

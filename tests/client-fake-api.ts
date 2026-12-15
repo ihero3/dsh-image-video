@@ -978,6 +978,18 @@ export function fakeApi(options: {
       }
       return { episodes: created }
     },
+    // 批量生成夹具：真实模型调用在宿主；这里给空任务结构，供界面测试渲染。
+    startGenerationJob: async input => ({
+      id: `fake-job-${input.projectId}`, projectId: input.projectId, scriptHash: 'fake', status: 'running' as const,
+      slices: [], items: [],
+    }),
+    runGenerationJobStep: async () => ({ no: 1, status: 'succeeded' as const, attempts: 1 }),
+    getGenerationJob: async () => undefined,
+    listGenerationJobs: async () => [],
+    stopGenerationJob: async jobId => ({
+      id: jobId, projectId: '', scriptHash: 'fake', status: 'cancelled' as const, slices: [], items: [],
+    }),
+    reviewGenerationJob: async () => [],
     // 剧本实体提取夹具：按分区回固定候选，真实提取由宿主调模型完成。
     extractEntities: async input => {
       calls.push('entities/extract')

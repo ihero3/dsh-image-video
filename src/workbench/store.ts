@@ -20,7 +20,7 @@ import {
 } from './records.ts'
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
-import type { ExportPresetRecord, ResourceUsageRecord } from './records.ts'
+import type { ExportPresetRecord, GenerationJob, ResourceUsageRecord } from './records.ts'
 import { appendReviewShare } from './review-package.ts'
 import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
@@ -106,6 +106,8 @@ interface WorkbenchDocument {
    * 同样不进 `timeline.json`——链接不是渲染输入。
    */
   reviewShares: ReviewSharesRecord[]
+  /** 批量生成任务（两阶段流水线），按创建顺序存放。 */
+  generationJobs: GenerationJob[]
 }
 
 /** Facts the store is constructed with. */
@@ -174,7 +176,7 @@ function emptyDocument(): WorkbenchDocument {
   return {
     schemaVersion: WORKBENCH_SCHEMA_VERSION, projects: [], assets: [], tasks: [], resources: [], workflows: [],
     runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
-    reviewShares: [],
+    reviewShares: [], generationJobs: [],
   }
 }
 
@@ -1298,6 +1300,38 @@ export class WorkbenchStore {
    * @returns 该剧集的集。
    * @throws {Error} 剧集不存在时。
    */
+  /** 列出项目的批量生成任务（最新在后）。 */
+  async listGenerationJobs(projectId: string): Promise<GenerationJob[]> {
+    const document = await this.load()
+    this.assertProject(document, projectId)
+    return document.generationJobs.filter(job => job.projectId === projectId)
+  }
+
+  /** 按 id 取任务；不存在返回 undefined。 */
+  async getGenerationJob(jobId: string): Promise<GenerationJob | undefined> {
+    const document = await this.load()
+    return document.generationJobs.find(job => job.id === jobId)
+  }
+
+  /** 按剧本哈希找未完成的任务，用于幂等判定。 */
+  async findActiveGenerationJob(projectId: string, scriptHash: string): Promise<GenerationJob | undefined> {
+    const document = await this.load()
+    return document.generationJobs.find(job => job.projectId === projectId
+      && job.scriptHash === scriptHash
+      && job.status !== 'cancelled')
+  }
+
+  /** 新建或整体替换一条任务（状态更新走这个，简单可靠）。 */
+  async saveGenerationJob(job: GenerationJob): Promise<GenerationJob> {
+    const document = await this.load()
+    this.assertProject(document, job.projectId)
+    const index = document.generationJobs.findIndex(candidate => candidate.id === job.id)
+    if (index >= 0) document.generationJobs[index] = job
+    else document.generationJobs.push(job)
+    await this.save(document)
+    return job
+  }
+
   async listEpisodes(projectId: string): Promise<EpisodeRecord[]> {
     const document = await this.load()
     this.assertProject(document, projectId)
@@ -1806,6 +1840,9 @@ export class WorkbenchStore {
       // 链接只做形状层过滤：`reviewUrl` 不是字符串的条目留着也没用，读到界面还得再防一遍
       reviewShares: (raw.reviewShares ?? []).filter(record => typeof record?.timelineId === 'string'
         && Array.isArray(record.shares)),
+      // 批量生成任务：旧工作台没有这个字段，缺就当空
+      generationJobs: (raw.generationJobs ?? []).filter(record => typeof record?.id === 'string'
+        && Array.isArray(record.slices) && Array.isArray(record.items)),
     }
   }
 

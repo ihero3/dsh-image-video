@@ -674,9 +674,11 @@ export type WorkbenchLocaleKey =
   | 'skillKindDirector'
   | 'skillKindReverse'
   | 'skillKindProduction'
+  | 'skillKindStage'
   | 'skillKindDirectorDesc'
   | 'skillKindReverseDesc'
   | 'skillKindProductionDesc'
+  | 'skillKindStageDesc'
   | 'skillImportLabel'
   | 'skillImportPlaceholder'
   | 'skillImportAction'
@@ -1240,6 +1242,9 @@ export type WorkbenchLocaleKey =
   | 'pipelineAutoCountsHint'
   | 'pipelineSummaryCount'
   | 'pipelineGenerate'
+  | 'pipelineBatchGenerate'
+  | 'pipelineBatchProgress'
+  | 'pipelineBatchReview'
   | 'pipelineGeneratingScript'
   | 'pipelineGenerateNeedsSource'
   | 'pipelineShotsCount'
@@ -1635,6 +1640,8 @@ export type WorkbenchLocaleKey =
   | 'shotFieldDialogue'
   | 'shotFieldSound'
   | 'shotFieldCamera'
+  | 'shotFieldBlocking'
+  | 'shotFieldTrajectory'
   | 'shotFieldFinalPrompt'
   | 'shotComposePrompt'
   | 'shotComposeDone'
@@ -1679,6 +1686,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineAutoCountsHint: 'Auto counts are estimated from script length (or recommended by the text model when selected) — still editable afterwards',
   pipelineSummaryCount: '({value})',
   pipelineGenerate: 'Generate script',
+  pipelineBatchGenerate: 'Batch generate (episode queue)',
+  pipelineBatchProgress: 'Episode {done}/{total} (failed {failed})',
+  pipelineBatchReview: 'Review: {failed} episodes need attention',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
   pipelineShotsCount: 'shots',
@@ -2488,9 +2498,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillKindDirector: 'Director library',
   skillKindReverse: 'Reverse library',
   skillKindProduction: 'Production library',
+  skillKindStage: 'Stage skills',
   skillKindDirectorDesc: 'Prompt → professional storyboard',
   skillKindReverseDesc: 'Image / short clip → editable prompt',
   skillKindProductionDesc: 'Script → episodes, segments, shots and entity setup',
+  skillKindStageDesc: 'Per-stage skills: planning, storyboard, assets and review',
   skillImportLabel: 'Import skill',
   skillImportPlaceholder: 'Local path, or https://…/skill.json',
   skillImportAction: 'Import',
@@ -3305,6 +3317,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldDialogue: 'Dialogue',
   shotFieldSound: 'Sound',
   shotFieldCamera: 'Camera',
+  shotFieldBlocking: 'Character blocking',
+  shotFieldTrajectory: 'Character trajectory',
   shotFieldFinalPrompt: 'Final prompt',
   shotComposePrompt: 'Compose final prompt',
   shotComposeDone: 'Final prompt composed',
@@ -3465,6 +3479,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineAutoCountsHint: '自动：按剧本文字长度推算这三个数量（选了文本模型则由模型推荐），填好后仍可手动修改',
   pipelineSummaryCount: '（{value}）',
   pipelineGenerate: '生成剧本',
+  pipelineBatchGenerate: '批量生成（逐集队列）',
+  pipelineBatchProgress: '第 {done}/{total} 集（失败 {failed}）',
+  pipelineBatchReview: '校验：{failed} 集需人工复核',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',
   pipelineShotsCount: '个分镜',
@@ -4274,9 +4291,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillKindDirector: '导演库',
   skillKindReverse: '逆向库',
   skillKindProduction: '制作库',
+  skillKindStage: '环节技能库',
   skillKindDirectorDesc: '提示词 → 专业分镜',
   skillKindReverseDesc: '图片 / 短视频 → 可编辑提示词',
   skillKindProductionDesc: '剧本 → 分集分段分镜与实体设定',
+  skillKindStageDesc: '分环节技能：分集规划 / 分镜调度 / 人物场景 / 成稿校验',
   skillImportLabel: '导入技能',
   skillImportPlaceholder: '本地路径，或 https://…/skill.json',
   skillImportAction: '导入',
@@ -4974,6 +4993,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldDialogue: '对白/旁白',
   shotFieldSound: '音效',
   shotFieldCamera: '运镜',
+  shotFieldBlocking: '角色站位',
+  shotFieldTrajectory: '角色轨迹',
   shotFieldFinalPrompt: '最终提示词',
   shotComposePrompt: '合成最终提示词',
   shotComposeDone: '最终提示词已合成',

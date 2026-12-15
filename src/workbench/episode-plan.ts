@@ -198,7 +198,7 @@ export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?
   const { episodes, segments, shots } = countsOf(request)
   const source = request.script.trim() === ''
     ? `一句话创意：${request.brief.trim()}`
-    : `已有剧本（可在保持剧情的基础上按集切分）：\n${request.script.trim()}`
+    : `已有剧本（原文逐字保留，只做分层，禁止改写 / 压缩 / 补写）：\n${request.script.trim()}`
   // 手动模式：照填；自动模式：让模型按剧情定，但给出防失控的区间。
   const episodeFloor = clampInt(request.minEpisodes ?? 1, 1, MAX_PLAN_EPISODES)
   const countRule = request.manualOverride === true
@@ -212,7 +212,7 @@ export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?
     ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
     ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
     countRule,
-    '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '每集的 script 字段逐字照抄该集已有剧本原文，一段都不许省略 / 改写 / 压缩；正文由系统最终用原文覆盖，你写的 script 仅作参考。再按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
     '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',

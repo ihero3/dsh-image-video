@@ -11,7 +11,7 @@
  * @module dsh-image-video/workbench/skill-cloud
  */
 import { buildSkillPack, type SkillPack, type SkillPackPromptEntry, type SkillPackSkillEntry, type SkillPackWorkflowEntry } from './skill-pack.ts'
-import type { SkillKind } from './skills.ts'
+import { SKILL_KINDS, type SkillKind } from './skills.ts'
 
 /** 云端包列表里的一条（列表端点不返回成员，只给元数据）。 */
 export interface CloudPackSummary {
@@ -217,8 +217,9 @@ function definitionFrom(raw: unknown, path: string): CloudDefinition {
   const item = record(raw, path)
   const slug = text(item.slug ?? item.id, `${path}.slug`)
   const kind = text(item.kind, `${path}.kind`)
-  if (kind !== 'director' && kind !== 'reverse' && kind !== 'production') {
-    throw new Error(`云端技能库返回的 ${path}.kind 不是 director / reverse / production`)
+  // 用统一的类型表校验，避免新增 kind 时漏改这里（production 曾因硬编码漏改导致下拉为空）
+  if (!SKILL_KINDS.includes(kind as SkillKind)) {
+    throw new Error(`云端技能库返回的 ${path}.kind 不是 ${SKILL_KINDS.join(' / ')}`)
   }
   const sourceUrl = optionalText(item.sourceUrl, `${path}.sourceUrl`)
   const labels = item.labels === undefined || item.labels === null
@@ -228,7 +229,7 @@ function definitionFrom(raw: unknown, path: string): CloudDefinition {
       .map(label => label.trim()))]
   return {
     slug,
-    kind,
+    kind: kind as SkillKind,
     name: text(item.name, `${path}.name`),
     description: optionalText(item.description, `${path}.description`) ?? '',
     prompt: text(item.prompt, `${path}.prompt`),

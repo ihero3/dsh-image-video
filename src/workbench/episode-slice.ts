@@ -127,3 +127,40 @@ export function highlightsRule(highlights: readonly string[]): string {
     listed,
   ].join('\n')
 }
+
+/**
+ * 把剧本正文按空行切成段落（去掉空行与首尾空白）。
+ * 用于"段落覆盖清单"：原文的每一段都必须在产出里被交代。
+ */
+export function splitParagraphs(script: string): readonly string[] {
+  return script.split(/\n\s*\n/u).map(part => part.trim()).filter(part => part !== '')
+}
+
+/**
+ * 段落覆盖清单：给模型列出原文每一段的首句，要求逐段落到镜头里。
+ * 与 highlightsRule 互补——后者只管引号内容，这里管无引号的叙事段落
+ * （如「白玉堂救颜查散」），防止模型改写正文时整段省略。
+ */
+export function paragraphCoverageRule(script: string): string {
+  const paragraphs = splitParagraphs(script)
+  if (paragraphs.length === 0) return ''
+  const firstSentenceOf = (paragraph: string): string => paragraph.split(/[。！？\n]/u)[0]?.trim() ?? ''
+  const listed = paragraphs.map((para, index) => `${index + 1}. ${firstSentenceOf(para)}…`).join('\n')
+  return [
+    '本集原文共 ' + paragraphs.length + ' 段，每一段都要有镜头覆盖，不许整段省略：',
+    listed,
+    '正文（script 字段）必须逐字保留原文全文，不得改写、压缩或补写；集 / 段 / 镜只是给它分层。',
+  ].join('\n')
+}
+
+/**
+ * 检查产出正文是否覆盖了原文的每一段：某段的代表句整体缺席就算漏段。
+ * @returns 漏掉的段落原文（按出现顺序），全部覆盖时返回空数组。
+ */
+export function missingParagraphs(originalScript: string, producedScript: string): readonly string[] {
+  const produced = producedScript.replace(/\s+/gu, '')
+  return splitParagraphs(originalScript).filter(paragraph => {
+    const key = paragraph.split(/[。！？]/u)[0]?.replace(/\s+/gu, '') ?? ''
+    return key !== '' && !produced.includes(key)
+  })
+}

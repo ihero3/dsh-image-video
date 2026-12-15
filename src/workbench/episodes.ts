@@ -121,6 +121,10 @@ export interface ShotRecord {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  /** 角色站位：本镜内角色的画面位置与朝向（静态布局）。 */
+  readonly blocking?: string
+  /** 角色轨迹：本镜内角色的移动路径（随时间的走位）。 */
+  readonly trajectory?: string
   /** 合成后的最终提示词：由结构化字段 + 逐秒帧 + 两段提示词拼出，界面不再露出，供下游视频节点用。 */
   readonly finalPrompt?: string
   /** 逐秒关键帧（1..durationSec）：自动生成但手改永久保留。 */
@@ -502,6 +506,8 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const dialogue = normalizeShotMeta(entry.dialogue, '对白/旁白')
     const sound = normalizeShotMeta(entry.sound, '音效')
     const camera = normalizeShotMeta(entry.camera, '运镜')
+    const blocking = normalizeShotMeta(entry.blocking, '角色站位')
+    const trajectory = normalizeShotMeta(entry.trajectory, '角色轨迹')
     const finalPrompt = normalizePromptText(entry.finalPrompt)
     const durationSec = normalizeSegmentDuration(entry.durationSec)
     const frames = normalizeShotFrames(entry.frames, durationSec)
@@ -525,6 +531,8 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...dialogue === '' ? {} : { dialogue },
       ...sound === '' ? {} : { sound },
       ...camera === '' ? {} : { camera },
+      ...blocking === '' ? {} : { blocking },
+      ...trajectory === '' ? {} : { trajectory },
       ...finalPrompt === '' ? {} : { finalPrompt },
       ...frames.length === 0 ? {} : { frames },
       ...framesSource === undefined ? {} : { framesSource },
@@ -560,6 +568,8 @@ export interface FinalPromptLabels {
   readonly dialogue: string
   readonly sound: string
   readonly camera: string
+  readonly blocking: string
+  readonly trajectory: string
   readonly imagePrompt: string
   readonly videoPrompt: string
   /** 可选：逐秒帧与微调补充；老数据没有时合成结果逐字节不变。 */
@@ -574,6 +584,8 @@ export interface FinalPromptSource {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  readonly blocking?: string
+  readonly trajectory?: string
   readonly imagePrompt: string
   readonly videoPrompt: string
   readonly finalPrompt?: string
@@ -593,6 +605,8 @@ export const GENERATED_FINAL_PROMPT_LABELS: FinalPromptLabels = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
+  blocking: '角色站位',
+  trajectory: '角色轨迹',
   imagePrompt: '分镜提示词',
   videoPrompt: '视频提示词',
   frames: '逐秒关键帧',
@@ -620,6 +634,8 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.dialogue, shot.dialogue)
   append(labels.sound, shot.sound)
   append(labels.camera, shot.camera)
+  append(labels.blocking, shot.blocking)
+  append(labels.trajectory, shot.trajectory)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
   if (shot.frames !== undefined && shot.frames.length > 0) {

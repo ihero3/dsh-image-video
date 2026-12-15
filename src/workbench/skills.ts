@@ -17,10 +17,10 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 
 /** 技能库类型：生成分镜用 director，逆向提示词用 reverse，全流程制作规划用 production。 */
-export type SkillKind = 'director' | 'reverse' | 'production'
+export type SkillKind = 'director' | 'reverse' | 'production' | 'stage'
 
 /** 三类技能库的固定顺序（界面按这个顺序排标签页）。 */
-export const SKILL_KINDS: readonly SkillKind[] = ['director', 'reverse', 'production']
+export const SKILL_KINDS: readonly SkillKind[] = ['director', 'reverse', 'production', 'stage']
 
 /** 单条技能清单的 schema 版本。 */
 export const SKILL_SCHEMA_VERSION = 1
@@ -188,7 +188,70 @@ const BUILTIN_PRODUCTION: readonly BuiltinSkill[] = [
 ]
 
 /** 内置技能全集。 */
-const BUILTINS: readonly BuiltinSkill[] = [...BUILTIN_DIRECTOR, ...BUILTIN_REVERSE, ...BUILTIN_PRODUCTION]
+const BUILTIN_STAGE: readonly BuiltinSkill[] = [
+  {
+    id: 'builtin-stage-plan',
+    kind: 'stage',
+    name: '分集规划师',
+    description: '分集钩子、冲突、爽点与重点认领；点「生成剧本」时分集阶段默认使用。',
+    prompt: [
+      '你是短剧分集规划师，只负责分集，不管分镜与画面。',
+      '一、给了「第 N 集」标记就严格按标记分集，每集只用该集内容，不跨集、不压缩、不合并。',
+      '二、没有标记时按剧情转折点分集，每集一个核心冲突与一个结尾钩子。',
+      '三、每集写 hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（爽点兑现），具体到一个事件，不写空话。',
+      '四、重点认领：提示词列出的原文重点（引号里的诗句 / 对白 / 关键情节）逐条落到本集，可以改写措辞，但不得整条丢掉。',
+      '五、集标题取剧情要点，不写「第几集」前缀；集号由系统分配，不要给。',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-stage-storyboard',
+    kind: 'stage',
+    name: '分镜调度师',
+    description: '拆分镜、起止画面、转场机位、时长节拍；分镜阶段默认使用。',
+    prompt: [
+      '你是短剧分镜调度师，只负责把定稿剧本拆成镜头，不管分集与人物设定。',
+      '一、按剧情顺序拆段拆镜；每个镜头写清起点 → 动作 → 终点，动作量贴合秒数。',
+      '二、每镜给 shot、imagePrompt、videoPrompt、durationSec（2-15 秒整数）、beats（action/dialogue 及秒数，之和等于 durationSec）、shotSize、lighting、dialogue、sound、camera、transition（切 / 淡入 / 淡出 / 叠化）、setting（内景 / 外景 / 内外景）、time（日 / 夜 / 黄昏 / 黎明）、finalPrompt。没有的字段留空，不要编造。',
+      '三、转场、内外景、日夜必须逐镜标明；同一场景的光照方向与色调保持一致。',
+      '四、运镜写清动法与起止落点；固定镜头直接写「固定」，不硬凑。',
+      '五、同一动作不要拆成两个镜头；同一段内时长不要全部相同；镜头之间动作顺接、不跳轴。',
+      '六、重点认领：原文重点逐条落到镜头，不得整条丢掉，也不许把一句拆成两个残缺镜头。',
+      '七、只输出 JSON，不要 Markdown 代码块与前后缀；台词用中文引号「」或‘’，避免破坏 JSON。',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-stage-assets',
+    kind: 'stage',
+    name: '人物场景造型师',
+    description: '人物服饰道具、场景、锁定词与一致性；素材提取阶段默认使用。',
+    prompt: [
+      '你是短剧人物场景造型师，只负责角色 / 服装 / 道具 / 场景的设定，不管分集与分镜。',
+      '一、角色分三层写：固定本体（五官骨相、永久特征、体态）跨镜不变；阶段状态（服装、妆发、光线时段、道具归属）标明起止；单镜动作（景别、视线、哪只手）不写进设定。',
+      '二、外貌禁用「年轻漂亮」这类空话，写到正侧背都能认人；每个角色生成正 / 侧 / 背三视图描述。',
+      '三、道具带尺度参照（如「巴掌大的铜镜」），标明状态变化（完好 / 破损 / 被谁持有）。',
+      '四、场景写清空间布局与机位角度；内外景、日夜、主光方向分开标。',
+      '五、为反复出现的角色 / 场景 / 道具写锁定词——能原样贴进提示词的固定短语；同一对象只用一个说法，不换措辞。',
+      '六、只输出结构化条目，字段名用中文，不要 Markdown 代码块与前后缀。',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-stage-review',
+    kind: 'stage',
+    name: '成稿校验师',
+    description: '跨镜头一致性、重点是否丢失的结构化自检；可选环节。',
+    prompt: [
+      '你是短剧成稿校验师，只做检查，不改写内容。',
+      '一、逐条检查原文重点是否被认领：整条丢失或被拆成两个残缺镜头都要报出镜号。',
+      '二、检查同一角色的外貌描述在各镜是否一致（锁定词有没有被换说法、漏写、用代词）。',
+      '三、检查转场、内外景、日夜是否逐镜标明；同一场景光照方向是否一致。',
+      '四、检查时长：单镜是否在 2-15 秒、同一段是否全等长、beats 秒数之和是否等于 durationSec。',
+      '五、只输出发现的问题清单（镜号 + 问题描述），没有问题时明确说「通过」，不要输出 JSON 以外的解释文字。',
+    ].join('\n'),
+  },
+]
+
+/** 内置技能全集。 */
+const BUILTINS: readonly BuiltinSkill[] = [...BUILTIN_DIRECTOR, ...BUILTIN_REVERSE, ...BUILTIN_PRODUCTION, ...BUILTIN_STAGE]
 
 /** 构造选项。 */
 export interface SkillLibraryOptions {

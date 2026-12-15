@@ -31,6 +31,8 @@ export const STORYBOARD_PROMPT_LABELS = {
   dialogue: '对白/旁白',
   sound: '音效',
   camera: '运镜',
+  blocking: '角色站位',
+  trajectory: '角色轨迹',
   frames: '逐秒关键帧',
   assetRefs: '资产引用',
   prompt: '提示词',
@@ -73,6 +75,8 @@ export function composeStoryboardPrompt(params: PromptParams): string {
   append(STORYBOARD_PROMPT_LABELS.dialogue, 'dialogue')
   append(STORYBOARD_PROMPT_LABELS.sound, 'sound')
   append(STORYBOARD_PROMPT_LABELS.camera, 'camera')
+  append(STORYBOARD_PROMPT_LABELS.blocking, 'blocking')
+  append(STORYBOARD_PROMPT_LABELS.trajectory, 'trajectory')
   append(STORYBOARD_PROMPT_LABELS.frames, 'frames')
   append(STORYBOARD_PROMPT_LABELS.assetRefs, 'assetRefs')
   // 提示词字段本身已经是可直接送模型的文本（同步时会带上「分镜提示词/视频提示词」标签），

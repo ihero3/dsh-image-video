@@ -112,6 +112,7 @@ import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
 import type { RenderRegistry } from '../media/render-registry.ts'
 import {
   normalizeMediaKind, normalizeProjectName, normalizeResourceKind, normalizeResourceName,
+  WORKBENCH_SCHEMA_VERSION, type GenerationJob, type GenerationJobItem, type GenerationJobReview,
   type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
@@ -121,10 +122,11 @@ import { prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults
 import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
 import {
   DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS, DEFAULT_PLAN_SHOT_SEC,
+  MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC,
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion, parseEpisodePlan, planEpisodesByRules,
   type EpisodePlanEpisode, type EpisodePlanRequest, type EpisodePlanShot,
 } from '../workbench/episode-plan.ts'
-import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
+import { highlightsRule, isHighlightClaimed, missingParagraphs, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory, type ExtractItem,
 } from '../workbench/entity-extract.ts'
@@ -783,6 +785,30 @@ async function resolveProductionSkillStack(
   return await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
 }
 
+/**
+ * 环节技能解析：用户显式选了 skillId 就用它（用户优先），没选则用该环节的内置 stage 技能。
+ * 这样界面上不选技能时，分集 / 分镜 / 提取仍能各用各的专用规则。
+ * @param defaultSkillId - 该环节默认的内置 stage 技能 id。
+ */
+/**
+ * 决定某环节用哪个 skillId：用户显式选了就用用户的，否则用该环节默认 stage 技能。
+ * 抽成纯函数便于测试"用户优先 / 没选回退"这条关键规则。
+ */
+export function stageSkillId(payload: unknown, defaultSkillId: string): string {
+  const chosen = optionalText(payload, 'skillId')
+  return chosen !== undefined && chosen !== '' ? chosen : defaultSkillId
+}
+
+async function resolveSkillForStage(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  defaultSkillId: string,
+): Promise<{ readonly prompt?: string; readonly warning?: string }> {
+  // 用远端的技能栈 API 按 id 解析内置 stage 技能（保持与新多技能协议兼容）。
+  const resolution = await resolveSkillStack(skillLibraryFor(deps), { skillIds: [stageSkillId(payload, defaultSkillId)] }, { kind: 'stage' })
+  return { prompt: resolution.prompt, warning: resolution.warnings.join('；') || undefined }
+}
+
 /** 需要让浏览器半边按 code 分支（如 409 冲突三选一）时，用这个错误保留 code 与附加数据。 */
 class WorkbenchEndpointError extends Error {
   constructor(
@@ -1111,10 +1137,15 @@ async function draftEpisodePlan(
   if (choice === undefined || llm === undefined) {
     throw new Error('请先配置文本模型，再生成剧本')
   }
-  // 制作技能正文注入生成剧本提示词；技能不可用时只给 warning，不阻断。
-  // 同一条生成链路只在入口解析一次，避免同一条跳过原因重复上报。
-  const skill = skillStack ?? await resolveProductionSkillStack(deps, payload, warnings ?? [])
-  /** 一次模型调用：只发一段提示词，返回纯文本。逐集与整稿两条路径共用。 */
+  // 制作技能正文注入生成剧本提示词；同一条链路只在入口解析一次，避免跳过原因重复上报。
+  const base = skillStack ?? await resolveProductionSkillStack(deps, payload, warnings ?? [])
+  // 没显式选技能时，把内置分集规划师与分镜调度师的正文并进来（不额外增加调用）。
+  const requestedIds = (payload as Record<string, unknown>).skillIds
+  const chosen = (optionalText(payload, 'skillId') ?? '') !== '' || (Array.isArray(requestedIds) && requestedIds.length > 0)
+  const stageExtra = chosen ? [] : await Promise.all(['builtin-stage-plan', 'builtin-stage-storyboard'].map(id =>
+    resolveSkillStack(skillLibraryFor(deps), { skillIds: [id] }, { kind: 'stage' })))
+  const stageText = stageExtra.map(s => s.prompt ?? '').filter(t => t !== '').join('\n')
+  const combinedSkillPrompt = [base.prompt ?? '', stageText].filter(t => t !== '').join('\n')
   const callPlanModel = async (prompt: string): Promise<string> => {
     const prepared = await llm.prepareCall(
       { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
@@ -1173,15 +1204,24 @@ async function draftEpisodePlan(
             : { ...fallback, script: [fallback.script, ...missing].filter(t => t.trim() !== '').join('\n') }
         }
         try {
+          // 重点清单 + 段落覆盖清单一并下发：前者护引号内容，后者护无引号的叙事段落。
+          const coverage = [
+            highlightsRule(slice.highlights),
+            paragraphCoverageRule(slice.script),
+          ].filter(text => text !== '').join('\n')
           const raw = await callPlanModel(buildEpisodePlanPrompt(
-            sliceRequest, skill.prompt, highlightsRule(slice.highlights),
+            sliceRequest, combinedSkillPrompt, coverage,
           ))
           const planned = parseEpisodePlan(raw, sliceRequest)
           const episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
-          // 重点认领校验：原文引号内容若在解析结果里整体缺席，追加到本集正文并留痕，
-          // 保证「留诗」这类关键句不会被模型改写时顺手丢掉。允许改写措辞，按关键词覆盖判定。
-          return claimHighlights(episode, slice.highlights, warnings, slice.no)
+          // 正文由代码填原文，不让模型写——从根上杜绝改写丢段 / 结尾截断。
+          const withOriginal = { ...episode, script: slice.script }
+          const missing = missingParagraphs(slice.script, episode.script)
+          if (missing.length > 0) {
+            warnings?.push(`第 ${slice.no} 集模型正文漏了 ${missing.length} 段，已用原文覆盖补齐`)
+          }
+          return claimHighlights(withOriginal, slice.highlights, warnings, slice.no)
         } catch (error) {
           return fallbackForSlice(error instanceof Error ? error.message : String(error))
         }
@@ -1197,7 +1237,7 @@ async function draftEpisodePlan(
       return episodes
     }
     // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
-    const raw = await callPlanModel(buildEpisodePlanPrompt(request, skill.prompt))
+    const raw = await callPlanModel(buildEpisodePlanPrompt(request, combinedSkillPrompt))
     return parseEpisodePlan(raw, request)
   } catch (error) {
     // 有剧本就还能按规则拆；只有创意时只能如实报错，不编造内容
@@ -1261,6 +1301,134 @@ async function generateEpisodesWithAssets(
       ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
     },
   }
+}
+
+// ── 两阶段批量生成任务 ────────────────────────────────────────────────
+// start：代码按标记切片建任务；step：一次 RPC 只跑一集，完成即落库；review：机械校验。
+
+/** 简单字符串哈希（FNV-1a）：只用于幂等判定，不用于安全用途。 */
+function scriptFingerprint(script: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < script.length; index += 1) {
+    hash ^= script.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16)
+}
+
+/** 建批量任务：切片 + 幂等检查，不调模型。 */
+async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Promise<GenerationJob> {
+  const projectId = text(payload, 'projectId')
+  const script = text(payload, 'script')
+  const slices = sliceScriptByEpisodes(script)
+  if (slices === undefined || slices.length < 2) {
+    throw new Error('批量生成需要至少两个「第 N 集」标记')
+  }
+  const fingerprint = scriptFingerprint(script)
+  const existing = await deps.store.findActiveGenerationJob(projectId, fingerprint)
+  if (existing !== undefined) return existing
+  const stamp = new Date().toISOString()
+  const chosenSkill = optionalText(payload, 'skillId')
+  const job: GenerationJob = {
+    schemaVersion: WORKBENCH_SCHEMA_VERSION,
+    id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    projectId,
+    createdAt: stamp,
+    updatedAt: stamp,
+    scriptHash: fingerprint,
+    status: 'running',
+    ...chosenSkill === undefined || chosenSkill === '' ? {} : { skillId: chosenSkill },
+    slices: slices.map(slice => ({
+      no: slice.no, title: slice.title, script: slice.script, highlights: slice.highlights,
+    })),
+    items: slices.map(slice => ({ no: slice.no, status: 'pending', attempts: 0 })),
+  }
+  return deps.store.saveGenerationJob(job)
+}
+
+/** 处理一集：模型出分段分镜 → 落库 → 写回任务状态。一次 RPC 只跑一集。 */
+async function runGenerationJobStep(
+  deps: WorkbenchRpcDeps,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<GenerationJobItem> {
+  const jobId = text(payload, 'jobId')
+  const job = await deps.store.getGenerationJob(jobId)
+  if (job === undefined) throw new Error(`任务 ${jobId} 不存在`)
+  if (job.status === 'cancelled') throw new Error('任务已取消')
+  // 默认只取 pending 集；失败集进入"死信清单"，只有界面显式指定 retryNo 才重放，
+  // 避免无限自动重试（对应死信队列的 redrive 语义）。
+  const retryNo = optionalNumber(payload, 'retryNo')
+  const next = retryNo === undefined
+    ? job.items.find(item => item.status === 'pending')
+    : job.items.find(item => item.no === retryNo && item.status === 'failed')
+  if (next === undefined) return job.items[job.items.length - 1]!
+  const slice = job.slices.find(candidate => candidate.no === next.no)
+  if (slice === undefined) throw new Error(`任务里没有第 ${next.no} 集的切片`)
+
+  const mark = async (patch: Partial<GenerationJobItem>): Promise<GenerationJobItem> => {
+    const updatedItem: GenerationJobItem = { ...next, ...patch }
+    const items = job.items.map(item => item.no === next.no ? updatedItem : item)
+    const updated: GenerationJob = { ...job, items, updatedAt: new Date().toISOString() }
+    await deps.store.saveGenerationJob(updated)
+    return updatedItem
+  }
+
+  await mark({ status: 'running', attempts: next.attempts + 1 })
+  try {
+    const singlePayload = {
+      ...(payload as Record<string, unknown>),
+      script: slice.script,
+      ...next.episodeId === undefined ? {} : { episodeId: next.episodeId },
+    }
+    const warnings: string[] = []
+    const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
+    if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!])
+    const episodeId = records[0]?.id
+    if (episodeId === undefined) throw new Error('本集落库失败')
+    return mark({ status: 'succeeded', episodeId, error: undefined })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return mark({ status: 'failed', error: message })
+  }
+}
+
+/** 全部完成后用 stage-review 的规则做机械校验（不调模型）。 */
+async function reviewGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Promise<readonly GenerationJobReview[]> {
+  const jobId = text(payload, 'jobId')
+  const job = await deps.store.getGenerationJob(jobId)
+  if (job === undefined) throw new Error(`任务 ${jobId} 不存在`)
+  const reviews: GenerationJobReview[] = []
+  for (const item of job.items) {
+    if (item.status !== 'succeeded' || item.episodeId === undefined) continue
+    const episode = await deps.store.getEpisode(item.episodeId)
+    const slice = job.slices.find(candidate => candidate.no === item.no)
+    if (episode === undefined || slice === undefined) continue
+    const issues: string[] = []
+    const script = episode.script?.text ?? ''
+    if (missingParagraphs(slice.script, script).length > 0) issues.push('正文有段落缺失')
+    for (const highlight of slice.highlights) {
+      if (!isHighlightClaimed(highlight, script)) issues.push(`重点未认领：${highlight.slice(0, 20)}`)
+    }
+    for (const board of episode.storyboards) {
+      for (const shot of board.shots) {
+        const sec = shot.durationSec
+        if (typeof sec === 'number' && (sec < MIN_AI_SHOT_SEC || sec > MAX_AI_SHOT_SEC)) {
+          issues.push(`第 ${shot.order} 镜时长 ${sec} 秒越界`)
+        }
+      }
+    }
+    reviews.push({ no: item.no, passed: issues.length === 0, issues })
+  }
+  const allDone = job.items.every(item => item.status === 'succeeded')
+  const updated: GenerationJob = {
+    ...job, review: reviews,
+    status: allDone ? 'completed' : job.status,
+    updatedAt: new Date().toISOString(),
+  }
+  await deps.store.saveGenerationJob(updated)
+  return reviews
 }
 
 /**
@@ -1646,10 +1814,11 @@ async function extractEntities(
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
   if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再提取')
-  // 角色提取选的 Skill 真正参与提示词：技能不可用时不阻断，按内置口径提取
+  // 实体提取：远端多技能栈优先，没选技能时用内置人物场景造型师兜底
   const composed = precomposedSkillPrompt(payload)
   const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
-  const skill = { prompt: composed ?? stack?.prompt }
+  const fallback = composed === undefined && stack?.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-assets') : undefined
+  const skill = { prompt: composed ?? stack?.prompt ?? fallback?.prompt }
   const extra = [optionalText(payload, 'instructions'), skill.prompt]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join('\n')
@@ -2650,6 +2819,23 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 剧本 → 集 → 分段 → 分镜：一次生成整棵结构并落库（每级都能再手动增删）。
     case 'episodes/generate':
       return await generateEpisodesWithAssets(deps, payload, signal)
+    // 两阶段批量生成：start 建任务、step 跑一集、status 读进度、stop 取消、review 机械校验
+    case 'jobs/start':
+      return { job: await startGenerationJob(deps, payload) }
+    case 'jobs/step':
+      return { item: await runGenerationJobStep(deps, payload, signal) }
+    case 'jobs/status':
+      return { job: await deps.store.getGenerationJob(text(payload, 'jobId')) }
+    case 'jobs/list':
+      return { jobs: await deps.store.listGenerationJobs(text(payload, 'projectId')) }
+    case 'jobs/stop': {
+      const job = await deps.store.getGenerationJob(text(payload, 'jobId'))
+      if (job === undefined) throw new Error('任务不存在')
+      const stopped: GenerationJob = { ...job, status: 'cancelled', updatedAt: new Date().toISOString() }
+      return { job: await deps.store.saveGenerationJob(stopped) }
+    }
+    case 'jobs/review':
+      return { review: await reviewGenerationJob(deps, payload) }
     // 生成剧本后的资产富化：提取角色 / 场景 / 服装 / 道具 → 建资源并写提示词 → 按分镜补引用（只产文本，不出图）
     case 'episodes/enrich-assets':
       return await enrichEpisodeAssets(deps, payload, signal)
@@ -3799,8 +3985,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const resources = await deps.store.listResources(projectId)
       const target = optionalNumber(payload, 'shots')
       const choice = optionalModelChoice(payload)
-      const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
-      const skillWarnings = [...skill.warnings]
+      const stack = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
+      const fallback = stack.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-storyboard') : undefined
+      const skill = { ...stack, prompt: stack.prompt ?? fallback?.prompt, warnings: [...stack.warnings, ...(fallback?.warning === undefined ? [] : [fallback.warning])] }
       if (choice !== undefined) {
         try {
           const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
@@ -3816,7 +4003,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             referencedResourceIds: referencedResourceIds(modelPlan.shots, resources),
             source: 'model' as const,
             entities: modelPlan.library,
-            warnings: skillWarnings,
+            warnings: skill.warnings,
           }
         } catch (error) {
           const fallback = planStoryboard({
@@ -3830,7 +4017,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           return {
             ...fallback,
             source: 'rules' as const,
-            warnings: [...skillWarnings, `文本模型拆解失败：${error instanceof Error ? error.message : String(error)}；已回落到规则拆解`],
+            warnings: [...skill.warnings, `文本模型拆解失败：${error instanceof Error ? error.message : String(error)}；已回落到规则拆解`],
           }
         }
       }
@@ -3871,7 +4058,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
       if (caller === undefined) throw new Error('当前宿主未提供文本模型服务，无法局部重拆')
       const entities = readEntityLibrary(field(payload, 'entities'))
-      const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
+      const stack = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
+      const fallback = stack.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-storyboard') : undefined
+      const skill = { ...stack, prompt: stack.prompt ?? fallback?.prompt, warnings: [...stack.warnings, ...(fallback?.warning === undefined ? [] : [fallback.warning])] }
       const next = await replanStoryboardShot(caller, {
         script,
         shots,

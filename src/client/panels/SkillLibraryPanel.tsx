@@ -31,11 +31,12 @@ export interface SkillLibraryPanelProps {
   readonly projectId?: string
 }
 
-/** 三个库的展示顺序与文案键。 */
+/** 四个库的展示顺序与文案键。 */
 const KIND_META: Record<SkillKind, { readonly label: WorkbenchLocaleKey; readonly desc: WorkbenchLocaleKey }> = {
   director: { label: 'skillKindDirector', desc: 'skillKindDirectorDesc' },
   reverse: { label: 'skillKindReverse', desc: 'skillKindReverseDesc' },
   production: { label: 'skillKindProduction', desc: 'skillKindProductionDesc' },
+  stage: { label: 'skillKindStage', desc: 'skillKindStageDesc' },
 }
 
 export function SkillLibraryPanel(props: SkillLibraryPanelProps) {

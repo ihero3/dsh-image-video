@@ -740,6 +740,32 @@ export interface GenerateEpisodesResult {
   readonly skillDigest?: string
 }
 
+/** 两阶段批量生成：传给界面的任务快照类型（与宿主 records 保持一致）。 */
+export interface GenerationJobView {
+  readonly id: string
+  readonly projectId: string
+  readonly scriptHash: string
+  readonly status: 'preparing' | 'running' | 'reviewing' | 'completed' | 'cancelled'
+  readonly slices: readonly { readonly no: number; readonly title: string }[]
+  readonly items: readonly {
+    readonly no: number
+    readonly status: 'pending' | 'running' | 'succeeded' | 'failed'
+    readonly episodeId?: string
+    readonly error?: string
+    readonly attempts: number
+  }[]
+  readonly review?: readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[]
+}
+
+/** 批量任务输入：剧本由界面整本传入，宿主按标记切片。 */
+export interface GenerationJobInput {
+  readonly projectId: string
+  readonly script: string
+  readonly provider?: string
+  readonly model?: string
+  readonly skillId?: string
+}
+
 /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数。 */
 export interface SuggestEpisodeCountsInput {
   readonly script: string
@@ -1114,6 +1140,18 @@ export interface WorkbenchApi {
   splitEpisode: (input: SplitEpisodeInput) => Promise<SplitEpisodeResult>
   /** 生成剧本结构：剧本/创意 → 集 → 分段 → 分镜（追加落库，不覆盖已有内容）。 */
   generateEpisodes: (input: GenerateEpisodesInput, signal?: AbortSignal) => Promise<GenerateEpisodesResult>
+  /** 两阶段批量生成：建任务（切片，不调模型）。 */
+  startGenerationJob: (input: GenerationJobInput) => Promise<GenerationJobView>
+  /** 跑一集，完成立即落库；前端逐集调用直到没有 pending/failed。 */
+  runGenerationJobStep: (input: { readonly jobId: string; readonly provider?: string; readonly model?: string; readonly retryNo?: number }, signal?: AbortSignal) => Promise<GenerationJobView['items'][number]>
+  /** 读任务进度（断点续跑用）。 */
+  getGenerationJob: (jobId: string) => Promise<GenerationJobView | undefined>
+  /** 列出项目任务。 */
+  listGenerationJobs: (projectId: string) => Promise<readonly GenerationJobView[]>
+  /** 取消任务（当前集跑完后停止）。 */
+  stopGenerationJob: (jobId: string) => Promise<GenerationJobView>
+  /** 全部完成后机械校验。 */
+  reviewGenerationJob: (jobId: string) => Promise<readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[]>
   /** 生成剧本后的资产自动富化：提取角色/场景/服装/道具 → 建资源写提示词 → 按分镜补引用（不出图）。 */
   enrichEpisodeAssets: (input: EnrichEpisodeAssetsInput, signal?: AbortSignal) => Promise<EnrichEpisodeAssetsResult>
   /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数（不落库）。 */
@@ -1785,6 +1823,15 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       await backfillEpisodeShots(result.episodes)
       return { ...result, episodes: result.episodes.map(normalizeEpisode) }
     },
+    startGenerationJob: async input => (await call<{ job: GenerationJobView }>('jobs/start', { ...input })).job,
+    runGenerationJobStep: async (input, signal) => {
+      const result = await call<{ item: GenerationJobView['items'][number] }>('jobs/step', { ...input }, signal)
+      return result.item
+    },
+    getGenerationJob: async jobId => (await call<{ job: GenerationJobView | undefined }>('jobs/status', { jobId })).job,
+    listGenerationJobs: async projectId => (await call<{ jobs: readonly GenerationJobView[] }>('jobs/list', { projectId })).jobs,
+    stopGenerationJob: async jobId => (await call<{ job: GenerationJobView }>('jobs/stop', { jobId })).job,
+    reviewGenerationJob: async jobId => (await call<{ review: readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[] }>('jobs/review', { jobId })).review,
     enrichEpisodeAssets: (input, signal) =>
       call<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
     suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
