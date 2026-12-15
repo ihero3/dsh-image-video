@@ -1,3 +1,152 @@
+## 真机验收日（插件，2026-12-14）：宿主点验 + 覆盖率实跑 + 强调门禁，顺带修一个级联回归
+
+按上一轮收口，把三件"卡真机"的事做了：重建 `lib/` 后重启宿主（CDP 9222 拉起，加载 `f7e4404` 之后的 bundle），覆盖率真机跑一次，`check:emphasis` 真机跑一次。
+
+- **真机点验**：`F9`（禁用按钮下方给出原因，`data-generate-block="no-episode"`/"Pick an episode first."）与 `N-05`（点开画布 Image generate 节点，检视器出现 `data-workflow-effective-prompt` 卡「Final prompt (exactly what is sent)」，内容是上游合成后的提示词）在真实工作台里都过。`N-07` 校验带镜号 / `P1-7` 字幕预设一键套用需要先有分镜数据 / 字幕条，本集是空态（付费生成才会播种），本轮**未能触发**，不谎报。截图存 `.workbuddy/screenshots/real-*.png`。
+- **覆盖率实跑**：`pnpm exec vitest run --coverage --maxWorkers=2 --retry=0` → **2259 通过 / 9 跳过 / 0 失败**（308 文件，582s）；statements 85.12 / branches 74.4 / functions 85.86 / lines 88.54，全部高于阈值 83/72/83/86，与 12-13 基线一致，**不抬阈值**。这已是当天唯一一次全量，符合"一天一次"约定。
+- **真机抓到并修复一个真实级联回归**：`check:emphasis`（用 Playwright `connectOverCDP` 连到运行中的宿主，而非 dev server）报 busy 按钮 `opacity=0.55`。定位：`modern-theme.ts` 的 `.iv .iv-btn:disabled{opacity:.55}` 特异性 (0,2,1) 压过基础表 `.iv-btn--acc.iv-btn--busy{opacity:1}` (0,2,0)，而主题层自己的 busy 覆盖只写了 background/color 没写 opacity——生成中按钮因此**看着像禁用/坏掉**，正是 F8 要消灭的观感。修法：主题层 busy 规则补 `opacity:1`（特异性升到 0,3,0），`MODERN_THEME_VERSION` → `2026-12-14.1`；`tests/client-modern-theme.test.tsx` 加一条级联契约（钉住 `.iv .iv-btn:disabled{opacity:.55}` 与 busy 覆盖体含 `opacity:1`，防以后一方被改回去）。修完热重载宿主，真机复测 busy opacity=1，通过。
+- **强调门禁的探针漂移也一并修**：`check:emphasis.mjs` 原用 `.iv-create-title` / `.iv-create textarea` 选择器，快速创作 v1.2 之后 DOM 已换成 `.iv-create-tabs` / `.iv-quick-create textarea.iv-input`（实高 101.9px，本就达标），另 `border-left===3` 在 dpr=1.5 的真机里 plain 3px 会算成 2.667px。改为：标题用离屏探针量类名样式（不依赖 DOM 恰好渲染该节点）、提示词选择器兼容新旧、border 断言拿同页 3px 参照元素比对。修完 light/dark 各 10/10 硬断言全过。
+- **验证**：typecheck 0 错；定向 `client-modern-theme` + `client-design-system` 63/63；`tsdown` + `check:bundle` 绿（总产物 raw 2,254,430 / gzip 518,752，93%/93%）。改动文件：`src/client/modern-theme.ts`、`tests/client-modern-theme.test.tsx`、`scripts/check-emphasis.mjs`。
+
+## 修复：生成按钮禁用时说清原因（F9，插件，2026-12-13）
+
+生图 / 生视频是快速创作页唯一的主按钮。它过去在四种情况下被禁用，界面只把按钮调成 42% 灰，**一个字都不说**——用户看到的是"坏了"，不是"少了个前提"。`UI-POLISH-PLAN2` 的 F9 一直挂在"尚未落地"，当初的理由是「需新增文案键，入口预算紧（余 2,486 B）」；该约束已随 N5 延迟字典落地消失（入口现 raw 34,167 / gzip 11,019，且新界面 key 有 `tests/client-i18n.test.tsx` 门禁防其混进入口字典），本轮补上。
+
+- **判定抽成纯函数**：新增 `src/workbench/generate-guard.ts` 的 `generateBlockReason`，优先级 `rewriting > no-episode > busy-other > no-prompt`。它与两个按钮的 `disabled` 表达式读同一套条件（`rewritingPrompt` / `activeId` / `generating` / `generatePrompt.trim()`），杜绝"按钮灰着却不给理由"或"能点却说不能点"这种两套口径。
+- **生成中的按钮不解释**：`generating === 自身` 时返回 `undefined`——此刻按钮已经变成「取消生成」，再挂一句"为什么不能点"只会让人以为不能取消。
+- **界面**：两个按钮区各在下方渲染一行 `data-generate-block`（`role="status"`，读屏能播报），文案四态：`正在按技能改写提示词，改完会自动解锁。` / `先选一个剧集。` / `视频正在生成，取消或等它跑完再来。` / `先写提示词。`；原因消失时该行撤掉（不占位）。
+- **文案映射用显式 Record**：`GENERATE_BLOCK_KEYS` 是 `Record<GenerateBlockReason, WorkbenchLocaleKey>`，新增原因漏配会直接编译失败，不靠字符串拼 key。
+- **验证**：typecheck 0 错；`tests/generate-guard.test.ts` 7 例（就绪无原因 / 空与全空白算没写 / 未选剧集优先于空提示词 / 改写压过其它 / 互斥 / 自身生成中不解释 / 两按钮各自作答）、`tests/client-generate-block.test.tsx` 3 例（空提示词显示原因 / 写完立即撤掉 / 视频在跑时生图页说互斥且运行中那个不解释），定向 75/75。
+
+
+## 功能：字幕预设一键套到全部字幕（P1-7「套用」这一跳，插件，2026-12-13）
+
+竞品差距分析里最后一项没动的就是 P1-7（快速创作包装层），它的范围写明「整条复用现成能力，只补接线与**一处套用按钮**，不新增端点、不新增生成调用」——这是唯一能本地零付费验证的切口。但「起稿 → 一键成片计划」那条接线对应的正是此前（F-17）按用户要求移除的 `PipelinePlanPanel` 折叠入口，**没有重新挂上**；本轮取另一半：成片预设的「套用」。
+
+- **问题**：一集几十条字幕，样式预设只在「选中某条字幕」的检视器里出现——想统一描边，得逐条点几十次。
+- **域层**：`src/workbench/clip-effects.ts` 新增 `subtitlePresetOf`（反查一条样式属于哪套预设，单条高亮与批量按钮共用这一份判定，避免两处各写一套以后分叉）与 `applySubtitlePresetToClips`（批量套预设，纯函数、不改入参）。
+- **关键取舍——「套预设」而不是「复制整份样式」**：批量只覆盖样式字段，每条字幕的字号 / 位置 / 字体沿用各自的值。若照搬「把这条的样式刷给全部」，用户逐条排好的上/中/下位置会被一起抹平。为此 `applySubtitlePresetToClips` 逐键比较新旧样式：等价片段**原样返回同一个对象**、不进 `changed` 计数。
+- **界面**：字幕片段检视器的预设区加「「描边」套到全部（n）」（`data-timeline-subtitle-preset-all`，套的是**当前这条的预设**，文案随之变化），`title` 写明「只套样式：每条字幕的字号与位置保留」。结果分三种如实回报：`已套用到 n 条` / `…另 m 条本来就是该样式` / `n 条本来就是，没有改动`——既不谎报「全部已更新」，也不让用户看到「点了没反应」。只有一条字幕时不显示该按钮（批量没有意义）。
+- **没做（如实）**：① 起稿入口 → 成片计划的接线（与 F-17 的删除决定冲突，需 owner 明确是否要恢复这类入口）；② 封面/元数据的一次套用（现走发布面板草稿）；③ 响度统一已有独立开关，本轮没有并进同一个动作（避免在时间轴头部再叠一层按钮）。
+- **验证**：typecheck 0 错；`tests/clip-effects.test.ts` +5、新增 `tests/client-timeline-subtitle-preset-all.test.tsx` 3 例，定向 41/41；全量 **2248 通过 / 9 跳过 / 1 失败**——失败是 `tests/requirement-ledger.test.ts`（另一会话把 N-01/N-04 改成 ✅ 却仍留在「明确未做」表里，台账门禁要求 ⛔），与本轮改动无关；`tsdown` + `check:bundle` 绿（入口 raw 34,167 / gzip 11,019，95%/91%；总产物 raw 2,251,363 / gzip 517,719，92%/93%）。另用真实组件 + 真实 CSS 导出 HTML 交系统 Edge 无头截了一张图，确认按钮在真实检视器宽度下不截断、不压叠（临时脚本与产物已删）。
+
+## N-04 解除：审片公网最后一跳改走主站域名（部署/验收，2026-12-13）
+
+owner 说公网窗口可用，让先把 N-04 收掉。查下去发现**根本不需要新子域**——审片业务早已并入主站后端，缺的只是"有人把这条链路在公网上验一遍"。
+
+- **为什么放弃 `review.threevideo.com`**：① 该子域在权威 NS（阿里云 `dns17.hichina.com`）上是 **NXDOMAIN**，记录从来没建过；② 服务器上唯一的 AK 是 `review_storage` 的 OSS 专用 RAM 子账号，调 `alidns DescribeDomainRecords` 直接 `Forbidden.RAM`，本地**加不了记录**。而审片早已并入主站（`src/workbench/review-upload.ts` 头注释：路由在根 `/v1/reviews`，建包走主站登录态）⇒ 再开子域只是多一套证书和解析要维护。改走 `https://www.threevideo.com/review/<id>`。
+- **公网实测（全部 `curl --resolve` 钉到 123.56.241.127，不是本机假 IP）**：审片页 200 且 CSP 已含 **`media-src 'self' https:`**；公开详情返回跨域 presigned `proxyUrl` + 同源 `vttUrl`；预签名视频 `Range: bytes=0-1023` → **206**（`Content-Range: bytes 0-1023/52418`）；字幕 `subtitle.vtt` 200 `text/vtt`；评论 `POST /v1/reviews/:id/notes` → **201** 且回读计数 +1；L2 `GET /v1/projects` → 401 JSON（端点在线、要求登录态）。
+- **9 项协议验收**：复用 `threerouter-sub2api/deploy/l3-review-play.py`（一次性账号 → 建包 → 直传 3.23MB → finalize → 公开详情 → 整段下载 → Range 206 → 字幕同源）跑生产，**9/9 通过**；跑完 `--cleanup`，世对象与账号全清（reviews/users/teams 残留均为 0）。
+- **新增 `deploy/probe-review-play.mjs`**：CDP 真浏览器探针。**curl 的 206 证明不了 CSP 不拦**——`<video>` 被 `Media load rejected by URL safety check` 挡掉时 curl 一切正常、`readyState` 恒 0。脚本实测 `readyState=4`、`videoWidth/Height=1280×720`、`duration=30`、`error=null`、mp4 两次 206 → `ok:true`。内含两个已踩坑的规避：本机 fake-IP DNS 用 `--resolve` 钉真实 IP；**不 `await video.play()`**（媒体未就绪时永久 pending），改为轮询 + seek 证明可拖动。
+- **遗留（待 owner 决定，未动生产）**：旧独立服务 `p2-3.service`（`127.0.0.1:8088`）+ `/etc/nginx/conf.d/zz-p2-3-review.conf`（`server_name review.threevideo.com`）已成死配置，因该子域 NXDOMAIN 不会被任何公网请求命中；收法写在 runbook 里。
+
+## ASR 502 根因定位 + 错误带网关请求号（插件，2026-12-13）
+
+owner 决定「三家独立 provider Key / 界面点验可忽略」，N-01 据此收口 ✅；余下真能推进的是 ASR——手上这把 Key 有效，直接用真机把 502 打清楚了。
+
+- **根因（此前只知"上游 502"）**：`POST /v1/audio/transcriptions` 在**任何 model**（`whisper-1` / `gpt-4o-transcribe` / `whisper-large-v3` / `sensevoice-v1`）下都以 **~66ms** 返回 `502 {"error":{"message":"Audio file request failed","type":"api_error"}}`；空表单与缺 model 分别正确返回 `400 file field is required` / `400 model is required`（路由与校验正常）；1 秒静音 WAV 与 63KB MP3 结果相同；`GET /v1/models` 的 23 个模型里**没有任何转写模型**（只有 `speech-2.8-hd` / `qwen-audio-3.1-tts-*` 等 TTS）。⇒ **网关侧转写通道未配置**，与模型选择、文件格式、本地代码无关。502 由网关自己的 `nginx/1.30.4` 直返，带 `X-Request-Id`。
+- **`src/http-client.ts`**：`GenerationError` 新增可选 `requestId`（响应头 `X-Request-Id`），`classifyHttpError` 增加可选入参并在 401/403/429/409/5xx/模型不可用/兜底七处透传；`request` / `requestFull` / `requestBinary` / `requestMultipart` / 下载五条路径全部带该头。**新增字段是加法，不改任何既有错误语义与重试行为。**
+- **`src/media/asr.ts`**：`explainAsrUpstreamError` 在 502 文案里输出「网关请求号（X-Request-Id）：…」，并新增一句判据——「若换任何 model 都是同样 502、且几十毫秒内返回，说明网关侧转写通道未配置，需联系服务商开通」，避免用户反复换模型白试。**`retryTimes: 0` 不重试硬口径继续保持不变**（按时长计费、502 属提交状态未知）。
+- **`docs/外部阻塞项-runbook.md`**：N-03 换成完整证据表（7 组探针）+ 三条判据 + **可直接复制发送的工单模板**（含两组真实 `X-Request-Id`、排除过程、最小复现命令）；N-02 段落改为「实验后判死」并写明将来何种情况可重开。台账 N-01 ✅、N-03 补根因、N-02 判死。
+- **验证**：typecheck 0 错；定向 `tests/asr-service.test.ts` **16/16**（新增 1 例：502 带 `X-Request-Id` 时报错含单号并透传 `requestId`；纯函数断言补 requestId 保留）。
+- 真机本轮**零新增扣费**（转写全 502，未产生成功计费）。
+- **上服务器查配置，根因定死（2026-12-13）**：网关 `www.threevideo.com` 即 123 上自建 `sub2api`（`/opt/sub2api`，库 `sub2api`）。三层证据——① 接口正常（缺 file/model 回 400），带文件后任何 model ~66ms 回 502；② **6 家上游逐一实测 `/v1/audio/transcriptions` 全失败**（deepseek 404 / lingyuncx 404 `model_not_found` / minimax 404 / threerouter 403 `region_blocked` / aliyun maas 404 空体 / tokenservices 403 无 whisper 权限）；③ `GET /v1/models` 23 个模型无转写模型、`channel_model_pricing` 仅 7 条文本模型、68 账号未声明任何 whisper/paraformer/sensevoice。⇒ **不是通道没开，是没有能转写的上游**；加模型映射或换 model 名均无效。同时发现自有缺陷 `backend/internal/handler/media_gateway_handler.go:176` 把 `err` 丢弃（不落日志、不回传），使「无可用上游（2ms）」与「上游 404（560ms）」在 ops 日志里同形。**owner 表示无可用上游 key ⇒ 暂不发版**，待将来有 key 时把「补上游 + 修错误透出」合并一次发版。
+- **验证口径调整（owner 要求）**：日常只跑 `typecheck` + 定向 vitest，全量一天一次；本轮未跑全量、未 tsdown（本轮在跑的全量已按指示中止）。
+
+## 真机付费验收实测：生图 / 文生视频 / TTS 三项通过（插件，2026-12-13）
+
+owner 授权小额预算并提供 threevideo 网关测试 Key（一次性、不落盘）。按 `docs/真机付费验收清单.md` 真机实跑，先 `GET /v1/models` 确认该分组可用模型再开跑：
+
+- **生图**：`qwen-image-3.0` 同步出图成功，1117.3 KB PNG 可下载；异步端点 404 `async image tasks are not enabled`（未开对象存储），异步幂等用例自动跳过。**坑**：空 body 默认落 `gpt-image-2`，该分组不支持，须显式指定 `model`。
+- **文生视频**：`wan2.2-t2v-plus` → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；`wan2.2-t2v-plus`/`wan2.7-t2v` 在 `VIDEO_DURATION_UNSUPPORTED`，不传 duration。）
+- **TTS 网关绕行**：`speech-2.8-hd` → 62 KB / 3.8s MP3，内含 `MiniMax` AIGC 水印 + `ProduceID`，证明经 threevideo 网关正确路由到 MiniMax 后端。
+- **未跑（如实）**：三家独立 provider Key 切换、三视图连跑对账（单价已知，预期 $0.402）、预算上限超额拦截（需后台设额）、克隆音色、界面点验（重拍一镜 / N17 / 一致性评审）。台账 `N-01` 由 ⛔ 升 🟡（部分跑通，不冒充全部完成）。
+- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、`wan2.2-t2v-plus` 实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
+- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是 `wan2.2-t2v-plus` 不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
+- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型 `wan2.2-t2v-plus`、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
+
+## 决策收口 + ASR 502 明确报错（插件，2026-12-13）
+
+用户「全局待办帮我决策」，owner 已授权小额预算。剩余 8 项按「4 项决定不做 + 4 项卡外部」一次收口，决议固化进 `docs/需求功能台账.md`（N-01~N-04、N-06、N-08~N-10），不留悬置。
+
+- **决定不做（4 项）**：N-06 素材描述建议（按文件名猜误报率高）、N-08 逐秒自动出图（真实计费）、N-09/P2-1 provider 自动降级（换家是换模型重画、破坏一致性，断网时全挂切换只会藏错）、N-10/7.3 Skill 运行时（触发机制与验收口径属产品决策）。
+- **卡外部（4 项）**：N-01 真机付费验收已授权、脚本清单就绪待账号/Key（`docs/真机付费验收清单.md`）；N-02 低清两段式、N-03 ASR 502、N-04 公网 DNS/证书的来源、本地已做到、解除条件与验证步骤见 `docs/外部阻塞项-runbook.md`。
+- **ASR 502 报错纠偏**：原计划"加限次退避"与项目硬口径冲突（转写按时长计费，`retryTimes: 0`，502 属提交状态未知，`http-client.ts` 明确禁止自动重提），撤销该想法。改为新增 `explainAsrUpstreamError`：5xx（尤其 502）包装成「上游网关不可用、本地不自动重试、可手动重试/查端点/换 baseURL」的明确文案，保留 status/code 与服务端原文，标不可重试；401/400 原样返回。`src/media/asr.ts` 主流程与 json 回落两处都接上；`tests/asr-service.test.ts` +4 例（502 文案 / 500·503 / 非 5xx 不误包装 / 纯函数保留 status·code）。**未改不重试口径，不涉及生成计费行为**。
+- 验证：typecheck 0 错；定向 `tests/asr-service.test.ts` 15/15；全量 2240 通过 / 9 跳过 / 0 失败（533s，`--maxWorkers=2 --retry=0`）；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,245,403 / gzip 516,087，92–95%）。
+- 本次为文档 + ASR 文案改动；`lib/` 需 tsdown 重建、宿主重启才加载新 bundle。未提交。
+
+## 新增：生成节点「最终提示词」预览卡（N-05，插件，2026-12-13）
+
+生成节点检视器此前只有一句「上游分镜合成的提示词会拼在这段前面」的提示，用户看不到拼出来到底送了什么；「合成结果」只在卡片上有影响、没有独立预览。现补一张「最终提示词」预览卡，并守住最关键的一条：**预览即执行**。
+
+- 把 runner 里的上游文本合成抽成同源纯函数 `src/workbench/storyboard-prompt.ts` 的 `composeUpstreamPrompt` / `composeGenerationPrompt`：storyboard 取自身属性合成结果、文本类节点取 text/brief、本节点补充词逐行去重后追加。runner 删掉本地重复拼装改调它，画布预览卡也调它——两份文本逐字一致，不会「看着对、送另一套」。
+- `WorkflowCanvas` 加 `effectivePrompt`（读 `record` 这个执行同源事实源，非本地 nodes），生成节点检视器渲染 `data-workflow-effective-prompt` 卡；改上游分镜或本节点 prompt 字段立即同步。`locales.ts` 加 `canvasEffectivePrompt` 中英键，`workbench-style.ts` 加 `.iv-wf-effective*` 样式并 bump `WORKBENCH_STYLE_VERSION`。
+- 真机截图复核发现预览卡首版用 `--iv-monitor` 深黑底 + `--iv-tx2` 文字，浅色主题下**深底深字不可读**；改为 `--iv-panel-2` 面板底 + `--iv-tx` 主文字色，与检视器其余块一致，对比度达标。
+- 纯本地、零花费、无宿主端点变化。voice-synthesize 的上游文本也改用同源函数，行为不变。
+- 验证：typecheck 0 错；定向纯函数 7/7 + runner 15/15 + 画布 43/43；全量 2237 通过 / 9 跳过 / 3 失败（3 例均在 `tests/asr-service.test.ts`，单跑 15/15 过、系并发 flake，与本轮无关）；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,245,257 / gzip 516,013，均 92-95%）。**改动未提交，宿主需重启加载新 bundle。**
+
+## 修复：画布校验问题带镜号（N-07，插件，2026-12-13）
+
+一集多镜时画布上是一排同名「视频生成」节点，校验报「必填参数为空」根本分不出是哪一镜。现在按节点 `params.shotId` 反查当前集分镜序号，问题正文前缀「镜 n / Shot n」；取不到 shotId 或映射时退回节点标签，不编造镜号。
+
+- `src/workbench/storyboard-grid.ts` 加 `shotNumberById`：镜号取 `shot.order` 排序后的 1-based 序号（同号 id 兜底），不是数组下标、不是内部 order 原值（order 可能从 0 起或不连续）。
+- `WorkflowCanvas` 加 `shotNumber` prop，校验渲染按 issue.nodeId 找到节点读 shotId 再查映射；**没有改 `WorkflowIssue` 类型**——nodeId 已在 issue 里、画布已持有节点，加 shotId 字段只会冗余扩散到所有构造点与用例。
+- `Workbench` 从 gridShots 建映射传入，与宫格排序共用口径；`locales.ts` 加 `issueShot` 中英键。
+- 纯展示改动，不进图数据、不影响 `WorkflowIssue` 契约、无宿主端点变化。
+- 验证：typecheck 通过；定向 4/4 + 40/40；全量 304 文件通过 / 5 跳过，2227 通过 / 9 跳过 / 0 失败；tsdown + check:bundle 绿（入口 raw 34,167 / gzip 11,019，总产物 raw 2,240,854 / gzip 514,814，均 92%）。`lib/` 已重建，宿主需重启加载新 bundle。
+
+## 文档收口：竞品差距分析补齐 P1-7 与不追映射表（2026-12-13）
+
+`docs/竞品差距分析-剪映与LibTV-2026-12-04.md` 自主复核后补两处结构性缺口，纯文档、无代码改动：
+
+- 顶部新增「状态复核（2026-12-13）」：14 项工作项当前状态表 + 5 类未完成清单；纠正第一节形态/AI 自动化两行、第三节横切短板、6.2 表、6.3 P2-3/P2-4、7.1/7.3、9.4 的过时表述（P2-3 L1+L2 已上线、P2-4 云端成片库已上线、bundle 欠账已关闭）。
+- 6.2/6.3 新增 **P1-7 快速创作包装层**：只定义「话题/文档起稿 → 已有 P0-2 一键成片 → 套用已有字幕/封面/响度」这一跳，**未立项、无代码、无验收数字**；7.1 状态改为已补。
+- 7.2 映射表逐项给出「已追 / P1-7 范围 / 不追」结论与理由（原为悬置的「评估后决定」），7.4 标为已补齐。剩余缺口：真机/付费验收需 owner 授权、ASR 上游 502 需网关修复、Skill 运行时与自由对话需产品决策。
+
+## 修复：打开目录成功却报「操作失败」（插件，2026-12-11）
+
+用户点技能库「打开目录」后资源管理器已经弹出，界面却提示 `操作失败: 无法唤起文件管理器（explorer）：Command failed: explorer ...`。根因：Windows 的 `explorer` 唤起成功时退出码常为 1，`execFile` 折成 `Command failed` 错误；`revealFile` 早就把这个组合当成功，但 `revealDirectory` 的默认执行器与 catch 分支都没认，于是窗口开了仍报错。
+
+- `src/host/reveal.ts`：抽 `explorerExitOneIsSuccess()` 统一口径——只有 win32 + explorer + 退出码严格等于数字 1 才算成功；默认执行器的 `execFile` 分支与 spawn 分支共用它，`revealDirectory` 的 catch 与 `revealFile` 也共用，避免两边各写一份。其他退出码、ENOENT、字符串 `'1'` 仍如实报失败。
+- 用例：`tests/host-reveal.test.ts` 补注入 runner 的退出码 1 与误判护栏；新增 `tests/host-reveal-exit-code.test.ts` mock `node:child_process`，专测默认执行器（替身 runner 证明不了默认执行器的行为）。真机 `revealDirectory()` 返回 `ok:true`。
+- 验证：typecheck 0 错；定向 9/9；tsdown + check:bundle 绿（入口 raw 34,167 B / gzip 11,019 B，总产物 93%/93%）。**改动尚未提交，宿主进程需重启**才生效。
+
+## 新增：云端技能条目浏览与单条导入（插件，2026-12-11）
+
+云端库此前只列**包**，而生产库里 903 条 liblib.tv 技能是散条（种子没有 packs），界面上一条都看不到——不是导入失败，是缺消费端。本次按「条目浏览 + 分类选择 + 单条导入」补上：
+
+- 协议层 `src/workbench/skill-cloud.ts` 新增 `listCloudDefinitions()`，打 `GET /api/v1/skills/definitions?limit=1000`（上限封顶，服务端目前只有 limit 没有 offset）；逐条校验 kind，标签去重，正文留在 CloudDefinition 里供宿主导入。
+- 宿主 `skills/cloud-definitions` 按登录态缓存整批（换账号必重拉、force 才刷新），**正文不下发到界面**；`skills/cloud-import-definition` 按 slug 从缓存取正文写本地库，同 id 一律生成 `<id>-copy-N`，不覆盖用户改过的版本。新增端点已同步 `docs/API-SURFACE.md`。
+- 云端库页签新增「技能条目」分区：导演/逆向切换、内容类标签 chip（分镜/通用/视频/逆向/封面/文案，按条数排序）、名称/说明/标签搜索、30 条分页、逐条「导入此条」。作者名不占分类 chip（搜索即可命中）；作者标签/director/reverse 已有专门筛选，不重复摆。
+- 用例：`skill-cloud` 协议层 2 例、`host-skill-cloud` 宿主闭环 4 例（URL/token/缓存/force、正文不进界面、单条导入与副本保护、未登录零请求）、`client-skill-cloud` 界面 4 例 + API 端点映射 1 例。中英文案 10 个 key 三处同步；未改样式表，不 bump 版本戳。
+- 验证（2026-12-11 19:45 补）：`pnpm run typecheck` 0 错；定向 61/61（skill-cloud 23 + host-skill-cloud 17 + client-skill-cloud 17 + client-i18n 4）。线上契约探针 `deploy/b6-definitions-probe.py`（www 仓）实测 `GET /api/v1/skills/definitions?limit=1000` 回 907 条 / 10.95 MB，未登录 401，`prompt` 全部非空、kind 仅 director/reverse、labels 均为数组——插件 `definitionFrom()` 的每条假设都被真服务端满足，不是替身自证。`pnpm exec tsdown` 构建成功；`pnpm run check:bundle` 入口 raw 34,167 B（95%）/ gzip 11,019 B（91%）、总产物 93%/93% 绿。全量 vitest 按用户要求本轮跳过；改动尚未提交，宿主未重启（新端点需重启才生效）。
+
+## 修复：窄档紧凑布局改用容器查询（插件，2026-12-11）
+
+台账 §四 L4 / §五 #8：B7 紧凑排版原用整窗 `@media (max-width:768px)`，右栏被拖窄到 320px 时不触发（视口没变窄）。改为 `@container iv-panel (max-width:768px)`——`.iv` 本身是 `container-name:iv-panel` 容器，紧凑规则随**面板宽度**切换。`modern-theme.ts` 的 `.iv-advanced-grid`、`.iv-pane/.iv-btn` 同理改容器查询；引导层 `.ivg-mask`（非 `.iv` 后代、容器查询命中不了）保留整窗断点。容器查询命中不了容器自身，原 `.iv{padding;font-size}` 那条移除（字号由 `--iv-fs-root` 负责）。
+
+验证：`tests/client-theme.test.tsx` 正向断言 `@container iv-panel` 存在、反向断言无整窗 `@media (max-width:768px)`、且块内不含 `.iv{`；`scripts/diagnose-container-query.mjs` 用 Edge headless 在视口恒 1400px 下把面板宽度设成 300/520/720/1000，读 computed style 证明紧凑规则随面板切换（300→`.iv-create` padding 10px + grid 单列，1000→padding 0 + 两列），四档截图存 `artifacts/container-query/`。样式版本戳 `2026-12-11.3` / `2026-12-11.2`。
+
+## 核算：文案 key 预算（插件，2026-12-11）
+
+台账 #9 的「新增 key <25 或先做 N5」中，N5（入口 i18n 延迟字典）已于 2026-11-03 落地：入口字典 `chrome-locales.ts` 固定 5 条壳文案，界面 1607 条 key 随 `client.Workbench.js` chunk 惰性加载。本批（#5/#6/#7）仅新增 2 个界面 key，入口字典未碰。原约束自动解除后，真实风险是界面文案被误加进入口字典顶爆体积——加门禁 `tests/client-i18n.test.tsx`：入口字典 ≤5 且 zh/en 一致、新界面 key 不得混入。入口实测 raw 33,956 B(94%)/gzip 10,990 B(91%)、总产物 92%，均绿。
+
+## 验收：全键盘走完一次创作（插件，2026-12-11）
+
+台账 #7 此前挂 ⛔ 的理由是"缺统一验收、没人跑过"——控件本身（提示词框、ModelPicker、快捷键、焦点陷阱）早就键盘可达。补 `tests/client-keyboard-creation.test.tsx` 2 例端到端跑通：写提示词 → 展开高级块 summary → 选尺寸/模型原生 select → `Cmd/Ctrl+Enter` 生成 → 结果卡「设为参考」→ 再生成，每步断言焦点落在原生控件、生成中禁用后焦点可恢复。落 `docs/R7-键盘创作验收清单.md`（链路/契约属性/焦点可见与无陷阱漏出两条硬要求/验证结果）。无产品代码改动。
+
+## 新增：本次结果来源展示（插件，2026-12-11）
+
+快速创作页「本次结果」卡原先只显示缩略图、不显示是谁生成的。现在 `lastResult` 携带宿主**实际回执**的服务商/模型（图片取 `MediaGenerateResult.provider/model`、视频取 `TaskRecord.provider/model`），结果卡挂一枚 `iv-chip` 来源徽章（`data-result-source`）：有回执显示「来源：<provider> · <model>」，宿主没回报显示「来源未知」——绝不拿激活服务商或选中模型顶替，因为模型路由回退时两者不是同一个。契约 `data-result-source`，新增中英文案 `generateResultSource` / `generateResultSourceUnknown`。回归 `tests/client-result-source.test.tsx` 4 例（图片回执 / 视频账本 / 缺省未知不顶替 / 只有 provider）。
+
+## 修复：生成参数回填不同步 K1/K2/K3（插件，2026-12-11）
+
+快速创作页的尺寸/比例/时长曾由 F1 effect 在 health 到达时把空串「自动」回填成具体默认值，抹掉了自动态：默认值改了已回填的值不跟随（K1）、选回自动后一保存默认值又被吃回（K2）、界面分不清回填值与人选值（K3）。
+
+- **改法**：删掉 F1 回填 effect。字段只由用户下拉改写，空串恒为「自动跟随、非空=人选」；生成请求空串不发该参数、由服务端用最新默认值，天然跟随。新增 `generateParamDisplay()`：摘要行自动态显示「自动（跟随当前生效值）· <当前默认值>」、人选态显示具体值，来源一眼可分（`data-generate-size-summary` / `data-generate-aspect-summary`）。
+- **用例**：`tests/client-generate-param-follow.test.tsx` +3（K1 字段不回填且摘要随默认值 / K2 人选不被改写且选回自动不吃回 / K3 来源可区分）。
+- **验证**：typecheck 0 错；定向 59/59；全量 2186 通过 / 9 跳过（一次 flaky 的平台选择用例单独重跑 8/8 通过）；tsdown + check:bundle 通过，入口 raw 33,956 B（94%）/ gzip 10,990 B（91%）。
+
 ## 修复：成片时长/分辨率一直是 0（插件 + www `e19e0ff66`，2026-12-11）
 
 新增 `tests/live-project-media.test.ts`（真实上传模块打真实生产，默认跳过）后**第一次跑就抓到的缺陷**——本地假服务端永远抓不到，因为假服务端只会回你让它回的东西。

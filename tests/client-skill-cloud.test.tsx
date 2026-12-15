@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
+import { createWorkbenchApi } from '../src/client/api.ts'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { CloudPackBundle, CloudPackSummary } from '../src/workbench/skill-cloud.ts'
@@ -89,6 +90,102 @@ describe('云端技能库页签（B3）', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-skill-cloud-error="true"]')).toBeTruthy() })
     expect(view.container.querySelector('[data-skill-cloud-error="true"]')?.textContent).toContain('服务不可用')
     expect(view.container.querySelector('[data-skill-cloud-empty="true"]')?.textContent).toBe(en.skillCloudEmpty)
+    expect(host.skills).toHaveLength(0)
+  })
+})
+
+describe('云端散条技能（B6）', () => {
+  const DEF_A = {
+    slug: 'libtv-a', kind: 'director' as const, name: '云端分镜助手', description: '把剧本拆成镜头',
+    prompt: '云端正文', version: '1.0.0', origin: 'liblib.tv', labels: ['liblib.tv', '分镜', '作者:张三'],
+  }
+  const DEF_B = {
+    slug: 'libtv-b', kind: 'reverse' as const, name: '云端逆向解析', description: '从画面反推提示词',
+    prompt: '逆向正文', version: '1.0.0', origin: 'liblib.tv', labels: ['liblib.tv', '逆向'],
+  }
+
+  it('按分类筛选后只列对应条目，点导入真的落进本地技能库', async () => {
+    const host = fakeApi({ cloudDefinitions: [DEF_A, DEF_B] })
+    const view = await openCloud(host)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-def-count="true"]')?.textContent)
+        .toBe(en.skillCloudDefCount.replace('{shown}', '2').replace('{total}', '2'))
+    })
+    expect(view.container.querySelector('[data-skill-cloud-def-item="libtv-a"]')).toBeTruthy()
+
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-def-label="分镜"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-def-item="libtv-b"]')).toBeNull()
+    })
+    expect(view.container.querySelector('[data-skill-cloud-def-item="libtv-a"]')).toBeTruthy()
+
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-def-import="libtv-a"]') as HTMLElement)
+    await waitFor(() => { expect(host.importedDefinitions).toEqual(['libtv-a']) })
+    expect(host.skills.map(skill => skill.id)).toEqual(['libtv-a'])
+    expect(host.skills[0]?.prompt).toBe('云端正文')
+    expect(view.container.querySelector('[data-skill-cloud-def-imported="true"]')?.textContent)
+      .toContain(en.skillCloudImportedOne.replace('{name}', '云端分镜助手'))
+  })
+
+  it('搜索按名称 / 标签过滤；超过 30 条可以分页展开', async () => {
+    const many = Array.from({ length: 35 }, (_, index) => ({
+      ...DEF_A, slug: `libtv-${index}`, name: `分镜助手 ${index}`,
+    }))
+    const host = fakeApi({ cloudDefinitions: [...many, DEF_B] })
+    const view = await openCloud(host)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-skill-cloud-def-item]')).toHaveLength(30)
+    })
+    expect(view.container.querySelector('[data-skill-cloud-def-more="true"]')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-def-more="true"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-skill-cloud-def-item]')).toHaveLength(36)
+    })
+
+    const search = view.container.querySelector('[data-skill-cloud-def-search="true"]') as HTMLInputElement
+    fireEvent.change(search, { target: { value: '逆向解析' } })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-def-item="libtv-b"]')).toBeTruthy()
+    })
+    expect(view.container.querySelectorAll('[data-skill-cloud-def-item]')).toHaveLength(1)
+    // 切筛选回到第一页，不会带着上一轮的 60 条 visible 计数。
+    fireEvent.change(search, { target: { value: '' } })
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-skill-cloud-def-item]')).toHaveLength(30)
+    })
+  })
+
+  it('本地已有同 id 时导成副本，保留用户改过的版本', async () => {
+    const host = fakeApi({
+      cloudDefinitions: [DEF_A],
+      skills: [{
+        schemaVersion: 1, id: 'libtv-a', kind: 'director', name: '我改过的版本', description: '',
+        prompt: '本地正文', builtin: false, enabled: true, createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:00Z',
+      }],
+    })
+    const view = await openCloud(host)
+    const button = await waitFor(() => {
+      const found = view.container.querySelector('[data-skill-cloud-def-import="libtv-a"]')
+      expect(found).toBeTruthy()
+      return found as HTMLElement
+    })
+    fireEvent.click(button)
+    await waitFor(() => { expect(host.importedDefinitions).toEqual(['libtv-a']) })
+    expect(host.skills.map(skill => skill.id)).toEqual(['libtv-a', 'libtv-a-copy-1'])
+    expect(host.skills[0]?.prompt).toBe('本地正文')
+    expect(view.container.querySelector('[data-skill-cloud-def-imported="true"]')?.textContent)
+      .toContain(en.skillCloudImportedOneCopy.replace('{name}', '云端分镜助手（导入1）'))
+  })
+
+  it('条目拉取失败把原因摆在分区里，不往本地库写东西', async () => {
+    const host = fakeApi({ cloudDefinitions: [], cloudError: '云端条目不可读' })
+    const view = await openCloud(host)
+    const alert = await waitFor(() => {
+      const found = view.container.querySelector('[data-skill-cloud-definitions-error="true"]')
+      expect(found).toBeTruthy()
+      return found as HTMLElement
+    })
+    expect(alert.textContent).toContain('云端条目不可读')
     expect(host.skills).toHaveLength(0)
   })
 })
@@ -319,5 +416,30 @@ describe('审核投稿（B5）', () => {
       expect(view.container.querySelector('[data-skill-cloud-review-empty="true"]')).toBeTruthy()
     })
     expect(view.container.querySelector('[data-skill-cloud-item="starter"]')).toBeTruthy()
+  })
+})
+
+describe('散条技能 API 端点映射（B6）', () => {
+  it('列表与单条导入走各自端点：force 上行，slug 原样上行', async () => {
+    const calls: { endpoint: string; payload: Record<string, unknown> }[] = []
+    const api = createWorkbenchApi({
+      rpc: {
+        call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+          calls.push({ endpoint, payload })
+          const value = endpoint === 'skills/cloud-definitions'
+            ? { definitions: [], total: 0 }
+            : { skill: { id: 'libtv-a' }, copied: false }
+          return { ok: true, value }
+        },
+      },
+    } as never)
+    await api.listCloudSkillDefinitions()
+    await api.listCloudSkillDefinitions({ force: true })
+    await api.importCloudSkillDefinition({ slug: 'libtv-a' })
+    expect(calls).toEqual([
+      { endpoint: 'skills/cloud-definitions', payload: {} },
+      { endpoint: 'skills/cloud-definitions', payload: { force: true } },
+      { endpoint: 'skills/cloud-import-definition', payload: { slug: 'libtv-a' } },
+    ])
   })
 })

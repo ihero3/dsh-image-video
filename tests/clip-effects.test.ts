@@ -4,9 +4,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  COLOR_PRESETS, KEYFRAME_LIMITS, SUBTITLE_PRESETS, applySubtitlePreset, colorGradeFilters,
-  fitKeyframesToClip, hasTransform, interpolateKeyframes, keyframeExpression, lut3dFilter, maxTransformScale,
-  normalizeColorGrade, normalizeFontFile, normalizeKeyframes, normalizeLutFile,
+  COLOR_PRESETS, KEYFRAME_LIMITS, SUBTITLE_PRESETS, applySubtitlePreset, applySubtitlePresetToClips,
+  colorGradeFilters, fitKeyframesToClip, hasTransform, interpolateKeyframes, keyframeExpression,
+  lut3dFilter, maxTransformScale, normalizeColorGrade, normalizeFontFile, normalizeKeyframes,
+  normalizeLutFile, subtitlePresetOf,
   type ClipKeyframe,
 } from '../src/workbench/clip-effects.ts'
 import { normalizeTimelineTracks, normalizeSubtitleStyle } from '../src/workbench/timeline.ts'
@@ -166,5 +167,65 @@ describe('font family and custom LUT (P1-3)', () => {
     expect(lut3dFilter(undefined)).toEqual([])
     expect(lut3dFilter('/outputs/film.cube')).toEqual(["lut3d=file='/outputs/film.cube'"])
     expect(lut3dFilter("/outputs/it's.cube")).toEqual(["lut3d=file='/outputs/it\\'s.cube'"])
+  })
+})
+
+describe('subtitle preset batch apply (P1-7 套用这一跳)', () => {
+  const clips = [
+    { id: 's1', text: '第一句', startMs: 0, durationMs: 900, style: { fontSize: 44, position: 'top' as const } },
+    { id: 's2', text: '第二句', startMs: 900, durationMs: 900, style: { fontSize: 30, position: 'bottom' as const } },
+    { id: 's3', text: '第三句', startMs: 1800, durationMs: 900 },
+  ]
+
+  it('applies one preset to every clip and keeps each one’s font size and position', () => {
+    const result = applySubtitlePresetToClips(clips, 'outline')
+    expect(result.changed).toBe(3)
+    expect(result.clips.map(clip => clip.style)).toEqual([
+      { fontSize: 44, position: 'top', color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 },
+      { fontSize: 30, position: 'bottom', color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 },
+      { color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 },
+    ])
+    // 入参不被改写（纯函数）
+    expect(clips[0]!.style).toEqual({ fontSize: 44, position: 'top' })
+  })
+
+  it('counts only the clips it actually changed and leaves already-matching ones as-is', () => {
+    const mixed = [
+      { id: 'a', text: 'A', startMs: 0, durationMs: 500, style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 } },
+      { id: 'b', text: 'B', startMs: 500, durationMs: 500 },
+      { id: 'c', text: 'C', startMs: 1000, durationMs: 500, style: { color: '#ffffff' } },
+    ]
+    const result = applySubtitlePresetToClips(mixed, 'outline')
+    expect(result.changed).toBe(2)
+    // 已经是描边的 a 原样返回（同一个对象引用，不重建）
+    expect(result.clips[0]).toBe(mixed[0])
+    expect(result.clips[1]).toMatchObject({ id: 'b', style: { outlineWidth: 4 } })
+    expect(result.clips[2]).toMatchObject({ id: 'c', style: { outlineWidth: 4 } })
+  })
+
+  it('returns the input array untouched when every clip already uses the preset', () => {
+    const same = [{ id: 'a', text: 'A', startMs: 0, durationMs: 500, style: { color: '#ffffff' } }]
+    const result = applySubtitlePresetToClips(same, 'plain')
+    expect(result.changed).toBe(0)
+    expect(result.clips).toBe(same)
+  })
+
+  it('handles an empty track and switching presets clears the previous one', () => {
+    expect(applySubtitlePresetToClips([], 'box')).toEqual({ clips: [], changed: 0 })
+    const outlined = applySubtitlePresetToClips(clips, 'outline').clips
+    const boxed = applySubtitlePresetToClips(outlined, 'box').clips
+    expect(boxed[1]!.style).toMatchObject({ backgroundColor: '#000000', backgroundOpacity: 0.6, boxPadding: 8 })
+    // 描边是上一套留下的，必须清掉（否则底色块外面还挂一圈黑边）
+    expect(boxed[1]!.style?.outlineWidth).toBeUndefined()
+    expect(boxed[1]!.style?.outlineColor).toBeUndefined()
+  })
+
+  it('reads back which preset a style belongs to', () => {
+    expect(subtitlePresetOf(undefined)).toBe('plain')
+    expect(subtitlePresetOf({ color: '#ffffff' })).toBe('plain')
+    expect(subtitlePresetOf({ outlineWidth: 4 })).toBe('outline')
+    // 描边优先：两套字段都在时按描边算，与单条按钮高亮同口径
+    expect(subtitlePresetOf({ outlineWidth: 2, backgroundColor: '#000000' })).toBe('outline')
+    expect(subtitlePresetOf({ backgroundColor: '#000000', backgroundOpacity: 0.6 })).toBe('box')
   })
 })

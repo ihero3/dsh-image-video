@@ -6,6 +6,7 @@
  * 连线可删、**选择状态不进文档**（`R-FLW-1`）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WorkflowCanvas } from '../src/client/WorkflowCanvas.tsx'
 import { en, type WorkbenchLocaleKey } from '../src/client/locales.ts'
@@ -1011,5 +1012,104 @@ describe('节点自定义名与引用缩略图', () => {
     expect(thumb.querySelector('img')?.getAttribute('src')).toContain('hero.png')
     const row = view2.container.querySelector('[data-workflow-ref="e1"]')
     expect(row?.textContent).toContain('主角定妆')
+  })
+})
+
+describe('N-07 校验问题带镜号（同名节点靠镜号区分）', () => {
+  function mountWithShotNumber(shotNumber?: (shotId: string) => number | undefined) {
+    const record: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [
+        { id: 'n1', kind: 'video-generate', position: { x: 0, y: 0 }, params: { shotId: 'shot-7', prompt: '', model: 'm1' } },
+        { id: 'n2', kind: 'video-generate', position: { x: 220, y: 0 }, params: { shotId: 'shot-9', prompt: '', model: 'm1' } },
+        { id: 'n3', kind: 'video-generate', position: { x: 440, y: 0 }, params: { model: 'm1' } },
+      ],
+    }
+    const view = render(<WorkflowCanvas record={record} onChange={() => {}} t={t} shotNumber={shotNumber} />)
+    return view
+  }
+
+  it('有 shotId 且查到镜号时，问题正文前缀「镜 n」', async () => {
+    const view = mountWithShotNumber(shotId => shotId === 'shot-7' ? 3 : shotId === 'shot-9' ? 5 : undefined)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-workflow-issue="missing-required"]').length).toBeGreaterThan(0)
+    })
+    const rows = [...view.container.querySelectorAll('[data-workflow-issue="missing-required"]')]
+      .map(row => row.textContent ?? '')
+    expect(rows.some(text => text.startsWith(en.issueShot.replace('{n}', '3')))).toBe(true)
+    expect(rows.some(text => text.startsWith(en.issueShot.replace('{n}', '5')))).toBe(true)
+    // 两个同名节点靠镜号分开；没有镜号的第三镜退回节点标签，不编造
+    expect(rows.some(text => text.includes(en.nodeVideoGenerate) && !text.includes('Shot'))).toBe(true)
+  })
+
+  it('不传 shotNumber 时退回原文案，不显示镜号', async () => {
+    const view = mountWithShotNumber()
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-workflow-issue="missing-required"]').length).toBeGreaterThan(0)
+    })
+    const rows = [...view.container.querySelectorAll('[data-workflow-issue="missing-required"]')]
+      .map(row => row.textContent ?? '')
+    expect(rows.every(text => !text.includes('Shot '))).toBe(true)
+    expect(rows.some(text => text.includes(en.nodeVideoGenerate))).toBe(true)
+  })
+})
+
+describe('N-05 最终提示词预览卡', () => {
+  function Harness({ initial }: { initial: WorkflowRecord }): JSX.Element {
+    const [record, setRecord] = useState(initial)
+    return <WorkflowCanvas record={record} onChange={setRecord} t={t} />
+  }
+
+  function withPromptGraph(): WorkflowRecord {
+    return {
+      ...makeRecord(),
+      nodes: [
+        { id: 's', kind: 'storyboard', position: { x: 0, y: 0 },
+          params: { shotSize: '近景', prompt: '分镜词' } },
+        { id: 'img', kind: 'image-generate', position: { x: 220, y: 0 },
+          params: { prompt: '分镜词\n额外补一句' } },
+      ],
+      edges: [{ id: 'e1', source: 's', target: 'img' }],
+    }
+  }
+
+  it('生成节点检视器展示最终提示词卡，内容与执行同源（上游合成 + 去重 + 额外词）', async () => {
+    const view = render(<Harness initial={withPromptGraph()} />)
+    const card = view.container.querySelector('[data-workflow-node="image-generate"]') as HTMLElement
+    fireEvent.click(card)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-effective-prompt="true"]')).toBeTruthy()
+    })
+    const body = view.container.querySelector('.iv-wf-effective-body') as HTMLElement
+    expect(body.textContent).toBe('景别：近景\n分镜词\n额外补一句')
+    expect(view.container.textContent).toContain(en.canvasEffectivePrompt)
+  })
+
+  it('改本节点 prompt 字段，预览卡立即同步（不是渲染时的静态快照）', async () => {
+    const view = render(<Harness initial={withPromptGraph()} />)
+    fireEvent.click(view.container.querySelector('[data-workflow-node="image-generate"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-effective-prompt="true"]')).toBeTruthy()
+    })
+    const promptInput = view.container.querySelector('[data-workflow-param="prompt"]') as HTMLTextAreaElement
+    fireEvent.change(promptInput, { target: { value: '分镜词\n改成这句' } })
+    await waitFor(() => {
+      expect((view.container.querySelector('.iv-wf-effective-body') as HTMLElement).textContent)
+        .toBe('景别：近景\n分镜词\n改成这句')
+    })
+  })
+
+  it('非生成节点不显示预览卡', async () => {
+    const record: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: [{ id: 's', kind: 'storyboard', position: { x: 0, y: 0 }, params: { prompt: '分镜词' } }],
+      edges: [],
+    }
+    const view = render(<Harness initial={record} />)
+    fireEvent.click(view.container.querySelector('[data-workflow-node="storyboard"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-inspector-open="true"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-workflow-effective-prompt="true"]')).toBeNull()
   })
 })

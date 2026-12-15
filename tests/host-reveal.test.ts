@@ -5,7 +5,7 @@
  * @module dsh-image-video/tests/host-reveal
  */
 import { describe, expect, it } from 'vitest'
-import { revealCommand, revealDirectory, revealFile, revealFileCommand } from '../src/host/reveal.ts'
+import { explorerExitOneIsSuccess, revealCommand, revealDirectory, revealFile, revealFileCommand } from '../src/host/reveal.ts'
 
 describe('打开本地产物目录（revealDirectory）', () => {
   it('按平台选命令并真的调用执行器', async () => {
@@ -31,6 +31,21 @@ describe('打开本地产物目录（revealDirectory）', () => {
     const result = await revealDirectory('outputs/relative')
     expect(result.ok).toBe(false)
     expect(result.reason).toContain('绝对路径')
+  })
+
+  it('Windows explorer 的退出码 1 算成功，注入执行器也同一口径', async () => {
+    const directory = process.platform === 'win32' ? 'C:\\out' : '/tmp/out'
+    const { command } = revealCommand(directory)
+    const error = Object.assign(new Error('Command failed: explorer'), { code: 1 })
+    const result = await revealDirectory(directory, async () => { throw error })
+    if (explorerExitOneIsSuccess(command, 1)) {
+      expect(result).toEqual({ ok: true, path: directory })
+    } else {
+      expect(result.ok).toBe(false)
+    }
+    expect(explorerExitOneIsSuccess(command, 0)).toBe(false)
+    expect(explorerExitOneIsSuccess(command, '1')).toBe(false)
+    expect(explorerExitOneIsSuccess('cmd', 1)).toBe(false)
   })
 })
 

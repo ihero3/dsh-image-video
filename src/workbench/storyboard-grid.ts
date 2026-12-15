@@ -18,3 +18,16 @@ export function sortGridShots(shots: readonly GridShot[]): GridShot[] {
   return [...shots].sort((left, right) =>
     left.shot.order - right.shot.order || left.shot.id.localeCompare(right.shot.id))
 }
+
+/**
+ * N-07：`shotId → 镜序号`（1-based）。给画布校验问题显示「镜 3」用。
+ *
+ * 序号取**排序后的位置**而不是 `shot.order` 原值——order 可能从 0 起、可能不连续，
+ * 用户理解的「第几镜」是屏幕上的次序，不是内部排序键。空镜头列表返回空 Map，
+ * 查不到的 shotId 由调用方退回原文案，不编造镜号。
+ */
+export function shotNumberById(shots: readonly GridShot[]): ReadonlyMap<string, number> {
+  const map = new Map<string, number>()
+  sortGridShots(shots).forEach((entry, index) => { map.set(entry.shot.id, index + 1) })
+  return map
+}

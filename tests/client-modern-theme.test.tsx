@@ -117,6 +117,18 @@ describe('modern theme coverage', () => {
     expect(WORKBENCH_STYLE).toContain('@media (prefers-reduced-motion:reduce){.iv-node[data-workflow-node-run-status=running]{animation:none}}')
   })
 
+  it('进行中按钮不被主题层 disabled 透明度吃掉（级联特异性必须压过 .iv .iv-btn:disabled）', () => {
+    // 真机 check:emphasis 抓到的回归：基础表 .iv-btn--acc.iv-btn--busy{opacity:1} 是 0,2,0，
+    // 主题层 .iv .iv-btn:disabled{opacity:.55} 是 0,2,1，实测 busy 按钮被压成 0.55 —— 看着像"坏了"。
+    // 主题层自己的 busy 覆盖必须显式带 opacity:1（0,3,0）才能赢回。字符串契约钉住这条级联。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn:disabled{opacity:.55}')
+    const busyRule = '.iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{'
+    const at = MODERN_THEME_STYLE.indexOf(busyRule)
+    expect(at, '主题层缺少 busy 覆盖规则').toBeGreaterThan(-1)
+    const body = MODERN_THEME_STYLE.slice(at, MODERN_THEME_STYLE.indexOf('}', at))
+    expect(body).toContain('opacity:1')
+  })
+
   it('生图/生视频按钮的 hover 与静止态不同（鼠标移上有明确反馈）', () => {
     // primary（生成分镜脚本）与 soft（一键生图/生视频、逐镜生成）都要有独立 hover 规则
     for (const variant of ['primary', 'soft']) {

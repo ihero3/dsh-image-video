@@ -174,6 +174,85 @@ describe('云端技能库宿主端点（B3）', () => {
   })
 })
 
+describe('云端散条技能（B6）', () => {
+  const DEFINITIONS = [
+    {
+      kind: 'director', id: 'libtv-a', slug: 'libtv-a', name: '云端分镜', description: '拆镜头',
+      prompt: '云端正文', version: '1.0.0', origin: 'liblib.tv',
+      sourceUrl: 'https://www.liblib.tv/skill/share?uuid=a', labels: ['liblib.tv', '分镜'],
+    },
+    {
+      kind: 'reverse', id: 'libtv-b', slug: 'libtv-b', name: '云端逆向', description: '',
+      prompt: '逆向正文', version: '1.0.0', origin: 'liblib.tv', labels: ['liblib.tv', '逆向'],
+    },
+  ]
+
+  function definitionsFetch() {
+    return vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes('/skills/definitions')) return response({ skills: DEFINITIONS, total: 2 })
+      throw new Error(`未预期的请求：${String(url)}`)
+    })
+  }
+
+  it('cloud-definitions 只拉一次整批，正文不进界面，force 才重拉', async () => {
+    const fetchImpl = definitionsFetch()
+    const { ok } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await ok<{
+      definitions: { slug: string; name: string; labels: readonly string[]; prompt?: string }[]
+      total: number
+    }>('skills/cloud-definitions')
+    expect(result.total).toBe(2)
+    expect(result.definitions[0]).toMatchObject({ slug: 'libtv-a', labels: ['liblib.tv', '分镜'] })
+    expect(result.definitions[0]?.prompt).toBeUndefined()
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://skill.example.test/api/v1/skills/definitions?limit=1000')
+    expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toMatchObject({ authorization: 'Bearer tok-1' })
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await ok('skills/cloud-definitions')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await ok('skills/cloud-definitions', { force: true })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('单条导入用宿主缓存取正文，同 id 再导生成副本且不覆盖本地改动', async () => {
+    const { ok } = await machine({
+      cloudFetch: definitionsFetch() as unknown as typeof fetch, bearer: 'tok-1',
+    })
+    const first = await ok<{ skill: SkillRecord; copied: boolean }>('skills/cloud-import-definition', { slug: 'libtv-a' })
+    expect(first.copied).toBe(false)
+    expect(first.skill).toMatchObject({
+      id: 'libtv-a', kind: 'director', prompt: '云端正文',
+      source: 'https://www.liblib.tv/skill/share?uuid=a',
+    })
+
+    await ok('skills/save', { kind: 'director', id: 'libtv-a', name: '我改过的版本', prompt: '本地正文' })
+    const second = await ok<{ skill: SkillRecord; copied: boolean }>('skills/cloud-import-definition', { slug: 'libtv-a' })
+    expect(second.copied).toBe(true)
+    expect(second.skill).toMatchObject({ id: 'libtv-a-copy-1', name: '云端分镜（导入1）', prompt: '云端正文' })
+
+    const listed = await ok<{ skills: SkillRecord[] }>('skills/list')
+    expect(listed.skills.find(skill => skill.id === 'libtv-a')?.prompt).toBe('本地正文')
+  })
+
+  it('云端没有这条 slug 就报清楚，不凭空造一条本地技能', async () => {
+    const { ok } = await machine({
+      cloudFetch: definitionsFetch() as unknown as typeof fetch, bearer: 'tok-1',
+    })
+    await expect(ok('skills/cloud-import-definition', { slug: 'not-there' })).rejects.toThrow('云端没有这条技能')
+    const listed = await ok<{ skills: SkillRecord[] }>('skills/list')
+    expect(listed.skills.filter(skill => !skill.builtin)).toEqual([])
+  })
+
+  it('没登录不发请求，错误直接说去登录', async () => {
+    const fetchImpl = definitionsFetch()
+    const { handler } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: undefined })
+    const result = await handler('skills/cloud-definitions', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.message).toContain('先登录')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+})
+
 describe('投稿与团队（B5）', () => {
   it('cloud-submit 把本地包投到 /skills/submit，本地库一个字节都不改', async () => {
     const pack = buildSkillPack({

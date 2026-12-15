@@ -23,6 +23,10 @@ export type WorkbenchLocaleKey =
   | 'generateHeading'
   | 'generatePromptLabel'
   | 'generatePromptPlaceholder'
+  | 'generateBlockRewriting'
+  | 'generateBlockNoEpisode'
+  | 'generateBlockBusyOther'
+  | 'generateBlockNoPrompt'
   | 'generateImage'
   | 'generateVideo'
   | 'generating'
@@ -69,6 +73,15 @@ export type WorkbenchLocaleKey =
   | 'projectSyncRevisions'
   | 'projectSyncRevisionsEmpty'
   | 'projectSyncError'
+  | 'projectSyncErrorLine'
+  | 'projectSyncErrConflict'
+  | 'projectSyncErrTooLarge'
+  | 'projectSyncErrForbidden'
+  | 'projectSyncErrUserNotFound'
+  | 'projectSyncErrProjectNotFound'
+  | 'projectSyncErrMissingField'
+  | 'projectSyncErrInvalidField'
+  | 'projectSyncErrInternal'
   | 'projectSyncClose'
   | 'projectSyncColField'
   | 'projectSyncColYours'
@@ -90,6 +103,14 @@ export type WorkbenchLocaleKey =
   | 'projectMediaCopied'
   | 'projectMediaDelete'
   | 'projectMediaDeleted'
+  | 'projectMediaErrQuota'
+  | 'projectMediaErrTooLarge'
+  | 'projectMediaErrBadName'
+  | 'projectMediaErrNotUploaded'
+  | 'projectMediaErrStorageUnavailable'
+  | 'projectMediaErrorLine'
+  | 'projectMediaErrNotFound'
+  | 'projectMediaErrForbidden'
   | 'saveSaved'
   | 'saveSaving'
   | 'saveDirty'
@@ -385,6 +406,7 @@ export type WorkbenchLocaleKey =
   | 'issueSelfLoop'
   | 'issuePort'
   | 'issueRequired'
+  | 'issueShot'
   | 'validationOk'
   | 'validationTitle'
   | 'issueFocusHint'
@@ -408,6 +430,7 @@ export type WorkbenchLocaleKey =
   | 'canvasPickHint'
   | 'canvasNoParams'
   | 'canvasGeneratePromptHint'
+  | 'canvasEffectivePrompt'
   | 'canvasShotActiveFor'
   | 'canvasSelfLoop'
   | 'nodeCreativeInput'
@@ -705,6 +728,16 @@ export type WorkbenchLocaleKey =
   | 'skillCloudFailed'
   | 'skillCloudSubscribed'
   | 'skillCloudOutdated'
+  | 'skillCloudDefinitionsTitle'
+  | 'skillCloudDefinitionsDesc'
+  | 'skillCloudCategoryAll'
+  | 'skillCloudDefSearchPlaceholder'
+  | 'skillCloudDefEmpty'
+  | 'skillCloudDefCount'
+  | 'skillCloudDefMore'
+  | 'skillCloudImportOne'
+  | 'skillCloudImportedOne'
+  | 'skillCloudImportedOneCopy'
   | 'skillCloudSubscribeFailed'
   | 'skillCloudSubmitLabel'
   | 'skillCloudSubmitPlaceholder'
@@ -919,6 +952,8 @@ export type WorkbenchLocaleKey =
   | 'generateVideoResolution'
   | 'generateModelCatalogUnavailable'
   | 'generateResultTitle'
+  | 'generateResultSource'
+  | 'generateResultSourceUnknown'
   | 'generateResultView'
   | 'generateResultAsReference'
   | 'generateResultDismiss'
@@ -1031,6 +1066,11 @@ export type WorkbenchLocaleKey =
   | 'subtitlePreset_plain'
   | 'subtitlePreset_outline'
   | 'subtitlePreset_box'
+  | 'subtitlePresetApplyAll'
+  | 'subtitlePresetApplyAllHint'
+  | 'subtitlePresetApplyAllDone'
+  | 'subtitlePresetApplyAllDoneSame'
+  | 'subtitlePresetApplyAllNoop'
   | 'subtitleOutline'
   | 'subtitleOutlineColor'
   | 'subtitleBackground'
@@ -1732,7 +1772,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncPaneTitle: 'Cloud sync',
   projectSyncDesc: 'Metadata mirror only — synced is not backed up. Your local series stays the source of truth.',
   projectSyncNoProject: 'Pick a series first.',
-  projectSyncSignedOut: 'Not signed in to www.threevideo.com — local editing keeps working, sync is disabled.',
+  projectSyncSignedOut: 'Not signed in to the threevideo site — local editing keeps working, sync is disabled.',
   projectSyncRefresh: 'Refresh',
   projectSyncUnlinked: 'Not linked yet — the first submit creates the cloud project.',
   projectSyncRemoteAhead: 'Cloud has v{revision}',
@@ -1761,6 +1801,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisions: 'Recent versions',
   projectSyncRevisionsEmpty: 'Nothing submitted yet.',
   projectSyncError: 'Sync failed',
+  projectSyncErrorLine: '{title}: {detail}',
+  projectSyncErrConflict: 'The cloud has a newer version — choose how to resolve it in the conflict panel.',
+  projectSyncErrTooLarge: 'The submission is over the server size limit — split the series or trim media references.',
+  projectSyncErrForbidden: 'Your role cannot do that — only the owner or an editor can submit and manage members.',
+  projectSyncErrUserNotFound: 'No account matches that email — ask them to sign up first.',
+  projectSyncErrProjectNotFound: 'The cloud project is gone or you no longer have access.',
+  projectSyncErrMissingField: 'A required field is missing or malformed in the submission.',
+  projectSyncErrInvalidField: 'A field in the submission is not valid.',
+  projectSyncErrInternal: 'The cloud service hit an internal error — try again shortly.',
   projectSyncClose: 'Close',
   projectSyncColField: 'Field',
   projectSyncColYours: 'Yours',
@@ -1782,6 +1831,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectMediaCopied: 'Link copied',
   projectMediaDelete: 'Delete',
   projectMediaDeleted: 'Deleted {name}',
+  projectMediaErrQuota: 'Cloud clip storage for this account is full (account-wide quota): delete an old clip, or export a 720p proxy and retry.',
+  projectMediaErrTooLarge: 'This clip is over the single-file limit: export a 720p proxy, or trim it and retry.',
+  projectMediaErrBadName: 'The web player cannot play this format — mp4 / mov / webm / m4v only.',
+  projectMediaErrNotUploaded: 'The file never reached object storage (the network may have dropped): please retry.',
+  projectMediaErrStorageUnavailable: 'Object storage is temporarily unavailable: try again shortly.',
+  projectMediaErrorLine: '{title}: {detail}',
+  projectMediaErrNotFound: 'The clip is not there (it may have been deleted on the web, or the project was removed).',
+  projectMediaErrForbidden: 'Not allowed: only the project owner or an editor can delete a clip.',
   saveSaved: 'Saved',
   saveSaving: 'Saving…',
   saveDirty: 'Unsaved changes',
@@ -2017,6 +2074,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateHeading: 'Generate here',
   generatePromptLabel: 'Prompt',
   generatePromptPlaceholder: 'Describe the shot you want…',
+  generateBlockRewriting: 'Rewriting the prompt with the skill — this unlocks itself.',
+  generateBlockNoEpisode: 'Pick an episode first.',
+  generateBlockBusyOther: 'A video is generating — cancel it or wait for it to finish.',
+  generateBlockNoPrompt: 'Write a prompt first.',
   generateImage: 'Generate image',
   generateVideo: 'Generate video',
   generating: 'Generating…',
@@ -2159,6 +2220,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   issueSelfLoop: 'node connects to itself',
   issuePort: 'port types do not match',
   issueRequired: 'required parameter is empty',
+  issueShot: 'Shot {n}',
   validationOk: 'Workflow is runnable',
   validationTitle: 'Workflow check',
   issueFocusHint: 'click to highlight the node',
@@ -2182,6 +2244,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasPickHint: '↑↓ navigate · Enter select · Esc close',
   canvasNoParams: 'This node has no parameters yet',
   canvasGeneratePromptHint: 'The shot prompt composed upstream is prepended; add only the extra wording you want.',
+  canvasEffectivePrompt: 'Final prompt (exactly what is sent)',
   canvasShotActiveFor: 'Active for downstream',
   canvasSelfLoop: 'A node cannot connect to itself',
   nodeCreativeInput: 'Creative input',
@@ -2472,13 +2535,23 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} imported as copies (nothing was overwritten)',
   skillPackFailed: 'Skill pack failed',
   skillCloudTab: 'Cloud library',
-  skillCloudDesc: 'Pull a published pack from the www skill library. Sign in to www first; importing still follows the local no-overwrite rules.',
+  skillCloudDesc: 'Pull a published pack from the threevideo site skill library. Sign in to the threevideo site first; importing still follows the local no-overwrite rules.',
   skillCloudEmpty: 'No cloud packs are visible to this account yet.',
   skillCloudSync: 'Import pack',
   skillCloudSynced: 'Imported cloud pack {name} v{version}: {skills} skills / {prompts} prompts / {workflows} templates',
   skillCloudFailed: 'Cloud library failed',
   skillCloudSubscribed: 'Subscribed',
   skillCloudOutdated: 'Update available',
+  skillCloudDefinitionsTitle: 'Cloud skill entries ({count})',
+  skillCloudDefinitionsDesc: 'Filter by category and import one at a time. Entries already in your local library are imported as copies, never overwritten.',
+  skillCloudCategoryAll: 'All',
+  skillCloudDefSearchPlaceholder: 'Search name / description / tag',
+  skillCloudDefEmpty: 'No entries match these filters.',
+  skillCloudDefCount: 'Showing {shown} of {total}',
+  skillCloudDefMore: 'Show 30 more',
+  skillCloudImportOne: 'Import entry',
+  skillCloudImportedOne: 'Imported {name}',
+  skillCloudImportedOneCopy: 'Imported {name} as a copy (local version kept)',
   skillCloudSubscribeFailed: 'Imported locally, but the subscription was not recorded',
   skillCloudSubmitLabel: 'Submit to team',
   skillCloudSubmitPlaceholder: 'Path to a skill-pack .json',
@@ -2699,6 +2772,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateVideoResolution: 'Resolution',
   generateModelCatalogUnavailable: 'Model catalog unavailable — falling back to the host default',
   generateResultTitle: 'This result',
+  generateResultSource: 'Source: {value}',
+  generateResultSourceUnknown: 'Source unknown',
   generateResultView: 'View',
   generateResultAsReference: 'Use as reference',
   generateResultDismiss: 'Dismiss result',
@@ -2811,6 +2886,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: 'Plain',
   subtitlePreset_outline: 'Outline',
   subtitlePreset_box: 'Box',
+  subtitlePresetApplyAll: 'Apply "{preset}" to all ({count})',
+  subtitlePresetApplyAllHint: 'Styles only — every clip keeps its own font size and position',
+  subtitlePresetApplyAllDone: 'Applied "{preset}" to {count} subtitle clips',
+  subtitlePresetApplyAllDoneSame: 'Applied "{preset}" to {count} subtitle clips; {same} already used it',
+  subtitlePresetApplyAllNoop: 'All {count} subtitle clips already use "{preset}" — nothing changed',
   subtitleOutline: 'Outline (px)',
   subtitleOutlineColor: 'Outline color',
   subtitleBackground: 'Background',
@@ -3478,7 +3558,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncPaneTitle: '云端同步',
   projectSyncDesc: '只同步元数据，不等于备份；本地项目始终是唯一真源。',
   projectSyncNoProject: '先选一个剧集。',
-  projectSyncSignedOut: '还没登录 www.threevideo.com：本地编辑照常，同步已禁用。',
+  projectSyncSignedOut: '还没登录 threevideo 网站：本地编辑照常，同步已禁用。',
   projectSyncRefresh: '刷新',
   projectSyncUnlinked: '还没绑定：首次提交会自动创建云端项目。',
   projectSyncRemoteAhead: '云端有 v{revision}',
@@ -3507,6 +3587,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisions: '最近版本',
   projectSyncRevisionsEmpty: '还没有提交过。',
   projectSyncError: '同步失败',
+  projectSyncErrorLine: '{title}：{detail}',
+  projectSyncErrConflict: '云端已有更新版本，请在冲突面板里选择处理方式。',
+  projectSyncErrTooLarge: '提交内容超过服务端大小上限，请拆分剧集或精简素材引用。',
+  projectSyncErrForbidden: '当前角色没有权限：只有项目所有者或编辑能提交和管理成员。',
+  projectSyncErrUserNotFound: '找不到该邮箱对应的账号，请对方先注册。',
+  projectSyncErrProjectNotFound: '云端项目不存在，或你已没有访问权限。',
+  projectSyncErrMissingField: '提交内容缺少必填字段，或字段格式不对。',
+  projectSyncErrInvalidField: '提交内容里有字段不合法。',
+  projectSyncErrInternal: '云端服务内部出错，请稍后再试。',
   projectSyncClose: '关闭',
   projectSyncColField: '字段',
   projectSyncColYours: '我的',
@@ -3528,6 +3617,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectMediaCopied: '链接已复制',
   projectMediaDelete: '删除',
   projectMediaDeleted: '已删除 {name}',
+  projectMediaErrQuota: '云端成片空间已用满（账号级额度）：先删掉旧成片，或导出 720p 代理再传。',
+  projectMediaErrTooLarge: '成片超过单文件上限：请导出 720p 代理，或裁短再传。',
+  projectMediaErrBadName: '网页播放器放不了这个格式：只收 mp4 / mov / webm / m4v。',
+  projectMediaErrNotUploaded: '文件没传到对象存储（可能网络中断）：请重试。',
+  projectMediaErrStorageUnavailable: '对象存储暂时不可用：稍后再试。',
+  projectMediaErrorLine: '{title}：{detail}',
+  projectMediaErrNotFound: '找不到这条成片（可能已在网页端删掉，或项目已被移除）。',
+  projectMediaErrForbidden: '没有权限：只有项目所有者或编辑能删成片。',
   saveSaved: '已保存',
   saveSaving: '保存中…',
   saveDirty: '有未保存改动',
@@ -3763,6 +3860,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateHeading: '直接生成',
   generatePromptLabel: '提示词',
   generatePromptPlaceholder: '描述你想要的画面…',
+  generateBlockRewriting: '正在按技能改写提示词，改完会自动解锁。',
+  generateBlockNoEpisode: '先选一个剧集。',
+  generateBlockBusyOther: '视频正在生成，取消或等它跑完再来。',
+  generateBlockNoPrompt: '先写提示词。',
   generateImage: '生成图片',
   generateVideo: '生成视频',
   generating: '生成中…',
@@ -3905,6 +4006,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   issueSelfLoop: '节点连到自己',
   issuePort: '端口类型不匹配',
   issueRequired: '必填参数为空',
+  issueShot: '镜 {n}',
   validationOk: '流程可运行',
   validationTitle: '流程校验',
   issueFocusHint: '点击高亮对应节点',
@@ -3928,6 +4030,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasPickHint: '↑↓ 选择 · Enter 确认 · Esc 关闭',
   canvasNoParams: '这个节点暂时没有参数',
   canvasGeneratePromptHint: '上游分镜合成的提示词会拼在这段前面，这里只补额外要加的词。',
+  canvasEffectivePrompt: '最终提示词（即实际送模型的文本）',
   canvasShotActiveFor: '已按下游激活',
   canvasSelfLoop: '节点不能连到自己',
   nodeCreativeInput: '创作输入',
@@ -4218,13 +4321,23 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} 条生成了副本（没有覆盖你原有的）',
   skillPackFailed: '技能包操作失败',
   skillCloudTab: '云端库',
-  skillCloudDesc: '从 www 技能库拉取已发布的技能包；先登录 www。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
+  skillCloudDesc: '从 threevideo 网站的技能库拉取已发布的技能包；先登录 threevideo 网站。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
   skillCloudEmpty: '当前账号还看不到云端技能包。',
   skillCloudSync: '导入此包',
   skillCloudSynced: '已导入云端包 {name} v{version}：{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
   skillCloudFailed: '云端技能库操作失败',
   skillCloudSubscribed: '已订阅',
   skillCloudOutdated: '有更新',
+  skillCloudDefinitionsTitle: '云端技能条目（{count} 条）',
+  skillCloudDefinitionsDesc: '按分类筛选后逐条导入；本地已有同 id 时生成副本，不覆盖你改过的版本。',
+  skillCloudCategoryAll: '全部',
+  skillCloudDefSearchPlaceholder: '搜索名称 / 说明 / 标签',
+  skillCloudDefEmpty: '没有符合条件的技能条目。',
+  skillCloudDefCount: '已显示 {shown} / {total} 条',
+  skillCloudDefMore: '再显示 30 条',
+  skillCloudImportOne: '导入此条',
+  skillCloudImportedOne: '已导入 {name}',
+  skillCloudImportedOneCopy: '已把 {name} 导成副本（本地版本保留）',
   skillCloudSubscribeFailed: '已导入到本地，但订阅没记上',
   skillCloudSubmitLabel: '投稿到团队',
   skillCloudSubmitPlaceholder: '技能包 .json 的本地路径',
@@ -4445,6 +4558,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateVideoResolution: '分辨率',
   generateModelCatalogUnavailable: '模型目录不可用，已回退到宿主默认模型',
   generateResultTitle: '本次结果',
+  generateResultSource: '来源：{value}',
+  generateResultSourceUnknown: '来源未知',
   generateResultView: '查看',
   generateResultAsReference: '设为参考',
   generateResultDismiss: '关闭结果',
@@ -4557,6 +4672,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: '纯白',
   subtitlePreset_outline: '描边',
   subtitlePreset_box: '底色块',
+  subtitlePresetApplyAll: '「{preset}」套到全部（{count}）',
+  subtitlePresetApplyAllHint: '只套样式：每条字幕的字号与位置保留',
+  subtitlePresetApplyAllDone: '已把「{preset}」套用到 {count} 条字幕',
+  subtitlePresetApplyAllDoneSame: '已把「{preset}」套用到 {count} 条字幕，另 {same} 条本来就是该样式',
+  subtitlePresetApplyAllNoop: '{count} 条字幕本来就是「{preset}」，没有改动',
   subtitleOutline: '描边(px)',
   subtitleOutlineColor: '描边颜色',
   subtitleBackground: '底色',

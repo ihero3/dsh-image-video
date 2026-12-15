@@ -9,6 +9,21 @@
  * @module dsh-image-video/workbench/storyboard-prompt
  */
 
+/** 产文本的上游节点：它们的文字会并入下游生成节点的提示词。与 runner 执行口径同源。 */
+const PROMPT_TEXT_KINDS = new Set(['creative-input', 'script', 'subtitle'])
+
+/** 合成提示词所需的最小图结构：只取 id/kind/params，避免依赖工作流完整类型而引入共享 chunk。 */
+export interface PromptGraphNode {
+  readonly id: string
+  readonly kind: string
+  readonly params: PromptParams
+}
+
+export interface PromptGraph {
+  readonly nodes: readonly PromptGraphNode[]
+  readonly edges: readonly { readonly source: string; readonly target: string }[]
+}
+
 /** 送模型的固定字段名（不随界面语言变化，与生成路径的 `GENERATED_FINAL_PROMPT_LABELS` 对齐）。 */
 export const STORYBOARD_PROMPT_LABELS = {
   shotSize: '景别',
@@ -65,4 +80,45 @@ export function composeStoryboardPrompt(params: PromptParams): string {
   const prompt = params.prompt
   if (typeof prompt === 'string' && prompt.trim() !== '') lines.push(prompt.trim())
   return lines.join('\n')
+}
+
+/**
+ * 生成节点的「上游文本」：按入边顺序取直接上游的文字，storyboard 取它自身属性的合成结果，
+ * 文本类节点取 text/brief。与 runner 执行时的 `upstreamTexts` 逐字同源。
+ */
+export function composeUpstreamPrompt(nodeId: string, graph: PromptGraph): string {
+  const byId = new Map(graph.nodes.map(node => [node.id, node]))
+  const parts: string[] = []
+  for (const edge of graph.edges) {
+    if (edge.target !== nodeId) continue
+    const upstream = byId.get(edge.source)
+    if (upstream === undefined) continue
+    if (upstream.kind === 'storyboard') {
+      const composed = composeStoryboardPrompt(upstream.params)
+      if (composed !== '') parts.push(composed)
+      continue
+    }
+    if (!PROMPT_TEXT_KINDS.has(upstream.kind)) continue
+    const text = upstream.params.text ?? upstream.params.brief
+    if (typeof text === 'string' && text !== '') parts.push(text)
+  }
+  return parts.join('\n')
+}
+
+/**
+ * 生成节点真正送模型的完整提示词：上游文本在前，本节点补充词在后；
+ * 上游有 storyboard 时逐行去掉与上游重合的副本（整段比较会因字段顺序漏判）。
+ *
+ * runner 执行与画布检视器预览都调用它——预览即执行，杜绝「看着对、送另一套」。
+ */
+export function composeGenerationPrompt(nodeId: string, ownParams: PromptParams, graph: PromptGraph): string {
+  const upstreamText = composeUpstreamPrompt(nodeId, graph)
+  const legacyFinal = typeof ownParams.finalPrompt === 'string' ? ownParams.finalPrompt.trim() : ''
+  const own = legacyFinal !== '' ? legacyFinal : (typeof ownParams.prompt === 'string' ? ownParams.prompt : '')
+  const byId = new Map(graph.nodes.map(node => [node.id, node]))
+  const hasStoryboard = graph.edges.some(edge => edge.target === nodeId && byId.get(edge.source)?.kind === 'storyboard')
+  const ownText = hasStoryboard
+    ? own.split('\n').filter(line => line.trim() !== '' && !upstreamText.includes(line.trim())).join('\n')
+    : own.trim()
+  return [upstreamText, ownText].filter(part => part !== '').join('\n')
 }

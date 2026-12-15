@@ -37,11 +37,28 @@ export interface RevealOptions {
   readonly verbatim?: boolean
 }
 
+/**
+ * Windows 的 explorer 唤起成功也常返回退出码 1（历史行为），
+ * execFile 会把它折成 `Command failed` 错误；只有这个组合算成功。
+ */
+export function explorerExitOneIsSuccess(command: string, code: unknown): boolean {
+  return process.platform === 'win32' && command === 'explorer' && code === 1
+}
+
 /** 默认执行器：8 秒超时；命令不存在/权限不足都折成异常交给上层转成人话。 */
 const defaultRun: RevealRunner = (command, args, options) => new Promise((resolvePromise, rejectPromise) => {
   const failure = (error: Error | null | undefined): void => {
-    if (error === null || error === undefined) resolvePromise()
-    else rejectPromise(error)
+    if (error === null || error === undefined) {
+      resolvePromise()
+      return
+    }
+    // 与下面 spawn 分支同一口径：explorer 的退出码 1 不算失败，
+    // 否则「目录已经打开」还会弹出「操作失败」。
+    if (explorerExitOneIsSuccess(command, (error as { code?: unknown }).code)) {
+      resolvePromise()
+      return
+    }
+    rejectPromise(error)
   }
   if (options?.verbatim === true) {
     // 原样命令行：引号与逗号都按调用方给的写，交给目标程序自己解析
@@ -50,8 +67,8 @@ const defaultRun: RevealRunner = (command, args, options) => new Promise((resolv
     child.on('error', error => { clearTimeout(timer); rejectPromise(error) })
     child.on('close', code => {
       clearTimeout(timer)
-      // explorer 唤起成功也常返回 1，这里只把"非 0/1"当失败
-      failure(code === null || code === 0 || (process.platform === 'win32' && code === 1)
+      // 退出码 1 交给 failure 里的 explorer 口径判断，两边不各写一份
+      failure(code === null || code === 0
         ? null
         : Object.assign(new Error(`exit code ${code}`), { code }))
     })
@@ -115,8 +132,7 @@ export async function revealFile(file: string, run: RevealRunner = defaultRun): 
     await run(command, args, options)
     return { ok: true, path: file }
   } catch (error) {
-    const code = (error as { code?: unknown }).code
-    if (process.platform === 'win32' && command === 'explorer' && code === 1) {
+    if (explorerExitOneIsSuccess(command, (error as { code?: unknown }).code)) {
       return { ok: true, path: file }
     }
     const message = error instanceof Error ? error.message : String(error)
@@ -139,6 +155,10 @@ export async function revealDirectory(directory: string, run: RevealRunner = def
     await run(command, args)
     return { ok: true, path: directory }
   } catch (error) {
+    // 与 revealFile 同一口径：explorer 的 1 是「已打开」，不是失败
+    if (explorerExitOneIsSuccess(command, (error as { code?: unknown }).code)) {
+      return { ok: true, path: directory }
+    }
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, path: directory, reason: `无法唤起文件管理器（${command}）：${message.slice(0, 120)}` }
   }

@@ -86,6 +86,18 @@ describe('云项目宿主端点（L2-D）', () => {
     expect(JSON.parse(String(createInit.body))).toEqual({ name: '测试项目', clientKey: 'prj-local-1' })
   })
 
+  it('非冲突错误也把服务端 code 穿信封（EN 界面靠它换本地文案）', async () => {
+    // 服务端实际返回顶层 {code,message}；403 没有冲突素材，不能落到 workbench/failed，
+    // 否则浏览器只剩中文 message 可用。
+    const fetchImpl = vi.fn(async () => response({ code: 'FORBIDDEN_ROLE', message: '当前角色不能提交' }, 403))
+    const { handler } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    const result = await handler('projects/cloud-list', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('FORBIDDEN_ROLE')
+    expect(result.error.message).toContain('当前角色不能提交')
+  })
+
   it('cloud-pull 带 revision 查询，304 映射成 modified=false', async () => {
     const fetchImpl = vi.fn(async () => response(undefined, 304))
     const { call } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })

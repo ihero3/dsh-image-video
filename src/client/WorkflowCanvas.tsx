@@ -33,7 +33,7 @@ import {
   type NodeGroup, type NodeParamValue, type WorkflowIssue, type WorkflowNodeKind, type WorkflowRecord,
   type WorkflowRunNodeRecord, type WorkflowRunRecord,
 } from '../workbench/workflow.ts'
-import { composeStoryboardPrompt } from '../workbench/storyboard-prompt.ts'
+import { composeGenerationPrompt, composeStoryboardPrompt } from '../workbench/storyboard-prompt.ts'
 import { CANVAS_STYLE, CANVAS_STYLE_ID } from './canvas-style.ts'
 import { downloadWorkflowFile, parseWorkflowFile, serializeWorkflow } from './workflow-io.ts'
 import { readWorkflowFromImage } from './image-workflow.ts'
@@ -334,6 +334,12 @@ export interface WorkflowCanvasProps {
    * 不再复用分镜卡上的通用生成按钮。不传时节点卡不显示这一格。
    */
   readonly onRetakeShot?: (shotId: string, mode: 'image' | 'video') => void
+  /**
+   * `N-07`：按 shotId 反查镜号，用于校验问题正文里区分同名节点
+   * （「视频生成（镜 3）」而不是十几个一模一样的「视频生成」）。
+   * 只做展示；查不到就退回节点标签，不编造镜号。
+   */
+  readonly shotNumber?: (shotId: string) => number | undefined
   /**
    * `P1-5`：时间轴片段「回开画布」的定位请求。按 `revision` 变化触发一次，
    * 节点还没播种好时会等下一轮渲染再试，不靠 setTimeout 赌时序。
@@ -810,7 +816,7 @@ function CanvasOnboarding({
 /** 画布内部实现（需要 `ReactFlowProvider` 才能调用 `fitView`）。 */
 function CanvasSurface({
   record, onChange, t, run, onNotice, onPreview, onAddToTimeline, onRetakeShot, focusNodeRequest,
-  api, referenceSources, replaceRevision,
+  api, referenceSources, replaceRevision, shotNumber,
 }: WorkflowCanvasProps): JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record, referenceSources))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toCanvasEdges(record))
@@ -911,6 +917,16 @@ function CanvasSurface({
       return true
     })
   }, [selectedNodes, storyboardDownstream])
+  /**
+   * `N-05`：生成节点检视器里的「最终提示词」预览卡。调用与 runner 执行同一个纯函数，
+   * 所以这里看到的就是送模型的那份文本——改上游分镜或本节点补充词，预览立即同步。
+   * 用 record（执行读的同一份事实源）而非本地 nodes，避免与「送入时间轴」等只读 record 的路径分叉。
+   */
+  const effectivePrompt = useMemo(() => {
+    const first = selectedNodes[0]
+    if (first === undefined || !isGenerateKind(first.data.kind)) return ''
+    return composeGenerationPrompt(first.id, first.data.params, record)
+  }, [selectedNodes, record])
   /**
    * `F18`：节点卡的键盘激活（Enter/Space）。
    * 走与点选同一条路——改本地 `nodes` 的 `selected`，再由 `onSelectionChange`
@@ -1968,6 +1984,18 @@ function CanvasSurface({
                       <Icon name="eye" size={11} />{t('canvasOutputPreview')}
                     </button>
                   )}
+                {/* `N-05`：最终提示词预览卡。runner 执行读的就是这份文本（同一纯函数），
+                    改上游分镜或本节点补充词立即同步——预览即执行，不是另算一份的示意。 */}
+                {effectivePrompt === ''
+                  ? null
+                  : (
+                    <div className="iv-wf-effective" data-workflow-effective-prompt="true">
+                      <div className="iv-wf-effective-head">
+                        <span className="iv-wf-effective-title">{t('canvasEffectivePrompt')}</span>
+                      </div>
+                      <div className="iv-wf-effective-body" title={effectivePrompt}>{effectivePrompt}</div>
+                    </div>
+                  )}
                 {/* 引用区：上游连进来的节点即引用，每条可删（断开连线）。与画布连线同源。 */}
                 <div className="iv-wf-refs" data-workflow-refs="true">
                   <div className="iv-wf-refs-head">
@@ -2320,7 +2348,14 @@ function CanvasSurface({
                     .filter(part => part !== '').join(' → ')
                   : [kindText(issue.nodeKind, issue.nodeLabel), fieldText(issue.nodeKind, issue.field)]
                     .filter(part => part !== '').join(' · ')
-                const text = subject === '' ? label : `${subject} — ${label}`
+                // N-07：带镜号区分同名节点。按 issue.nodeId 找到画布节点的 shotId，
+                // 再查上层传入的映射；任一步拿不到就退回原 subject，绝不编造镜号。
+                const issueNode = issue.nodeId === undefined ? undefined : nodes.find(candidate => candidate.id === issue.nodeId)
+                const shotId = typeof issueNode?.data.params.shotId === 'string'
+                  ? issueNode.data.params.shotId.trim() : ''
+                const number = shotId === '' ? undefined : shotNumber?.(shotId)
+                const shotPrefix = number === undefined ? '' : `${t('issueShot').replace('{n}', String(number))} · `
+                const text = subject === '' ? `${shotPrefix}${label}` : `${shotPrefix}${subject} — ${label}`
                 const nodeId = issue.nodeId
                 // 连线类问题（自环/悬空/成环）没有节点可跳，保持纯文本，不假装能点
                 if (nodeId === undefined) {

@@ -22,8 +22,13 @@ export class GenerationError extends Error {
    * 因此必须比 message 文本更可靠地保留下来。
    */
   readonly code?: string
+  /**
+   * 网关追踪号（响应头 `X-Request-Id`）。服务商排障只认这个，比人类可读的 message 有用；
+   * threevideo 返回 502 时就带该头，缺了它工单里只能写"大概几点出错"。
+   */
+  readonly requestId?: string
 
-  constructor(kind: ErrorKind, message: string, retryable: boolean, status?: number, retryAfterMs?: number, code?: string) {
+  constructor(kind: ErrorKind, message: string, retryable: boolean, status?: number, retryAfterMs?: number, code?: string, requestId?: string) {
     super(message)
     this.name = 'GenerationError'
     this.kind = kind
@@ -31,6 +36,7 @@ export class GenerationError extends Error {
     this.status = status
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs
     if (code !== undefined && code !== '') this.code = code
+    if (requestId !== undefined && requestId !== '') this.requestId = requestId
   }
 }
 
@@ -214,27 +220,28 @@ export function parseRetryAfterMs(value: string | null | undefined): number | un
   return undefined
 }
 
-function classifyHttpError(status: number, data: unknown, url: string, retryAfterHeader?: string | null): GenerationError {
+function classifyHttpError(status: number, data: unknown, url: string, retryAfterHeader?: string | null, requestId?: string | null): GenerationError {
   const errMsg = extractErrorMessage(data)
   const code = extractErrorCode(data)
+  const rid = requestId ?? undefined
   if (status === 401) {
-    return new GenerationError('auth', `鉴权失败（HTTP 401）：API Key 无效。${errMsg}`, false, status, undefined, code)
+    return new GenerationError('auth', `鉴权失败（HTTP 401）：API Key 无效。${errMsg}`, false, status, undefined, code, rid)
   }
   if (status === 403) {
     // threevideo 文档语义：403=分组未开通该能力（permission_error），401 才是 Key 无效
-    return new GenerationError('auth', `权限失败（HTTP 403）：分组/模型未开通该能力，请联系服务方开通。${errMsg}`, false, status, undefined, code)
+    return new GenerationError('auth', `权限失败（HTTP 403）：分组/模型未开通该能力，请联系服务方开通。${errMsg}`, false, status, undefined, code, rid)
   }
   if (status === 429) {
     const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
-    return new GenerationError('quota', `配额耗尽（HTTP 429）：请求频率或额度超限，请稍后重试或检查账户余额。${errMsg}`, true, status, retryAfterMs, code)
+    return new GenerationError('quota', `配额耗尽（HTTP 429）：请求频率或额度超限，请稍后重试或检查账户余额。${errMsg}`, true, status, retryAfterMs, code, rid)
   }
   if (status === 409) {
     // 幂等冲突：任务可能已创建（IN_PROGRESS），调用方必须先凭 request_id 反查。
     const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
-    return new GenerationError('task', `幂等冲突（HTTP 409）：${errMsg || '同一幂等键的请求已存在'}`, false, status, retryAfterMs, code)
+    return new GenerationError('task', `幂等冲突（HTTP 409）：${errMsg || '同一幂等键的请求已存在'}`, false, status, retryAfterMs, code, rid)
   }
   if (status >= 500) {
-    return new GenerationError('network', `服务端错误（HTTP ${status}）。${errMsg}`, true, status, undefined, code)
+    return new GenerationError('network', `服务端错误（HTTP ${status}）。${errMsg}`, true, status, undefined, code, rid)
   }
   if (isModelUnavailableMessage(errMsg)) {
     return new GenerationError(
@@ -242,10 +249,10 @@ function classifyHttpError(status: number, data: unknown, url: string, retryAfte
       `模型不可用（HTTP ${status}）：当前 API Key 所属分组未开通该模型，请改用已开通的模型`
       + `（设置 defaultImageModel / defaultVideoModel，或在调用参数里指定 model），`
       + `或到服务商后台为当前分组开通该模型。服务端原文：${errMsg}，URL: ${url}`,
-      false, status, undefined, code,
+      false, status, undefined, code, rid,
     )
   }
-  return new GenerationError('task', `任务报错（HTTP ${status}）：${errMsg || '服务端返回错误'}，URL: ${url}`, false, status, undefined, code)
+  return new GenerationError('task', `任务报错（HTTP ${status}）：${errMsg || '服务端返回错误'}，URL: ${url}`, false, status, undefined, code, rid)
 }
 
 /**
@@ -356,7 +363,7 @@ export async function requestFull(opts: RequestOptions): Promise<RequestResult> 
       if (result.status >= 200 && result.status < 300) {
         return result
       }
-      throw classifyHttpError(result.status, result.data, opts.url, result.headers.get('retry-after'))
+      throw classifyHttpError(result.status, result.data, opts.url, result.headers.get('retry-after'), result.headers.get('x-request-id'))
     } catch (err) {
       if (err instanceof GenerationError) {
         // 不可重试错误立即抛出
@@ -421,7 +428,7 @@ export async function requestBinary(opts: RequestOptions): Promise<BinaryResult>
       const res = await fetch(opts.url, init)
       if (!res.ok) {
         const failure = await res.text()
-        throw classifyHttpError(res.status, parseErrorBody(failure), opts.url, res.headers.get('retry-after'))
+        throw classifyHttpError(res.status, parseErrorBody(failure), opts.url, res.headers.get('retry-after'), res.headers.get('x-request-id'))
       }
       const buffer = await res.arrayBuffer()
       return {
@@ -483,7 +490,7 @@ export async function requestMultipart(opts: {
       const res = await fetch(opts.url, { method: 'POST', headers: opts.headers, body: opts.form, signal: controller.signal })
       const text = await res.text()
       if (!res.ok) {
-        throw classifyHttpError(res.status, parseErrorBody(text), opts.url, res.headers.get('retry-after'))
+        throw classifyHttpError(res.status, parseErrorBody(text), opts.url, res.headers.get('retry-after'), res.headers.get('x-request-id'))
       }
       return { data: parseErrorBody(text), status: res.status }
     } catch (err) {
@@ -529,7 +536,7 @@ export async function downloadMedia(url: string, opts: Pick<RequestOptions, 'tim
       const res = await fetch(url, { signal: controller.signal })
       if (!res.ok) {
         const data = await parseBody(res)
-        throw classifyHttpError(res.status, data, url, res.headers.get('retry-after'))
+        throw classifyHttpError(res.status, data, url, res.headers.get('retry-after'), res.headers.get('x-request-id'))
       }
       const buffer = await res.arrayBuffer()
       return { data: new Uint8Array(buffer), contentType: res.headers.get('content-type') ?? 'application/octet-stream' }

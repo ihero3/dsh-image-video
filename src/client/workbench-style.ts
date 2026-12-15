@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-11.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-13.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -404,6 +404,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 生成动作行：每页只有一个主按钮并占满整行；生成中就地变「取消生成」 */
 .iv-gen-actions{display:flex;gap:var(--iv-sp-4);min-width:0}
 .iv-gen-btn{flex:1 1 0;min-width:0;justify-content:center}
+/* F9：按钮为什么点不动。灰字说明，不抢主按钮的视觉；有原因才渲染这一行。 */
+.iv-gen-block{display:flex;align-items:center;gap:var(--iv-sp-2);margin:0;padding:var(--iv-sp-2) 0 0;
+  color:var(--iv-tx3);font-size:var(--iv-fs-micro);line-height:1.4;word-break:break-word}
+.iv-gen-block .iv-ico{flex:none}
 /* 参考图 chip 的"缩略图 + 文件名"预览按钮：名字本身认不出图，点一下就能看 */
 .iv-ref-open{display:inline-flex;align-items:center;gap:var(--iv-sp-2);min-width:0;max-width:220px;
   padding:1px 4px;border:1px solid transparent;border-radius:var(--iv-r-sm);background:transparent;
@@ -1243,6 +1247,14 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-prompt{margin:0;padding:6px 8px;border-top:1px solid var(--iv-line);background:var(--iv-monitor);
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);line-height:1.45;
   max-height:96px;overflow:hidden;white-space:pre-wrap;word-break:break-word}
+/* 生成节点检视器：最终提示词预览卡（runner 执行读的同一份文本，改上游立即同步）
+   底用面板色而非 monitor 深黑——这是文本块不是画面，深底深字在浅色主题下不可读。 */
+.iv-wf-effective{margin-top:var(--iv-sp-3);border:1px solid var(--iv-line);border-radius:var(--iv-r-xs);background:var(--iv-panel-2)}
+.iv-wf-effective-head{display:flex;align-items:center;padding:var(--iv-sp-2) var(--iv-sp-3);border-bottom:1px solid var(--iv-line)}
+.iv-wf-effective-title{color:var(--iv-tx2);font-size:var(--iv-fs-micro)}
+.iv-wf-effective-body{margin:0;padding:var(--iv-sp-2) var(--iv-sp-3);color:var(--iv-tx);font:inherit;
+  font-size:var(--iv-fs-micro);line-height:1.5;max-height:160px;overflow:auto;
+  white-space:pre-wrap;word-break:break-word;user-select:text}
 /* 分镜检视器：属性按下游是图片还是视频激活 */
 .iv-wf-shot-modes{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-2)}
 .iv-wf-shot-modes .iv-chip{font-size:var(--iv-fs-micro);color:var(--iv-tx3)}
@@ -1270,9 +1282,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border-radius:var(--iv-r);overflow:hidden;border:1px solid var(--iv-line)}
 .iv-flow .react-flow__attribution{background:transparent;color:var(--iv-tx3)}
 .iv-flow .react-flow__attribution a{color:var(--iv-tx3)}
-/* B7：窄窗（<768px）紧凑排版——右侧空间不足时缩小间距/字号，停靠区强制单列可滚 */
-@media (max-width:768px){
-.iv{padding:6px;font-size:var(--iv-fs-body)}
+/* B7：窄档（面板 <768px）紧凑排版——右栏被拖窄时也要生效，所以用
+   @container iv-panel（查 .iv 自身宽度）而不是整窗 @media（查视口宽度）。
+   容器查询只能命中容器的后代、命中不了容器自身：原先那条
+   .iv{padding:6px;font-size:var(--iv-fs-body)} 搬进来不会生效，故不保留；
+   字号/根 padding 由 modern-theme 的 --iv-fs-root 与 .iv 基础规则负责。 */
+@container iv-panel (max-width:768px){
 .iv-top{padding:6px 8px;gap:var(--iv-sp-3)}
 .iv-pane-head{padding:6px 8px}
 .iv-create{padding:10px}

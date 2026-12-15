@@ -99,7 +99,7 @@ async function makeHost(input: {
   /** 写了边车再删掉：模拟「换机 / 清了 outputs 目录」，任务里仍记着 sidecarPath。 */
   deleteSidecar?: boolean
   jobStatus?: RenderJob['status']
-  /** 模拟「没登录 www」：不给读 token 的能力。 */
+  /** 模拟「没登录 threevideo 网站」：不给读 token 的能力。 */
   withoutAuth?: boolean
 } = {}) {
   const directory = await temp()
@@ -133,7 +133,7 @@ async function makeHost(input: {
       start: () => job,
       list: () => [job],
     },
-    // 建包现在是 jwtAuth：宿主把「登录 www」的 token 借给这条链路
+    // 建包现在是 jwtAuth：宿主把「登录 threevideo 网站」的 token 借给这条链路
     ...input.withoutAuth === true ? {} : { reviewAuth: async () => 'jwt_test' },
   } as unknown as WorkbenchRpcDeps
   return {
@@ -222,7 +222,7 @@ describe('review/upload：把审片包换成一条链接', () => {
     // 建包走主站 jwtAuth：没有登录态就别发请求，否则用户只会看到一个 401
     const anonymous = await makeHost({ withoutAuth: true })
     await expect(call(anonymous.handler, 'review/upload', { timelineId: anonymous.timelineId }))
-      .rejects.toThrow(/还没登录 www 账号/)
+      .rejects.toThrow(/还没登录 threevideo 网站账号/)
   })
 })
 

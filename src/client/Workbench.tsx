@@ -72,6 +72,7 @@ import {
 import type { SkillRecord } from '../workbench/skills.ts'
 // 分镜排序供画布节点重拍与时间轴检视器共用。
 import {
+  shotNumberById,
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
@@ -99,7 +100,8 @@ import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
-import { fitKeyframesToClip } from '../workbench/clip-effects.ts'
+import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+import { generateBlockReason, type GenerateBlockReason } from '../workbench/generate-guard.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
@@ -371,6 +373,19 @@ const TEMPLATE_HINTS: Readonly<Partial<Record<string, WorkbenchLocaleKey>>> = {
 
 /** `B-6`：「快速上手」组的模板 id（A-1 的四个 2 秒模板），其余归「完整链路」。 */
 const QUICK_TEMPLATE_IDS: readonly string[] = ['quick-image', 'quick-video', 'storyboard', 'cover']
+
+/**
+ * `F9`：禁用原因 → 文案键。
+ *
+ * 用显式映射而不是模板串拼 key：`t()` 的入参是字面量联合，拼出来的串既过不了类型，
+ * 也没法在新增原因时立刻报错。多一个枚举值就多一个必填项，漏了这里会编译失败。
+ */
+const GENERATE_BLOCK_KEYS: Readonly<Record<GenerateBlockReason, WorkbenchLocaleKey>> = {
+  rewriting: 'generateBlockRewriting',
+  'no-episode': 'generateBlockNoEpisode',
+  'busy-other': 'generateBlockBusyOther',
+  'no-prompt': 'generateBlockNoPrompt',
+}
 
 /**
  * `B-8`：资源的参考图列表（合并新旧字段）。
@@ -1088,6 +1103,31 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // B6 导出成功后「登记到素材库」的反馈。
   const [assetRegistered, setAssetRegistered] = useState(false)
   const [projects, setProjects] = useState<readonly ProjectRecord[]>([])
+  /**
+   * `F9`：两个主按钮各自"点不动"的原因。纯函数、无副作用，直接算不缓存——
+   * 判的是同一份 `disabled` 条件，界面与按钮不可能各说一套。
+   */
+  const createBlockReason = (kind: 'image' | 'video'): GenerateBlockReason | undefined =>
+    generateBlockReason({
+      kind,
+      hasEpisode: activeId !== undefined,
+      prompt: generatePrompt,
+      generating,
+      rewriting: rewritingPrompt,
+    })
+  /**
+   * `F9`：按钮下方那句「为什么点不动」。没有原因就不渲染节点（不是渲染空串占位）。
+   * `role="status"` 让原因变化时读屏能播报，而不是只在视觉上多一行灰字。
+   */
+  const renderGenerateBlock = (kind: 'image' | 'video'): JSX.Element | null => {
+    const reason = createBlockReason(kind)
+    if (reason === undefined) return null
+    return (
+      <p className="iv-gen-block" data-generate-block={reason} role="status">
+        <Icon name="alert" size={11} />{t(GENERATE_BLOCK_KEYS[reason])}
+      </p>
+    )
+  }
   /** 选中的平台（含一键套用导出档位）；空/未知 = 不启用发布规格。 */
   const publishPlatform: PlatformPreset | undefined = PUBLISH_PLATFORMS.find(platform => platform.id === publishSpec.platform)
   /** 平台 + 文案的校验结果与交付清单：与宿主同一份域函数，导出前就能看见会拿到哪些文件。 */
@@ -1588,9 +1628,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 图片（同步返回）与视频（轮询回调）走同一条路径，避免两处逻辑漂移。
    * @param kind - 产物类型（决定缩略图用 img 还是 video）。
    * @param path - 产物路径。
+   * @param provider - 实际提交的服务商（`#6` 来源展示）；宿主没回报就留空，界面显示「未知」。
+   * @param model - 实际提交的模型 id（同上），不拿激活服务商/选中模型顶替。
    */
-  const finishGenerate = (kind: 'image' | 'video', path: string): void => {
-    setLastResult({ path, kind })
+  const finishGenerate = (kind: 'image' | 'video', path: string, provider?: string, model?: string): void => {
+    setLastResult({ path, kind, provider, model })
     void refreshAssetsAfterGenerate()
     setGeneratePrompt('')
     setNotice({ text: t('generateDone'), tone: 'info' })
@@ -1678,7 +1720,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (result.path === undefined) {
         setNotice({ text: t('generateFailed'), tone: 'error' })
       } else {
-        finishGenerate(mediaMode, result.path)
+        finishGenerate(mediaMode, result.path, result.provider, result.model)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -1738,7 +1780,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (row.status === 'succeeded') {
       // `T3`：视频是非阻塞返回的，产物路径从任务账本拿，同样就地展示
       if (row.outputPath !== undefined) {
-        finishGenerate(row.kind === 'video' ? 'video' : 'image', row.outputPath)
+        finishGenerate(row.kind === 'video' ? 'video' : 'image', row.outputPath, row.provider, row.model)
       } else {
         void refreshAssetsAfterGenerate()
         setGeneratePrompt('')
@@ -2216,6 +2258,47 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }))
   }
 
+  /** 字幕片段总数（跨所有字幕轨）：「套用到全部」按钮的条数与是否出现都由它定。 */
+  const subtitleClipTotal = timeline === undefined
+    ? 0
+    : timeline.tracks.reduce((sum, track) => (track.kind === 'subtitle' ? sum + track.clips.length : sum), 0)
+
+  /**
+   * 把一套字幕预设一次套到全部字幕片段上（P1-7「起稿→成片」里「套用」这一跳）。
+   *
+   * 只覆盖样式字段，字号 / 位置 / 字体沿用每条自己的值（口径同单条套用）；已经是该样式的
+   * 片段不重写、不算改动。结果如实回报：真改了几条、多少条本来就对——既不让用户看到
+   * 「点了没反应」，也不谎报「全部已更新」。
+   */
+  const applySubtitlePresetToAll = (presetId: SubtitlePresetId): void => {
+    if (timeline === undefined) return
+    let changed = 0
+    const tracks = timeline.tracks.map(track => {
+      if (track.kind !== 'subtitle') return track
+      const result = applySubtitlePresetToClips(track.clips, presetId)
+      changed += result.changed
+      return result.changed === 0 ? track : { ...track, clips: result.clips }
+    })
+    const presetName = t(`subtitlePreset_${presetId}` as WorkbenchLocaleKey)
+    if (changed === 0) {
+      setNotice({
+        text: t('subtitlePresetApplyAllNoop').replace('{count}', String(subtitleClipTotal)).replace('{preset}', presetName),
+        tone: 'info',
+      })
+      return
+    }
+    setTimeline(current => current === undefined ? current : { ...current, tracks })
+    setTimelineState('dirty')
+    const same = subtitleClipTotal - changed
+    setNotice({
+      text: (same > 0 ? t('subtitlePresetApplyAllDoneSame') : t('subtitlePresetApplyAllDone'))
+        .replace('{count}', String(changed))
+        .replace('{same}', String(same))
+        .replace('{preset}', presetName),
+      tone: 'info',
+    })
+  }
+
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
   const appendClip = (trackId: string, clip: { assetPath?: string; text?: string }): void => {
     const newId = `clip-${Date.now().toString(36)}-${(timeline?.tracks.find(track => track.id === trackId)?.clips.length ?? 0)}`
@@ -2343,6 +2426,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return sortGridShots(activeEpisode.storyboards.flatMap(storyboard =>
       storyboard.shots.map(shot => ({ shot, segmentId: storyboard.segmentId }))))
   }, [activeEpisode])
+
+  /**
+   * N-07：画布校验问题按 shotId 反查镜号，区分同集里十几个同名「视频生成」节点。
+   * 映射口径与宫格排序共用（shot.order），取不到 shotId 时画布自动退回节点标签。
+   */
+  const shotNumberMap = useMemo(() => shotNumberById(gridShots), [gridShots])
 
   /**
    * 单镜重生成：供画布节点重拍与时间轴检视器重拍共用。
@@ -3112,14 +3201,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     // assets 变化（登记/导入/生成完成）时刷新体积
   }, [activeProject?.id, assets])
 
-  // `F1`：拿到生效默认值后回填一次（用户改过就不覆盖）
-  useEffect(() => {
-    if (health.status !== 'ok' || health.defaults === undefined) return
-    const defaults = health.defaults as unknown as Record<string, unknown>
-    setGenerateSize(previous => previous === '' ? String(defaults.imageSize ?? '') : previous)
-    setGenerateAspect(previous => previous === '' ? String(defaults.videoAspectRatio ?? '') : previous)
-    setGenerateDuration(previous => previous === '' ? String(defaults.videoDuration ?? '') : previous)
-  }, [health])
+  // `F1`/K1-K3：字段保持两态——空串 = 自动跟随宿主当前生效默认值，非空 = 人选的具体值。
+  // 早期版本在 health 变化时把空串回填成具体值，抹掉了「自动」这个状态，导致：
+  // K1 默认值变化后已回填的值不跟随；K2 选回自动后一保存默认值又被回填吃掉；
+  // K3 回填值与人选值在界面上无法区分。现在不再回填：生成时空串不发该参数、由服务端
+  // 用最新默认值，天然跟随；字段只由用户的下拉操作改写，默认值刷新不会碰它。
 
   const previewTarget = selectedAsset === undefined
     ? previewPath
@@ -3968,6 +4054,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       return labelKey === undefined ? raw : t(labelKey)
     }
     return raw
+  }
+
+  /**
+   * `F1`/K3：参数摘要行的展示口径——一眼分清「自动跟随」与「人选」。
+   * 空串（自动）显示为「自动（跟随当前生效值）」并带出当前默认值；非空（人选）显示具体值。
+   * 字段本身不再被回填，所以这里读的是 health.defaults 的实时值，默认值一变摘要立即跟随（K1）。
+   */
+  function generateParamDisplay(field: string, value: string): string {
+    const picked = value.trim()
+    if (picked !== '') return displayDefaultValue(field, picked)
+    const current = health.status === 'ok' ? health.defaults?.[field] : undefined
+    const raw = current === undefined || current === null ? '' : String(current)
+    return raw === '' ? t('generateParamAuto') : `${t('generateParamAuto')} · ${displayDefaultValue(field, raw)}`
   }
 
   // 默认值下拉选项（`R-CFG-2`）：白名单随宿主 `health` 下发，与协议层校验同源，
@@ -5089,10 +5188,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <summary className="iv-advanced-head">
                           <Icon name="sliders" size={14} />
                           <span className="iv-advanced-title">{t('quickAdvanced')}</span>
-                          <span className="iv-advanced-defaults">
+                          <span className="iv-advanced-defaults" data-generate-size-summary="true">
                             {t('quickAdvancedDefaults')
                               .replace('{model}', generateImageModel || '—')
-                              .replace('{size}', generateSize || '—')}
+                              .replace('{size}', generateParamDisplay('imageSize', generateSize))}
                           </span>
                           <Icon className="iv-advanced-caret" name="chevron" size={10} />
                         </summary>
@@ -5142,6 +5241,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
+                      {renderGenerateBlock('image')}
                     </div>
                       )}
                     {createTab !== 'video'
@@ -5378,10 +5478,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <summary className="iv-advanced-head">
                           <Icon name="sliders" size={14} />
                           <span className="iv-advanced-title">{t('quickAdvanced')}</span>
-                          <span className="iv-advanced-defaults">
+                          <span className="iv-advanced-defaults" data-generate-aspect-summary="true">
                             {t('quickAdvancedDefaults')
                               .replace('{model}', generateVideoModel || '—')
-                              .replace('{size}', generateAspect || '—')}
+                              .replace('{size}', generateParamDisplay('videoAspectRatio', generateAspect))}
                           </span>
                           <Icon className="iv-advanced-caret" name="chevron" size={10} />
                         </summary>
@@ -5463,6 +5563,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
+                      {renderGenerateBlock('video')}
                     </div>
                       )}
                       {/* `T3` 本次结果就地展示 + `T4` 自动定位锚点 */}
@@ -5472,6 +5573,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         : (
                           <div className="iv-last-result" data-generate-result={lastResult.path}>
                             <span className="iv-meta iv-last-result-label">{t('generateResultTitle')}</span>
+                            {/* `#6` 来源展示：实际提交的服务商/模型取宿主回执，缺省显示「未知」，
+                                绝不拿激活服务商或选中的模型顶替（路由回退时两者不是同一个）。
+                                复用 iv-chip 视觉族，与能力卡徽章同口径。 */}
+                            <span
+                              className="iv-chip"
+                              data-result-source={
+                                [lastResult.provider, lastResult.model].filter(part => typeof part === 'string' && part.trim() !== '').join(' · ') || 'unknown'
+                              }
+                            >
+                              {(() => {
+                                const parts = [lastResult.provider, lastResult.model].filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+                                return parts.length === 0
+                                  ? t('generateResultSourceUnknown')
+                                  : t('generateResultSource').replace('{value}', parts.join(' · '))
+                              })()}
+                            </span>
                             <button
                               type="button"
                               className="iv-last-result-thumb"
@@ -5973,6 +6090,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       const found = gridShots.find(item => item.shot.id === shotId)
                       if (found !== undefined) regenerateGridShot(found.shot, mode)
                     }}
+                    // N-07：校验问题显示「镜 n」，与宫格共用 order 排序口径
+                    shotNumber={shotId => shotNumberMap.get(shotId)}
                     focusNodeRequest={focusNodeRequest}
                     run={{
                       ...(runs.find(run => run.id === selectedRunId) ?? runs[0]) === undefined
@@ -6842,6 +6961,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     patchClip(inspTrack.id, inspClip.id, item => ({ ...item, style: next }))
                                   }}
                                 />
+                                {/* 一集几十条字幕时逐条点预设是真实手工成本：一键把当前这条的预设
+                                    套到全部字幕。只覆盖样式字段，每条的字号/位置/字体保留。 */}
+                                {subtitleClipTotal > 1
+                                  ? (
+                                    <div className="iv-preset-row" data-timeline-subtitle-preset-all-row="true">
+                                      <button type="button" className="iv-btn iv-btn--sm"
+                                        data-timeline-subtitle-preset-all="true"
+                                        title={t('subtitlePresetApplyAllHint')}
+                                        onClick={() => {
+                                          claim()
+                                          applySubtitlePresetToAll(subtitlePresetOf(inspClip.style))
+                                        }}>
+                                        <Icon name="layers" size={11} />
+                                        {t('subtitlePresetApplyAll')
+                                          .replace('{preset}', t(`subtitlePreset_${subtitlePresetOf(inspClip.style)}` as WorkbenchLocaleKey))
+                                          .replace('{count}', String(subtitleClipTotal))}
+                                      </button>
+                                    </div>
+                                  )
+                                  : null}
                                 </div>
                               </details>
                             )
