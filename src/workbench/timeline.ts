@@ -69,6 +69,8 @@ export const TRACK_LANGUAGE_RANGE = { min: 1, max: 16 } as const
 export const DUCKING_DB_RANGE = { min: -30, max: 0 } as const
 /** 侧链压低缺省值（分贝，`A33`）。 */
 export const DEFAULT_DUCKING_DB = -12
+/** 一条轨道最多多少个情绪切点（挡住畸形载荷，也挡住"每帧打一个点"）。 */
+export const MAX_TRACK_CUT_POINTS = 200
 
 /** 时间轴上的一个片段。 */
 export interface TimelineClip {
@@ -160,6 +162,12 @@ export interface TimelineTrack {
   readonly duckUnderTrackId?: string
   /** 侧链压低的分贝数（-30..0，缺省 -12；仅在 `duckUnderTrackId` 存在时生效）。 */
   readonly duckingDb?: number
+  /**
+   * 情绪切点（毫秒，升序去重；`P1` BGM 打点）：BGM 段落 / 情绪转折的时间点，
+   * 拖音频片段手柄时被吸到这些点上，卡点不必靠手抖对齐。
+   * 只在音频轨用；旧文档没有这个字段，读取按「无」处理（字段缺省不写）。
+   */
+  readonly cutPoints?: readonly number[]
 }
 
 /**
@@ -174,6 +182,26 @@ export function effectiveDurationMs(clip: TimelineClip): number {
 
 /** 轨道音量上限（`R-TML-4`：允许增益到 2 倍，超了就是削波，交给用户自己负责）。 */
 export const MAX_TRACK_VOLUME = 2
+
+/**
+ * 把一个情绪切点加进轨道（取整、升序、去重、上限）。
+ *
+ * 在播放头附近反复点「打点」不该堆出一排差 1ms 的点：它们吸附时等价，却会让
+ * 文档越写越大。同一毫秒只留一个；已满 {@link MAX_TRACK_CUT_POINTS} 或取值
+ * 不在合法区间时原样返回（调用方比对长度就知道「没加上」）。
+ * @param points - 现有切点；缺省按空处理。
+ * @param ms - 新切点（毫秒）。
+ * @returns 新的切点数组（升序）。
+ */
+export function addCutPoint(points: readonly number[] | undefined, ms: number): readonly number[] {
+  const base = points ?? []
+  if (!Number.isFinite(ms)) return base
+  const rounded = Math.round(ms)
+  if (rounded < 0 || rounded > MAX_CLIP_DURATION_MS) return base
+  if (base.includes(rounded)) return base
+  if (base.length >= MAX_TRACK_CUT_POINTS) return base
+  return [...base, rounded].sort((left, right) => left - right)
+}
 
 /** 时间轴文档。 */
 /** 导出规格（`R-TML-5` / 总任务书 §7.3）：分辨率、帧率、码率。 */
@@ -476,6 +504,18 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
     if (track.duckingDb !== undefined) {
       duckingDb = numberField(track.duckingDb, `track ${trackIndex} duckingDb`, { min: DUCKING_DB_RANGE.min, max: DUCKING_DB_RANGE.max, integer: false })
     }
+    // 情绪切点（P1）：越界/畸形一律拒，不静默截断；排序去重后回写，空数组视同没写。
+    let cutPoints: number[] | undefined
+    if (track.cutPoints !== undefined) {
+      if (!Array.isArray(track.cutPoints)) throw new Error(`track ${trackIndex} cutPoints must be an array`)
+      if (track.cutPoints.length > MAX_TRACK_CUT_POINTS) {
+        throw new Error(`track ${trackIndex} cutPoints must have at most ${MAX_TRACK_CUT_POINTS} entries`)
+      }
+      const points = track.cutPoints.map((point, pointIndex) =>
+        numberField(point, `track ${trackIndex} cutPoints[${pointIndex}]`, { min: 0, max: MAX_CLIP_DURATION_MS }))
+      const deduped = [...new Set(points)].sort((left, right) => left - right)
+      if (deduped.length > 0) cutPoints = deduped
+    }
     return {
       id: typeof track.id === 'string' && track.id !== '' ? track.id : `track-${trackIndex + 1}`,
       kind: kind as TrackKind,
@@ -487,6 +527,7 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       ...language === undefined ? {} : { language },
       ...duckUnderTrackId === undefined ? {} : { duckUnderTrackId },
       ...duckingDb === undefined ? {} : { duckingDb },
+      ...cutPoints === undefined ? {} : { cutPoints },
     }
   })
   return tracks

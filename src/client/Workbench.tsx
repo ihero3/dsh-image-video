@@ -24,7 +24,8 @@ import { AUTH_CHANGED_EVENT } from './auth/auth-events.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
 import { episodeWorkflowId, shotFieldsSignature } from '../workbench/storyboard-workflow.ts'
 import {
-  activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
+  activeClipAt, addCutPoint, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS,
+  MAX_CLIP_TRANSITION_MS, MAX_TRACK_CUT_POINTS, MAX_TRACK_FADE_MS,
   timelineDurationMs, type ClipTransition, type SubtitleStyle, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
 } from '../workbench/timeline.ts'
 import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbench/edits.ts'
@@ -55,7 +56,7 @@ import { PipelineCard } from './PipelineCard.tsx'
 import { VoiceCard } from './VoiceCard.tsx'
 import {
   formatTimecode, LANE_PADDING_PX, laneTimeFromClientX, MIN_CLIP_MS, MIN_TIMELINE_MS, nextVideoClipStart,
-  nudgeDeltaForKey, resizeClipLeft, resizeClipRight,
+  nudgeDeltaForKey, resizeClipLeft, resizeClipRight, snapClipEdgeToCutPoints,
 } from './timeline-math.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
 import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
@@ -2350,6 +2351,38 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
   }
 
+  /**
+   * 在播放头处给音频轨打一个情绪切点（`P1` BGM 卡点）。
+   *
+   * 差 1ms 的切点吸附时等价、只会让文档变胖，所以同一毫秒不重复记；
+   * 重复或已满都如实说明原因，不做「点了没反应」。
+   */
+  const addCutPointAtPlayhead = (track: TimelineTrack): void => {
+    const before = track.cutPoints ?? []
+    const next = addCutPoint(before, playheadMs)
+    if (next.length === before.length) {
+      const rounded = Math.round(playheadMs)
+      setNotice({
+        text: rounded < 0 || rounded > MAX_CLIP_DURATION_MS
+          ? t('cutPointOutOfRange')
+          : before.includes(rounded)
+            ? t('cutPointExists').replace('{time}', timecode(playheadMs))
+            : t('cutPointFull').replace('{max}', String(MAX_TRACK_CUT_POINTS)),
+        tone: 'info',
+      })
+      return
+    }
+    patchTrack(track.id, current => ({ ...current, cutPoints: addCutPoint(current.cutPoints, playheadMs) }))
+  }
+
+  /** 清空某条音频轨的情绪切点：只删标注，片段/音量/淡入淡出一概不动。 */
+  const clearCutPoints = (track: TimelineTrack): void => {
+    const count = track.cutPoints?.length ?? 0
+    if (count === 0) return
+    patchTrack(track.id, current => ({ ...current, cutPoints: undefined }))
+    setNotice({ text: t('cutPointCleared').replace('{count}', String(count)), tone: 'info' })
+  }
+
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
   const appendClip = (trackId: string, clip: { assetPath?: string; text?: string }): void => {
     const newId = `clip-${Date.now().toString(36)}-${(timeline?.tracks.find(track => track.id === trackId)?.clips.length ?? 0)}`
@@ -2944,9 +2977,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       ...current,
       clips: current.clips.map(item => {
         if (item.id !== clipId) return item
-        return side === 'left'
-          ? { ...item, ...resizeClipLeft(item, deltaMs) }
-          : { ...item, ...resizeClipRight(item, deltaMs) }
+        const resized = side === 'left'
+          ? resizeClipLeft(item, deltaMs)
+          : resizeClipRight(item, deltaMs)
+        // 音频轨有情绪切点时，被拖的那条边吸到切点上（键盘与鼠标共用同一套吸附）
+        const snapped = current.kind === 'audio'
+          ? snapClipEdgeToCutPoints(resized, side, current.cutPoints)
+          : undefined
+        return { ...item, ...(snapped ?? resized) }
       }),
     }))
   }
@@ -2964,9 +3002,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ...current,
         clips: current.clips.map(item => {
           if (item.id !== resizing.clipId) return item
-          return resizing.side === 'left'
-            ? { ...item, ...resizeClipLeft(item, deltaMs) }
-            : { ...item, ...resizeClipRight(item, deltaMs) }
+          const resized = resizing.side === 'left'
+            ? resizeClipLeft(item, deltaMs)
+            : resizeClipRight(item, deltaMs)
+          const snapped = current.kind === 'audio'
+            ? snapClipEdgeToCutPoints(resized, resizing.side, current.cutPoints)
+            : undefined
+          return { ...item, ...(snapped ?? resized) }
         }),
       }))
     }
@@ -6369,28 +6411,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span className="iv-t-kind">{t(trackKindKey(track.kind))}</span>
                             {track.kind === 'audio'
                               ? (
-                                <div className="iv-t-fade">
-                                  <span className="micro">{t('trackFade')}</span>
-                                  <span className="iv-t-fade-row">
-                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
-                                      aria-label={`${t('trackFade')} -50ms`} title={`${t('trackFade')} -50ms`}
-                                      onClick={() => patchTrack(track.id, current => ({
-                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) - 50)),
-                                      }))}>−</button>
-                                    <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
-                                      value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
-                                      onChange={event => {
-                                        const fadeMs = Number(event.target.value)
-                                        patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
-                                      }} />
-                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="up"
-                                      aria-label={`${t('trackFade')} +50ms`} title={`${t('trackFade')} +50ms`}
-                                      onClick={() => patchTrack(track.id, current => ({
-                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) + 50)),
-                                      }))}>+</button>
-                                  </span>
-                                  <span className="micro">ms</span>
-                                </div>
+                                <>
+                                  <div className="iv-t-fade">
+                                    <span className="micro">{t('trackFade')}</span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
+                                        aria-label={`${t('trackFade')} -50ms`} title={`${t('trackFade')} -50ms`}
+                                        onClick={() => patchTrack(track.id, current => ({
+                                          ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) - 50)),
+                                        }))}>−</button>
+                                      <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
+                                        value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
+                                        onChange={event => {
+                                          const fadeMs = Number(event.target.value)
+                                          patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
+                                        }} />
+                                      <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="up"
+                                        aria-label={`${t('trackFade')} +50ms`} title={`${t('trackFade')} +50ms`}
+                                        onClick={() => patchTrack(track.id, current => ({
+                                          ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) + 50)),
+                                        }))}>+</button>
+                                    </span>
+                                    <span className="micro">ms</span>
+                                  </div>
+                                  {/* `P1` BGM 情绪切点：播放头处打一个点，拖手柄时自动吸附，卡点不靠手抖 */}
+                                  <div className="iv-t-cuts">
+                                    <span className="micro" data-timeline-cut-point-count={track.cutPoints?.length ?? 0}>
+                                      {t('trackCutPoints')} {track.cutPoints?.length ?? 0}
+                                    </span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-cut-btn" data-timeline-cut-point-add="true"
+                                        aria-label={t('cutPointAdd')} title={t('cutPointAdd')}
+                                        onClick={() => { addCutPointAtPlayhead(track) }}>{t('cutPointAdd')}</button>
+                                      <button type="button" className="iv-cut-btn" data-timeline-cut-point-clear="true"
+                                        aria-label={t('cutPointClear')} title={t('cutPointClear')}
+                                        disabled={(track.cutPoints?.length ?? 0) === 0}
+                                        onClick={() => { clearCutPoints(track) }}>{t('cutPointClear')}</button>
+                                    </span>
+                                  </div>
+                                </>
                               )
                               : null}
                           </div>
@@ -6639,6 +6698,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   </button>
                                 </div>
                               )}
+                            {/* `P1` 情绪切点刻度：按时间比例压在泳道上；不接鼠标事件，吸附只在手柄上发生 */}
+                            {track.kind !== 'audio'
+                              ? null
+                              : (track.cutPoints ?? []).map(point => (
+                                <span
+                                  key={point}
+                                  className="iv-cut-point"
+                                  data-timeline-cut-point={Math.round(point)}
+                                  title={`${t('trackCutPoints')} ${formatTimecode(point)}`}
+                                  style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${point / Math.max(1, timelineTotal)})` }}
+                                />
+                              ))}
                           </div>
                         </div>
                       ))}

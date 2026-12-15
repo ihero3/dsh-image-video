@@ -1,3 +1,14 @@
+## 新增：BGM 情绪切点标记 + 手柄吸附（P1，2026-12-15）
+
+按体检报告的轻量版做：不自动分析 BPM / 情绪曲线，只给「手动打点 + 拖动吸附」，零模型、零付费，旧文档输出逐字节不变。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.cutPoints?`（毫秒、升序去重、0–30 分钟、单轨最多 200 个）。旧时间轴没有该字段，读取按「无」处理、保存也不写空数组；越界 / 畸形一律拒收。
+- **打点**：`addCutPoint` 纯函数负责取整、去重与上限；音频轨头新增「情绪切点 n」计数与「打点 / 清空」两个按钮（`data-timeline-cut-point-add/clear`），打点取当前播放头，重复点与已满都提示原因。
+- **吸附**：[timeline-math.ts](file:///d:/li/dsh-image-video/src/client/timeline-math.ts) 的 `snapClipEdgeToCutPoints` 把被拖的边吸到 60ms 内的最近切点：左缘吸附保右缘、右缘吸附保起点，最短 / 最长时长照旧兜底。键盘方向键与鼠标拖手柄共用同一套规则；阈值刻意小于键盘步长 100ms，避免「按一下又被吸回去」。
+- **界面**：音频泳道上按时间比例渲染切点刻度（`data-timeline-cut-point`），不接鼠标事件——吸附只发生在手柄上，刻度不会抢拖拽。
+- **没做（如实）**：不自动检测 BPM / 情绪段落（需要音频分析与真实素材标定），也不做自动卡点建议。
+- **验证**：两仓 typecheck 0 错；`timeline-cut-points` 9/9、`client-timeline-cut-points` 3/3、`timeline-nudge` 9/9、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-keyboard` 5/5、`client-timeline-interaction` 24/24、`client-i18n` 4/4。
+
 ## 新增：竖屏安全区字幕模板（P2，2026-12-15）
 
 短剧默认分镜已是 9:16（F-50），但字幕只有 top/middle/bottom 三个位置，`bottom` 落在画面 85% 处、正文会压进平台底部 UI 的遮挡区。本轮补一个版式模板，纯规则、零付费。

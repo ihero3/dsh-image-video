@@ -1131,6 +1131,13 @@ export type WorkbenchLocaleKey =
   | 'subtitleBackground'
   | 'subtitleBackgroundOpacity'
   | 'trackFade'
+  | 'trackCutPoints'
+  | 'cutPointAdd'
+  | 'cutPointClear'
+  | 'cutPointExists'
+  | 'cutPointFull'
+  | 'cutPointOutOfRange'
+  | 'cutPointCleared'
   | 'normalizeLoudness'
   | 'transitionFade'
   | 'transitionWipeleft'
@@ -3028,6 +3035,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitleBackground: 'Background',
   subtitleBackgroundOpacity: 'Background opacity',
   trackFade: 'Fade',
+  trackCutPoints: 'Cut points',
+  cutPointAdd: 'Mark',
+  cutPointClear: 'Clear',
+  cutPointExists: 'A cut point already sits at {time}',
+  cutPointFull: 'At most {max} cut points — clear some first',
+  cutPointOutOfRange: 'Cut points only cover 0–30 min — move the playhead back',
+  cutPointCleared: 'Cleared {count} cut points',
   normalizeLoudness: 'Normalize loudness',
   transitionFade: 'Fade',
   transitionWipeleft: 'Wipe left',
@@ -4882,6 +4896,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitleBackground: '底色',
   subtitleBackgroundOpacity: '底色不透明度',
   trackFade: '淡入淡出',
+  trackCutPoints: '情绪切点',
+  cutPointAdd: '打点',
+  cutPointClear: '清空',
+  cutPointExists: '{time} 已经有一个切点了',
+  cutPointFull: '情绪切点最多 {max} 个，先清空一些再打',
+  cutPointOutOfRange: '情绪切点只在 0–30 分钟内生效，请把播放头移回范围内',
+  cutPointCleared: '已清空 {count} 个情绪切点',
   normalizeLoudness: '响度归一化',
   transitionFade: '淡入',
   transitionWipeleft: '左擦除',

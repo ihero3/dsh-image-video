@@ -828,6 +828,15 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-t-fade-btn:hover{background:var(--iv-acc-soft);color:var(--iv-acc)}
 .iv-t-fade-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
 .iv-t-fade .iv-input{width:36px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);box-sizing:border-box;text-align:center}
+/* P1：BGM 情绪切点——轨头计数 + 两个 Compact 按钮（文字按钮，不用图标，窄轨头也读得出） */
+.iv-t-cuts{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
+.iv-t-cuts .micro{white-space:nowrap;color:var(--iv-tx2);font-variant-numeric:tabular-nums}
+.iv-cut-btn{height:18px;padding:0 var(--iv-sp-2);display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
+  color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer;white-space:nowrap}
+.iv-cut-btn:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-cut-btn:disabled{opacity:.5;cursor:not-allowed}
+.iv-cut-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
 .iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
 .iv-t-lane{position:relative;padding:4px 8px;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:40px}
 /* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道 */
@@ -879,6 +888,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-clip .iv-btn:hover:not(:disabled){color:var(--iv-danger);background:var(--iv-danger-soft)}
 .iv-playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--iv-warn);z-index:var(--iv-z-playhead);pointer-events:none}
 .iv-playhead::before{content:"";position:absolute;top:0;left:-4px;border:5px solid transparent;border-top:6px solid var(--iv-warn)}
+/* P1：情绪切点刻度——压在手柄层下面、不吃鼠标（拖手柄时靠吸附对齐，不靠点它） */
+.iv-cut-point{position:absolute;top:2px;bottom:2px;width:1px;background:var(--iv-acc);opacity:.8;pointer-events:none;z-index:var(--iv-z-sticky)}
+.iv-cut-point::before{content:"";position:absolute;top:-1px;left:-2px;width:5px;height:5px;border-radius:50%;background:var(--iv-acc)}
 
 /* ============ 工作流画布 ============ */
 /* 工作流画布：顶栏（模板/编辑/运行）+ 左侧节点库 + 画布 + 底部状态条。
