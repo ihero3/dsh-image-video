@@ -89,6 +89,12 @@ export interface EpisodePlanShot {
   readonly sound?: string
   readonly camera?: string
   readonly finalPrompt?: string
+  /** 转场：切/淡入淡出/叠化等。 */
+  readonly transition?: string
+  /** 场景性质：内景 / 外景 / 内外景。 */
+  readonly setting?: string
+  /** 时间：日 / 夜 / 黄昏 / 黎明。 */
+  readonly time?: string
 }
 
 /** 一段草案。 */
@@ -103,6 +109,12 @@ export interface EpisodePlanEpisode {
   readonly title: string
   readonly script: string
   readonly segments: readonly EpisodePlanSegment[]
+  /** 本集钩子：让观众追下一集的问题；编剧骨架字段。 */
+  readonly hook?: string
+  /** 本集核心冲突：推着人物做抉择的矛盾；编剧骨架字段。 */
+  readonly conflict?: string
+  /** 本集爽点回收：setup 的兑现；编剧骨架字段。 */
+  readonly payoff?: string
 }
 
 /** 生成请求：剧本与一句话创意二选一（都为空时模型无从下笔）。 */
@@ -201,27 +213,90 @@ export function buildEpisodePlanPrompt(request: EpisodePlanRequest, skillPrompt?
     ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
     countRule,
     '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
+    '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',
     durationRule,
-    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、dialogue（对白/旁白）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
-    '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","finalPrompt":""}]}]}]}',
+    '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","segments":[{"promptText":"分段画面描述","shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
 
-/** 取第一个能解析的 JSON 对象：优先代码块，其次整段首尾花括号。 */
+/**
+ * 修复 JSON 字符串值里未转义的英文双引号。
+ * 模型常在台词里直接写 "他说" 这种裸引号，导致 JSON.parse 报
+ * "Expected property name or '}'"。规则：字符串内部的 " 若其后不是结构字符
+ * （, } ] : 空白 或结尾），就当作正文转义成 \"。
+ */
+function repairUnescapedQuotes(input: string): string {
+  let inString = false
+  let out = ''
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i] ?? ''
+    if (!inString) {
+      out += ch
+      if (ch === '"') inString = true
+      continue
+    }
+    if (ch === '\\') {
+      const next = input[i + 1] ?? ''
+      out += ch + next
+      i += 1
+      continue
+    }
+    if (ch === '"') {
+      // 看引号后面（跳过空白）是不是结构字符，是则视为字符串正常结束
+      let j = i + 1
+      while (j < input.length && /\s/u.test(input[j] ?? '')) j += 1
+      const next = input[j] ?? ''
+      const isClosing = next === '' || ',}]'.includes(next) || next === ':'
+      out += isClosing ? '"' : '\\"'
+      if (isClosing) inString = false
+      continue
+    }
+    out += ch
+  }
+  return out
+}
+
+/**
+ * 取第一个能解析的 JSON 对象。
+ *
+ * 模型输出常带三类噪声，逐层兜底：
+ * 1. Markdown 代码块围栏；2. JSON 前后的说明文字；
+ * 3. JSON 末尾被追加解释文字（"Unexpected non-whitespace character after JSON"）。
+ * 做法是收集所有 `{…}` 候选片段（代码块优先、整段其次、再逐个花括号配对），
+ * 逐个 JSON.parse 取第一个成功的——这样末尾多话不会毁掉整集。
+ */
 function extractJson(raw: string): unknown {
+  const candidates: string[] = []
   const fenced = /```(?:json)?\s*([\s\S]*?)```/iu.exec(raw)
-  const body = fenced?.[1] ?? (() => {
-    const start = raw.indexOf('{')
-    const end = raw.lastIndexOf('}')
-    return start >= 0 && end > start ? raw.slice(start, end + 1) : ''
-  })()
-  if (body.trim() === '') throw new Error('模型没有返回 JSON 结构')
-  return JSON.parse(body) as unknown
+  if (fenced?.[1] !== undefined) candidates.push(fenced[1].trim())
+  const first = raw.indexOf('{')
+  const last = raw.lastIndexOf('}')
+  if (first >= 0 && last > first) candidates.push(raw.slice(first, last + 1))
+  // 从每个开括号出发，逐个尝试更靠前的闭合括号，跳过 JSON 后面的解释文字
+  for (let start = raw.indexOf('{'); start >= 0; start = raw.indexOf('{', start + 1)) {
+    for (let end = raw.lastIndexOf('}'); end > start; end = raw.lastIndexOf('}', end - 1)) {
+      candidates.push(raw.slice(start, end + 1))
+    }
+  }
+  // 第二遍：对解析失败的候选，修复「字符串值里未转义的英文双引号」再试。
+  // 模型写台词/诗句时常直接嵌 "…"，导致 Expected property name or '}' 错误。
+  const repaired = candidates.map(repairUnescapedQuotes).filter(body => body !== '' && !candidates.includes(body))
+  for (const body of [...candidates, ...repaired]) {
+    if (body.trim() === '') continue
+    try {
+      return JSON.parse(body) as unknown
+    } catch {
+      // 试下一个候选片段
+    }
+  }
+  throw new Error('模型没有返回可解析的 JSON 结构（没有返回 JSON 或格式损坏）')
 }
 
 /** 读一个字符串字段；非字符串按空串处理。 */
@@ -368,20 +443,34 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
               if (imagePrompt === '' && videoPrompt === '') return undefined
               const optional = readOptionalFields(draft as Record<string, unknown>, [
                 'shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt',
+                'transition', 'setting', 'time',
               ])
               const timing = reconcileShotTiming(
                 readShotDuration(draft.durationSec, fallbackSec),
                 readBeats(draft.beats),
                 optional.dialogue ?? '',
               )
-              return withGeneratedFinalPrompt({
+              // 场景性质（内/外景）、时间（日/夜）、转场是纯视觉信息，
+              // 拼进画面提示词前缀，确保真正影响生图/生视频，而不只是留在字段里。
+              const environment = [optional.setting, optional.time, optional.transition]
+                .filter(value => value !== undefined && value !== '').join('，')
+              const baseImage = imagePrompt === '' ? videoPrompt : imagePrompt
+              const enrichedImage = environment === '' ? baseImage : `${environment}，${baseImage}`
+              const finalDraft = withGeneratedFinalPrompt({
                 shot: readText(draft.shot),
-                imagePrompt: imagePrompt === '' ? videoPrompt : imagePrompt,
+                imagePrompt: enrichedImage,
                 videoPrompt: videoPrompt === '' ? imagePrompt : videoPrompt,
                 durationSec: timing.sec,
                 ...timing.beats === undefined ? {} : { beats: timing.beats },
                 ...optional,
+                finalPrompt: optional.finalPrompt ?? '',
               })
+              // 模型自带 finalPrompt 时上面不会重算，这里补一次环境前缀（幂等：已有就不重复加）
+              const existing = finalDraft.finalPrompt ?? ''
+              if (environment !== '' && !existing.startsWith(environment)) {
+                return { ...finalDraft, finalPrompt: `${environment}，${existing === '' ? enrichedImage : existing}` }
+              }
+              return finalDraft
             })
             .filter((entry): entry is EpisodePlanShot => entry !== undefined)
           // 校验：自动模式下同一段内时长若全相同（模型偷懒的"均匀病"），改为确定性错落分配；
@@ -398,7 +487,11 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
         })
         .filter((entry): entry is EpisodePlanSegment => entry !== undefined)
       if (segments.length === 0) return undefined
-      return { title: readText(record.title), script, segments }
+      const skeleton = readOptionalFields(record as Record<string, unknown>, ['hook', 'conflict', 'payoff'])
+      return {
+        title: readText(record.title), script, segments,
+        ...Object.keys(skeleton).length === 0 ? {} : skeleton,
+      }
     })
     .filter((entry): entry is EpisodePlanEpisode => entry !== undefined)
   if (episodes.length === 0) throw new Error('模型返回的结构里没有可用的集 / 分段')

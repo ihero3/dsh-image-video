@@ -124,7 +124,7 @@ import {
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion, parseEpisodePlan, planEpisodesByRules,
   type EpisodePlanEpisode, type EpisodePlanRequest, type EpisodePlanShot,
 } from '../workbench/episode-plan.ts'
-import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes } from '../workbench/episode-slice.ts'
+import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory, type ExtractItem,
 } from '../workbench/entity-extract.ts'
@@ -1152,8 +1152,11 @@ async function draftEpisodePlan(
             id: resource.id, kind: resource.kind, name: resource.name,
             ...resource.note === undefined ? {} : { note: resource.note },
           })))
-          const fallback = rulePlan[0] ?? {
-            title: `第 ${slice.no} 集`, script: slice.script, segments: [],
+          // 标题沿用原文标记行（如「猫鼠初交手，三宝被盗」），不拼「第 N 集」——
+          // 系统集号是 0 起，拼 1 起编号会和界面错位。
+          const fallback = {
+            ...(rulePlan[0] ?? { title: '', script: slice.script, segments: [] }),
+            title: slice.title === '' ? `第 ${slice.no} 集` : slice.title,
           }
           // 兜底集也要保住原文重点：把没被认领的重点补进正文。
           const haystack = [
@@ -1184,7 +1187,7 @@ async function draftEpisodePlan(
       const episodes = perEpisode.map(entry => entry.ok && entry.value !== undefined
         ? entry.value
         : {
-          title: `第 ${slices[perEpisode.indexOf(entry)]!.no} 集`,
+          title: slices[perEpisode.indexOf(entry)]!.title || `第 ${slices[perEpisode.indexOf(entry)]!.no} 集`,
           script: slices[perEpisode.indexOf(entry)]!.script,
           segments: [],
         })
@@ -1332,13 +1335,26 @@ async function materializeEpisodePlan(
   const resources = await deps.store.listResources(projectId)
   const created: EpisodeRecord[] = []
   try {
-    for (const entry of plan) {
+    for (const [index, entry] of plan.entries()) {
       const target = targetId
       // 只有第一集落在目标集上，后续集都新建
       targetId = undefined
       let episode = target === undefined || target === ''
         ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
         : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
+      // 标题统一加「第 N 集：」前缀，序号用本次生成的顺序（第一集、第二集…），
+      // 不用 episode.no——当前选中的集 no 可能不是 0，用 no 会让「第一集」变成「第二集」。
+      // 编剧骨架（钩子/冲突/爽点）落到 remark，沿用已有字段、不改数据结构；
+      // 界面在集的备注区可见，后续也能作为提示词来源。
+      const skeletonParts = [
+        ...entry.hook === undefined || entry.hook === '' ? [] : [`钩子：${entry.hook}`],
+        ...entry.conflict === undefined || entry.conflict === '' ? [] : [`冲突：${entry.conflict}`],
+        ...entry.payoff === undefined || entry.payoff === '' ? [] : [`爽点：${entry.payoff}`],
+      ]
+      episode = await deps.store.updateEpisode(episode.id, {
+        title: titleWithEpisodeNumber(entry.title, index),
+        ...skeletonParts.length === 0 ? {} : { remark: skeletonParts.join('\n') },
+      })
       if (entry.script !== '') episode = await deps.store.updateEpisode(episode.id, { script: entry.script })
       for (const segment of entry.segments) {
         const saved = await deps.store.createSegment(episode.id, {

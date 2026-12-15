@@ -14,6 +14,8 @@
 /** 一集的原文切片：集号取自标记，正文不含标记行。 */
 export interface EpisodeSlice {
   readonly no: number
+  /** 原文标记行里的标题（如「猫鼠初交手，三宝被盗」），供失败兜底沿用，避免编号错位。 */
+  readonly title: string
   readonly script: string
   /** 该集原文里的引号内容：诗句、对白等，属于必须被认领的重点。 */
   readonly highlights: readonly string[]
@@ -47,7 +49,7 @@ function extractHighlights(script: string): readonly string[] {
  */
 export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] | undefined {
   const lines = script.split(/\r?\n/u)
-  const heads: Array<{ no: number, start: number }> = []
+  const heads: Array<{ no: number, title: string, start: number }> = []
   lines.forEach((line, index) => {
     // 标记行必须在行首（允许 # 标题符），且整行不超过 60 字——正文里的
     // 「这与第 1 集不同」不会命中，因为前面有别的字。
@@ -55,7 +57,12 @@ export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] |
     const match = EPISODE_HEADING.exec(line)
     if (match === null) return
     const no = Number.parseInt(match[1] ?? '', 10)
-    if (Number.isFinite(no) && no >= 1) heads.push({ no, start: index + 1 })
+    if (!Number.isFinite(no) || no < 1) return
+    // 去掉「第 N 集对应：」前缀与 Markdown 加粗符号，留下标题文字
+    const title = line
+      .replace(/^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?\d+\s*集\s*(?:对应)?\s*[：: 　\-—]?\s*/u, '')
+      .replace(/\*\*$/u, '').replace(/\*\*/gu, '').trim()
+    heads.push({ no, title, start: index + 1 })
   })
   if (heads.length < 2) return undefined
   // 集号必须严格递增且不重复，否则视为非标准写法，交模型处理
@@ -65,8 +72,35 @@ export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] |
   return heads.map((head, index) => {
     const end = index + 1 < heads.length ? heads[index + 1]!.start - 1 : lines.length
     const text = lines.slice(head.start, end).join('\n').trim()
-    return { no: head.no, script: text, highlights: extractHighlights(text) }
+    return { no: head.no, title: head.title, script: text, highlights: extractHighlights(text) }
   }).filter(slice => slice.script !== '')
+}
+
+const CN_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const
+
+/** 把正整数转成中文数字（用于「第一集」前缀）；超过常用范围回退阿拉伯数字。 */
+function toChineseNumber(value: number): string {
+  if (value <= 0 || value > 99 || !Number.isInteger(value)) return String(value)
+  if (value < 10) return CN_DIGITS[value] ?? String(value)
+  const tens = Math.floor(value / 10)
+  const ones = value % 10
+  return `${tens === 1 ? '' : CN_DIGITS[tens] ?? ''}十${ones === 0 ? '' : CN_DIGITS[ones] ?? ''}`
+}
+
+/**
+ * 给集标题加「第一集：」前缀，序号由调用方传入的 0 起集号 +1 得出，保证与实际位置一致。
+ * 会先剥掉标题里已有的「第 N 集 / 第N集：」前缀，避免「第二集：第1集」这种重复错位。
+ *
+ * @param title - 原始标题（模型给的或原文标记行的）。
+ * @param episodeNo - 0 起的集号（EpisodeRecord.no）。
+ * @returns 带序号前缀的标题。
+ */
+export function titleWithEpisodeNumber(title: string, episodeNo: number): string {
+  const cleaned = title.trim()
+    .replace(/^第\s*[零一二三四五六七八九十百\d]+\s*集\s*[：:]?\s*/u, '')
+    .trim()
+  const prefix = `第${toChineseNumber(episodeNo + 1)}集`
+  return cleaned === '' ? prefix : `${prefix}：${cleaned}`
 }
 
 /**
