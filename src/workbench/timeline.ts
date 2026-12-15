@@ -69,6 +69,15 @@ export const TRACK_LANGUAGE_RANGE = { min: 1, max: 16 } as const
 export const DUCKING_DB_RANGE = { min: -30, max: 0 } as const
 /** 侧链压低缺省值（分贝，`A33`）。 */
 export const DEFAULT_DUCKING_DB = -12
+/**
+ * 人声增强预设（`P2`）：旁白 / 对白轨的一键处理。
+ *
+ * 参数全部内置、确定性（高通 + 降噪 + 齿音 + EQ + 压缩），不给任意参数——
+ * 短剧台词「听得清」靠的是固定一套靠谱的链，而不是把半成品调音台丢给用户。
+ */
+export type VoiceEnhancePreset = 'clean' | 'strong'
+/** 允许的人声增强预设（白名单）。 */
+export const VOICE_ENHANCE_PRESETS: readonly VoiceEnhancePreset[] = ['clean', 'strong']
 /** 一条轨道最多多少个情绪切点（挡住畸形载荷，也挡住"每帧打一个点"）。 */
 export const MAX_TRACK_CUT_POINTS = 200
 
@@ -168,6 +177,11 @@ export interface TimelineTrack {
    * 只在音频轨用；旧文档没有这个字段，读取按「无」处理（字段缺省不写）。
    */
   readonly cutPoints?: readonly number[]
+  /**
+   * 人声增强预设（`P2`，仅音频轨）：旁白 / 对白轨的一键处理，导出时插入
+   * 高通 + 降噪 + 齿音 + EQ + 压缩；缺省不写 = 完全不做处理，旧文档逐字节不变。
+   */
+  readonly voiceEnhance?: VoiceEnhancePreset
 }
 
 /**
@@ -516,6 +530,16 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       const deduped = [...new Set(points)].sort((left, right) => left - right)
       if (deduped.length > 0) cutPoints = deduped
     }
+    // 人声增强（P2）：只认白名单预设，且只在音频轨上有意义；写错一律拒。
+    let voiceEnhance: VoiceEnhancePreset | undefined
+    if (track.voiceEnhance !== undefined) {
+      if (typeof track.voiceEnhance !== 'string'
+        || !VOICE_ENHANCE_PRESETS.includes(track.voiceEnhance as VoiceEnhancePreset)) {
+        throw new Error(`track ${trackIndex} voiceEnhance must be one of ${VOICE_ENHANCE_PRESETS.join('/')}`)
+      }
+      if (kind !== 'audio') throw new Error(`track ${trackIndex} voiceEnhance is only allowed on audio tracks`)
+      voiceEnhance = track.voiceEnhance as VoiceEnhancePreset
+    }
     return {
       id: typeof track.id === 'string' && track.id !== '' ? track.id : `track-${trackIndex + 1}`,
       kind: kind as TrackKind,
@@ -528,6 +552,7 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       ...duckUnderTrackId === undefined ? {} : { duckUnderTrackId },
       ...duckingDb === undefined ? {} : { duckingDb },
       ...cutPoints === undefined ? {} : { cutPoints },
+      ...voiceEnhance === undefined ? {} : { voiceEnhance },
     }
   })
   return tracks

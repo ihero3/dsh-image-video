@@ -294,8 +294,8 @@ describe('B5 timeline interaction', () => {
     stubLaneRect(view, 'video')
     stubLaneRect(view, 'audio')
 
-    // 选择器：音频轨同时列出视频与音频素材
-    const picker = view.container.querySelector('[data-timeline-track="audio"] select') as HTMLSelectElement
+    // 选择器：音频轨同时列出视频与音频素材（轨头还有「人声增强」下拉，这里只认泳道里的素材选择器）
+    const picker = view.container.querySelector('[data-timeline-lane="audio"] select') as HTMLSelectElement
     expect(Array.from(picker.options).some(option => option.value === '/tmp/outputs/narration.mp3')).toBe(true)
 
     // 拖拽：音频素材落到音频轨 → 真的入轨，不出拒收提示
@@ -330,7 +330,7 @@ describe('B5 timeline interaction', () => {
     const videoPicker = view.container.querySelector('[data-timeline-track="video"] select') as HTMLSelectElement
     fireEvent.change(videoPicker, { target: { value: '/tmp/outputs/clip.mp4' } })
     fireEvent.click(view.container.querySelector('[data-timeline-track="video"] button[aria-label^="Add to track"]') as HTMLElement)
-    const audioPicker = view.container.querySelector('[data-timeline-track="audio"] select') as HTMLSelectElement
+    const audioPicker = view.container.querySelector('[data-timeline-lane="audio"] select') as HTMLSelectElement
     fireEvent.change(audioPicker, { target: { value: '/tmp/outputs/narration.mp3' } })
     fireEvent.click(view.container.querySelector('[data-timeline-track="audio"] button[aria-label^="Add to track"]') as HTMLElement)
 

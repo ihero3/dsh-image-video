@@ -23,7 +23,7 @@ import {
 import type { TimelineRecord, TimelineTrack } from '../workbench/timeline.ts'
 import {
   DEFAULT_EXPORT_FORMAT, MAX_TRACK_VOLUME, effectiveDurationMs, normalizeExportFormat, timelineDurationMs,
-  transitionDurationMs, type TimelineExportFormat,
+  transitionDurationMs, type TimelineExportFormat, type VoiceEnhancePreset,
 } from '../workbench/timeline.ts'
 
 /** 渲染用的时间轴快照（冻结后与原文档再无关系）。 */
@@ -537,14 +537,21 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     } else {
       chains.push(`${labels.join('')}concat=n=${labels.length}:v=0:a=1[${out}]`)
     }
+    // 人声增强（`P2`）：轨内拼接之后、淡入淡出之前处理，淡入淡出作用在处理后的信号上
+    let trackOut = out
+    if (track.voiceEnhance !== undefined) {
+      const enhanced = `ve${trackIndex}`
+      chains.push(`[${out}]${voiceEnhanceChain(track.voiceEnhance)}[${enhanced}]`)
+      trackOut = enhanced
+    }
     // 淡入淡出（`A20`）：轨内总长 = 快照时长（间隙已补静音），所以淡出从末尾往前推
     if (track.fadeMs > 0) {
       const fadeSeconds = (track.fadeMs / 1000).toFixed(3)
       const outStart = Math.max(0, (snapshot.durationMs - track.fadeMs) / 1000).toFixed(3)
-      chains.push(`[${out}]afade=t=in:st=0:d=${fadeSeconds},afade=t=out:st=${outStart}:d=${fadeSeconds}[atf${trackIndex}]`)
+      chains.push(`[${trackOut}]afade=t=in:st=0:d=${fadeSeconds},afade=t=out:st=${outStart}:d=${fadeSeconds}[atf${trackIndex}]`)
       audioLabels.push(`[atf${trackIndex}]`)
     } else {
-      audioLabels.push(`[${out}]`)
+      audioLabels.push(`[${trackOut}]`)
     }
   })
   // 侧链压缩（`A33`）：被压轨 × 触发轨 → sidechaincompress（ratio 由压低分贝数换算）
@@ -601,6 +608,8 @@ export interface PlannedAudioTrack {
   /** 侧链压缩（`A33`）：被哪条轨触发，以及压低多少分贝。 */
   readonly duckUnderTrackId?: string
   readonly duckingDb?: number
+  /** 人声增强预设（`P2`）：缺省 = 不处理。 */
+  readonly voiceEnhance?: VoiceEnhancePreset
   readonly segments: readonly VideolessSegment[]
 }
 
@@ -632,6 +641,24 @@ export function atempoChain(speed: number | undefined): string {
   while (remaining > 2) { parts.push('atempo=2.0000'); remaining /= 2 }
   if (Math.abs(remaining - 1) > 1e-6) parts.push(`atempo=${remaining.toFixed(4)}`)
   return parts.length === 0 ? '' : `${parts.join(',')},`
+}
+
+/**
+ * 人声增强滤镜链（`P2`）：高通去低频轰鸣 → FFT 降噪 → 齿音抑制 → 3kHz 存在感 EQ → 压缩。
+ *
+ * 参数固定、和用户素材无关：`clean` 轻度处理，`strong` 加强降噪 / 压缩并抬 3kHz，
+ * 适合手机录制、房间混响重的旁白。链尾用 makeup 增益把压缩后的整体响度补回来。
+ * @param preset - 预设（白名单在域层校验）。
+ * @returns 逗号分隔的 ffmpeg 音频滤镜串。
+ */
+export function voiceEnhanceChain(preset: VoiceEnhancePreset): string {
+  return preset === 'strong'
+    ? 'highpass=f=95,afftdn=nr=18:nf=-28,deesser=i=0.4,'
+      + 'equalizer=f=3000:width_type=o:width=1.2:g=3,'
+      + 'acompressor=threshold=0.063:ratio=4:attack=3:release=100:makeup=2'
+    : 'highpass=f=80,afftdn=nr=12:nf=-30,deesser=i=0.25,'
+      + 'equalizer=f=3000:width_type=o:width=1.4:g=2,'
+      + 'acompressor=threshold=0.089:ratio=3:attack=5:release=120:makeup=1.5'
 }
 
 /**
@@ -676,6 +703,7 @@ export function planAudioTracks(snapshot: TimelineSnapshot): PlannedAudioTrack[]
         duckUnderTrackId: track.duckUnderTrackId,
         duckingDb: Math.max(-30, Math.min(0, track.duckingDb ?? -12)),
       },
+      ...track.voiceEnhance === undefined ? {} : { voiceEnhance: track.voiceEnhance },
       segments,
     })
   }

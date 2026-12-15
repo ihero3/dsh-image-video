@@ -1,3 +1,13 @@
+## 新增：人声增强三档预设（P2，2026-12-15）
+
+体检报告 13.3「人声增强仍成立」与 11.2 剪辑层缺口：导出音频链此前只有 `loudnorm`，手机录的旁白底噪、齿音、忽大忽小只能去外部软件处理。本轮补一条固定、可预期的人声链，零模型零付费。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.voiceEnhance?`（`clean` / `strong`，仅音频轨；白名单校验，写错直接拒；缺省不写，旧文档零迁移）。
+- **导出链**：[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 新增 `voiceEnhanceChain`——`highpass`（80 / 95Hz）→ `afftdn`（降噪 12 / 18dB）→ `deesser` → `equalizer`（3kHz +2 / +3dB）→ `acompressor`（3:1 / 4:1 + makeup），在**轨内拼接之后、淡入淡出之前**插入；没设预设时不出现任何新滤镜，旧成片逐字节不变。
+- **界面**：音频轨头新增「人声增强」下拉（关 / 轻 / 强，`data-timeline-track-voice-enhance`），中英文案；BGM 轨保持「关」即可（不对音乐做降噪）。
+- **没做（如实）**：不做逐段自动判定「这条是旁白」，也不暴露阈值 / 压缩比等参数——固定预设，避免把半成品调音台丢给用户。
+- **验证**：两仓 typecheck 0 错；真机 ffmpeg 两档链都能处理并产出非空音频；`timeline-voice-enhance` 7/7、`client-timeline-voice-enhance` 1/1；回归 `timeline-audio` 7/7、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-effects` 4/4、`client-timeline-cut-points` 3/3、`client-i18n` 4/4。轨头多了下拉后，素材选择器查询限定到泳道（`[data-timeline-lane="audio"] select`），原选择器不再唯一。
+
 ## 新增：BGM 情绪切点标记 + 手柄吸附（P1，2026-12-15）
 
 按体检报告的轻量版做：不自动分析 BPM / 情绪曲线，只给「手动打点 + 拖动吸附」，零模型、零付费，旧文档输出逐字节不变。

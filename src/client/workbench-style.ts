@@ -837,6 +837,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-cut-btn:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-acc)}
 .iv-cut-btn:disabled{opacity:.5;cursor:not-allowed}
 .iv-cut-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
+/* P2：人声增强——80px 窄轨头里用下拉三档（关/轻/强），文案即语义，不再加参数面板 */
+.iv-t-voice{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
+.iv-t-voice .micro{white-space:nowrap;color:var(--iv-tx2)}
+.iv-t-voice .iv-select{width:100%;height:18px;font-size:var(--iv-fs-micro);padding:0 14px 0 3px}
 .iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
 .iv-t-lane{position:relative;padding:4px 8px;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:40px}
 /* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道 */

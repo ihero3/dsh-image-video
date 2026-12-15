@@ -6449,6 +6449,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         onClick={() => { clearCutPoints(track) }}>{t('cutPointClear')}</button>
                                     </span>
                                   </div>
+                                  {/* `P2` 人声增强：旁白/对白轨三档（关/轻/强），导出时插入固定滤镜链 */}
+                                  <div className="iv-t-voice">
+                                    <span className="micro">{t('voiceEnhance')}</span>
+                                    <select className="iv-select" data-timeline-track-voice-enhance={track.voiceEnhance ?? 'off'}
+                                      aria-label={t('voiceEnhance')} title={t('voiceEnhanceHint')}
+                                      value={track.voiceEnhance ?? 'off'}
+                                      onChange={event => {
+                                        const value = event.target.value
+                                        patchTrack(track.id, current => ({
+                                          ...current,
+                                          voiceEnhance: value === 'clean' || value === 'strong' ? value : undefined,
+                                        }))
+                                      }}>
+                                      <option value="off">{t('voiceEnhanceOff')}</option>
+                                      <option value="clean">{t('voiceEnhanceClean')}</option>
+                                      <option value="strong">{t('voiceEnhanceStrong')}</option>
+                                    </select>
+                                  </div>
                                 </>
                               )
                               : null}

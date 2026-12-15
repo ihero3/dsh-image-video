@@ -1140,6 +1140,11 @@ export type WorkbenchLocaleKey =
   | 'cutPointFull'
   | 'cutPointOutOfRange'
   | 'cutPointCleared'
+  | 'voiceEnhance'
+  | 'voiceEnhanceHint'
+  | 'voiceEnhanceOff'
+  | 'voiceEnhanceClean'
+  | 'voiceEnhanceStrong'
   | 'normalizeLoudness'
   | 'transitionFade'
   | 'transitionWipeleft'
@@ -3053,6 +3058,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   cutPointFull: 'At most {max} cut points — clear some first',
   cutPointOutOfRange: 'Cut points only cover 0–30 min — move the playhead back',
   cutPointCleared: 'Cleared {count} cut points',
+  voiceEnhance: 'Voice enhance',
+  voiceEnhanceHint: 'One-tap chain for narration / dialogue tracks: high-pass, denoise, de-ess, 3kHz lift and compression (fixed preset)',
+  voiceEnhanceOff: 'Off',
+  voiceEnhanceClean: 'Light',
+  voiceEnhanceStrong: 'Strong',
   normalizeLoudness: 'Normalize loudness',
   transitionFade: 'Fade',
   transitionWipeleft: 'Wipe left',
@@ -4920,6 +4930,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   cutPointFull: '情绪切点最多 {max} 个，先清空一些再打',
   cutPointOutOfRange: '情绪切点只在 0–30 分钟内生效，请把播放头移回范围内',
   cutPointCleared: '已清空 {count} 个情绪切点',
+  voiceEnhance: '人声增强',
+  voiceEnhanceHint: '旁白 / 对白轨一键处理：高通 + 降噪 + 齿音抑制 + 3kHz 提升 + 压缩，参数全部内置',
+  voiceEnhanceOff: '关',
+  voiceEnhanceClean: '轻',
+  voiceEnhanceStrong: '强',
   normalizeLoudness: '响度归一化',
   transitionFade: '淡入',
   transitionWipeleft: '左擦除',
