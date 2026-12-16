@@ -15,7 +15,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -71,6 +71,10 @@ export function fakeApi(options: {
   workflows?: WorkflowRecord[]
   runs?: WorkflowRunRecord[]
   timelines?: TimelineRecord[]
+  /** `timelines/detect-beats` 替身：缺省回 120BPM/0ms；传 Error 模拟检测失败。 */
+  beats?: { bpm: number; offsetMs: number; confidence: number } | Error
+  /** `timelines/preflight` 替身（`F-64`）：缺省"可以导出、无质检问题"；传 Error 模拟检查失败。 */
+  preflight?: TimelinePreflightView | Error
   ffmpeg?: { available: boolean; code?: string; message?: string; version?: string; path?: string }
   /** `assets/probe` 替身：按路径给真实时长；不给/返回 undefined 时入轨回落 3s 兜底。 */
   assetProbe?: (path: string) => ({ durationMs?: number; hasAudio?: boolean } | undefined) | Promise<{ durationMs?: number; hasAudio?: boolean } | undefined>
@@ -236,6 +240,8 @@ export function fakeApi(options: {
   const reviewSaveRequests: Array<{ timelineId: string; notes: readonly ReviewNote[] }> = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
+  /** `F-64`：`preflightTimeline` 收到的入参（断言「导出前检查」确实带了 qc）。 */
+  const preflightRequests: Array<{ timelineId: string; qc?: boolean }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
   const redrawPayloads: Array<{ resourceId: string }> = []
   /** `B-6`：`checkPrompt` 收到的入参（测试断言用）。 */
@@ -1708,6 +1714,24 @@ export function fakeApi(options: {
       timelines.splice(index, 1)
       return true
     },
+    preflightTimeline: async (timelineId, input) => {
+      calls.push('timelines/preflight')
+      preflightRequests.push({ timelineId, ...input?.qc === true ? { qc: true } : {} })
+      if (options.preflight instanceof Error) throw options.preflight
+      const base: TimelinePreflightView = options.preflight ?? {
+        ok: true,
+        issues: [],
+        estimate: { durationMs: 0, width: 1920, height: 1080, frameRate: 30, estimatedBytes: 0, humanBytes: '0 B', aspect: '16:9' },
+        usage: { total: 0, unused: 0, unusedBytes: 0 },
+        summaryLine: '可以导出；约 0 B；导出预计 0 秒；素材都在用',
+      }
+      return input?.qc === true && base.qc === undefined ? { ...base, qc: [] } : base
+    },
+    detectBeats: async () => {
+      calls.push('timelines/detect-beats')
+      if (options.beats instanceof Error) throw options.beats
+      return options.beats ?? { bpm: 120, offsetMs: 0, confidence: 0.62 }
+    },
     listWorkflows: async (projectId) => {
       calls.push('workflows/list')
       return workflows.filter(workflow => workflow.projectId === projectId)
@@ -1888,7 +1912,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

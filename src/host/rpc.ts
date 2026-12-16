@@ -106,6 +106,8 @@ import { mkdir, stat, unlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { probeFfmpeg } from '../media/ffmpeg.ts'
+import { detectBeatsFromFile } from '../media/beat-detect.ts'
+import { anchorQcIssue, inspectExportQc, QC_MAX_ASSETS } from '../media/export-qc.ts'
 import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
@@ -3719,8 +3721,14 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           edges: field(payload, 'edges') ?? [],
         }),
       }
-    case 'workflows/sync-episode':
-      return { workflow: await deps.store.syncEpisodeWorkflow(text(payload, 'episodeId')) }
+    case 'workflows/sync-episode': {
+      // 分镜同步的比例跟随宿主运行时的视频比例（设置里默认 9:16），不再写死 16:9
+      const ratio = deps.defaults?.().videoAspectRatio
+      const aspectRatio = typeof ratio === 'string' && (VIDEO_ASPECT_RATIOS as readonly string[]).includes(ratio)
+        ? ratio
+        : undefined
+      return { workflow: await deps.store.syncEpisodeWorkflow(text(payload, 'episodeId'), aspectRatio) }
+    }
     // 画布 → 剧本的反向同步：按节点 shotId 回写已存在镜头的分镜字段。
     case 'workflows/sync-shot-fields':
       return { updated: await deps.store.syncShotFieldsFromWorkflow(text(payload, 'workflowId')) }
@@ -4667,6 +4675,19 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
     case 'timelines/remove':
       return { removed: await deps.store.removeTimeline(text(payload, 'id')) }
+    // `P1` BGM 节拍检测：解码音频估 BPM 与相位，只回结果、不落库（拍点由界面写进轨道）
+    case 'timelines/detect-beats': {
+      const assetPath = text(payload, 'assetPath')
+      const probe = await probeFfmpeg()
+      if (!probe.available || probe.path === undefined) {
+        throw new Error(probe.message ?? 'ffmpeg 不可用，无法检测节拍')
+      }
+      const detected = await detectBeatsFromFile(probe.path, resolve(deps.outputsDir, assetPath))
+      if (detected === undefined) {
+        throw new Error('没听出稳定的节拍：换一段鼓点更清晰的 BGM 再试')
+      }
+      return detected
+    }
     // ---- 导出（阶段 5，T5-5）----------------------------------------------------
     // `A86`：整条时间轴复制为副本（素材引用共享，不复制文件）
     case 'timelines/duplicate': {
@@ -4708,6 +4729,54 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         await deps.store.listTimelines(timeline.projectId),
       )
       const blocking = issues.filter(issue => issue.code !== 'overlap' && issue.code !== 'subtitle-burn-overlap')
+      // `F-64` 导出前质检（`qc: true` 才跑）：黑屏 / 长静音 / 削波这类**素材内容**问题，
+      // 结构校验看不见。问题按 `inMs`/`speed` 映射回时间轴位置，界面点了能跳过去。
+      // 质检是建议不是阻断：`ok` 仍只表示结构问题，老调用方读到的字段一个没变。
+      let qc: Array<{
+        readonly kind: string
+        readonly message: string
+        readonly assetPath: string
+        readonly trackId?: string
+        readonly clipId?: string
+        readonly startMs?: number
+      }> | undefined
+      let qcNotes: string[] | undefined
+      if (field(payload, 'qc') === true) {
+        const qcIssues: NonNullable<typeof qc> = []
+        const notes: string[] = []
+        const ffmpeg = await probeFfmpeg()
+        if (!ffmpeg.available || ffmpeg.path === undefined) {
+          notes.push(ffmpeg.message ?? 'ffmpeg 不可用，跳过画面/声音质检')
+        } else {
+          const paths = [...new Set(timeline.tracks.flatMap(track => track.clips)
+            .map(clip => clip.assetPath)
+            .filter((path): path is string => typeof path === 'string' && path !== ''))]
+          for (const relative of paths.slice(0, QC_MAX_ASSETS)) {
+            const scanned = await inspectExportQc(ffmpeg.path, resolve(deps.outputsDir, relative))
+            if (scanned === undefined) {
+              notes.push(`${relative}：ffmpeg 没读出来（文件缺失或解码失败），这条没质检`)
+              continue
+            }
+            if (scanned.dropped > 0) {
+              notes.push(`${relative}：问题太多，只列了前 ${scanned.issues.length} 条（还有 ${scanned.dropped} 条）`)
+            }
+            for (const issue of scanned.issues) {
+              const anchor = anchorQcIssue(timeline.tracks, relative, issue)
+              qcIssues.push({
+                kind: issue.kind,
+                message: `${relative}：${issue.message}`,
+                assetPath: relative,
+                ...anchor === undefined ? {} : { trackId: anchor.trackId, clipId: anchor.clipId, startMs: anchor.startMs },
+              })
+            }
+          }
+          if (paths.length > QC_MAX_ASSETS) {
+            notes.push(`素材太多：只质检了前 ${QC_MAX_ASSETS} 个（共 ${paths.length} 个）`)
+          }
+        }
+        qc = qcIssues
+        if (notes.length > 0) qcNotes = notes
+      }
       const summaryLine = summarizePreflight({
         blockingIssues: blocking.length,
         humanBytes: formatBytes(estimate.estimatedBytes),
@@ -4722,6 +4791,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         estimate: { ...estimate, humanBytes: formatBytes(estimate.estimatedBytes) },
         usage: usage.summary,
         summaryLine,
+        ...qc === undefined ? {} : { qc },
+        ...qcNotes === undefined ? {} : { qcNotes },
       }
     }
     // `A80`：导出预估（时长/规格/预估体积），可传 overrides 预览"换成 4K 会有多大"

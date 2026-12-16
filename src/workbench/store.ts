@@ -675,12 +675,13 @@ export class WorkbenchStore {
   /**
    * 把一集的分镜同步成固定的工作流文档（幂等：同一份分镜重复同步只更新同一份图）。
    * @param episodeId - 集 id。
+   * @param ratio - 视频比例（跟随宿主运行时设置；缺省 16:9 兜底）。
    * @returns 同步后的工作流记录。
    * @throws {Error} 集不存在或本集没有分镜镜头时。
    */
-  async syncEpisodeWorkflow(episodeId: string): Promise<WorkflowRecord> {
+  async syncEpisodeWorkflow(episodeId: string, ratio?: string): Promise<WorkflowRecord> {
     const episode = await this.getEpisode(episodeId)
-    const graph = buildEpisodeWorkflow(episode)
+    const graph = buildEpisodeWorkflow(episode, ratio)
     return this.saveWorkflow({
       id: graph.id,
       projectId: episode.projectId,

@@ -12,7 +12,8 @@ import {
 
 const labels: FinalPromptLabels = {
   shotSize: '景别', lighting: '光照氛围', dialogue: '对白/旁白', sound: '音效',
-  camera: '运镜', imagePrompt: '画面提示词', videoPrompt: '视频提示词',
+  camera: '运镜', blocking: '角色站位', trajectory: '角色轨迹',
+  imagePrompt: '画面提示词', videoPrompt: '视频提示词',
 }
 
 const baseShot = {
@@ -64,7 +65,7 @@ describe('分镜结构化字段', () => {
     expect(shot?.blocking).toBe('双人对峙，相距一步')
     expect(composeFinalPrompt(shot!, labels)).toBe([
       '运镜：跟拍',
-      '站位：双人对峙，相距一步',
+      '角色站位：双人对峙，相距一步',
       '画面提示词：雨夜街头，主角回头',
       '视频提示词：缓慢推镜',
     ].join('\n'))

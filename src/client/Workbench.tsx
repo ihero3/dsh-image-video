@@ -29,6 +29,8 @@ import {
   timelineDurationMs, type ClipTransition, type SubtitleStyle, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
 } from '../workbench/timeline.ts'
 import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbench/edits.ts'
+// `P1` BGM 节拍网格：拍点随时算（只存 bpm/相位），网格与手打切点一起参与吸附
+import { beatTimes, mergeSnapTargets } from '../workbench/beat-grid.ts'
 import { cutTimelineRange } from '../workbench/timeline-cut.ts'
 // `B2`：导出规格预览与宿主共用同一套档位换算，避免"显示 2K、实际 720p"
 import { resolveExportFormat } from '../workbench/export-selection.ts'
@@ -79,7 +81,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -103,7 +105,9 @@ import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
-import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type ClipColorGrade, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+// `F-65` 整集调色套用：纯函数在域层，界面只管确认与提示
+import { applyColorGradeToVideoClips } from '../workbench/color-apply.ts'
 import { generateBlockReason, type GenerateBlockReason, type GenerateKind } from '../workbench/generate-guard.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
@@ -888,6 +892,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const timelineRef = useRef(timeline)
   timelineRef.current = timeline
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  /** `P1` 节拍检测中的轨道 id：只锁这一条轨的按钮，不冻结整个时间轴。 */
+  const [beatBusyTrackId, setBeatBusyTrackId] = useState<string | undefined>(undefined)
   /** `P1-5`：画布节点最新产物按 shotId 归拢；只有成功运行里的视频/图片节点算数。 */
   const canvasOutputsByShot = useMemo(
     () => latestOutputsByShot(workflow?.nodes ?? [], runs),
@@ -1001,6 +1007,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }>({
     platform: '', title: '', description: '', tags: '', slices: [],
   })
+  /**
+   * `F-64` 导出前检查：一次拿到结构问题 + 素材质检（黑屏 / 长静音 / 削波）。
+   * 结果留在导出条上，**不随每次拖动自动重跑**——那等于每挪一下都解码一遍素材。
+   */
+  const [preflight, setPreflight] = useState<TimelinePreflightView | undefined>(undefined)
+  const [preflightBusy, setPreflightBusy] = useState(false)
   useEffect(() => {
     const id = timeline?.id
     if (id === undefined) return
@@ -1014,6 +1026,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setReviewImportDraft('')
     setReviewImportSummary(undefined)
     setReviewUploadWarnings([])
+    // 换片子要清掉上一支片的检查结果：旧问题指到这一支的时间轴上就是错指
+    setPreflight(undefined)
     if (id === undefined) { setReviewNotes([]); setReviewShares([]); return }
     let cancelled = false
     void apiRef.current.listReviewNotes(id)
@@ -2193,6 +2207,27 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBulkExporting(false)
     }
   }
+  /**
+   * `F-64` 导出前检查：结构问题（能不能导）+ 素材质检（黑屏 / 长静音 / 削波）。
+   *
+   * 质检要解码素材，所以**只在用户点按钮时跑**，不做成每次改动自动触发；
+   * 结果留在条上，问题带时间轴的就能点了跳过去。
+   */
+  const runPreflight = async (): Promise<void> => {
+    const current = timeline
+    if (current === undefined || preflightBusy) return
+    setPreflightBusy(true)
+    try {
+      setPreflight(await apiRef.current.preflightTimeline(current.id, { qc: true }))
+    } catch (error) {
+      setNotice({
+        text: `${t('preflightFailed')}：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      })
+    } finally {
+      setPreflightBusy(false)
+    }
+  }
   useEffect(() => {
     if (mode !== 'timeline' || activeProject === undefined) return
     const project = activeProject
@@ -2467,6 +2502,44 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (count === 0) return
     patchTrack(track.id, current => ({ ...current, cutPoints: undefined }))
     setNotice({ text: t('cutPointCleared').replace('{count}', String(count)), tone: 'info' })
+  }
+
+  /**
+   * 检测某条音频轨的节拍（`P1` BGM 卡点）：取轨上第一段有素材的片段交给宿主解码。
+   *
+   * 只写 `beatGrid`（bpm + 相位），不写几百个切点——网格是算出来的，
+   * 与手打情绪切点是两套东西，删网格不会连带删掉用户手打的点。
+   * 失败如实说明原因（没素材 / ffmpeg 不可用 / 听不出稳定节拍），不假装成功。
+   */
+  const detectBeatGrid = (track: TimelineTrack): void => {
+    if (beatBusyTrackId !== undefined) return
+    const assetPath = track.clips.find(clip => typeof clip.assetPath === 'string' && clip.assetPath !== '')?.assetPath
+    if (assetPath === undefined) {
+      setNotice({ text: t('beatDetectNoClip'), tone: 'info' })
+      return
+    }
+    setBeatBusyTrackId(track.id)
+    void (async () => {
+      try {
+        const detected = await apiRef.current.detectBeats({ assetPath })
+        patchTrack(track.id, current => ({ ...current, beatGrid: { bpm: detected.bpm, offsetMs: detected.offsetMs } }))
+        setNotice({ text: t('beatDetectDone').replace('{bpm}', detected.bpm.toFixed(1)), tone: 'info' })
+      } catch (error) {
+        setNotice({
+          text: `${t('beatDetectFailed')}：${error instanceof Error ? error.message : String(error)}`,
+          tone: 'error',
+        })
+      } finally {
+        setBeatBusyTrackId(undefined)
+      }
+    })()
+  }
+
+  /** 清除节拍网格：只删网格，手打切点与片段一概不动。 */
+  const clearBeatGrid = (track: TimelineTrack): void => {
+    if (track.beatGrid === undefined) return
+    patchTrack(track.id, current => ({ ...current, beatGrid: undefined }))
+    setNotice({ text: t('beatGridCleared'), tone: 'info' })
   }
 
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
@@ -2835,6 +2908,55 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dropTrackId, setDropTrackId] = useState<string | undefined>(undefined)
   /** 选中的片段（键盘 Delete 与复制按钮用；UI 瞬时状态，不入库）。 */
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>(undefined)
+  /**
+   * `F-65` 整集调色：待确认的套用/清除。
+   * 只有"会覆盖已有调色"时才进待确认——没覆盖就当场生效，少一次点击。
+   * 换选中片段 / 换时间轴就作废：确认框必须对着用户刚看的那一档。
+   */
+  const [pendingColorApply, setPendingColorApply] = useState<
+    { grade: ClipColorGrade | undefined; overwritten: number } | undefined
+  >(undefined)
+  /** `F-65` 整集套用的一次性撤销快照：一次改几十条，误确认要能一键回去（口径同 `rangeUndo`）。 */
+  const [colorUndo, setColorUndo] = useState<readonly TimelineTrack[] | undefined>(undefined)
+  useEffect(() => { setPendingColorApply(undefined) }, [selectedClipId, timeline?.id])
+  // 撤销快照指向上一支片的轨道，换时间轴就作废
+  useEffect(() => { setColorUndo(undefined) }, [timeline?.id])
+
+  /**
+   * `F-65` 套用/清除整集调色：先算改动与覆盖数。
+   * 没有覆盖就当场落库；会覆盖已有调色则先进待确认，避免一键抹掉别人的手调。
+   */
+  const requestColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    if (outcome.changed === 0) {
+      setNotice({ text: grade === undefined ? t('colorClearNone') : t('colorApplyNone'), tone: 'info' })
+      return
+    }
+    if (outcome.overwritten > 0) {
+      setPendingColorApply({ grade, overwritten: outcome.overwritten })
+      return
+    }
+    commitColorApply(grade)
+  }
+
+  /** 真正写进时间轴（确认后走同一段）：数字按**当下**的文档重算，不沿用确认前的快照。 */
+  const commitColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    setPendingColorApply(undefined)
+    if (outcome.changed === 0) return
+    // 先留一份撤销快照：整集改动面大，只在界面上给一次回退机会
+    setColorUndo(timeline.tracks)
+    setTimeline(current => current === undefined ? current : { ...current, tracks: [...outcome.tracks] })
+    setTimelineState('dirty')
+    // 字幕/音频片段不参与调色，改了几条、跳过几条都要如实说（`skipped` 不藏着）
+    const base = (grade === undefined ? t('colorClearDone') : t('colorApplyDone')).replace('{n}', String(outcome.changed))
+    setNotice({
+      text: outcome.skipped === 0 ? base : `${base} · ${t('colorSkipped').replace('{n}', String(outcome.skipped))}`,
+      tone: 'info',
+    })
+  }
   /** `P1-5`：时间轴片段「回开画布」的定位请求（revision 自增触发一次）。 */
   const [focusNodeRequest, setFocusNodeRequest] = useState<{ readonly nodeId: string; readonly revision: number } | undefined>(undefined)
   /** `P1-5`：节点重跑后的「可更新」提示条是否展开。 */
@@ -3066,9 +3188,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         const resized = side === 'left'
           ? resizeClipLeft(item, deltaMs)
           : resizeClipRight(item, deltaMs)
-        // 音频轨有情绪切点时，被拖的那条边吸到切点上（键盘与鼠标共用同一套吸附）
+        // 音频轨有情绪切点/节拍网格时，被拖的那条边吸到最近的标记上（键盘与鼠标共用同一套吸附）
         const snapped = current.kind === 'audio'
-          ? snapClipEdgeToCutPoints(resized, side, current.cutPoints)
+          ? snapClipEdgeToCutPoints(resized, side, mergeSnapTargets(current.cutPoints, current.beatGrid, timelineTotal))
           : undefined
         return { ...item, ...(snapped ?? resized) }
       }),
@@ -3092,7 +3214,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             ? resizeClipLeft(item, deltaMs)
             : resizeClipRight(item, deltaMs)
           const snapped = current.kind === 'audio'
-            ? snapClipEdgeToCutPoints(resized, resizing.side, current.cutPoints)
+            ? snapClipEdgeToCutPoints(resized, resizing.side, mergeSnapTargets(current.cutPoints, current.beatGrid, timelineTotal))
             : undefined
           return { ...item, ...(snapped ?? resized) }
         }),
@@ -6657,6 +6779,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         onClick={() => { clearCutPoints(track) }}>{t('cutPointClear')}</button>
                                     </span>
                                   </div>
+                                  {/* `P1` 节拍网格：一键从 BGM 解出 BPM/相位，拍点画在泳道上并参与吸附 */}
+                                  <div className="iv-t-cuts">
+                                    <span className="micro" data-timeline-beat-bpm={track.beatGrid?.bpm ?? 0}>
+                                      {t('trackBeatGrid')} {track.beatGrid === undefined ? t('beatGridNone') : `${track.beatGrid.bpm.toFixed(1)} BPM`}
+                                    </span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-cut-btn" data-timeline-beat-detect="true"
+                                        aria-label={t('beatDetect')} title={t('beatGridHint')}
+                                        disabled={beatBusyTrackId === track.id || track.clips.length === 0}
+                                        onClick={() => { detectBeatGrid(track) }}>
+                                        {beatBusyTrackId === track.id ? t('beatDetecting') : t('beatDetect')}
+                                      </button>
+                                      <button type="button" className="iv-cut-btn" data-timeline-beat-clear="true"
+                                        aria-label={t('beatGridClear')} title={t('beatGridClear')}
+                                        disabled={track.beatGrid === undefined}
+                                        onClick={() => { clearBeatGrid(track) }}>{t('beatGridClear')}</button>
+                                    </span>
+                                  </div>
                                   {/* `P2` 人声增强：旁白/对白轨三档（关/轻/强），导出时插入固定滤镜链 */}
                                   <div className="iv-t-voice">
                                     <span className="micro">{t('voiceEnhance')}</span>
@@ -6924,18 +7064,31 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   </button>
                                 </div>
                               )}
-                            {/* `P1` 情绪切点刻度：按时间比例压在泳道上；不接鼠标事件，吸附只在手柄上发生 */}
+                            {/* `P1` 情绪切点 / 节拍网格刻度：按时间比例压在泳道上；不接鼠标事件，吸附只在手柄上发生 */}
                             {track.kind !== 'audio'
                               ? null
-                              : (track.cutPoints ?? []).map(point => (
-                                <span
-                                  key={point}
-                                  className="iv-cut-point"
-                                  data-timeline-cut-point={Math.round(point)}
-                                  title={`${t('trackCutPoints')} ${formatTimecode(point)}`}
-                                  style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${point / Math.max(1, timelineTotal)})` }}
-                                />
-                              ))}
+                              : (
+                                <>
+                                  {(track.cutPoints ?? []).map(point => (
+                                    <span
+                                      key={point}
+                                      className="iv-cut-point"
+                                      data-timeline-cut-point={Math.round(point)}
+                                      title={`${t('trackCutPoints')} ${formatTimecode(point)}`}
+                                      style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${point / Math.max(1, timelineTotal)})` }}
+                                    />
+                                  ))}
+                                  {(track.beatGrid === undefined ? [] : beatTimes(track.beatGrid, timelineTotal)).map((at, index) => (
+                                    <span
+                                      key={`beat-${at}`}
+                                      className={`iv-beat-line${index % 4 === 0 ? ' iv-beat-line--strong' : ''}`}
+                                      data-timeline-beat-line={at}
+                                      title={`${t('trackBeatGrid')} ${formatTimecode(at)}`}
+                                      style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${at / Math.max(1, timelineTotal)})` }}
+                                    />
+                                  ))}
+                                </>
+                              )}
                           </div>
                         </div>
                       ))}
@@ -7091,6 +7244,33 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       patchClip(inspTrack.id, inspClip.id, item => ({ ...item, speed }))
                                     }} />
                                 </label>
+                                {/* `P2` 速度曲线：只给视频片段——音频的 atempo 不支持动态倍率 */}
+                                {inspTrack.kind === 'video'
+                                  ? (
+                                    <label className="iv-clip-ins-field">
+                                      <span>{t('clipSpeedCurve')}</span>
+                                      <select className="iv-select iv-select--sm" data-timeline-insp-field="speedCurve"
+                                        value={inspClip.speedCurve ?? ''}
+                                        aria-label={`${t('clipSpeedCurve')} ${inspClip.id}`} title={t('speedCurveHint')}
+                                        onChange={event => {
+                                          const value = event.target.value
+                                          claim()
+                                          patchClip(inspTrack.id, inspClip.id, item => {
+                                            if (value !== 'in' && value !== 'out' && value !== 'in-out') {
+                                              const { speedCurve: _omitted, ...rest } = item
+                                              return rest
+                                            }
+                                            return { ...item, speedCurve: value }
+                                          })
+                                        }}>
+                                        <option value=''>{t('speedCurveLinear')}</option>
+                                        <option value="in">{t('speedCurveIn')}</option>
+                                        <option value="out">{t('speedCurveOut')}</option>
+                                        <option value="in-out">{t('speedCurveInOut')}</option>
+                                      </select>
+                                    </label>
+                                  )
+                                  : null}
                                 <label className="iv-clip-ins-field">
                                   <span>{t('clipFade')}</span>
                                   <input type="number" className="iv-input" min={0} max={MAX_CLIP_FADE_MS} step={50}
@@ -7233,17 +7413,56 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     />
                                     {inspTrack.kind === 'video'
                                       ? (
-                                        <ClipColorEditor
-                                          color={inspClip.color}
-                                          t={t}
-                                          onChange={next => {
-                                            claim()
-                                            patchClip(inspTrack.id, inspClip.id, item => ({
-                                              ...item,
-                                              ...next === undefined ? { color: undefined } : { color: next },
-                                            }))
-                                          }}
-                                        />
+                                        <>
+                                          <ClipColorEditor
+                                            color={inspClip.color}
+                                            t={t}
+                                            onChange={next => {
+                                              claim()
+                                              patchClip(inspTrack.id, inspClip.id, item => ({
+                                                ...item,
+                                                ...next === undefined ? { color: undefined } : { color: next },
+                                              }))
+                                            }}
+                                          />
+                                          {/* `F-65` 整集套用：把这一档写到本集所有视频片段，或整集清除。
+                                              会覆盖别人的手调时先确认，不静默抹掉。 */}
+                                          <div className="iv-add-row" data-timeline-color-episode="true">
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-apply-episode="true"
+                                              disabled={inspClip.color === undefined}
+                                              title={t('colorApplyEpisodeHint')}
+                                              onClick={() => { requestColorApply(inspClip.color) }}>
+                                              <Icon name="layers" size={11} />{t('colorApplyEpisode')}
+                                            </button>
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-clear-episode="true"
+                                              title={t('colorClearEpisodeHint')}
+                                              onClick={() => { requestColorApply(undefined) }}>
+                                              <Icon name="trash" size={11} />{t('colorClearEpisode')}
+                                            </button>
+                                          </div>
+                                          {pendingColorApply === undefined
+                                            ? null
+                                            : (
+                                              <div className="iv-add-row" data-timeline-color-confirm="true">
+                                                <span className="iv-hint" data-timeline-color-confirm-text="true">
+                                                  {(pendingColorApply.grade === undefined ? t('colorClearConfirm') : t('colorApplyConfirm'))
+                                                    .replace('{n}', String(pendingColorApply.overwritten))}
+                                                </span>
+                                                <button type="button" className="iv-btn iv-btn--sm"
+                                                  data-timeline-color-confirm-apply="true"
+                                                  onClick={() => { commitColorApply(pendingColorApply.grade) }}>
+                                                  {t('colorApplyConfirmGo')}
+                                                </button>
+                                                <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                                  data-timeline-color-confirm-cancel="true"
+                                                  onClick={() => { setPendingColorApply(undefined) }}>
+                                                  {t('cancel')}
+                                                </button>
+                                              </div>
+                                            )}
+                                        </>
                                       )
                                       : null}
                                   </div>
@@ -7549,6 +7768,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </span>
                       )}
 
+                    {/* `F-64` 导出前检查：结构问题 + 素材质检（黑屏/静音/削波）。
+                        质检要解码素材，所以是显式动作，不是每次改动自动跑。 */}
+                    <button type="button" className="iv-btn iv-btn--sm" data-timeline-preflight="true"
+                      disabled={renderRunning || preflightBusy || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
+                      title={t('preflightHint')}
+                      onClick={() => { void runPreflight() }}>
+                      <Icon name="check" size={11} />{preflightBusy ? t('preflightRunning') : t('preflightRun')}
+                    </button>
                     <button type="button" className={`iv-btn iv-btn--acc iv-btn--lg iv-btn--cta${renderRunning ? ' iv-btn--busy' : ''}`} data-timeline-export="true"
                       aria-busy={renderRunning ? 'true' : undefined}
                       disabled={renderRunning || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
@@ -7712,6 +7939,49 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       onClick={() => { void exportAllTimelines() }}>
                       <Icon name="layers" size={11} />{bulkExporting ? t('exportAllRunning') : t('exportAll')}
                     </button>
+                    {/* `F-64` 检查结果留在条上：结构问题（要改）+ 质检问题（建议）。
+                        带时间轴的质检问题可点，直接把播放头送过去。 */}
+                    {preflight === undefined
+                      ? null
+                      : (
+                        <div className="iv-preflight" data-timeline-preflight-result={preflight.ok ? 'ok' : 'issues'}>
+                          <p className="iv-hint" data-timeline-preflight-summary="true">{preflight.summaryLine}</p>
+                          {preflight.issues.length === 0
+                            ? null
+                            : (
+                              <ul className="iv-preflight-list" data-timeline-preflight-issues="true">
+                                {preflight.issues.map(issue => (
+                                  <li key={`${issue.code}:${issue.clipId ?? ''}:${issue.message}`}>{issue.message}</li>
+                                ))}
+                              </ul>
+                            )}
+                          {preflight.qc === undefined
+                            ? null
+                            : preflight.qc.length === 0
+                              ? <p className="iv-hint" data-timeline-preflight-qc="none">{t('preflightQcNone')}</p>
+                              : (
+                                <ul className="iv-preflight-list" data-timeline-preflight-qc="issues">
+                                  {preflight.qc.map((issue, index) => (
+                                    <li key={`${issue.kind}:${issue.assetPath}:${issue.startMs ?? index}`}>
+                                      {issue.startMs === undefined
+                                        ? issue.message
+                                        : (
+                                          <button type="button" className="iv-preflight-jump"
+                                            data-timeline-preflight-jump={issue.startMs}
+                                            title={t('preflightJump')}
+                                            onClick={() => { setPreviewMs(issue.startMs ?? 0) }}>
+                                            {issue.message}
+                                          </button>
+                                        )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                          {(preflight.qcNotes ?? []).map(note => (
+                            <p className="iv-hint" key={note} data-timeline-preflight-note="true">{note}</p>
+                          ))}
+                        </div>
+                      )}
                     {/* 发出去的链接：本机留一份记录，重开界面还能再发一次。
                         旧链接照样列在最前一条——评审人可能还在看它。 */}
                     {latestReviewShare === undefined
@@ -7865,6 +8135,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             })
                             setSelectedClipId(clip.id)
                             setClipUndo(undefined)
+                          }}>
+                          {t('timelineUndo')}
+                        </button>
+                      </p>
+                    )}
+                  {colorUndo === undefined
+                    ? null
+                    : (
+                      <p className="iv-notice" role="status" data-timeline-color-undo="true">
+                        {t('colorUndoHint')}
+                        <button type="button" className="iv-btn iv-btn--sm" data-timeline-color-undo-button="true"
+                          onClick={() => {
+                            const snapshot = colorUndo
+                            setTimeline(current => current === undefined ? current : { ...current, tracks: snapshot })
+                            setTimelineState('dirty')
+                            setColorUndo(undefined)
                           }}>
                           {t('timelineUndo')}
                         </button>

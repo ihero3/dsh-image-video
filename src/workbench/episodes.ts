@@ -865,7 +865,6 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.camera, shot.camera)
   append(labels.blocking, shot.blocking)
   append(labels.trajectory, shot.trajectory)
-  append(labels.blocking ?? '站位', shot.blocking)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
   if (shot.frames !== undefined && shot.frames.length > 0) {

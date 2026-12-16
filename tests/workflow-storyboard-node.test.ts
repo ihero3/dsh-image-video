@@ -65,7 +65,7 @@ describe('storyboard prompt composition', () => {
       shotSize: '特写', lighting: '', dialogue: '', sound: '', camera: '推镜',
       blocking: '双人对峙，相距一步', prompt: '分镜提示词：夜景',
     })
-    expect(composed).toBe('景别：特写\n运镜：推镜\n站位：双人对峙，相距一步\n分镜提示词：夜景')
+    expect(composed).toBe('景别：特写\n运镜：推镜\n角色站位：双人对峙，相距一步\n分镜提示词：夜景')
     expect(composeStoryboardPrompt({ camera: '推镜', prompt: '夜景' }))
       .toBe(composeStoryboardPrompt({ camera: '推镜', blocking: '  ', prompt: '夜景' }))
   })

@@ -33,15 +33,25 @@ function replaceProp(row: ClipKeyframe, prop: KeyframeProp, value: number): Clip
   return next
 }
 
-/** 抹掉某个属性（稀疏曲线：这一帧不再定义它）。 */
+/** 抹掉某个属性（稀疏曲线：这一帧不再定义它），缓动与其它属性保留。 */
 function removeProp(row: ClipKeyframe, prop: KeyframeProp): ClipKeyframe {
-  const next: { atMs: number } & Partial<Record<KeyframeProp, number>> = { atMs: row.atMs }
+  const next: { atMs: number; ease?: ClipKeyframe['ease'] } & Partial<Record<KeyframeProp, number>> = {
+    atMs: row.atMs,
+    ...row.ease === undefined ? {} : { ease: row.ease },
+  }
   for (const key of KEYFRAME_PROPS) {
     if (key === prop) continue
     const value = row[key]
     if (value !== undefined) next[key] = value
   }
   return next
+}
+
+/** 换掉某一帧的缓动；选「线性」就把字段删掉（旧文档口径：缺省 = 线性）。 */
+function replaceEase(row: ClipKeyframe, value: string): ClipKeyframe {
+  if (value === 'in' || value === 'out' || value === 'in-out') return { ...row, ease: value }
+  const { ease: _dropped, ...rest } = row
+  return rest
 }
 
 /** 音频片段只有音量可做自动化；视频片段才有变换与不透明度。 */
@@ -111,6 +121,7 @@ export function ClipKeyframesEditor({ kind, durationMs, playheadMs, keyframes, o
             <div className="iv-kf-row iv-kf-row--head">
               <span>{t('kfTime')}</span>
               {props.map(item => <span key={item.prop}>{t(item.label)}</span>)}
+              <span className="iv-kf-ease-col">{t('kfEase')}</span>
               <span />
             </div>
             {rows.map((row, index) => (
@@ -144,6 +155,18 @@ export function ClipKeyframesEditor({ kind, durationMs, playheadMs, keyframes, o
                       onChange(rows.map((value, position) => (position === index ? replaceProp(row, item.prop, next) : value)))
                     }} />
                 ))}
+                <select className="iv-select iv-select--sm iv-kf-ease" data-timeline-kf-field="ease"
+                  aria-label={`${t('kfEase')} ${index + 1}`}
+                  value={row.ease ?? ''}
+                  onChange={event => {
+                    const value = event.target.value
+                    onChange(rows.map((item, position) => (position === index ? replaceEase(row, value) : item)))
+                  }}>
+                  <option value=''>{t('kfEaseLinear')}</option>
+                  <option value="in">{t('kfEaseIn')}</option>
+                  <option value="out">{t('kfEaseOut')}</option>
+                  <option value="in-out">{t('kfEaseInOut')}</option>
+                </select>
                 <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" data-timeline-kf-remove={row.atMs}
                   aria-label={`${t('remove')} ${index + 1}`} title={t('remove')}
                   onClick={() => { onChange(rows.filter((_value, position) => position !== index)) }}>

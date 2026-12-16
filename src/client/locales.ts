@@ -1079,6 +1079,12 @@ export type WorkbenchLocaleKey =
   | 'clipResizeEnd'
   | 'fps'
   | 'clipSpeed'
+  | 'clipSpeedCurve'
+  | 'speedCurveLinear'
+  | 'speedCurveIn'
+  | 'speedCurveOut'
+  | 'speedCurveInOut'
+  | 'speedCurveHint'
   | 'clipFade'
   | 'clipTransition'
   | 'clipTransitionDuration'
@@ -1098,6 +1104,11 @@ export type WorkbenchLocaleKey =
   | 'kfOffsetX'
   | 'kfOffsetY'
   | 'kfVolume'
+  | 'kfEase'
+  | 'kfEaseLinear'
+  | 'kfEaseIn'
+  | 'kfEaseOut'
+  | 'kfEaseInOut'
   | 'kfHint'
   | 'colorPreset'
   | 'colorPreset_none'
@@ -1142,6 +1153,35 @@ export type WorkbenchLocaleKey =
   | 'cutPointFull'
   | 'cutPointOutOfRange'
   | 'cutPointCleared'
+  | 'trackBeatGrid'
+  | 'beatGridNone'
+  | 'beatDetect'
+  | 'beatDetecting'
+  | 'beatDetectDone'
+  | 'beatDetectFailed'
+  | 'beatDetectNoClip'
+  | 'beatGridClear'
+  | 'beatGridCleared'
+  | 'beatGridHint'
+  | 'preflightRun'
+  | 'preflightRunning'
+  | 'preflightHint'
+  | 'preflightFailed'
+  | 'preflightQcNone'
+  | 'preflightJump'
+  | 'colorApplyEpisode'
+  | 'colorApplyEpisodeHint'
+  | 'colorClearEpisode'
+  | 'colorClearEpisodeHint'
+  | 'colorApplyConfirm'
+  | 'colorClearConfirm'
+  | 'colorApplyConfirmGo'
+  | 'colorApplyDone'
+  | 'colorClearDone'
+  | 'colorApplyNone'
+  | 'colorClearNone'
+  | 'colorSkipped'
+  | 'colorUndoHint'
   | 'voiceEnhance'
   | 'voiceEnhanceHint'
   | 'voiceEnhanceOff'
@@ -2997,6 +3037,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   clipResizeEnd: 'Drag to change clip duration',
   fps: 'FPS',
   clipSpeed: 'Speed',
+  clipSpeedCurve: 'Speed curve',
+  speedCurveLinear: 'Constant',
+  speedCurveIn: 'Slow start',
+  speedCurveOut: 'Slow end',
+  speedCurveInOut: 'Slow both ends',
+  speedCurveHint: 'Clip length stays the same; only the pacing inside changes. Preview plays at the average speed, the export follows the curve.',
   clipFade: 'Fade (ms)',
   clipTransition: 'Transition',
   clipTransitionDuration: 'Transition duration (ms)',
@@ -3016,7 +3062,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: 'Pan X (%)',
   kfOffsetY: 'Pan Y (%)',
   kfVolume: 'Volume',
-  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Exported as ffmpeg expressions.',
+  kfEase: 'Ease',
+  kfEaseLinear: 'Linear',
+  kfEaseIn: 'Ease in',
+  kfEaseOut: 'Ease out',
+  kfEaseInOut: 'In-out',
+  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Ease applies from this keyframe to the next; exported as ffmpeg expressions.',
   colorPreset: 'Look',
   colorPreset_none: 'None',
   colorPreset_warm: 'Warm',
@@ -3060,6 +3111,35 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   cutPointFull: 'At most {max} cut points — clear some first',
   cutPointOutOfRange: 'Cut points only cover 0–30 min — move the playhead back',
   cutPointCleared: 'Cleared {count} cut points',
+  trackBeatGrid: 'Beats',
+  beatGridNone: 'not detected',
+  beatDetect: 'Detect beats',
+  beatDetecting: 'Detecting…',
+  beatDetectDone: 'Found {bpm} BPM — beat lines are on the lane and clip edges snap to them',
+  beatDetectFailed: 'Beat detection failed',
+  beatDetectNoClip: 'This track has no audio clip yet — add a BGM clip first',
+  beatGridClear: 'Clear beats',
+  beatGridCleared: 'Cleared the beat grid',
+  beatGridHint: 'Analyse this track\'s audio for BPM and first-beat phase (ffmpeg decode, no network). Beat lines snap clip edges; hand-placed cut points are kept.',
+  preflightRun: 'Pre-export check',
+  preflightRunning: 'Checking…',
+  preflightHint: 'First checks whether the timeline can export, then scans the media for black frames, long silences and clipping. The scan decodes media, so it only runs when you click.',
+  preflightFailed: 'Pre-export check failed',
+  preflightQcNone: 'No black frames, long silences or clipping found',
+  preflightJump: 'Jump the playhead to this problem',
+  colorApplyEpisode: 'Apply to episode',
+  colorApplyEpisodeHint: 'Write this clip\'s grade onto every video clip in this timeline (subtitle and audio clips are untouched)',
+  colorClearEpisode: 'Clear episode grade',
+  colorClearEpisodeHint: 'Remove the grade from every video clip in this timeline',
+  colorApplyConfirm: 'This overwrites the grade on {n} clips — apply anyway?',
+  colorClearConfirm: 'This clears the grade on {n} clips — continue?',
+  colorApplyConfirmGo: 'Apply anyway',
+  colorApplyDone: 'Applied the grade to {n} clip(s)',
+  colorClearDone: 'Cleared the grade on {n} clip(s)',
+  colorApplyNone: 'No video clip needs this grade',
+  colorClearNone: 'No clip in this episode has a grade',
+  colorSkipped: '{n} subtitle/audio clip(s) untouched',
+  colorUndoHint: 'Episode grade changed',
   voiceEnhance: 'Voice enhance',
   voiceEnhanceHint: 'One-tap chain for narration / dialogue tracks: high-pass, denoise, de-ess, 3kHz lift and compression (fixed preset)',
   voiceEnhanceOff: 'Off',
@@ -4869,6 +4949,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   clipResizeEnd: '拖动改变片段时长',
   fps: '帧率',
   clipSpeed: '变速',
+  clipSpeedCurve: '速度曲线',
+  speedCurveLinear: '匀速',
+  speedCurveIn: '先慢后快',
+  speedCurveOut: '先快后慢',
+  speedCurveInOut: '两端慢中间快',
+  speedCurveHint: '片段总时长不变，只改内部节奏；预览按平均倍率播放，导出按曲线变速。',
   clipFade: '淡入淡出(ms)',
   clipTransition: '转场',
   clipTransitionDuration: '转场时长(ms)',
@@ -4888,7 +4974,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: '横移(%)',
   kfOffsetY: '纵移(%)',
   kfVolume: '音量',
-  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。导出为 ffmpeg 表达式。',
+  kfEase: '缓动',
+  kfEaseLinear: '线性',
+  kfEaseIn: '缓入',
+  kfEaseOut: '缓出',
+  kfEaseInOut: '缓入缓出',
+  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。缓动作用于本帧到下一帧这一段；导出为 ffmpeg 表达式。',
   colorPreset: '调色',
   colorPreset_none: '不调色',
   colorPreset_warm: '暖调',
@@ -4932,6 +5023,35 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   cutPointFull: '情绪切点最多 {max} 个，先清空一些再打',
   cutPointOutOfRange: '情绪切点只在 0–30 分钟内生效，请把播放头移回范围内',
   cutPointCleared: '已清空 {count} 个情绪切点',
+  trackBeatGrid: '节拍',
+  beatGridNone: '未检测',
+  beatDetect: '检测节拍',
+  beatDetecting: '检测中…',
+  beatDetectDone: '检测到 {bpm} BPM，拍点已画在泳道上，拖片段会自动吸附',
+  beatDetectFailed: '节拍检测失败',
+  beatDetectNoClip: '这条轨还没有音频片段，先放一段 BGM 再检测',
+  beatGridClear: '清除节拍',
+  beatGridCleared: '已清除节拍网格',
+  beatGridHint: '分析这条轨的音频得出 BPM 与第一拍相位（本机 ffmpeg 解码，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
+  preflightRun: '导出前检查',
+  preflightRunning: '检查中…',
+  preflightHint: '先看结构能不能导，再扫一遍素材：黑屏、长时间静音、音频削波。质检要解码素材，只在点按钮时跑。',
+  preflightFailed: '导出前检查失败',
+  preflightQcNone: '没发现黑屏、长静音或削波',
+  preflightJump: '把播放头跳到这个问题',
+  colorApplyEpisode: '套用到整集',
+  colorApplyEpisodeHint: '把当前片段的调色写到本集所有视频片段（字幕/音频轨不动）',
+  colorClearEpisode: '清除整集调色',
+  colorClearEpisodeHint: '移除本集所有视频片段的调色',
+  colorApplyConfirm: '会覆盖 {n} 个片段已有的调色，确认套用？',
+  colorClearConfirm: '将清除 {n} 个片段的调色，确认？',
+  colorApplyConfirmGo: '仍然套用',
+  colorApplyDone: '已套用到 {n} 个片段',
+  colorClearDone: '已清除 {n} 个片段的调色',
+  colorApplyNone: '整集没有需要套用的视频片段',
+  colorClearNone: '整集没有片段设过调色',
+  colorSkipped: '{n} 条字幕/音频片段未动',
+  colorUndoHint: '整集调色已改',
   voiceEnhance: '人声增强',
   voiceEnhanceHint: '旁白 / 对白轨一键处理：高通 + 降噪 + 齿音抑制 + 3kHz 提升 + 压缩，参数全部内置',
   voiceEnhanceOff: '关',

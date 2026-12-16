@@ -27,6 +27,11 @@ export interface ClipKeyframe {
   readonly y?: number
   /** 音量倍数（0–2，音频片段）。 */
   readonly volume?: number
+  /**
+   * 缓动（加法字段，`P2`）：作用于**本帧到下一帧**这一段，缺省 = 线性。
+   * 同一行定义的多个属性共用这一个缓动；旧文档没有该字段，插值与导出表达式逐字节不变。
+   */
+  readonly ease?: KeyframeEase
 }
 
 /** 关键帧数量与取值上限。 */
@@ -41,6 +46,14 @@ export const KEYFRAME_LIMITS = {
 
 /** 关键帧属性名。 */
 export type KeyframeProp = 'opacity' | 'scale' | 'x' | 'y' | 'volume'
+
+/**
+ * 关键帧缓动（`P2`）：二次曲线，够用且能在 ffmpeg 表达式里精确复刻。
+ * 缺省不写 = 线性；`in` 先慢后快、`out` 先快后慢、`in-out` 两端慢中间快。
+ */
+export type KeyframeEase = 'in' | 'out' | 'in-out'
+/** 允许的缓动取值（白名单）。 */
+export const KEYFRAME_EASES: readonly KeyframeEase[] = ['in', 'out', 'in-out']
 
 /** 参与表达式生成的属性（与画面/音量分别对应）。 */
 export const KEYFRAME_PROPS: readonly KeyframeProp[] = ['opacity', 'scale', 'x', 'y', 'volume']
@@ -79,7 +92,15 @@ function normalizeKeyframe(raw: unknown, clipId: string, index: number): ClipKey
     defined += 1
   }
   if (defined === 0) throw new Error(`clip ${clipId} keyframe ${index} needs at least one property`)
-  return normalized
+  // 缓动（P2）：只认白名单；不写就是线性，不落库。
+  let ease: KeyframeEase | undefined
+  if (value.ease !== undefined) {
+    if (typeof value.ease !== 'string' || !KEYFRAME_EASES.includes(value.ease as KeyframeEase)) {
+      throw new Error(`clip ${clipId} keyframe ${index} ease must be one of ${KEYFRAME_EASES.join('/')}`)
+    }
+    ease = value.ease as KeyframeEase
+  }
+  return ease === undefined ? normalized : { ...normalized, ease }
 }
 
 /**
@@ -141,14 +162,17 @@ export function fitKeyframesToClip(keyframes: readonly ClipKeyframe[] | undefine
   return merged
 }
 
-/** 某个属性上有取值的采样点（时间升序）。 */
-function pointsFor(keyframes: readonly ClipKeyframe[] | undefined, prop: KeyframeProp): { atMs: number; value: number }[] {
+/** 某个属性上有取值的采样点（时间升序）；`ease` 是该点之后那一段的缓动。 */
+function pointsFor(
+  keyframes: readonly ClipKeyframe[] | undefined,
+  prop: KeyframeProp,
+): { atMs: number; value: number; ease?: KeyframeEase }[] {
   if (keyframes === undefined) return []
-  const points: { atMs: number; value: number }[] = []
+  const points: { atMs: number; value: number; ease?: KeyframeEase }[] = []
   for (const keyframe of keyframes) {
     const value = keyframe[prop]
     if (value === undefined) continue
-    points.push({ atMs: keyframe.atMs, value })
+    points.push({ atMs: keyframe.atMs, value, ...keyframe.ease === undefined ? {} : { ease: keyframe.ease } })
   }
   return points
 }
@@ -159,7 +183,26 @@ export function hasKeyframes(keyframes: readonly ClipKeyframe[] | undefined, pro
 }
 
 /**
- * 线性插值取某个时间点的值（超出两端就保持端点值，与剪辑软件的「保持」一致）。
+ * 把 0–1 的线性进度按缓动曲线换算（`P2`）。
+ *
+ * 二次曲线不是随手挑的：它能在 ffmpeg 表达式里用四则运算精确复刻，
+ * 所以预览插值与导出画面走的是同一条曲线，不会「预览顺滑、成片突变」。
+ * @param ratio - 线性进度（会被夹到 0–1）。
+ * @param ease - 缓动；缺省线性。
+ * @returns 缓动后的进度。
+ */
+export function easeRatio(ratio: number, ease: KeyframeEase | undefined): number {
+  const value = Math.min(1, Math.max(0, ratio))
+  if (ease === 'in') return value * value
+  if (ease === 'out') return 1 - (1 - value) * (1 - value)
+  if (ease === 'in-out') {
+    return value < 0.5 ? 2 * value * value : 1 - 2 * (1 - value) * (1 - value)
+  }
+  return value
+}
+
+/**
+ * 按左侧关键帧的缓动取某个时间点的值（超出两端就保持端点值，与剪辑软件的「保持」一致）。
  * @param keyframes - 关键帧。
  * @param prop - 属性。
  * @param atMs - 相对片段起点的时间。
@@ -183,7 +226,7 @@ export function interpolateKeyframes(
     const span = right.atMs - left.atMs
     if (span <= 0) return right.value
     const ratio = (atMs - left.atMs) / span
-    return left.value + (right.value - left.value) * ratio
+    return left.value + (right.value - left.value) * easeRatio(ratio, left.ease)
   }
   return last.value
 }
@@ -199,7 +242,8 @@ function num(value: number): string {
  * 把关键帧编成 ffmpeg 时间表达式（变量 = 秒，片段起点为 0）。
  *
  * 形状是一串嵌套 `if(lt(t,T1), ramp1, if(lt(t,T2), ramp2, ... 末值))`：
- * 每段内部线性插值，与 {@link interpolateKeyframes} 完全同一条曲线（有单测锁住）。
+ * 每段按左侧关键帧的 `ease` 做二次缓动（缺省线性），与 {@link interpolateKeyframes}
+ * 完全同一条曲线（有单测锁住；真机 ffmpeg 也跑过含嵌套 `if` 的表达式）。
  *
  * 时间变量名要按滤镜区分：`scale`/`crop`/`volume` 用 `t`，而 `blend` 的表达式里
  * 小写 `t` **未定义**（它的时间戳变量是大写 `T`）——写成小写会报
@@ -224,8 +268,16 @@ export function keyframeExpression(
     const left = points[index - 1]!
     const span = Math.max(1, right.atMs - left.atMs) / 1000
     const start = left.atMs / 1000
-    // 本段：left + (right-left) * (t-start)/span
-    const ramp = `${num(left.value)}+${num(right.value - left.value)}*(${timeVar}-${num(start)})/${num(span)}`
+    // 本段：left + (right-left) * eased((t-start)/span)；缓动与 `easeRatio` 同一条曲线
+    const ratio = `(${timeVar}-${num(start)})/${num(span)}`
+    const eased = left.ease === 'in'
+      ? `(${ratio})*(${ratio})`
+      : left.ease === 'out'
+        ? `1-(1-${ratio})*(1-${ratio})`
+        : left.ease === 'in-out'
+          ? `if(lt(${ratio},0.5),2*(${ratio})*(${ratio}),1-2*(1-${ratio})*(1-${ratio}))`
+          : ratio
+    const ramp = `${num(left.value)}+${num(right.value - left.value)}*${eased}`
     expression = `if(lt(${timeVar},${num(right.atMs / 1000)}),${ramp},${expression})`
   }
   // 起点之前保持首值（第一段从 t=0 就开始插值，这里补上首值兜底）

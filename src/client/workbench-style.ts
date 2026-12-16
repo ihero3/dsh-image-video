@@ -895,6 +895,18 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* P1：情绪切点刻度——压在手柄层下面、不吃鼠标（拖手柄时靠吸附对齐，不靠点它） */
 .iv-cut-point{position:absolute;top:2px;bottom:2px;width:1px;background:var(--iv-acc);opacity:.8;pointer-events:none;z-index:var(--iv-z-sticky)}
 .iv-cut-point::before{content:"";position:absolute;top:-1px;left:-2px;width:5px;height:5px;border-radius:50%;background:var(--iv-acc)}
+/* P1：节拍网格线——比情绪切点更淡更细，每 4 拍一条略强的线，避免满屏同权重 */
+.iv-beat-line{position:absolute;top:3px;bottom:3px;width:1px;background:var(--iv-tx2);opacity:.28;pointer-events:none;z-index:var(--iv-z-sticky)}
+.iv-beat-line--strong{opacity:.55;background:var(--iv-acc)}
+/* F-64 导出前检查：结果块横跨整条导出条，问题逐条列出；带时间的可点跳播放头 */
+.iv-preflight{flex:1 1 100%;display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
+.iv-preflight .iv-hint{margin:0}
+.iv-preflight-list{margin:0;padding-left:var(--iv-sp-4);display:flex;flex-direction:column;gap:var(--iv-sp-1);
+  font-size:var(--iv-fs-micro);color:var(--iv-warn)}
+.iv-preflight-list li{line-height:1.5}
+.iv-preflight-jump{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;
+  cursor:pointer;text-decoration:underline dotted}
+.iv-preflight-jump:hover{color:var(--iv-acc)}
 
 /* ============ 工作流画布 ============ */
 /* 工作流画布：顶栏（模板/编辑/运行）+ 左侧节点库 + 画布 + 底部状态条。
