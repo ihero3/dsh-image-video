@@ -22,18 +22,18 @@ describe('workbench episodes', () => {
     const episodes = await store.listEpisodes(project.id)
     expect(episodes).toHaveLength(1)
     expect(episodes[0]!.no).toBe(0)
-    expect(episodes[0]!.title).toBe('第0集')
+    expect(episodes[0]!.title).toBe('第1集')
 
     const second = await store.createEpisode(project.id, { title: '第二集' })
     expect(second.no).toBe(1)
     expect(second.title).toBe('第二集')
-    await expect(store.createEpisode(project.id, { no: 1 })).rejects.toThrow(/第1集已存在/)
+    await expect(store.createEpisode(project.id, { no: 1 })).rejects.toThrow(/第2集已存在/)
     expect((await store.listEpisodes(project.id)).map(episode => episode.no)).toEqual([0, 1])
     // 集号可改：默认标题跟随新集号，冲突同样拒绝
     const renumbered = await store.updateEpisode(second.id, { no: 5 })
     expect(renumbered.no).toBe(5)
     expect(renumbered.title).toBe('第二集')
-    await expect(store.updateEpisode(second.id, { no: 0 })).rejects.toThrow(/第0集已存在/)
+    await expect(store.updateEpisode(second.id, { no: 0 })).rejects.toThrow(/第1集已存在/)
     await expect(store.createEpisode('nope')).rejects.toThrow(/未知的剧集/)
   })
 

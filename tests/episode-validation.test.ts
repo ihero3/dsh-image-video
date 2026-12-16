@@ -14,9 +14,9 @@ import {
 
 describe('episode field validation', () => {
   it('derives the default title from the episode number', () => {
-    expect(normalizeEpisodeTitle(undefined, 0)).toBe('第0集')
-    expect(normalizeEpisodeTitle(null, 3)).toBe('第3集')
-    expect(normalizeEpisodeTitle('   ', 2)).toBe('第2集')
+    expect(normalizeEpisodeTitle(undefined, 0)).toBe('第1集')
+    expect(normalizeEpisodeTitle(null, 3)).toBe('第4集')
+    expect(normalizeEpisodeTitle('   ', 2)).toBe('第3集')
     expect(normalizeEpisodeTitle('  雨夜  ', 0)).toBe('雨夜')
     expect(() => normalizeEpisodeTitle(42, 0)).toThrow(/必须是字符串/)
     expect(() => normalizeEpisodeTitle('字'.repeat(MAX_EPISODE_TITLE_LENGTH + 1), 0)).toThrow(/最多/)

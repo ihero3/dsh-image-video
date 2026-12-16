@@ -224,3 +224,36 @@ describe('GuideOverlay - 文案与样式', () => {
     expect(GUIDE_STYLE).not.toContain('`')
   })
 })
+
+describe('GuideOverlay - 输出目录未设置的后果提示（P3）', () => {
+  it('点进入工作台时先亮出后果提示，不直接 onDone', () => {
+    const { props, container } = setup({ outputsDir: '' })
+    fireEvent.click(screen.getByRole('button', { name: zh.enterWorkbench }))
+    expect(props.onDone).not.toHaveBeenCalled()
+    const warn = container.querySelector('[data-guide-outputs-warn]')
+    expect(warn).not.toBeNull()
+    expect(warn?.textContent).toContain(zh.outputsUnsetWarn)
+  })
+
+  it('二次确认后才真正进入', () => {
+    const { props, container } = setup({ outputsDir: '' })
+    fireEvent.click(screen.getByRole('button', { name: zh.enterWorkbench }))
+    expect(props.onDone).not.toHaveBeenCalled()
+    fireEvent.click(container.querySelector('[data-guide-outputs-enter]') as HTMLElement)
+    expect(props.onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('输出目录已设置时直接进入，不弹后果提示', () => {
+    const { props, container } = setup()
+    fireEvent.click(screen.getByRole('button', { name: zh.enterWorkbench }))
+    expect(props.onDone).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-guide-outputs-warn]')).toBeNull()
+  })
+
+  it('目录未设置且宿主可改时提供一键默认入口', () => {
+    const { props, container } = setup({ outputsDir: '' })
+    expect(container.querySelector('[data-guide-outputs-default]')).not.toBeNull()
+    fireEvent.click(container.querySelector('[data-guide-outputs-default]') as HTMLElement)
+    expect(props.onChangeOutputsDir).toHaveBeenCalled()
+  })
+})

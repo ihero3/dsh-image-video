@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-13.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-16.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -149,6 +149,22 @@ export const WORKBENCH_STYLE = `
 .iv-rename .iv-btn{height:26px;padding:0 11px;font-size:var(--iv-fs-body)}
 .iv-rename .iv-btn--acc{min-width:52px}
 
+/* P2 删除二次确认条：危险色左边框 + 柔和底，写明连带数量与不可恢复 */
+.iv-remove-confirm{display:flex;align-items:center;gap:var(--iv-sp-3);padding:8px 12px;flex:none;
+  background:var(--iv-danger-soft);border-bottom:1px solid color-mix(in srgb,var(--iv-danger) 40%,transparent);
+  border-left:3px solid var(--iv-danger);color:var(--iv-tx)}
+.iv-remove-confirm-text{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--iv-sp-1);flex:1;min-width:0;font-size:var(--iv-fs-body);line-height:1.5}
+.iv-remove-confirm-text strong{color:var(--iv-danger);font-weight:var(--iv-fw-medium)}
+.iv-remove-confirm-text .iv-remove-confirm-irrev{color:var(--iv-danger);font-weight:var(--iv-fw-medium)}
+.iv-remove-confirm-actions{display:flex;gap:var(--iv-sp-2);flex:none}
+
+/* P2 同名剧集合并弹层：重复组列表 + 保留选择 */
+.iv-dupe-groups{display:flex;flex-direction:column;gap:var(--iv-sp-2);max-height:320px;overflow:auto}
+.iv-dupe-group{border:1px solid var(--iv-line-2);border-radius:var(--iv-r);padding:8px 10px;background:var(--iv-panel-2)}
+.iv-dupe-group-name{font-weight:var(--iv-fw-medium);color:var(--iv-tx);margin-bottom:6px}
+.iv-dupe-group-row{display:flex;align-items:center;gap:var(--iv-sp-2);padding:4px 0;font-size:var(--iv-fs-body)}
+.iv-dupe-group-row .iv-mono{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 /* ============ 应用外壳：顶栏模式导航 + 主区 + 展示列 ============ */
 /* 主面板占满整块区域：body 是「创作区 1fr + 展示列 380px」两栏 */
 .iv-body{display:grid;grid-template-columns:minmax(0,1fr) 380px;flex:1;min-height:0;min-width:0}
@@ -270,6 +286,9 @@ export const WORKBENCH_STYLE = `
 .iv-btn--acc:disabled{background:var(--iv-panel-3);box-shadow:none;color:var(--iv-tx3)}
 .iv-btn--danger{color:var(--iv-danger);border-color:color-mix(in srgb,var(--iv-danger) 45%,transparent);background:var(--iv-danger-soft)}
 .iv-btn--danger:hover:not(:disabled){background:color-mix(in srgb,var(--iv-danger) 16%,transparent);border-color:var(--iv-danger);color:var(--iv-danger)}
+/* P2：删除入口平时弱红警示，确认时才升级为 iv-btn--danger */
+.iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 78%,var(--iv-tx3));border-color:transparent;background:transparent}
+.iv-btn--danger-quiet:hover:not(:disabled){color:var(--iv-danger);border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);background:var(--iv-danger-soft)}
 .iv-btn--ghost{background:transparent;border-color:transparent;color:var(--iv-tx3)}
 .iv-btn--ghost:hover:not(:disabled){background:var(--iv-panel-3);color:var(--iv-tx)}
 .iv-btn--icon{width:23px;padding:0}
@@ -368,6 +387,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 正文是唯一的滚动容器：min-height:0 不能省，否则 flex 子项不肯收缩、滚动条不出现 */
 .iv-details-body{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;
   padding:var(--iv-sp-3) var(--iv-sp-5) var(--iv-sp-5)}
+.iv-details-foot{display:flex;flex:none;justify-content:flex-end;gap:var(--iv-sp-2);
+  padding:8px var(--iv-sp-5);border-top:1px solid var(--iv-line)}
+/* P2 同名剧集入口徽标 */
+.iv-dupe-merge-btn{display:inline-flex;align-items:center;gap:var(--iv-sp-1);white-space:nowrap}
+.iv-dupe-badge{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:var(--iv-r-sm);
+  font-size:var(--iv-fs-meta);background:var(--iv-warn-soft,var(--iv-danger-soft));color:var(--iv-warn,var(--iv-danger))}
 
 /* ============ 生效参数摘要条 + 弹层 ============ */
 /* 摘要条同时是弹层的定位容器：这样弹层宽度按**栏宽**算，窄侧栏里也不会溢出/被裁。 */
@@ -408,6 +433,14 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-gen-block{display:flex;align-items:center;gap:var(--iv-sp-2);margin:0;padding:var(--iv-sp-2) 0 0;
   color:var(--iv-tx3);font-size:var(--iv-fs-micro);line-height:1.4;word-break:break-word}
 .iv-gen-block .iv-ico{flex:none}
+/* 导演2：连续性检查提示（建议态）——低调警示色，明确「不阻断」 */
+.iv-continuity-hint{display:flex;flex-direction:column;gap:var(--iv-sp-1);margin:0 0 var(--iv-sp-2);padding:7px 10px;
+  border:1px solid color-mix(in srgb,var(--iv-warn,var(--iv-danger)) 35%,transparent);border-radius:var(--iv-r);
+  background:color-mix(in srgb,var(--iv-warn,var(--iv-danger)) 6%,transparent);
+  font-size:var(--iv-fs-micro);line-height:1.5;color:var(--iv-tx2)}
+.iv-continuity-head{color:var(--iv-warn,var(--iv-danger));font-weight:var(--iv-fw-medium)}
+.iv-continuity-issue{color:var(--iv-tx)}
+.iv-continuity-remind{color:var(--iv-tx3)}
 /* 参考图 chip 的"缩略图 + 文件名"预览按钮：名字本身认不出图，点一下就能看 */
 .iv-ref-open{display:inline-flex;align-items:center;gap:var(--iv-sp-2);min-width:0;max-width:220px;
   padding:1px 4px;border:1px solid transparent;border-radius:var(--iv-r-sm);background:transparent;
@@ -1387,6 +1420,21 @@ background:var(--iv-panel-3);cursor:pointer}
 /* 分段与分镜都按「一块一行」纵向铺开，不并排挤占宽度 */
 .iv-sb-list{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-height:0}
 .iv-sb-list>.iv-sb-shot{width:100%}
+/* 导演3：节奏分布条 + 分镜标题行的节奏标记下拉 */
+.iv-rhythm-strip{display:flex;flex-direction:column;gap:var(--iv-sp-1);padding:7px 10px;margin-bottom:var(--iv-sp-2);
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel-2)}
+.iv-rhythm-strip-head{display:flex;align-items:center;gap:var(--iv-sp-3)}
+.iv-rhythm-strip-head .iv-meta{margin-left:auto}
+.iv-rhythm-cells{display:flex;flex-wrap:wrap;gap:var(--iv-sp-1)}
+.iv-rhythm-cell{display:grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:var(--iv-r-sm);
+  font-size:var(--iv-fs-meta);background:var(--iv-panel-3);color:var(--iv-tx3);border:1px solid var(--iv-line-2)}
+.iv-rhythm-cell--hook{background:color-mix(in srgb,var(--iv-danger) 18%,transparent);color:var(--iv-danger);border-color:var(--iv-danger)}
+.iv-rhythm-cell--suspense{background:color-mix(in srgb,var(--iv-warn,var(--iv-acc)) 18%,transparent);color:var(--iv-warn,var(--iv-acc));border-color:color-mix(in srgb,var(--iv-warn,var(--iv-acc)) 50%,transparent)}
+.iv-rhythm-cell--twist{background:var(--iv-acc-soft);color:var(--iv-acc);border-color:var(--iv-acc)}
+.iv-rhythm-cell--close{background:color-mix(in srgb,var(--iv-ok,var(--iv-acc)) 18%,transparent);color:var(--iv-ok,var(--iv-acc));border-color:color-mix(in srgb,var(--iv-ok,var(--iv-acc)) 50%,transparent)}
+.iv-rhythm-warn{font-size:var(--iv-fs-micro);color:var(--iv-warn,var(--iv-danger))}
+.iv-shot-beat{display:inline-flex;align-items:center}
+.iv-shot-beat .iv-input{width:82px;padding:2px 4px;font:inherit;font-size:var(--iv-fs-meta)}
 /* P0-3 逐行配音：一行一格，状态靠左侧色条 + chip 双重表达（不只靠颜色，色弱也能分辨） */
 .iv-dub-body{display:grid;gap:var(--iv-sp-3)}
 .iv-dub-toolbar{display:flex;align-items:flex-end;gap:var(--iv-sp-3);flex-wrap:wrap}
@@ -1416,6 +1464,15 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-dub-line-audio audio{width:100%}
 .iv-dub-actions{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
 .iv-sb-shot{display:block;padding:6px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
+/* 集 / 段 / 镜三级边界（2026-12-16）：段镜此前共用 .iv-sb-shot 的 13% 淡描边，
+   三层叠在一起看不出层级。逐层加深描边 + 每级一个辨识锚点：集=外框+头部底线，
+   段=蓝色左色条+抬升面，镜=中性描边+序号圆点。深浅主题都走令牌。 */
+.iv-sb[data-episode-workspace]{border:1px solid var(--iv-line-2);border-radius:var(--iv-r-lg);background:var(--iv-surface);padding:var(--iv-sp-3)}
+.iv-sb-head[data-episode-status]{padding-bottom:var(--iv-sp-3);margin-bottom:var(--iv-sp-3);border-bottom:1px solid var(--iv-line-2)}
+.iv-sb-shot[data-segment]{border:1px solid var(--iv-line-2);border-left:3px solid var(--iv-acc);border-radius:var(--iv-r);background:var(--iv-panel-2);padding:var(--iv-sp-4)}
+.iv-sb-shot[data-shot]{border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel);padding:var(--iv-sp-3)}
+/* 分集表合并块内：建集工具与本集编剧卡之间的一道分隔，替代原来第二个「分集表」折叠块 */
+.iv-outline-card-split{margin-top:var(--iv-sp-4);padding-top:var(--iv-sp-4);border-top:1px solid var(--iv-line-2)}
 .iv-sb-shot-index{display:grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium)}
 .iv-sb-shot-body{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
 /* 镜头提示词与引用列：有引用时右列展开，提示词区自动收缩 */

@@ -64,6 +64,10 @@ import type { OutputFile } from '../workbench/outputs.ts'
 import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
 import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
 import type { EpisodeRecord, EpisodeRefCategory, ShotRecord, StoryboardRecord } from '../workbench/episodes.ts'
+// P2 资产安全：删除影响统计 + 同名剧集分组（见 workbench/removal-impact.ts）。
+import { duplicateSeriesGroups, episodeRemovalImpact, projectRemovalImpact } from '../workbench/removal-impact.ts'
+// 导演2：生视频连续性检查（建议态，用现成领域函数，不新造判定）。
+import { checkRoleConsistency } from '../workbench/role-consistency.ts'
 // `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
 import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../workbench/shot-refs.ts'
@@ -186,6 +190,8 @@ type HealthState =
     status: 'ok'
     version: string
     provider: string
+    /** 宿主启动配置里的输出目录绝对路径；缺失时按未设置处理。 */
+    outputsDir?: string
     defaults?: Record<string, string | number | null>
     /** 每个默认值字段的来源：只有「已覆盖」会挂徽章（宿主未下发时不标注）。 */
     defaultsSources?: Record<string, 'override' | 'settings' | 'none'>
@@ -1217,9 +1223,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
   // 被引用的素材/资源：首次删除被拒后，亮出"仍要删除"（force）让用户明确承担后果
   const [forceTarget, setForceTarget] = useState<string | undefined>(undefined)
+  // P2 资产安全：删除剧集/集的内联二次确认（写明连带删除的数量 + 不可恢复）。
+  // 与 `confirming` 分开：后者也服务于素材行，语义是「再点一次」；这里是一段可读的确认条。
+  const [removeConfirm, setRemoveConfirm] = useState<
+    | { readonly kind: 'project'; readonly id: string }
+    | { readonly kind: 'episode'; readonly id: string }
+    | undefined
+  >(undefined)
+  // P2 资产安全：同名剧集的合并去重弹层开关（只成一个状态，重复组从 projects 现算）。
+  const [dupeOpen, setDupeOpen] = useState(false)
+  /** 去重弹层里每组选中的「保留项目 id」；缺省 = 每组第一个。 */
+  const [dupeKeep, setDupeKeep] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | undefined>(undefined)
 
+  // 导演2：生视频连续性检查读本集角色卡（建议态，绝不阻断生成）。
+  const [continuityRoleCards] = useWorkbenchField(api, 'roleCards')
   // `A149`：快速创作里直接生成（图片同步；视频 wait:false + 轮询任务；可取消）
   // 生图页与生视频页的提示词、参考图、首帧、在飞状态与结果全部各自一份，互不串。
   const [generateImagePrompt, setGenerateImagePrompt] = useWorkbenchField(api, 'generateImagePrompt')
@@ -1341,6 +1360,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
   // 首次使用引导：只在「宿主连上了、但一对模型都没接」时自动弹；用户说过「稍后再说」就不再打扰
   const [guideOpen, setGuideOpen] = useState(false)
+  /** 顶栏输出目录 chip 点开的配置说明浮层（输出目录只能在宿主配置里改并重启）。 */
+  const [outputDirOpen, setOutputDirOpen] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
   /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示「欢迎您！用户名（或邮箱）」。 */
@@ -1563,13 +1584,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const helpPanelRef = useRef<HTMLDivElement>(null)
   const defaultsPanelRef = useRef<HTMLDivElement>(null)
   const modelDetailsRef = useRef<HTMLDivElement>(null)
+  const outputDirPanelRef = useRef<HTMLDivElement>(null)
   const closeHelp = useCallback(() => { setHelpOpen(false) }, [])
   const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
   const closeModelDetails = useCallback(() => { setModelDetailsOpen(false) }, [])
+  const closeOutputDir = useCallback(() => { setOutputDirOpen(false) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
   useDialogFocus(defaultsDraft !== undefined, defaultsPanelRef, closeDefaults)
   // 关闭后焦点回到参数条上那个入口，不然 Esc 一次就把人丢回文档开头
   useDialogFocus(modelDetailsOpen, modelDetailsRef, closeModelDetails, '[data-model-details-toggle="true"]')
+  useDialogFocus(outputDirOpen, outputDirPanelRef, closeOutputDir, '[data-output-dir-chip="true"]')
 
   /**
    * 查一次新版本。
@@ -4115,11 +4139,34 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         await apiRef.current.removeEpisode(activeEpisode.id, force)
         setConfirming(undefined)
         setForceTarget(undefined)
+        setRemoveConfirm(undefined)
       } catch (error) {
         if (!force) setForceTarget(activeEpisode.id)
         throw error
       }
       await loadEpisodes(activeId)
+    })
+  }
+
+  /**
+   * P2：合并去重——每组保留用户选中的那一个，删除同名其余项。
+   * 口径如实：后端没有「把 A 的集搬到 B」的原子合并，所以这里做「保留一个、删除其余」，
+   * 弹层已明确告知后果并让用户先看各剧集再选保留项；不偷偷搬数据、不假装已合并内容。
+   */
+  const mergeDuplicateSeries = (): void => {
+    if (dupeGroups.length === 0) return
+    const keepIds = new Set(dupeGroups.map(group => dupeKeep[group.name] ?? group.projects[0]!.id))
+    const losers = dupeGroups.flatMap(group => group.projects.filter(project => !keepIds.has(project.id)))
+    void run(async () => {
+      try {
+        for (const project of losers) await apiRef.current.removeProject(project.id)
+        setDupeOpen(false)
+        setDupeKeep({})
+        await loadProjects()
+        setNotice({ text: t('dupeSeriesMergeDone').replace('{n}', String(losers.length)).replace('{name}', dupeGroups[0]!.name), tone: 'info' })
+      } catch (error) {
+        setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
+      }
     })
   }
 
@@ -4189,6 +4236,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         hostOk = true
         setHealth({
           status: 'ok', version: facts.version, provider: facts.provider,
+          ...facts.outputsDir === undefined ? {} : { outputsDir: facts.outputsDir },
           ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
           ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
           ...facts.options === undefined ? {} : { options: facts.options },
@@ -4512,9 +4560,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 连接弹层的文案独立命名空间（由上面的 layout effect 随 chunk 注册）
   const authT = (key: string): string => (bindLocale?.(AUTH_NS) ?? ((k: string) => k))(key)
   const guideFfmpeg = ffmpeg === undefined ? undefined : { ok: ffmpeg.available, path: ffmpeg.path, message: ffmpeg.message }
-  const guideOutputsDir = health.status === 'ok' ? (health as { outputsDir?: string }).outputsDir ?? '' : ''
+  const guideOutputsDir = health.status === 'ok' ? health.outputsDir ?? '' : ''
   const guideModels: readonly { id: string; label: string }[] = (health.status === 'ok' ? health.options?.imageProviders ?? [] : [])
     .map(id => ({ id, label: id }))
+
+  // ---- P2 派生：删除确认条的数量 + 同名剧集分组 ----
+  const removeImpact = removeConfirm === undefined
+    ? undefined
+    : removeConfirm.kind === 'project'
+      ? (() => {
+        const target = projects.find(project => project.id === removeConfirm.id)
+        if (target === undefined) return undefined
+        const impact = projectRemovalImpact(target.id, episodes, assets)
+        return {
+          title: t('removeProjectConfirmTitle').replace('{name}', target.name),
+          body: t('removeProjectConfirmBody')
+            .replace('{episodes}', String(impact.episodes))
+            .replace('{shots}', String(impact.shots))
+            .replace('{assets}', String(impact.assets)),
+        }
+      })()
+      : (() => {
+        const target = episodes.find(episode => episode.id === removeConfirm.id)
+        if (target === undefined) return undefined
+        const impact = episodeRemovalImpact(target)
+        return {
+          title: t('removeEpisodeConfirmTitle').replace('{name}', target.title),
+          body: t('removeEpisodeConfirmBody')
+            .replace('{segments}', String(impact.segments))
+            .replace('{shots}', String(impact.shots))
+            .replace('{refs}', String(impact.refs)),
+        }
+      })()
+  const dupeGroups = duplicateSeriesGroups(projects)
+
+  // ---- 导演2 派生：本集角色卡的连续性检查提示（无参考图 / 角色过多只提示不阻断）----
+  const continuityIssues = continuityRoleCards.flatMap(card => checkRoleConsistency(card))
+  const continuityNoRef = continuityIssues
+    .filter(issue => issue.code === 'no-reference')
+    .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
   return (
     <div
@@ -4562,6 +4646,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             )}
+          {/* P2：同名剧集合并去重入口——只在确有重名时出现，避免平时占地方 */}
+          {dupeGroups.length === 0 ? null : (
+            <button
+              type="button"
+              className="iv-btn iv-btn--sm iv-dupe-merge-btn"
+              data-dupe-merge-open="true"
+              title={t('dupeSeriesHint')}
+              onClick={() => setDupeOpen(true)}
+            >
+              {t('dupeSeriesMerge')}
+              <span className="iv-dupe-badge">{t('dupeSeriesBadge').replace('{n}', String(dupeGroups.length))}</span>
+            </button>
+          )}
           {activeProject === undefined || renaming ? null : (
             <button
               type="button"
@@ -4577,14 +4674,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <>
               <button
                 type="button"
-                className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeProject.id ? ' iv-btn--danger' : ' iv-btn--ghost'}`}
+                className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeProject.id ? ' iv-btn--danger' : ' iv-btn--danger-quiet'}`}
                 aria-label={confirming === activeProject.id ? t('confirmRemove') : t('remove')}
                 title={confirming === activeProject.id ? t('confirmRemove') : t('remove')}
                 disabled={busy}
                 onClick={() => {
-                  if (confirming !== activeProject.id) { setConfirming(activeProject.id); return }
+                  if (confirming !== activeProject.id) {
+                    setConfirming(activeProject.id)
+                    setRemoveConfirm({ kind: 'project', id: activeProject.id }) // P2：同时亮出带数量的确认条
+                    return
+                  }
                   void run(async () => {
                     await apiRef.current.removeProject(activeProject.id)
+                    setRemoveConfirm(undefined)
                     await loadProjects()
                   })
                 }}
@@ -4702,13 +4804,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 <>
                   <button
                     type="button"
-                    className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeEpisode.id ? ' iv-btn--danger' : ' iv-btn--ghost'}`}
+                    className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeEpisode.id ? ' iv-btn--danger' : ' iv-btn--danger-quiet'}`}
                     data-episode-remove="true"
                     aria-label={confirming === activeEpisode.id ? t('confirmRemove') : t('episodeRemove')}
                     title={confirming === activeEpisode.id ? t('confirmRemove') : t('episodeRemove')}
                     disabled={busy}
                     onClick={() => {
-                      if (confirming !== activeEpisode.id) { setConfirming(activeEpisode.id); setForceTarget(undefined); return }
+                      if (confirming !== activeEpisode.id) {
+                        setConfirming(activeEpisode.id)
+                        setForceTarget(undefined)
+                        setRemoveConfirm({ kind: 'episode', id: activeEpisode.id }) // P2：带数量的确认条
+                        return
+                      }
                       removeActiveEpisode(forceTarget === activeEpisode.id)
                     }}
                   >
@@ -4763,6 +4870,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <i className="iv-dot" aria-hidden="true" />
               {t(saveState === 'dirty' ? 'saveDirty' : saveState === 'saving' ? 'saveSaving' : saveState === 'failed' ? 'saveFailed' : 'saveSaved')}
             </span>
+            {/* P3：输出目录常驻状态——点开看当前路径与「去哪设置」说明（运行时改不了，须改宿主配置并重启） */}
+            <button
+              type="button"
+              className={`iv-chip${guideOutputsDir.trim() === '' ? ' iv-chip--err' : ''}`}
+              data-output-dir-chip="true"
+              title={guideOutputsDir.trim() === '' ? t('outputDirUnsetWarn') : `${t('outputDirChipSet')}：${guideOutputsDir}`}
+              onClick={() => { setOutputDirOpen(true) }}
+            >
+              <i className="iv-dot" aria-hidden="true" />
+              {guideOutputsDir.trim() === '' ? t('outputDirChipUnset') : t('outputDirChipSet')}
+            </button>
             {/* 健康状态只在异常 / 检测中时提示：正常的版本号收进帮助浮层（2026-11-20） */}
             {health.status === 'ok' ? null : (
               <span
@@ -5010,6 +5128,51 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" onClick={() => setEpisodeRenaming(false)}>
               {t('cancel')}
             </button>
+          </div>
+        )
+        : null}
+
+      {/* ============ P2 删除二次确认条：写明连带数量 + 不可恢复 ============ */}
+      {removeConfirm !== undefined && removeImpact !== undefined
+        ? (
+          <div className="iv-remove-confirm" data-remove-confirm={removeConfirm.kind} role="alertdialog">
+            <div className="iv-remove-confirm-text">
+              <strong>{removeImpact.title}</strong>
+              <span>{removeImpact.body}</span>
+              <span className="iv-remove-confirm-irrev">{t('removeIrreversible')}</span>
+            </div>
+            <div className="iv-remove-confirm-actions">
+              <button
+                type="button"
+                className="iv-btn iv-btn--danger iv-btn--sm"
+                data-remove-confirm-yes="true"
+                disabled={busy}
+                onClick={() => {
+                  if (removeConfirm.kind === 'project') {
+                    const target = projects.find(project => project.id === removeConfirm.id)
+                    if (target === undefined) return
+                    void run(async () => {
+                      await apiRef.current.removeProject(target.id)
+                      setConfirming(undefined)
+                      setRemoveConfirm(undefined)
+                      await loadProjects()
+                    })
+                  } else {
+                    removeActiveEpisode(forceTarget === removeConfirm.id)
+                  }
+                }}
+              >
+                {t('removeConfirmYes')}
+              </button>
+              <button
+                type="button"
+                className="iv-btn iv-btn--ghost iv-btn--sm"
+                data-remove-confirm-no="true"
+                onClick={() => { setConfirming(undefined); setForceTarget(undefined); setRemoveConfirm(undefined) }}
+              >
+                {t('removeConfirmNo')}
+              </button>
+            </div>
           </div>
         )
         : null}
@@ -5978,6 +6141,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           </div>
                         </div>
                       </details>
+                      {/* 导演2：连续性检查提示（建议态，非阻断）——把跨镜一致性核对成本前移到生成前 */}
+                      {continuityNoRef.length === 0
+                        ? null
+                        : (
+                          <div className="iv-continuity-hint" data-continuity-hint="true" role="status">
+                            <span className="iv-continuity-head">{t('continuityHint')}</span>
+                            {continuityNoRef.map((message, index) => (
+                              <span className="iv-continuity-issue" key={`${index}-${message}`}>{message}</span>
+                            ))}
+                            <span className="iv-continuity-remind">{t('continuityRemind')}</span>
+                          </div>
+                        )}
                       <div className="iv-gen-actions" data-generate-actions="true">
                         <div className="iv-gen-separator" aria-hidden="true" />
                         <button
@@ -9615,6 +9790,74 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         {notice?.text ?? ''}
       </div>
 
+      {/* ============ P2 同名剧集合并去重弹层 ============ */}
+      {dupeOpen
+        ? (
+          <div
+            className="iv-details-mask"
+            data-dupe-merge-mask="true"
+            onClick={event => { if (event.target === event.currentTarget) setDupeOpen(false) }}
+          >
+            <div className="iv-details" role="dialog" aria-modal="true" aria-label={t('dupeSeriesMerge')} data-dupe-merge="true">
+              <div className="iv-details-head">
+                <span className="iv-details-title"><Icon name="layers" size={14} />{t('dupeSeriesMerge')}</span>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-dupe-merge-close="true"
+                  onClick={() => setDupeOpen(false)}
+                >
+                  {t('helpClose')}
+                </button>
+              </div>
+              <div className="iv-details-body">
+                {dupeGroups.map(group => {
+                  const keepId = dupeKeep[group.name] ?? group.projects[0]!.id
+                  return (
+                    <div className="iv-dupe-group" key={group.name} data-dupe-group={group.name}>
+                      <div className="iv-dupe-group-name">{t('dupeSeriesMergeTitle').replace('{name}', group.name)}</div>
+                      <p className="iv-meta">{t('dupeSeriesMergeBody').replace('{n}', String(group.projects.length - 1))}</p>
+                      {group.projects.map(project => {
+                        const impact = projectRemovalImpact(project.id, episodes, assets)
+                        const isKeep = keepId === project.id
+                        return (
+                          <div className="iv-dupe-group-row" key={project.id} data-dupe-series={project.id}>
+                            <span className="iv-mono" title={project.id}>
+                              {project.name} · {project.id}
+                            </span>
+                            <span className="iv-meta">{impact.episodes} 集 / {impact.shots} 镜</span>
+                            <button
+                              type="button"
+                              className={`iv-btn iv-btn--sm${isKeep ? ' iv-btn--acc' : ' iv-btn--ghost'}`}
+                              data-dupe-keep={project.id}
+                              aria-pressed={isKeep}
+                              onClick={() => setDupeKeep(current => ({ ...current, [group.name]: project.id }))}
+                            >
+                              {isKeep ? `✓ ${t('dupeSeriesKeep')}` : t('dupeSeriesKeep')}
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="iv-details-foot">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--danger iv-btn--sm"
+                  data-dupe-merge-confirm="true"
+                  disabled={busy}
+                  onClick={mergeDuplicateSeries}
+                >
+                  {t('dupeSeriesMerge')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+        : null}
+
       {/* ============ 首次使用引导（独立安装后的三步检查表）============ */}
       {guideOpen && !guideDismissed
         ? (
@@ -9675,6 +9918,30 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               </div>
               <div className="iv-details-body" data-model-details-body="true">
                 <ModelCardsPanel api={apiRef.current} t={t} />
+              </div>
+            </div>
+          </div>
+        )
+        : null}
+
+      {/* ============ 输出目录说明（点顶栏 chip 打开）============
+          输出目录是宿主启动配置（插件 outputsDir，默认 ./outputs），运行时没有改它的接口；
+          这里显示当前值并说明去哪改，绝不伪装成一个能即时生效的设置框。 */}
+      {outputDirOpen
+        ? (
+          <div className="iv-help-mask" data-output-dir-dialog="true" onClick={event => { if (event.target === event.currentTarget) closeOutputDir() }}>
+            <div className="iv-help" ref={outputDirPanelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('outputDirDialogTitle')}>
+              <h4>{t('outputDirDialogTitle')}</h4>
+              <p className="iv-help-body">
+                {guideOutputsDir.trim() === ''
+                  ? t('outputDirUnsetWarn')
+                  : `${t('outputDirChipSet')}：${guideOutputsDir}`}
+              </p>
+              <p className="iv-help-body">{t('outputDirDialogHint')}</p>
+              <div className="iv-help-actions" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="iv-btn iv-btn--sm" data-output-dir-dialog-close="true" onClick={closeOutputDir}>
+                  {t('helpClose')}
+                </button>
               </div>
             </div>
           </div>

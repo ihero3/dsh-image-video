@@ -456,6 +456,15 @@ describe('视觉层级契约（R7）', () => {
     expect(WORKBENCH_STYLE).not.toContain('.iv-sb-list{display:flex;flex-direction:row;flex-wrap:wrap')
   })
 
+  it('集 / 段 / 镜三级边界可辨：各自有独立描边锚点，不再共用一条淡线', () => {
+    // 起因（2026-12-16）：段与镜共用 .iv-sb-shot 的 13% 描边，三层叠一起看不出层级。
+    expect(WORKBENCH_STYLE).toContain('.iv-sb[data-episode-workspace]{border:1px solid var(--iv-line-2)')
+    expect(WORKBENCH_STYLE).toContain('.iv-sb-head[data-episode-status]{padding-bottom:var(--iv-sp-3)')
+    expect(WORKBENCH_STYLE).toContain('border-bottom:1px solid var(--iv-line-2)}')
+    expect(WORKBENCH_STYLE).toContain('.iv-sb-shot[data-segment]{border:1px solid var(--iv-line-2);border-left:3px solid var(--iv-acc)')
+    expect(WORKBENCH_STYLE).toContain('.iv-sb-shot[data-shot]{border:1px solid var(--iv-line-2)')
+  })
+
   it('分段标题按钮能收缩到卡片内，长提示词省略而不是顶出边界', () => {
     // 起因（2026-11-27）：标题按钮没有 min-width:0，长 nowrap 提示词把按钮和右侧
     // 操作簇一起撑出分段卡片，截图里表现为文字被视口右侧截断。

@@ -175,6 +175,9 @@ export interface ShotFrame {
   readonly manualEdited?: boolean
 }
 
+/** 分镜的节奏角色：结构化的短剧节奏标记，与提示词文本解耦。 */
+export type BeatTag = 'hook' | 'suspense' | 'twist' | 'close'
+
 /** 一个分镜镜头。 */
 export interface ShotRecord {
   readonly id: string
@@ -187,12 +190,16 @@ export interface ShotRecord {
   readonly refs: readonly SegmentRef[]
   /** 以下五个字段来自 LiblibTV 分镜表：按镜头拆开记，缺省为空，老数据原样可用。 */
   readonly shotSize?: string
+  /** 机位角度：平视 / 俯拍 / 仰拍 / 过肩等；旧数据没有该字段，空则不进提示词。 */
+  readonly angle?: string
   readonly lighting?: string
   /** 说话人（对白结构化）：与 `dialogue` 配套，配音行优先用它；旧数据没有该字段。 */
   readonly speaker?: string
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
+  /** 节奏标记：本镜在短剧节奏里的角色（钩子/悬念/反转/收束）；旧镜头没有该字段。 */
+  readonly beatTag?: BeatTag
   /** 角色站位：本镜内角色的画面位置与朝向（静态布局）。 */
   readonly blocking?: string
   /** 角色轨迹：本镜内角色的移动路径（随时间的走位）。 */
@@ -336,15 +343,15 @@ export interface StoryboardInput {
 /**
  * 校验集标题。
  * @param value - 原始输入；缺省时按集号生成默认标题。
- * @param no - 集号，用于默认标题。
+ * @param no - 集号（0 起），默认标题按界面口径显示 no+1。
  * @returns 去空白后的标题。
  * @throws {Error} 非字符串、为空或超长时。
  */
 export function normalizeEpisodeTitle(value: unknown, no: number): string {
-  if (value === undefined || value === null || value === '') return `第${no}集`
+  if (value === undefined || value === null || value === '') return `第${no + 1}集`
   if (typeof value !== 'string') throw new Error('集标题必须是字符串')
   const title = value.trim()
-  if (title === '') return `第${no}集`
+  if (title === '') return `第${no + 1}集`
   if (title.length > MAX_EPISODE_TITLE_LENGTH) {
     throw new Error(`集标题最多 ${MAX_EPISODE_TITLE_LENGTH} 个字符（收到 ${title.length}）`)
   }
@@ -723,6 +730,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const imageModel = normalizeOptionalId(entry.imageModel, '镜头图片模型')
     const videoModel = normalizeOptionalId(entry.videoModel, '镜头视频模型')
     const shotSize = normalizeShotMeta(entry.shotSize, '景别')
+    const angle = normalizeShotMeta(entry.angle, '机位角度')
     const lighting = normalizeShotMeta(entry.lighting, '光照氛围')
     const speaker = normalizeShotMeta(entry.speaker, '说话人')
     const dialogue = normalizeShotMeta(entry.dialogue, '对白/旁白')
@@ -749,6 +757,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...videoModel === undefined ? {} : { videoModel },
       refs: normalizeSegmentRefs(entry.refs),
       ...shotSize === '' ? {} : { shotSize },
+      ...angle === '' ? {} : { angle },
       ...lighting === '' ? {} : { lighting },
       ...speaker === '' ? {} : { speaker },
       ...dialogue === '' ? {} : { dialogue },
@@ -787,6 +796,8 @@ export function shotsDurationSec(shots: readonly ShotRecord[]): number {
 /** `composeFinalPrompt` 的字段名；由界面按当前语言传入，数据层不内置部署文案。 */
 export interface FinalPromptLabels {
   readonly shotSize: string
+  /** 可选：机位角度；老数据没有该标签时合成结果逐字节不变。 */
+  readonly angle?: string
   readonly lighting: string
   readonly dialogue: string
   readonly sound: string
@@ -804,6 +815,7 @@ export interface FinalPromptLabels {
 /** 合成只需要这七个字段，分镜表草案与落库镜头都满足。 */
 export interface FinalPromptSource {
   readonly shotSize?: string
+  readonly angle?: string
   readonly lighting?: string
   /** 说话人：有值时与对白合成「说话人：台词」一行；老数据没有，合成结果不变。 */
   readonly speaker?: string
@@ -827,6 +839,7 @@ export interface FinalPromptSource {
  */
 export const GENERATED_FINAL_PROMPT_LABELS: FinalPromptLabels = {
   shotSize: '景别',
+  angle: '机位角度',
   lighting: '光照氛围',
   dialogue: '对白/旁白',
   sound: '音效',
@@ -856,6 +869,7 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
     if (text !== '') lines.push(`${label}：${text}`)
   }
   append(labels.shotSize, shot.shotSize)
+  append(labels.angle ?? '机位角度', shot.angle)
   append(labels.lighting, shot.lighting)
   // 对白结构化：有说话人时合成「林夏：你来了」，没有就与原口径逐字节一致。
   const speaker = shot.speaker?.trim() ?? ''
@@ -863,8 +877,10 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.dialogue, dialogue === '' ? undefined : speaker === '' ? dialogue : `${speaker}：${dialogue}`)
   append(labels.sound, shot.sound)
   append(labels.camera, shot.camera)
-  append(labels.blocking, shot.blocking)
-  append(labels.trajectory, shot.trajectory)
+  // 站位 / 轨迹各只合成一次：旧代码这里 append 了两遍（某遍带兜底标签），
+  // 传了完整 labels 时提示词里会出现两行「角色站位：…」。保留带兜底的一行。
+  append(labels.blocking ?? '站位', shot.blocking)
+  append(labels.trajectory ?? '角色轨迹', shot.trajectory)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
   if (shot.frames !== undefined && shot.frames.length > 0) {
