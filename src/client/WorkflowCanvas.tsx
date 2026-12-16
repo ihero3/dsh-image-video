@@ -1578,7 +1578,7 @@ function CanvasSurface({
 
   // 节点库：已本地化的登记表 + 检索（分组在渲染时再切）
   const libraryEntries = useMemo(() => NODE_CATALOG
-    .filter(spec => spec.availability !== 'external')
+    .filter(spec => spec.availability !== 'external' && spec.libraryHidden !== true)
     .map(spec => ({ spec, kind: spec.kind, label: t(spec.labelKey as WorkbenchLocaleKey) })), [t])
   const filteredEntries = useMemo(
     () => filterItems(libraryEntries, libraryQuery),

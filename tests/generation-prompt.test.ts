@@ -40,6 +40,32 @@ describe('composeUpstreamPrompt（上游文本，执行口径）', () => {
     expect(composeUpstreamPrompt('i', g)).toBe('景别：特写\n分镜词\n剧本词\n创意词')
   })
 
+  it('视频节点当上游时带上它的全部结构化属性，不只 prompt 一个字段', () => {
+    // 「所有属性都要送入 AI」：直连视频节点时，景别/光照/运镜这些曾全被丢掉
+    const g = graph([
+      { id: 'v', kind: 'video-generate', params: { prompt: '推镜', shotSize: '特写', lighting: '夜', camera: '推' } },
+      { id: 'v2', kind: 'video-generate', params: { prompt: '本镜' } },
+    ], [['v', 'v2']])
+    expect(composeUpstreamPrompt('v2', g)).toBe('景别：特写\n光照氛围：夜\n运镜：推\n推镜')
+  })
+
+  it('引用节点带上可读的文字描述，图片本身仍由执行器当首帧送', () => {
+    const g = graph([
+      { id: 'r', kind: 'resource-reference', params: { resourceId: 'res-1', resourceName: '林夏', resourceDescription: '短发，黑色风衣' } },
+      { id: 'a', kind: 'asset-reference', params: { assetId: 'ast-1', assetName: '雨夜街头参考' } },
+      { id: 'v', kind: 'video-generate', params: { prompt: '走进雨里' } },
+    ], [['r', 'v'], ['a', 'v']])
+    expect(composeUpstreamPrompt('v', g)).toBe('资源引用：林夏\n资源设定：短发，黑色风衣\n素材引用：雨夜街头参考')
+  })
+
+  it('引用节点没填名字时不编造文字', () => {
+    const g = graph([
+      { id: 'a', kind: 'asset-reference', params: { assetId: 'ast-1' } },
+      { id: 'v', kind: 'video-generate', params: {} },
+    ], [['a', 'v']])
+    expect(composeUpstreamPrompt('v', g)).toBe('')
+  })
+
   it('非直接上游（两级之外）不并入', () => {
     const g = graph([
       { id: 's', kind: 'storyboard', params: { prompt: '根分镜' } },

@@ -218,10 +218,12 @@ export class WorkflowRunner {
     const runId = this.deps.newRunId?.() ?? `run-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const selected = selectRunNodes(workflow.nodes, workflow.edges, options.only, options.exactOnly === true)
     const validation = validateWorkflow(workflow.nodes, workflow.edges)
-    const skeleton: WorkflowRunNodeRecord[] = workflow.nodes.map(node => ({
-      nodeId: node.id, kind: node.kind, status: 'skipped', startedAt: stamp,
-      ...selected.has(node.id) ? {} : { error: 'not part of this run' },
-    }))
+    // 只给本次**真正参与**的节点建记录。早先按整张图建骨架、没选中的记 `skipped / not part
+    // of this run`，界面上的「1/12」正是这么来的——「只跑这个节点」跑完一个节点却报 12 个总数，
+    // 看着像要跑整张图。没参与的节点在画布上本来就不亮灯，不需要一条 skipped 记录来表达缺席。
+    const skeleton: WorkflowRunNodeRecord[] = workflow.nodes
+      .filter(node => selected.has(node.id))
+      .map(node => ({ nodeId: node.id, kind: node.kind, status: 'skipped', startedAt: stamp }))
     const graph = { nodes: workflow.nodes, edges: workflow.edges }
 
     if (!validation.ok) {

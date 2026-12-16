@@ -540,6 +540,8 @@ export type WorkbenchLocaleKey =
   | 'paramReferenceVideo'
   | 'paramCompare'
   | 'paramAssetName'
+  | 'paramResourceName'
+  | 'paramResourceDescription'
   | 'ratioSquare'
   | 'ratioPortrait'
   | 'ratioLandscape'
@@ -2456,7 +2458,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasPalette: 'Node library',
   canvasLibraryHint: 'Search nodes',
   canvasLibraryEmpty: 'No node matches that search',
-  canvasGroupInput: 'Input & copy',
+  canvasGroupInput: 'Prompts',
   canvasGroupStory: 'Storyboard & assets',
   canvasGroupGenerate: 'Generate',
   canvasGroupFinishPlanned: 'Finish & deliver (planned)',
@@ -2536,6 +2538,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramReferenceVideo: 'Reference video',
   paramCompare: 'Also render a comparison clip',
   paramAssetName: 'Asset name',
+  paramResourceName: 'Resource name',
+  paramResourceDescription: 'Resource description',
   ratioSquare: '1:1',
   ratioPortrait: '3:4',
   ratioLandscape: '16:9',
@@ -4413,7 +4417,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasPalette: '节点库',
   canvasLibraryHint: '搜索节点',
   canvasLibraryEmpty: '没有匹配的节点',
-  canvasGroupInput: '输入与文案',
+  canvasGroupInput: '提示词',
   canvasGroupStory: '分镜与素材',
   canvasGroupGenerate: '生成',
   canvasGroupFinishPlanned: '后期与交付（规划中）',
@@ -4493,6 +4497,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramReferenceVideo: '参考视频',
   paramCompare: '同时生成对比片',
   paramAssetName: '素材名',
+  paramResourceName: '资源名',
+  paramResourceDescription: '资源设定',
   ratioSquare: '1:1',
   ratioPortrait: '3:4',
   ratioLandscape: '16:9',

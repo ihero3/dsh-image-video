@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WorkflowCanvas } from '../src/client/WorkflowCanvas.tsx'
-import { en, type WorkbenchLocaleKey } from '../src/client/locales.ts'
+import { en, zh, type WorkbenchLocaleKey } from '../src/client/locales.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import { defaultParams } from '../src/workbench/workflow.ts'
 
@@ -59,10 +59,13 @@ describe('workflow canvas', () => {
     expect(canvas(view).getAttribute('data-workflow-edges')).toBe('1')
   })
 
-  it('lists every catalog node and marks the planned ones', () => {
+  it('lists library nodes, hides the three legacy-only entries, and marks planned ones', () => {
     const { view } = renderCanvas()
     const items = view.container.querySelectorAll('[data-workflow-palette-item]')
-    expect(items).toHaveLength(15)
+    expect(items).toHaveLength(12)
+    for (const hidden of ['script', 'resource-reference', 'motion-track']) {
+      expect(view.container.querySelector(`[data-workflow-palette-item="${hidden}"]`)).toBeNull()
+    }
 
     // P0-3：voice-synthesize 已落地为 runnable，planned 从 3 降到 2。
     const planned = view.container.querySelectorAll('[data-workflow-availability="planned"]')
@@ -72,7 +75,22 @@ describe('workflow canvas', () => {
       expect((item as HTMLButtonElement).disabled).toBe(false)
       expect(item.getAttribute('title')).toBeTruthy()
     }
-    expect(view.container.querySelectorAll('[data-workflow-availability="runnable"]')).toHaveLength(13)
+    expect(view.container.querySelectorAll('[data-workflow-availability="runnable"]')).toHaveLength(10)
+  })
+
+  it('输入组改名为提示词，隐藏的旧节点也搜不出来', async () => {
+    const { view } = renderCanvas()
+    const input = view.container.querySelector('[data-workflow-library-group="input"]') as HTMLElement
+    expect(input.querySelector('.iv-wf-lib-group-title')?.textContent).toBe(en.canvasGroupInput)
+    expect(zh.canvasGroupInput).toBe('提示词')
+
+    const search = view.container.querySelector('[data-workflow-library-search]') as HTMLInputElement
+    for (const hidden of ['script', 'resource-reference', 'motion-track']) {
+      fireEvent.change(search, { target: { value: hidden } })
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-workflow-library-empty]')).toBeTruthy()
+      })
+    }
   })
 
   it('B5：后期与交付组标「规划中」，四个无执行器节点在节点库里带提示', () => {
@@ -275,7 +293,7 @@ describe('workflow canvas', () => {
 
   it('keeps the transient selection out of the record', async () => {
     const { current } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(current().nodes).toHaveLength(1) })
     // 文档字段只有这些：没有 selection / selectedId
     expect(Object.keys(current()).sort()).toEqual(
@@ -345,7 +363,7 @@ describe('B4 canvas interaction', () => {
 
   it('undoes and redoes node additions, and the record follows', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     expect(canvas(view).getAttribute('data-workflow-history')).toBe('1/0')
     expect(current().nodes).toHaveLength(1)
@@ -364,7 +382,7 @@ describe('B4 canvas interaction', () => {
 
   it('copies and pastes a node with a fresh id and an offset position', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     const original = current().nodes[0]!
 
@@ -384,7 +402,7 @@ describe('B4 canvas interaction', () => {
 
   it('deletes several selected nodes in one batch', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} preview` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('2') })
@@ -414,7 +432,7 @@ describe('B4 canvas interaction', () => {
 
   it('removes the selected node on the Delete key', async () => {
     const { view } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     fireEvent.keyDown(window, { key: 'Delete' })
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('0') })
@@ -426,7 +444,7 @@ describe('B4 canvas interaction', () => {
       onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
     }
     const { view, current, onRunNode } = renderWith(makeRecord(), run)
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     const nodeId = current().nodes[0]?.id
     expect(nodeId).toBeTruthy()

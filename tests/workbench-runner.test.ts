@@ -326,9 +326,9 @@ describe('WorkflowRunner', () => {
     // 关键：只跑图片节点，视频节点一次都不许调（那就是白烧模型 token）
     expect(imageCalls).toHaveLength(1)
     expect(videoCalls).toHaveLength(0)
-    expect(latest().nodeRuns.find(item => item.nodeId === 'v')).toMatchObject({
-      status: 'skipped', error: 'not part of this run',
-    })
+    // 没参与的节点不建运行记录：界面上「1/1」而不是「1/2」，不会让人以为整张图都要跑
+    expect(latest().nodeRuns.find(item => item.nodeId === 'v')).toBeUndefined()
+    expect(latest().nodeRuns).toHaveLength(1)
   })
 
   it('retries only the failed node and its downstream, never re-calling the succeeded upstream', async () => {
