@@ -71,6 +71,43 @@ export function appendPhrase(current: string, text: string): string {
 }
 
 /**
+ * 从字段文本里移除一条短语（chip 再点一次取消选中）。
+ *
+ * 先在「；」分隔的片段里精确移除；若短语被用户手动编辑过、嵌在长句里，
+ * 退化为子串删除并收掉残留的分号。找不到时原样返回。
+ * @param current - 当前字段文本。
+ * @param text - 要移除的短语。
+ * @returns 移除后的文本。
+ */
+export function removePhrase(current: string, text: string): string {
+  const base = current.trim()
+  const target = text.trim()
+  if (base === '' || target === '') return base
+  const parts = base.split('；').map(part => part.trim()).filter(part => part !== '')
+  const kept = parts.filter(part => part !== target)
+  if (kept.length !== parts.length) return kept.join('；')
+  if (!base.includes(target)) return base
+  return base
+    .replace(target, '')
+    .replace(/；{2,}/g, '；')
+    .replace(/^；+|；+$/g, '')
+    .trim()
+}
+
+/**
+ * 点选短语的开关：已含该短语则移除，否则追加（支持多选，彼此不互斥）。
+ * @param current - 当前字段文本。
+ * @param text - 被点击的短语。
+ * @returns 切换后的文本。
+ */
+export function togglePhrase(current: string, text: string): string {
+  const base = current.trim()
+  const target = text.trim()
+  if (target !== '' && base.includes(target)) return removePhrase(base, target)
+  return appendPhrase(base, target)
+}
+
+/**
  * 把站位拼成送模型的一行；没有站位时返回空串（老镜头提示词逐字节不变）。
  * @param blocking - 镜头站位文本。
  * @returns `站位：...` 或空串。

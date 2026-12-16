@@ -477,7 +477,9 @@ export function VoicePanel(props: VoicePanelProps) {
             className="iv-btn iv-btn--sm"
             data-voice-clone-run="true"
             disabled={!available || cloning || cloneSample === undefined || typeof api.voiceClone !== 'function'}
-            title={available ? undefined : (status?.reason ?? t('voiceNotReady'))}
+            title={!available
+              ? (status?.reason ?? t('voiceNotReady'))
+              : cloneSample === undefined ? t('voiceCloneNeedsSample') : t('voiceCloneRun')}
             onClick={() => { void cloneVoice() }}
           >
             <Icon name="music" size={12} />

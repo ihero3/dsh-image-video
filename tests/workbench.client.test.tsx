@@ -800,7 +800,8 @@ describe('workbench project and asset flow', () => {
     fireEvent.click(await screen.findByRole('button', { name: en.modeWorkflow }))
     await waitFor(() => { expect(view.container.querySelector('[data-workflow-canvas]')).toBeTruthy() })
 
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    // 节点库精简后 `script` 已隐藏（libraryHidden），改用仍在节点库里的 `image-generate`
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
     await waitFor(() => { expect(host.calls).toContain('workflows/save') }, { timeout: 4000 })
     expect(host.workflows[0]?.nodes).toHaveLength(1)
     await waitFor(() => {

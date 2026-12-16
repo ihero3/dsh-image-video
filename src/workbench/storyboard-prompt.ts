@@ -155,8 +155,10 @@ export function composeGenerationPrompt(nodeId: string, ownParams: PromptParams,
   const own = legacyFinal !== '' ? legacyFinal : (typeof ownParams.prompt === 'string' ? ownParams.prompt : '')
   const byId = new Map(graph.nodes.map(node => [node.id, node]))
   const hasStoryboard = graph.edges.some(edge => edge.target === nodeId && byId.get(edge.source)?.kind === 'storyboard')
-  // 本节点的结构化属性（不含 prompt 本身，它下面单独处理）：拼成「标签：值」逐行
-  const fieldText = composeStoryboardPrompt({ ...ownParams, prompt: '', assetRefs: '' })
+  // 本节点的结构化属性（不含 prompt 本身，它下面单独处理）：拼成「标签：值」逐行。
+  // 上游已有分镜节点时不再拼：那些字段是同步副本，分镜节点的合成结果已经表达了同一镜的设定，
+  // 再拼一遍就是「景别：特写」出现两次（旧用例 `workflow-storyboard-node` 钉的就是这条）。
+  const fieldText = hasStoryboard ? '' : composeStoryboardPrompt({ ...ownParams, prompt: '', assetRefs: '' })
   const ownText = hasStoryboard
     ? own.split('\n').filter(line => line.trim() !== '' && !upstreamText.includes(line.trim())).join('\n')
     : own.trim()

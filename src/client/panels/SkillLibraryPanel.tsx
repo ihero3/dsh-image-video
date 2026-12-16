@@ -1048,6 +1048,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           className="iv-btn iv-btn--sm"
           data-skill-import="true"
           disabled={busyId === 'import' || source.trim() === ''}
+          title={source.trim() === '' ? t('skillImportNeedsSource') : t('skillImportAction')}
           onClick={() => { void importSkill() }}
         >
           {t('skillImportAction')}

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  appendPhrase, BLOCKING_LABEL, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS,
+  appendPhrase, BLOCKING_LABEL, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS, removePhrase, togglePhrase,
 } from '../src/workbench/shot-phrases.ts'
 
 describe('分镜短语预设', () => {
@@ -34,6 +34,21 @@ describe('分镜短语预设', () => {
     expect(appendPhrase('  站位甲  ', '站位乙')).toBe('站位甲；站位乙')
     expect(appendPhrase('站位甲；站位乙', '站位乙')).toBe('站位甲；站位乙')
     expect(appendPhrase('站位甲', '   ')).toBe('站位甲')
+  })
+
+  it('togglePhrase 再点已选中的短语即取消，其余片段与手填内容保留', () => {
+    const [first, second] = BLOCKING_PRESETS
+    const both = appendPhrase(first!.text, second!.text)
+    expect(togglePhrase(both, first!.text)).toBe(second!.text)
+    expect(togglePhrase(both, second!.text)).toBe(first!.text)
+    expect(togglePhrase('站位甲；站位乙', '站位乙')).toBe('站位甲')
+    // 取消后重新点选恢复叠加（追加到末尾），不出现重复
+    expect(togglePhrase(second!.text, first!.text)).toBe(appendPhrase(second!.text, first!.text))
+    // 手改过、嵌在长句里的短语也能删，分号收干净
+    expect(removePhrase('站位甲；俯拍，机位略高于角色，压出弱势；站位乙', '俯拍，机位略高于角色，压出弱势'))
+      .toBe('站位甲；站位乙')
+    expect(removePhrase('俯拍，机位略高于角色，压出弱势', '俯拍，机位略高于角色，压出弱势')).toBe('')
+    expect(removePhrase('不含短语', '俯拍')).toBe('不含短语')
   })
 
   it('没有站位时 blockingLine 返回空串，送模型的提示词逐字节不变', () => {

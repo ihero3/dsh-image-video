@@ -875,6 +875,14 @@ export type WorkbenchLocaleKey =
   | 'generateRewriteFailed'
   | 'generateRewriteEmpty'
   | 'generateRewriting'
+  | 'generateUseSelectedImageHint'
+  | 'generateUseSelectedVideoHint'
+  | 'projectSyncPullHint'
+  | 'projectSyncInspectHint'
+  | 'projectSyncImportPackageHint'
+  | 'skillImportNeedsSource'
+  | 'voiceCloneNeedsSample'
+  | 'episodeResourceNoPreview'
   | 'studioTitle'
   | 'studioDesc'
   | 'studioSkillLabel'
@@ -2374,7 +2382,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineTotal: 'Total',
   clipDuration: 'Duration (ms)',
   clipStart: 'Start (ms)',
-  timelineEmpty: 'No clips yet — add from the assets on the right',
+  timelineEmpty: 'No clips yet — add one with the controls below',
   timelineEmptyAction: 'Add from assets',
   dropRejectSubtitle: 'The subtitle track only takes subtitles',
   dropRejectAudio: 'The audio track takes video (audio extracted at export) or audio files; images have no audio to extract',
@@ -2548,7 +2556,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
-  resolution1080: '1080',
+  resolution1080: '1080P',
   publishPlatform: 'Platform',
   publishNone: 'No preset',
   publishMeta: 'Publish copy',
@@ -2874,6 +2882,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateRewriteFailed: 'Skill rewrite failed',
   generateRewriteEmpty: 'The rewritten prompt is empty',
   generateRewriting: 'Rewriting...',
+  generateUseSelectedImageHint: 'Select an image asset in the Assets panel first, then click to use it.',
+  generateUseSelectedVideoHint: 'Select a video asset in the Assets panel first, then click to use it.',
+  projectSyncPullHint: 'No cloud project or local baseline yet: submit to the cloud first, then pull a copy.',
+  projectSyncInspectHint: 'Enter a project package folder first, then inspect.',
+  projectSyncImportPackageHint: 'Enter a project package folder first, then import.',
+  skillImportNeedsSource: 'Enter a local path or https://.../skill.json first.',
+  voiceCloneNeedsSample: 'Pick a sample audio file and enter a voice name first.',
+  episodeResourceNoPreview: 'No reference image yet - nothing to preview.',
   studioTitle: 'Extract prompts',
   studioDesc: 'Turn each reference into a prompt with your key points, then save it to this episode.',
   studioSkillLabel: 'Reverse skill',
@@ -4333,7 +4349,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineTotal: '总时长',
   clipDuration: '时长(ms)',
   clipStart: '起点(ms)',
-  timelineEmpty: '还没有片段——从右侧素材里加入',
+  timelineEmpty: '还没有片段——用下方输入添加',
   timelineEmptyAction: '从素材添加',
   dropRejectSubtitle: '字幕轨只能放字幕',
   dropRejectAudio: '音频轨只接视频（导出时从视频取音）或音频文件，图片没有音轨可抽',
@@ -4507,7 +4523,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
-  resolution1080: '1080',
+  resolution1080: '1080P',
   publishPlatform: '发布平台',
   publishNone: '不套预设',
   publishMeta: '发布文案',
@@ -4832,6 +4848,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateRewriteFailed: '技能改写失败',
   generateRewriteEmpty: '改写后的提示词为空',
   generateRewriting: '改写中…',
+  generateUseSelectedImageHint: '先在「素材」面板选中一张图片，再点这里填入。',
+  generateUseSelectedVideoHint: '先在「素材」面板选中一段视频，再点这里填入。',
+  projectSyncPullHint: '还没有云端项目或本机基线：先提交到云端建立云端项目，之后才能拉取为副本。',
+  projectSyncInspectHint: '先在左侧填「项目包目录」，再点预检。',
+  projectSyncImportPackageHint: '先在左侧填「项目包目录」，再点导入。',
+  skillImportNeedsSource: '先填本地路径或 https://…/skill.json，再点导入。',
+  voiceCloneNeedsSample: '先选择样本音频并填音色名，再点复刻音色。',
+  episodeResourceNoPreview: '还没有参考图，暂无预览。',
   studioTitle: '提取提示词',
   studioDesc: '按提取要点把每一份引用转成提示词，再存入本集提示词库。',
   studioSkillLabel: '逆向 Skill',
