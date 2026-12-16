@@ -48,6 +48,15 @@ const rules = (episodes: readonly EpisodeRecord[], options?: { singleEpisode?: b
   checkRhythm(episodes, options).findings.map(finding => finding.ruleId)
 
 describe('checkRhythm 区间类规则', () => {
+  it('提示里的集号按界面口径从 1 起，与 EpisodeRecord.no 的 0 起区分', () => {
+    const report = checkRhythm([makeEpisode(0, [[{ sec: 5, extra: { dialogue: '台词' } }]])])
+    expect(report.findings.length).toBeGreaterThan(0)
+    expect(report.findings.every(finding => finding.message.startsWith('第 1 集'))).toBe(true)
+    expect(report.findings.some(finding => finding.message.includes('第 0 集'))).toBe(false)
+    const skipped = checkRhythm([makeEpisode(0, [[{ sec: 5 }]])]).skipped
+    expect(skipped.every(message => message.startsWith('第 1 集'))).toBe(true)
+  })
+
   it('时长 / 镜数 / 平均镜长偏离区间各给一条 hint', () => {
     const episode = makeEpisode(1, [Array.from({ length: 10 }, () => ({ sec: 5 }))], {
       logline: '梗概', hook: '钩子', payoff: '爽点',

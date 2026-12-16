@@ -133,8 +133,9 @@ function episodeFindings(episode: EpisodeRecord, episodeIndex: number): {
 } {
   const shots = orderedShots(episode)
   if (shots.length === 0) return { findings: [], skipped: [], checked: false }
-  const no = episode.no
-  const label = `第 ${no} 集`
+  // EpisodeRecord.no 从 0 起（FIRST_EPISODE_NO=0），界面集号与编剧包都按 no+1 显示。
+  // 这里曾直接用 no，导致第一集的体检提示写成「第 0 集」，与顶部「第 1 集」对不上。
+  const label = `第 ${episode.no + 1} 集`
   const findings: RhythmFinding[] = []
   const skipped: string[] = []
   const totalSec = shots.reduce((sum, entry) => sum + entry.shot.durationSec, 0)
