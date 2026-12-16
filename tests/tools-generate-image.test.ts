@@ -74,6 +74,7 @@ function harness(overrides: {
   runtime?: Record<string, unknown>
   llm?: unknown
   deriveMessages?: unknown[]
+  promptSkills?: unknown
 } = {}) {
   const runtime = {
     mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
@@ -92,6 +93,7 @@ function harness(overrides: {
   const tool = createGenerateImageTool({
     config: config(overrides.config), taskManager, attachments, ctx, runtimeDefaults,
     outputsDir: '/out', resolveApiKey,
+    ...(overrides.promptSkills === undefined ? {} : { promptSkills: overrides.promptSkills as never }),
   })
   // routeAcceptsImages 需要 exec.agent.session.requestHeader()/deriveMessages()
   const agent = {
@@ -172,6 +174,54 @@ describe('generate_image 参数与编排', () => {
     const rendered = tool.output.render({}, value) as Array<{ type: string }>
     expect(rendered.some(b => b.type === 'image')).toBe(true)
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/img.png' })
+  })
+
+  it('生图统一走提示词辅助 skill：未显式选择时由管道默认兜底，输出回报实际 skill', async () => {
+    reset()
+    const apply = vi.fn(async (input: { prompt: string; skill?: string; mediaMode?: string; parameters?: Record<string, unknown> }) => ({
+      prompt: `${input.prompt}，柔和侧光，浅景深`,
+      applied: true,
+      skill: { name: 'prompt-expand', description: '默认扩写', content: 'EXPAND' },
+    }))
+    const { tool, execWithAgent } = harness({
+      promptSkills: { apply },
+      runtime: { imageStyle: 'photo', imageSize: '1280*720', imageProvider: 'threevideo' },
+    })
+    const value = await tool.execute({
+      prompt: '一只猫', model: 'minimax-image-01', size: '1280*720', image: 'base.png',
+    }, execWithAgent) as Record<string, unknown>
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: '一只猫', mediaMode: 'image',
+      // 用户点生成时已选定的参数全部交给改写 AI
+      parameters: {
+        provider: 'threevideo', model: 'minimax-image-01', size: '1280*720', style: '摄影', referenceImages: 1,
+      },
+    }))
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].prompt).toContain('一只猫，柔和侧光，浅景深')
+    expect(value.prompt).toContain('一只猫，柔和侧光，浅景深')
+    expect(value.prompt).toContain('photorealistic')
+    expect(value.promptSkill).toBe('prompt-expand')
+  })
+
+  it('显式传入 promptSkill 时只加载该 skill；本轮显式加载过 skill 时不再叠加默认 skill', async () => {
+    reset()
+    const explicit = vi.fn(async (input: { prompt: string; skill?: string }) => ({
+      prompt: `${input.prompt}，按优化技能改写`,
+      applied: true,
+      skill: { name: input.skill ?? '', description: '', content: 'OPTIMIZE' },
+    }))
+    const h1 = harness({ promptSkills: { apply: explicit } })
+    await h1.tool.execute({ prompt: '猫', promptSkill: 'prompt-optimize' }, h1.execWithAgent)
+    expect(explicit).toHaveBeenCalledWith(expect.objectContaining({ prompt: '猫', skill: 'prompt-optimize' }))
+
+    const skipped = vi.fn(async () => ({ prompt: '不该被调用', applied: true }))
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/prompt-optimize 一只猫' }] },
+      { role: 'user', source: { kind: 'skill-invocation', name: 'prompt-optimize' }, content: [{ type: 'text', text: '<skill_content name="prompt-optimize">' }] },
+    ]
+    const h2 = harness({ promptSkills: { apply: skipped }, deriveMessages: messages })
+    await h2.tool.execute({ prompt: '一只猫' }, h2.execWithAgent)
+    expect(skipped).not.toHaveBeenCalled()
   })
 
   it('纯文本路由不注入 image 块，但 previewImage 始终在场', async () => {

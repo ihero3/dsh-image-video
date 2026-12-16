@@ -32,7 +32,7 @@ import { randomUUID } from 'node:crypto'
 import { applyImageWatermark } from '../watermark.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { applyImageStyle, resolveModelCandidates } from '../runtime-defaults.ts'
+import { applyImageStyle, BUILT_IN_DEFAULTS, IMAGE_STYLE_OPTIONS, resolveModelCandidates } from '../runtime-defaults.ts'
 import {
   AsyncTransportUnavailableError,
   DEFAULT_RECOVERY_BUDGET,
@@ -62,6 +62,7 @@ import {
   writeOutputFile,
 } from '../media.ts'
 import type { MediaSaveResult } from '../media.ts'
+import { detectExplicitSkillInSession, type PromptSkillService } from '../prompt-skills.ts'
 
 /**
  * 工具依赖：配置、任务管理器、attachment 服务实例。
@@ -79,6 +80,11 @@ export interface GenerateImageDeps {
   outputsDir: string
   /** API Key 的凭证引用解析器（插件经 `ctx.credentials` 构造）。 */
   resolveApiKey: ApiKeyResolver
+  /**
+   * 提示词辅助 skill 管道。缺省（测试或旧宿主）时跳过提示词技能改写，
+   * 保持原有生图链路不变。
+   */
+  promptSkills?: PromptSkillService
 }
 
 /**
@@ -315,6 +321,8 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       + '参数：prompt（提示词，必填；仅找回模式可省略）、image（单张参考图本地路径/URL，可选）; images（多参考图数组，直接粘贴到对话的图片会自动作为参考图，首图为底图，其余为脸部/风格参考）、'
       + 'size（尺寸或比例，可选，默认 3:4；qwen/wan 系自动换算为宽*高）、'
       + 'model（模型名，可选，留空用配置 defaultImageModel 或服务商内置默认模型）、'
+      + 'promptSkill（可选：提示词辅助 skill 名称，如 prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库技能名；'
+      + '留空且本轮未显式加载 skill 时默认使用 prompt-expand）、'
       + 'recoverRequestId（可选：凭上一次调用的 request_id 找回结果，不产生新的生成请求）。',
 
     parameters: {
@@ -343,6 +351,10 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         type: 'string',
         description: '仅用于找回：上一次调用返回的 request_id。凭它取回已提交任务的结果（服务端保留 24 小时），不会重新生成。',
       },
+      promptSkill: {
+        type: 'string',
+        description: '提示词辅助 skill 名称（prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库中的技能名）；留空且本轮未显式加载 skill 时默认使用 prompt-expand。',
+      },
     },
 
     output: {
@@ -352,6 +364,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         properties: {
           provider: { type: 'string', required: true },
           prompt: { type: 'string', description: '本次实际使用的提示词；找回模式下为服务端任务回显值或空串。' },
+          promptSkill: { type: 'string', description: '本次实际应用的提示词辅助 skill 名称；未应用时省略。' },
           mode: { type: 'string', enum: ['text-to-image', 'image-to-image'], required: true },
           localPath: { type: 'string', required: true },
           sourceUrl: { type: 'string', required: true },
@@ -472,6 +485,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         size?: string
         model?: string
         recoverRequestId?: string
+        promptSkill?: string
       }
 
       // ── 找回模式：凭 request_id 取回已提交任务的结果，不产生任何新的生成请求 ──
@@ -494,13 +508,11 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         throw new Error('generate_image：prompt 必填（仅使用 recoverRequestId 找回模式时可省略）')
       }
 
-      // 参数兜底优先级：工具显式参数 > composer 运行时覆盖值 > settings 持久值。
-      // 风格在 host 端拼接为英文提示词后缀，对所有服务商通用（不改 API 参数）。
       const runtime = runtimeDefaults.get()
-      const prompt = applyImageStyle(rawPrompt, runtime.imageStyle)
 
       // 参考图解析：本地路径 → data URL，URL/data URL 原样透传（图生图入参）；
-      // 超过阈值的本地大图先压缩，避免 data URL 体积触发网关/上游上限或超时
+      // 超过阈值的本地大图先压缩，避免 data URL 体积触发网关/上游上限或超时。
+      // 先解析参考图，后面的提示词改写才能把「参考图张数」作为生成参数交给文本模型。
       const conversationReferences = await resolveConversationImages(exec, attachments)
        const explicitReferences = Array.isArray(typedArgs.images)
          ? await Promise.all(typedArgs.images
@@ -512,16 +524,54 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
          ? await compressImageReference(await resolveImageReference(typedArgs.image))
          : undefined
 
+      // 参数兜底优先级：工具显式参数 > composer 运行时覆盖值 > settings 持久值。
       // 模型取值链：调用参数 model > 配置 defaultImageModel > adapter 内置默认
       const imageReferences = imageReference !== undefined ? [imageReference] : resolvedReferences
-       const model = typedArgs.model || config.defaultImageModel || undefined
+      const model = typedArgs.model || config.defaultImageModel || undefined
       const size = typedArgs.size ?? runtime.imageSize ?? config.defaultImageSize
+      const preferred: Provider | undefined = runtime.imageProvider
+        ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
+
+      // 提示词辅助 skill：所有生图统一走这一条管道。
+      // - 显式传了 promptSkill：只加载该 skill；
+      // - 本轮对话里用户 `/skill` 或模型用 skill 工具显式加载过 skill：不叠加默认 skill；
+      // - 都没有：默认加载 prompt-expand 作为兜底。
+      // 同时把本次已选定的参考图/尺寸/模型/风格交给文本模型，让改写与生成参数一致。
+      const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
+      let preparedPrompt = rawPrompt
+      let appliedPromptSkill: string | undefined
+      if (deps.promptSkills !== undefined) {
+        const sessionSkill = requestedPromptSkill === '' ? detectExplicitSkillInSession(exec) : undefined
+        if (sessionSkill === undefined) {
+          const effectiveStyleId = runtime.imageStyle ?? BUILT_IN_DEFAULTS.imageStyle
+          const styleLabel = IMAGE_STYLE_OPTIONS.find(option => option.id === effectiveStyleId)?.label
+          const style = effectiveStyleId === '' || styleLabel === undefined ? undefined : styleLabel
+          const providerForPrompt = preferred ?? config.provider
+          const generationParameters = {
+            provider: providerForPrompt,
+            ...model === undefined || model === '' ? {} : { model },
+            ...size === undefined || size === '' ? {} : { size },
+            ...style === undefined ? {} : { style },
+            ...imageReferences.length === 0 ? {} : { referenceImages: imageReferences.length },
+          }
+          const prepared = await deps.promptSkills.apply({
+            prompt: rawPrompt,
+            ...(requestedPromptSkill === '' ? {} : { skill: requestedPromptSkill }),
+            mediaMode: 'image',
+            parameters: generationParameters,
+            signal: exec.signal,
+          })
+          preparedPrompt = prepared.prompt
+          if (prepared.applied && prepared.skill !== undefined) appliedPromptSkill = prepared.skill.name
+        }
+      }
+
+      // 风格在 host 端拼接为英文提示词后缀，对所有服务商通用（不改 API 参数）。
+      const prompt = applyImageStyle(preparedPrompt, runtime.imageStyle)
 
       // 服务商选择：构建候选序列——配置链优先（composer 覆盖 > settings 默认 > 激活
       // 服务商）→ 显式 model 命中家族规则的直连商 → threevideo 聚合器兜底；
       // 未配置 key 的候选自动跳过。
-      const preferred: Provider | undefined = runtime.imageProvider
-        ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
       const candidates = resolveModelCandidates(
         'image',
         model,
@@ -584,6 +634,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       const output: GenerateImageOutput = {
         provider: chosen.tx.provider,
         prompt,
+        ...(appliedPromptSkill === undefined ? {} : { promptSkill: appliedPromptSkill }),
         // 模式与预检查同源：预检查已统一按「单图 / 多图 / 对话粘贴图」判定是否带参考图，
         // 这里只再看 imageReference 会把 images（含对话粘贴图）误报成文生图。
         mode: chosen.preflight.mode,
@@ -699,6 +750,8 @@ interface GenerateImageOutput {
   provider: string
   /** 实际使用的提示词；找回模式下为空串（无提示词上下文）。 */
   prompt: string
+  /** 本次实际应用的提示词辅助 skill 名称；未应用时省略。 */
+  promptSkill?: string
   /** 生成模式：text-to-image（文生图）/ image-to-image（图生图，带参考图）。 */
   mode: 'text-to-image' | 'image-to-image'
   localPath: string

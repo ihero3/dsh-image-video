@@ -13,7 +13,8 @@ import { planStoryboard } from '../workbench/storyboard.ts'
 import { DEFAULT_SHOT_DURATION, planPipeline, type PipelineOptions, type PipelineShot } from '../workbench/pipeline.ts'
 import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
-import { buildMediaRewritePrompt } from '../workbench/media-prompt.ts'
+import { pickDefaultTextModel, rewritePromptWithSkill } from '../workbench/prompt-rewrite.ts'
+import type { PromptSkillService } from '../prompt-skills.ts'
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
 import {
@@ -153,7 +154,7 @@ import type { StoryboardEntityLibrary } from '../workbench/storyboard-plan.ts'
 import { planStoryboardWithModel, replanStoryboardShot, type StoryboardModelCaller } from './storyboard-llm.ts'
 import { extractScriptBytes, readScriptFile } from './script-import.ts'
 import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmRuntime } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, GenerateOptions, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { saveImageAttachment } from '../media.ts'
 
@@ -269,6 +270,11 @@ export interface WorkbenchRpcDeps {
    * 缺省时 `llm/models` 与 `episodes/split` 如实报错，界面降级为手动加段。
    */
   readonly llm?: LlmRuntime
+  /**
+   * 提示词辅助 skill 管道（三个内置 skill + 云端/工作台技能库）。
+   * 缺省时 `prompt-skills/list` 返回空列表，生图沿用工具侧默认兜底逻辑。
+   */
+  readonly promptSkills?: PromptSkillService
   /**
    * 附件服务（`ctx.attachments`）：把引用的图片 / 视频帧交给文本模型提取提示词。
    * 缺省时选模型提取会如实报错；不选模型仍可退回宿主视觉适配器。
@@ -2317,33 +2323,6 @@ function optionalModelChoice(payload: unknown): { provider: string; model: strin
   return { provider, model }
 }
 
-/** 快速创建改写的输出上限：一段提示词远低于该预算。 */
-const MEDIA_REWRITE_MAX_TOKENS = 2048
-
-/**
- * 从宿主文本模型目录里挑第一个可用模型。
- *
- * 快速创建只让用户选技能，不再多摆一个文本模型下拉；
- * 单个服务商目录失败不影响其余服务商，全部失败时返回 undefined 由调用方报错。
- * @param llm - 宿主注入的文本模型服务。
- * @returns 成对的 provider / model，或 undefined。
- */
-async function pickDefaultTextModel(
-  llm: LlmRuntime,
-): Promise<{ provider: string; model: string } | undefined> {
-  for (const provider of llm.listProviders()) {
-    try {
-      for (const entry of await llm.listModels(provider.id)) {
-        if (!isTextModelEntry({ ...entry, provider: provider.id })) continue
-        return { provider: provider.id, model: entry.id }
-      }
-    } catch {
-      // 目录不可用的服务商直接跳过，不把原因抛给正在生成的用户
-    }
-  }
-  return undefined
-}
-
 /**
  * 按导演技能把快速创建的提示词改写一遍。
  *
@@ -2369,52 +2348,42 @@ async function rewriteMediaPrompt(
   if (skill.prompt === undefined) throw new Error('技能不可用，无法改写提示词')
   const choice = optionalModelChoice(payload) ?? await pickDefaultTextModel(llm)
   if (choice === undefined) throw new Error('当前没有可用的文本模型，无法按技能改写提示词')
-
   // 客户端文本区可能还留着技能标记，改写前去掉，避免标记混进结果
   const prompt = rawPrompt.replace(/【@[^】]+】/gu, '').trim()
-  const built = buildMediaRewritePrompt({
-    prompt,
-    skillPrompt: skill.prompt,
-    mediaMode: optionalText(payload, 'mediaMode') === 'video' ? 'video' : 'image',
-  })
-  const prepared = await llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: MEDIA_REWRITE_MAX_TOKENS },
-    signal,
-  )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({ content: [{ type: 'text', text: built.input }], source: { kind: 'user' } })],
-    system: built.system,
-    ...signal === undefined ? {} : { signal },
+  return {
+    text: await rewritePromptWithSkill({
+      llm,
+      prompt,
+      skillPrompt: skill.prompt,
+      mediaMode: optionalText(payload, 'mediaMode') === 'video' ? 'video' : 'image',
+      choice,
+      ...signal === undefined ? {} : { signal },
+    }),
   }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const text = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('')
-    .replace(/^```[a-zA-Z]*\s*\n?/u, '')
-    .replace(/\n?```\s*$/u, '')
-    .trim()
-  if (text === '') throw new Error('模型没有返回改写后的提示词')
-  return { text }
 }
 
-/** 提示词提取的输出上限：一段提示词远低于该预算。 */
-const PROMPT_EXTRACT_MAX_TOKENS = 2048
+/**
+ * 提示词提取的输出上限：分镜剧本类逆向技能会输出多镜 JSON，给足预算。
+ * 一段普通提示词仍远低于该预算。
+ */
+const PROMPT_EXTRACT_MAX_TOKENS = 4096
+
+/** 一段视频最多交给模型多少帧：足够看出走位/转场，又不至于撑爆视觉请求。 */
+const MAX_EXTRACT_VIDEO_FRAMES = 6
 
 /** 没给提取要点时使用的中性口径。 */
 const PROMPT_EXTRACT_DEFAULT_POINTS = '提取可直接用于生图或生视频的中文提示词：主体、风格、材质与光线、构图与镜头细节。'
 
-/** 提取提示词的系统口径：只描述画面里确实存在的内容。 */
+/** 提取提示词的系统口径：技能优先，其余情况只描述画面里确实存在的内容。 */
 const PROMPT_EXTRACT_SYSTEM = [
-  '你是生图与分镜提示词的反向工程助手。',
-  '阅读用户给出的画面，输出一段可直接使用的中文提示词。',
-  '只描述画面中确实存在的内容，不要编造品牌、文字或画面外的信息。',
-  '按「主体 → 风格 → 材质/光线 → 构图与镜头细节」的顺序写成一段，不要使用 Markdown。',
+  '你是生图、分镜与视频逆向的助手。',
+  '阅读用户给出的画面（视频会按时间顺序给出多帧，并标注时间点），按用户消息里的要求输出。',
+  '用户消息里如有逆向 Skill 指令，严格按该 Skill 要求的字段、格式与篇幅输出（包括 JSON）；Skill 的格式要求优先于下面的默认写法。',
+  '没有 Skill 指令时：只描述画面中确实存在的内容，不要编造品牌、文字或画面外的信息；按「主体 → 风格 → 材质/光线 → 构图与镜头细节」的顺序写成一段，不要使用 Markdown。',
+  '无论哪种情况，只写从画面能确认的内容；看不清的字段留空或在 notes 里说明，不要编造。',
 ].join('\n')
 
-/** 视频扩展名：这些引用需要先取一帧才能交给视觉模型。 */
+/** 视频扩展名：这些引用需要按时间轴抽帧才能交给视觉模型。 */
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm'])
 
 /** 图片扩展名 → 内容类型；未知扩展名按 PNG 交给附件服务。 */
@@ -2426,59 +2395,117 @@ const IMAGE_CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.gif': 'image/gif',
 }
 
-/** 提取输入的一帧画面及其临时资源。 */
+/** 提取输入的一帧画面。 */
 interface ExtractFrame {
   readonly data: Uint8Array
   readonly contentType: string
   readonly name: string
-  /** 视频取帧时创建的临时目录；图片输入没有该清理动作。 */
+  /** 视频帧的时间点（秒）；图片与时长未知的视频帧没有该字段。 */
+  readonly atSec?: number
+}
+
+/** 一次提取的画面批次及其临时资源。 */
+interface ExtractFrameBatch {
+  readonly frames: readonly ExtractFrame[]
+  readonly isVideo: boolean
+  /** 视频总时长（秒），用来告诉模型时间轴；图片或探测不到时没有。 */
+  readonly durationSec?: number
+  /** 视频抽帧时创建的临时目录；图片输入没有该清理动作。 */
   readonly cleanup?: () => Promise<void>
 }
 
+/** 视频时长 → 均匀抽样的时间点（秒）；时长未知时单独一帧且不带时间。 */
+function sampleVideoFrameTimes(durationSec: number): number[] {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return []
+  const count = Math.min(MAX_EXTRACT_VIDEO_FRAMES, Math.max(1, Math.round(durationSec)))
+  return Array.from({ length: count }, (_, index) => {
+    const midpoint = durationSec * (index + 0.5) / count
+    return Math.round(Math.min(midpoint, Math.max(0, durationSec - 0.05)) * 100) / 100
+  })
+}
+
+/** 秒数 → 给模型看的短标签（一位小数）。 */
+function formatFrameTime(seconds: number): string {
+  return String(Math.round(seconds * 10) / 10)
+}
+
+/** 用 ffmpeg 抽一帧到 target；取消信号会终止子进程。 */
+async function extractVideoFrame(
+  ffmpeg: string,
+  path: string,
+  atSec: number,
+  target: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await new Promise<void>((resolveCall, rejectCall) => {
+    const child = spawn(ffmpeg, [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-ss', String(atSec), '-i', path,
+      '-frames:v', '1', '-vf', 'scale=1280:-2', target,
+    ], { stdio: 'ignore' })
+    const onAbort = (): void => { child.kill('SIGKILL') }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    child.on('error', error => {
+      signal?.removeEventListener('abort', onAbort)
+      rejectCall(error)
+    })
+    child.on('close', code => {
+      signal?.removeEventListener('abort', onAbort)
+      if (code === 0) resolveCall()
+      else rejectCall(new Error(`ffmpeg 提取视频帧失败（退出码 ${String(code)}）`))
+    })
+  })
+}
+
 /**
- * 把引用路径变成一张可交给视觉模型的画面：图片直接读字节，视频用 ffmpeg 取第 1 秒的一帧。
+ * 把引用路径变成可交给视觉模型的画面：图片读字节，视频按时间轴均匀抽最多 6 帧。
+ *
+ * 之前视频只取第 1 秒一帧，分镜 / 走位类技能拿不到时间变化；多帧 + 时间标注后，
+ * 「短剧节拍逆向」「视频分镜剧本逆向」「角色走位调度逆向」才有可用的输入。
  * @param path - 素材绝对路径。
  * @param signal - 取消信号；取消会终止 ffmpeg。
- * @returns 帧字节、内容类型、保存名与可选清理动作。
+ * @returns 帧批次与可选清理动作。
  * @throws {Error} 视频引用但宿主没有可用的 ffmpeg，或取帧失败时。
  */
-async function readExtractFrame(path: string, signal?: AbortSignal): Promise<ExtractFrame> {
+async function readExtractFrames(path: string, signal?: AbortSignal): Promise<ExtractFrameBatch> {
   if (!VIDEO_EXTENSIONS.has(extname(path).toLowerCase())) {
     const contentType = IMAGE_CONTENT_TYPES[extname(path).toLowerCase()] ?? 'image/png'
-    return { data: await readFile(path), contentType, name: basename(path) }
+    return {
+      frames: [{ data: await readFile(path), contentType, name: basename(path) }],
+      isVideo: false,
+    }
   }
   const probe = await probeFfmpeg()
   const ffmpeg = probe.path
   if (!probe.available || ffmpeg === undefined) {
     throw new Error(`提取视频提示词需要 ffmpeg：${probe.message ?? '未找到可执行文件'}`)
   }
+  const spec = await probeMediaSpec(ffmpeg, path)
+  const durationSec = spec?.durationMs === undefined ? undefined : spec.durationMs / 1000
+  const times = durationSec === undefined ? [] : sampleVideoFrameTimes(durationSec)
   const dir = await mkdtemp(join(tmpdir(), 'dsh-image-video-extract-'))
-  const frame = join(dir, 'frame.jpg')
   try {
-    await new Promise<void>((resolveCall, rejectCall) => {
-      const child = spawn(ffmpeg, [
-        '-y', '-hide_banner', '-loglevel', 'error',
-        '-ss', '1', '-i', path,
-        '-frames:v', '1', '-vf', 'scale=1280:-2', frame,
-      ], { stdio: 'ignore' })
-      const onAbort = (): void => { child.kill('SIGKILL') }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      child.on('error', rejectCall)
-      child.on('close', code => {
-        signal?.removeEventListener('abort', onAbort)
-        if (code === 0) resolveCall()
-        else rejectCall(new Error(`ffmpeg 提取视频帧失败（退出码 ${String(code)}）`))
-      })
-    })
+    const frames: ExtractFrame[] = []
+    if (times.length === 0) {
+      const name = `${basename(path, extname(path))}-frame-01.jpg`
+      await extractVideoFrame(ffmpeg, path, 1, join(dir, name), signal)
+      frames.push({ data: await readFile(join(dir, name)), contentType: 'image/jpeg', name })
+    } else {
+      for (const [index, atSec] of times.entries()) {
+        const name = `${basename(path, extname(path))}-frame-${String(index + 1).padStart(2, '0')}.jpg`
+        await extractVideoFrame(ffmpeg, path, atSec, join(dir, name), signal)
+        frames.push({ data: await readFile(join(dir, name)), contentType: 'image/jpeg', name, atSec })
+      }
+    }
+    return {
+      frames,
+      isVideo: true,
+      ...durationSec === undefined ? {} : { durationSec },
+      cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
+    }
   } catch (thrown) {
     await rm(dir, { recursive: true, force: true })
     throw thrown
-  }
-  return {
-    data: await readFile(frame),
-    contentType: 'image/jpeg',
-    name: `${basename(path, extname(path))}-frame.jpg`,
-    cleanup: async () => { await rm(dir, { recursive: true, force: true }) },
   }
 }
 
@@ -2523,9 +2550,31 @@ async function extractPromptByPath(
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法提取提示词')
   const attachments = deps.attachments
   if (attachments === undefined) throw new Error('当前宿主未提供附件服务，无法把引用画面交给文本模型')
-  const frame = await readExtractFrame(path, signal)
+  const batch = await readExtractFrames(path, signal)
   try {
-    const ref = await saveImageAttachment(attachments, frame.data, frame.contentType, frame.name)
+    const instruction = guidance === '' ? PROMPT_EXTRACT_DEFAULT_POINTS : guidance
+    const content: ContentBlock[] = []
+    if (batch.isVideo) {
+      const duration = batch.durationSec === undefined ? '' : `（约 ${formatFrameTime(batch.durationSec)} 秒）`
+      const labels = batch.frames
+        .map((frame, index) => frame.atSec === undefined
+          ? `第 ${index + 1} 帧`
+          : `第 ${index + 1} 帧 ${formatFrameTime(frame.atSec)} 秒`)
+        .join('、')
+      content.push({
+        type: 'text',
+        text: `${instruction}\n\n参考视频${duration}按时间顺序抽取了 ${batch.frames.length} 帧：${labels}。只使用这些帧观察到的信息；帧与帧之间没有给出的中间过程不要凭空补写。`,
+      })
+    } else {
+      content.push({ type: 'text', text: instruction })
+    }
+    for (const [index, frame] of batch.frames.entries()) {
+      const ref = await saveImageAttachment(attachments, frame.data, frame.contentType, frame.name)
+      if (frame.atSec !== undefined) {
+        content.push({ type: 'text', text: `第 ${index + 1} 帧 · ${formatFrameTime(frame.atSec)} 秒` })
+      }
+      content.push({ type: 'image', attachment: ref })
+    }
     const prepared = await llm.prepareCall(
       { provider: choice.provider, model: choice.model, maxTokens: PROMPT_EXTRACT_MAX_TOKENS },
       signal,
@@ -2533,10 +2582,7 @@ async function extractPromptByPath(
     const options: GenerateOptions = {
       ...prepared.config,
       messages: [createUserMessage({
-        content: [
-          { type: 'image', attachment: ref },
-          { type: 'text', text: guidance === '' ? PROMPT_EXTRACT_DEFAULT_POINTS : guidance },
-        ],
+        content,
         source: { kind: 'user' },
       })],
       system: PROMPT_EXTRACT_SYSTEM,
@@ -2552,7 +2598,7 @@ async function extractPromptByPath(
     if (raw === '') throw new Error('模型没有返回提示词结果')
     return { text: raw, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
   } finally {
-    await frame.cleanup?.()
+    await batch.cleanup?.()
   }
 }
 
@@ -3261,6 +3307,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       return { imported: await deps.store.importEpisode({ projectId, manifest }) }
     }
     // ---- 双技能库（导演库 / 逆向库）--------------------------------------------
+    case 'prompt-skills/list': {
+      return { skills: deps.promptSkills?.list() ?? [] }
+    }
     case 'skills/list': {
       const kind = optionalText(payload, 'kind')
       return {
@@ -4080,6 +4129,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (size !== undefined) args.size = size
       const model = optionalText(payload, 'model')
       if (model !== undefined) args.model = model
+      const promptSkill = optionalText(payload, 'promptSkill')
+      if (promptSkill !== undefined && promptSkill !== '') args.promptSkill = promptSkill
       const controller = new AbortController()
       const value = await tool.execute(args, { signal: controller.signal })
       const outcome = extractOutcome(value)
@@ -4117,6 +4168,10 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...optionalText(payload, 'aspectRatio') === undefined ? {} : { aspectRatio: optionalText(payload, 'aspectRatio') as string },
             ...image === undefined ? {} : { image },
             ...optionalText(payload, 'resolution') === undefined ? {} : { resolution: optionalText(payload, 'resolution') as string },
+            // 视频提示词辅助 skill：显式选择优先，缺省由 generate_video 默认加载 video-prompt-assist
+            ...optionalText(payload, 'promptSkill') === undefined || optionalText(payload, 'promptSkill') === ''
+              ? {}
+              : { promptSkill: optionalText(payload, 'promptSkill') as string },
           }
         : {
             prompt,
@@ -4124,6 +4179,10 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...model === undefined ? {} : { model },
             ...image === undefined ? {} : { image },
             ...Array.isArray(field(payload, 'images')) ? { images: field(payload, 'images') } : {},
+            // 提示词辅助 skill：显式选择优先，缺省由生图工具默认加载 prompt-expand
+            ...optionalText(payload, 'promptSkill') === undefined || optionalText(payload, 'promptSkill') === ''
+              ? {}
+              : { promptSkill: optionalText(payload, 'promptSkill') as string },
           }
       // Track B 申请（B-3）：视频编辑的多素材序列与"含真人"开关原样透传给工具
       if (Array.isArray(field(payload, 'media'))) (args as Record<string, unknown>).media = field(payload, 'media')

@@ -1,3 +1,55 @@
+## 优化：提取提示词页精简为主链（2026-12-16）
+
+- **删掉顶部说明行**：不再渲染「提取提示词」chip 与「按提取要点把每一份引用转成提示词，再存入本集提示词库。」整行。
+- **核心按钮改为主操作**：提取按钮从灰色小按钮改为 accent CTA（`iv-btn--acc iv-btn--cta`，带 sparkles 图标与 busy 态）；旁边的「清空」按钮删除，引用仍可逐条移除。
+- **删掉名称与下方整块**：提示词名称、可编辑提示词、恢复/复制/清空草稿、存入本集 / 提示词库 / 带入生成、本集提示词库、分镜镜头全部移除；组件不再读取本集提示词列表，也不再需要 `projectId` / `onApplyPrompt` / `onAddToLibrary` 三个 props。
+- **结果去处**：结果区删除后，提取成功后自动把合并文本写入剪贴板，并在 notice 里同时报告「已合并 N 段 + 已复制 / 复制失败」；提取失败或取消不再写入剪贴板。
+- **验证**：`client-prompt-library` 10/10（新增「只保留主链、移除名称/草稿/库/分镜」断言与剪贴板断言）、`host-prompt-extract-video` 1/1、`typecheck` 通过；`pnpm run build` 通过。
+
+## 修复：快速创作生图 / 生视频两个页签彻底隔离（2026-12-16）
+
+- **用户反馈**：截图红框「本次结果」串到不该出现的页签，原话「让生图的这里和生视频的这里不要串了，各个tab页面显示自己的，这两个生图生视频的tab页面所有地方都各自做各自的事情」。
+- **根因**：两个页签共用一份 `generatePrompt`（两个输入框绑同一状态）、`lastResult`（结果卡共用一份）、`generating/generateTaskId/cancelling`（一个在跑另一页被互斥挡住）、以及视频首帧借用 `generateImages[0]`（生图参考图）。
+- **改法**：状态按页签拆成两份并同步进工作台 store——提示词 `generateImagePrompt` / `generateVideoPrompt`；本次结果 `lastResultImage` / `lastResultVideo`（结果卡只渲染当前页签自己的）；视频首帧独立 `generateVideoFirstFrame`；在飞任务 `generateJobs`（image / video 各一份）各自记录、各自进度与取消、可同时生成互不阻塞；成功只清当前页签的提示词与结果；`generate-guard` 去掉 `busy-other` 互斥原因与对应中英文案；`currentAsset` 兜底只取当前页签自己的素材。参考图 / 视频参考图 / 尾帧 / 参考视频 / 参数 / 技能原本已按页签各一份，本次补齐所有交叉点。
+- **验证**（macOS 实测）：新增 `tests/client-create-tab-isolation.test.tsx` 4 例（结果卡各存各的 / 成功只清自己提示词 / 视频首帧与生图参考图隔离且请求互不带 / 两页签可同时生成且取消只取消自己）；更新 `client-quick-modules`、`client-generate-block`、`client-prompt-risk`、`generate-guard` 的旧共享口径断言；`pnpm run typecheck` 通过；`npx tsdown` 通过；`pnpm run check:bundle` 通过（总产物 raw 98% / gzip 98%）；全量 `npx vitest run`：330 文件通过 / 5 跳过，2457 通过 / 9 跳过 / 2 失败——2 条失败均为 HEAD 既有、与本次无关的分镜「站位」文案断言（`tests/episode-shot-fields.test.ts`、`tests/workflow-storyboard-node.test.ts`，单跑同样失败，未改）。
+
+## 新增：三条视频逆向 Skill 与多帧视频提取（2026-12-16）
+
+- **内置逆向库**：新增「视频分镜剧本逆向」（`builtin-reverse-storyboard`）、「角色场景资产逆向」（`builtin-reverse-assets`）、「角色走位调度逆向」（`builtin-reverse-blocking`）。三条技能都只认画面可见事实，输出严格 JSON，分别覆盖：分镜剧本（风格/人物/场景/走位/每镜 imagePrompt+videoPrompt）、可复用资产（固定本体/阶段状态/lockPhrase）、走位调度（screenPosition/朝向/视线/轴线/镜头运动）。原有「镜头逆向解析」「短剧节拍逆向」保留。
+- **默认推荐**：`DEFAULT_REVERSE_SKILL_ID = builtin-reverse-storyboard`；「提取提示词」页首次加载会默认选中「视频分镜剧本逆向」，用户删掉技能标记后不再强行塞回。
+- **视频多帧**：`prompts/extract` 的视频输入由 ffmpeg 按时间轴均匀抽最多 6 帧（每帧带时间点）交给文本模型，不再只取第 1 秒一帧；图片仍单帧。分镜/节拍/走位类技能因此能拿到时间变化。视觉适配器回落路径仍为单帧。
+- **技能优先级**：提取系统口径改为「用户消息里有逆向 Skill 即按 Skill 的字段/格式（含 JSON）输出；没有 Skill 才用旧的提示词顺序」；输出预算 2048 → 4096 tokens。
+- **云端种子**：相邻仓 `threerouter-sub2api` 同步支持 `production` kind 并重新生成 8 条内置技能种子（导演 2 / 逆向 5 / 制作 1）；本仓 `tests/skill-seed-parity.test.ts` 只比对云端收录的 kind，本地 `stage` 技能不进种子。
+- **验证**：`workbench-skills` / `client-prompt-library` / `skill-seed-parity` / `host-prompt-extract-video` 共 30 例通过；相邻仓 `go test ./internal/domain/ ./cmd/skill-library-seed/` 通过。
+
+## 新增：视频参考图（多张）与全插件参考图统一标号（2026-12-16）
+
+- **视频参考图**：快速创作视频页在「首帧」与「尾帧」之间新增「参考图」槽，支持多张（上限 8）、从素材/资源选择、外部拖入、拖拽排序、删除和清空，与首帧/尾帧/参考视频各自独立；随 `media[].type=reference_image` 提交，可用于替换参考视频中的人物或锁定身份/外观。
+- **统一标号**：新增 `src/workbench/reference-images.ts`，所有参考图统一按 `参考图1`、`参考图2`……编号；图片参考图缩略图、视频参考图缩略图、提示词上下文与 `video-prompt-assist` skill 全部复用同一口径（`视频`中的参考图仍禁止使用 `@图片1`/`@视频1` 编号语法）。
+- **参数传递**：`generate_video` 将视频参考图张数作为 `referenceImages` 交给 AI，提示词改写上下文按 `参考图1`、`参考图2` 标注可用素材；video-prompt-assist 也新增参考图素材的自然语言描述规则。
+- **生图参考图**：原先只给首张画「底图」徽标，现在所有参考图都显示统一的 `参考图N` 标号，首张仍保留底图语义与视觉强调。
+
+## 新增：视频提示词辅助 Skill 与参数传递（2026-12-16）
+
+把视频提示词生成也纳入统一的 `PromptSkillService` 管道，并补齐素材角色与高级参数的传递：
+
+- **内置 skill**：新增 `skills/video-prompt-assist/SKILL.md`（整理自 MapleShaw/seedance2.0-prompt-skill 的提示词生成方法，移除 API/CLI 执行部分）；注册到 DSH `ctx.skills`，provider=`dsh-image-video`、source=`bundled`，作为视频默认 skill，用户可用 `/` 菜单或快捷下拉选择其它 skill 覆盖。输出约束明确要求素材用自然语言描述（如“以首帧图片中的人物为主体”“参考视频中的运镜与动作编排”），禁止 `@图片1`、`@视频1` 等编号语法。
+- **参数传递**：点击生成视频时，`generate_video` 将首帧素材、尾帧素材、参考视频续写/复刻模式、参考视频尾帧延续锚点、用户首帧与参考视频尾帧的优先级关系、视频比例/时长/分辨率/模型一并交给 AI；最终提示词末尾由宿主追加固定格式的 `Generation Settings` 段（Aspect Ratio / Duration / Resolution / Model）。
+- **渲染/降级**：`ctx.get('skills')` 为空或注册失败时跳过 skill 加载，但仍把原始提示词与参数交给 AI 生成最终提示词（生图保持原有静默降级）；显式选择不可用 skill 仍响亮报错。
+- **UI**：隐藏视频区“仅视频生成生效：尾帧图按 … 提交；参考视频按 … 提交 …”说明；视频技能选择默认项显示「默认技能（video-prompt-assist）」，并移除客户端前置改写（生图/生视频统一在宿主工具应用 skill）。工作流 `video-generate` 节点也新增 `promptSkill` 参数。
+
+## 新增：生图提示词辅助 Skill 统一管道（2026-12-16）
+
+把三个彼此独立、不合并的提示词辅助 skill 集成进插件，并让所有生图路径统一经过同一条管道：
+
+- **内置 skill**：`skills/prompt-expand/SKILL.md`（粗稿扩写，中文优先、按需控制复杂度，默认）、`skills/prompt-optimize/SKILL.md`（主体/环境/光线/构图四维优化）、`skills/prompt-visualize/SKILL.md`（抽象情绪转视觉描述）；均由 `apply(ctx)` 注册到 DSH `ctx.skills`，provider=`dsh-image-video`、source=`bundled`、用户与模型均可调用。`package.json` 的 `files` 已包含 `skills/**`。
+- **统一入口**：`src/prompt-skills.ts` 的 `PromptSkillService`（`PromptSkillPipeline` 接口）负责解析与改写；`src/workbench/prompt-rewrite.ts` 统一文本模型选择与改写调用。所有生图最终都经过 `generate_image` 工具：显式传入 `promptSkill` 或本轮 `/skill`/`skill` 工具显式加载时只加载该 skill、不叠加默认；否则默认 `prompt-expand`。
+- **快速创作与工作流**：快速创作生图下拉列出三个内置 skill + 启用中的制作技能（含云端导入），选择值经 `media/generate.promptSkill` 透传到 `generate_image`；视频仍走原有导演技能前置改写。工作流 `image-generate` 节点新增 `promptSkill` 参数（选择器同样列出内置 + 技能库技能），runner 原样透传。
+- **降级**：`ctx.get('skills')` 为空或注册失败时静默跳过；默认 `prompt-expand` 改写失败（无文本模型/模型报错）退回原文；显式选择的 skill 不可用或改写失败时响亮报错。新增 `prompt-skills/list` RPC（文档见 `docs/API-SURFACE.md`）。
+- **体积**：入口新增 `prompt-skills/list` 转发约 80 B，实测 36,142 B；按仓库口径把入口基线从 30,000 B / 10,100 B 抬到 31,000 B / 10,400 B（见 `scripts/bundle-budget.mjs`）。
+- **生成参数送给 AI**：点击生成图片时，提示词改写 AI 除原始提示词与所选 skill 外，还会收到本次已选定的参考图张数、画面尺寸、图像模型、图像风格与服务商（`MediaPromptParameters`）；`buildMediaRewritePrompt` 用单独的参数段约束画面，并明确禁止把模型名/服务商名/参数清单写进最终提示词。
+- **界面文案**：快速创作移除「生成前先改写提示词」提示；「导演技能」改为「技能选择」；默认项改为「默认技能（Prompt-expand）」；参考图空态提示改为「参考图，可以多张；拖拽缩略图可调整顺序」，并删除下方重复说明。
+
 ## 新增：人声增强三档预设（P2，2026-12-15）
 
 体检报告 13.3「人声增强仍成立」与 11.2 剪辑层缺口：导出音频链此前只有 `loudnorm`，手机录的旁白底噪、齿音、忽大忽小只能去外部软件处理。本轮补一条固定、可预期的人声链，零模型零付费。

@@ -130,7 +130,15 @@ const BUILTIN_DIRECTOR: readonly BuiltinSkill[] = [
   },
 ]
 
-/** 内置技能：逆向库 2 条。 */
+/**
+ * 推荐给逆向提取默认使用的技能。
+ *
+ * 视频是多帧输入，分镜剧本逆向同时产出人物、场景、走位与逐镜提示词，
+ * 最适合作为「拿到一段视频先跑哪个」的默认答案；用户仍可在文本区删掉标记改选其它技能。
+ */
+export const DEFAULT_REVERSE_SKILL_ID = 'builtin-reverse-storyboard'
+
+/** 内置技能：逆向库 5 条（2 条旧口径 + 3 条视频逆向）。 */
 const BUILTIN_REVERSE: readonly BuiltinSkill[] = [
   {
     id: 'builtin-reverse-shot',
@@ -152,11 +160,60 @@ const BUILTIN_REVERSE: readonly BuiltinSkill[] = [
     name: '短剧节拍逆向',
     description: '把十来秒的短剧片段拆成节拍，并给每拍生成可编辑的提示词。',
     prompt: [
-      '你是短剧节拍逆向分析师。用户会给你一段短视频，请按时间轴拆成节拍。',
-      '每拍写清：起止时间、景别、机位、人物动作与表情、台词或音效（能听清才写）、画面变化。',
+      '你是短剧节拍逆向分析师。用户会给你一段视频按时间顺序抽取的多帧画面（带时间点），请按时间轴拆成节拍。',
+      '每拍写清：起止时间、景别、机位、人物动作与表情、台词（仅在画面有可辨字幕时写）、画面变化；音效无法从画面确认就留空。',
       '输出严格 JSON：{"beats":[{"order":1,"startSec":0,"endSec":3,"shot":"...","imagePrompt":"...","videoPrompt":"..."}]}。',
       'imagePrompt 写该拍的代表性静态画面；videoPrompt 写这一拍内的动作与运镜。',
-      '节拍之间必须连续，不要漏掉转场；听不清的台词标注为“（听不清）”，不要编造。',
+      '节拍之间必须连续，不要漏掉转场；看不清的台词标注为「（无法确认）」，不要编造。',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-reverse-storyboard',
+    kind: 'reverse',
+    name: '视频分镜剧本逆向',
+    description: '【推荐默认】把一段短视频逆向成可拍的分镜剧本：风格、人物、场景、走位与逐镜提示词。',
+    prompt: [
+      '你是短视频 / 短剧的分镜剧本逆向分析师。用户会给你一段视频按时间顺序抽取的多帧画面（每帧带时间点），请把这段视频逆向成可直接复用的分镜剧本。',
+      '只写画面里看得见的事实；镜头之间的连续性可以按时间顺序推断，但不要虚构没出现的角色、台词、道具或剧情。画面字幕或明确可辨的文字才写进 dialogue，看不清就留空，不要猜。',
+      '先定风格与资产，再按时间轴拆镜：',
+      '1. 风格写画风、色调、材质与画幅；角色写身份、固定外貌、服装与锁定词；场景写内外景、日夜、地点、光线与空间布局。',
+      '2. 每镜写清起止秒、景别、机位角度、运镜、人物走位、动作与表情、台词、音效与转场。',
+      '3. 每镜必须给 imagePrompt（静态关键帧，重复该角色的锁定词）与 videoPrompt（动作 + 运镜 + 节奏，写清起止状态）。',
+      '4. 镜头之间按时间轴连续，不跳轴；同一角色跨镜外观一致；画面没有的信息留空，不编造。',
+      '只输出严格 JSON，不要 Markdown 代码块与前后缀；字符串内的引号用「」，不要用英文双引号破坏 JSON：',
+      '{"title":"...","logline":"...","style":{"visual":"...","color":"...","aspect":"..."},"characters":[{"id":"c1","name":"...","identity":"...","appearance":"...","costume":"...","lockPhrase":"..."}],"scenes":[{"id":"s1","name":"...","intExt":"内景/外景","timeOfDay":"日/夜/黄昏/黎明","location":"...","lighting":"...","lockPhrase":"..."}],"shots":[{"order":1,"startSec":0,"endSec":3,"sceneId":"s1","characterIds":["c1"],"shotSize":"...","cameraAngle":"...","cameraMove":"...","blocking":[{"characterId":"c1","position":"画面左/中/右·前景/中景/背景","facing":"...","action":"...","gaze":"..."}],"dialogue":"...","sound":"...","transition":"...","imagePrompt":"...","videoPrompt":"..."}],"notes":["..."]}',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-reverse-assets',
+    kind: 'reverse',
+    name: '角色场景资产逆向',
+    description: '从画面提取可复用的人物、场景与道具设定及锁定词，方便入库保持跨镜一致。',
+    prompt: [
+      '你是角色与场景资产的逆向设定师。用户会给你一张参考图或一段视频的多帧画面（带时间点），请提取可复用、可锁定、可跨镜保持一致的角色 / 场景 / 道具设定。',
+      '只写看得见的事实；同一个人在不同帧里换了衣服或妆发，要拆成固定本体与阶段状态，不要混成一条。画面没有的姓名、身份、年代不要猜，用「角色A」「场景A」占位。',
+      '1. 角色分层：固定本体写五官骨相、发色发型、体态、年龄感与永久标记，跨镜不变；阶段状态写服装、妆发、光线时段与道具归属，并标明适用时间；不写单镜动作。',
+      '2. 外貌禁用「年轻漂亮」这类空话，写到正、侧、背都能认人；每个角色给 lockPhrase（能原样贴进提示词的固定短语）。',
+      '3. 场景写清内外景、地点、日夜与天气、空间布局、入口、主光方向与色调，并给 lockPhrase。',
+      '4. 道具写清形状、材质、尺度参照、状态与持有者，并给 lockPhrase。',
+      '只输出严格 JSON，不要 Markdown 代码块与前后缀；字符串内的引号用「」，不要用英文双引号破坏 JSON：',
+      '{"style":{"visual":"...","color":"...","material":"..."},"characters":[{"id":"c1","name":"角色A","role":"主角/配角/背景","age":"...","fixedTraits":["..."],"phaseState":["..."],"costume":"...","props":["..."],"lockPhrase":"...","negativePrompt":"..."}],"scenes":[{"id":"s1","name":"场景A","intExt":"内景/外景","timeOfDay":"日/夜/黄昏/黎明","weather":"...","location":"...","layout":"...","lighting":"...","lockPhrase":"..."}],"props":[{"id":"p1","name":"道具A","material":"...","scaleRef":"...","state":"...","ownerId":"c1","lockPhrase":"..."}],"continuity":["..."]}',
+    ].join('\n'),
+  },
+  {
+    id: 'builtin-reverse-blocking',
+    kind: 'reverse',
+    name: '角色走位调度逆向',
+    description: '逐镜还原角色走位、朝向、视线、镜头轴线与运镜，输出走位表和逐镜提示词。',
+    prompt: [
+      '你是影视走位调度的逆向分析师。用户会给你一段视频的多帧画面（带时间点），请逐镜还原角色在画面中的走位、朝向、视线、相互位置与镜头轴线，供重新拍摄或 AI 复刻。',
+      '按时间顺序拆镜，只写画面能判断的内容；看不清的关系写「无法判断」，不要猜。',
+      '1. 每镜给每个出镜角色写 screenPosition（画面左/中/右 + 前景/中景/背景）、facing（面向镜头/背对/侧身/朝向某角色）、gazeTarget、bodyAction 与 movement（进入/离开/靠近/后退/停止）。',
+      '2. 写清机位（正面/侧面/过肩/俯拍/仰拍）、景别、运镜与画面方向；判断 180° 轴线在人物哪一侧、是否越轴。',
+      '3. 写清屏幕方向（左→右 / 右→左、由近及远 / 由远及近）与正反打关系；下一镜必须承接上一镜的站位与动作。',
+      '4. 每镜给 imagePrompt（锁定构图、站位、朝向与视线）与 videoPrompt（移动路径、速度与起止落点）。',
+      '只输出严格 JSON，不要 Markdown 代码块与前后缀；字符串内的引号用「」，不要用英文双引号破坏 JSON：',
+      '{"axis":{"side":"...","notes":"..."},"shots":[{"order":1,"startSec":0,"endSec":3,"sceneName":"...","shotSize":"...","cameraAngle":"...","cameraMove":"...","screenDirection":"...","blocking":[{"characterId":"c1","characterName":"角色A","screenPosition":"...","facing":"...","gazeTarget":"...","bodyAction":"...","movement":"..."}],"imagePrompt":"...","videoPrompt":"..."}],"continuity":[{"fromShot":1,"toShot":2,"check":"..."}],"notes":["..."]}',
     ].join('\n'),
   },
 ]

@@ -546,10 +546,13 @@ export class WorkflowRunner {
       // 以图生图：上游有成功的**图片**产物就作为 image 传给生图工具；
       // 没有（或上游只有文本/视频）时自然退回文生图，不把视频路径塞给 image。
       const firstFrame = this.upstreamImageOutput(node, workflow, done)
+      const promptSkill = typeof node.params.promptSkill === 'string' ? node.params.promptSkill.trim() : ''
       const args = {
         prompt,
         size: typeof node.params.ratio === 'string' ? node.params.ratio : '3:4',
         ...model === '' ? {} : { model },
+        // 提示词辅助 skill：留空时由 generate_image 默认加载 prompt-expand
+        ...promptSkill === '' ? {} : { promptSkill },
         ...firstFrame === undefined ? {} : { image: firstFrame },
       }
       return { args, cacheArgs: args }
@@ -574,6 +577,7 @@ export class WorkflowRunner {
 
     const reference = typeof node.params.referenceVideo === 'string' ? node.params.referenceVideo : ''
     const resolution = typeof node.params.resolution === 'string' ? node.params.resolution : ''
+    const promptSkill = typeof node.params.promptSkill === 'string' ? node.params.promptSkill.trim() : ''
     // 首尾帧链接（owner 口径：尾帧优先 / 整集全链 / 抽不到回落本镜首帧图）：
     // 上游是上一镜的视频 → 抽它的尾帧当本镜首帧，**覆盖**本镜自己的首帧图，让动作真的接得上；
     // 抽不到（没装 ffmpeg / 视频没有可解码帧 / 宿主没装配能力）就退回本镜首帧图，
@@ -607,6 +611,7 @@ export class WorkflowRunner {
       ...model === '' ? {} : { model },
       // 留空就不发：分辨率这类取值各模型不同，交给宿主/模型默认（现场踩过 400）
       ...resolution === '' ? {} : { resolution },
+      ...promptSkill === '' ? {} : { promptSkill },
       ...firstFrame === undefined ? {} : { image: firstFrame },
       ...reference === '' ? {} : { media: [{ video: reference }] },
     }

@@ -25,7 +25,6 @@ export type WorkbenchLocaleKey =
   | 'generatePromptPlaceholder'
   | 'generateBlockRewriting'
   | 'generateBlockNoEpisode'
-  | 'generateBlockBusyOther'
   | 'generateBlockNoPrompt'
   | 'generateImage'
   | 'generateVideo'
@@ -532,6 +531,7 @@ export type WorkbenchLocaleKey =
   | 'paramSpeechInstruction'
   | 'paramSpeechSpeed'
   | 'paramPrompt'
+  | 'paramPromptSkill'
   | 'paramRatio'
   | 'paramSize'
   | 'paramDuration'
@@ -820,6 +820,7 @@ export type WorkbenchLocaleKey =
   | 'quickTabPrompt'
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   | 'quickRefsLabel'
+  | 'referenceImageTag'
   | 'quickRefsBase'
   | 'quickRefsAdd'
   | 'quickRefsEmptyHint'
@@ -828,8 +829,9 @@ export type WorkbenchLocaleKey =
   | 'quickAdvancedHint'
   | 'quickGenShortcut'
   | 'quickSkillLabel'
-  | 'quickSkillHint'
   | 'quickSkillNone'
+  | 'quickSkillDefault'
+  | 'quickVideoSkillDefault'
   | 'generateRewriteFailed'
   | 'generateRewriteEmpty'
   | 'generateRewriting'
@@ -1194,7 +1196,6 @@ export type WorkbenchLocaleKey =
   | 'modelDetails'
   | 'defaultsFollow'
   | 'defaultSeriesName'
-  | 'generateRefsHint'
   | 'generateRefsAdd'
   | 'generateRefsFull'
   | 'generateRefsMoveUp'
@@ -1207,7 +1208,6 @@ export type WorkbenchLocaleKey =
   // ---- G4 首尾帧 / 视频编辑 ----
   | 'videoLastFrame'
   | 'videoReferenceVideo'
-  | 'videoEditHint'
   | 'videoRealPerson'
   | 'videoEditPending'
   // ---- G2 物料库分栏 ----
@@ -2174,7 +2174,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generatePromptPlaceholder: 'Describe the shot you want…',
   generateBlockRewriting: 'Rewriting the prompt with the skill — this unlocks itself.',
   generateBlockNoEpisode: 'Pick an episode first.',
-  generateBlockBusyOther: 'A video is generating — cancel it or wait for it to finish.',
   generateBlockNoPrompt: 'Write a prompt first.',
   generateImage: 'Generate image',
   generateVideo: 'Generate video',
@@ -2444,6 +2443,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramSpeechInstruction: 'Tone instruction',
   paramSpeechSpeed: 'Speech rate',
   paramPrompt: 'Prompt',
+  paramPromptSkill: 'Prompt helper skill',
   paramRatio: 'Aspect ratio',
   paramSize: 'Size',
   paramDuration: 'Duration (s)',
@@ -2732,16 +2732,18 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickTabPrompt: 'Extract prompts',
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   quickRefsLabel: 'References',
+  referenceImageTag: 'Reference {n}',
   quickRefsBase: 'Base',
   quickRefsAdd: 'Add',
-  quickRefsEmptyHint: 'Drag or click to add · first image becomes the base',
+  quickRefsEmptyHint: 'Reference images — multiple allowed; drag thumbnails to reorder.',
   quickAdvanced: 'Advanced settings',
   quickAdvancedDefaults: 'Current: {model} · {size}',
   quickAdvancedHint: 'Follows host defaults',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
-  quickSkillLabel: 'Director skill',
-  quickSkillHint: 'Rewrites the prompt first',
+  quickSkillLabel: 'Skill',
   quickSkillNone: 'None (use prompt as is)',
+  quickSkillDefault: 'Default skill (Prompt-expand)',
+  quickVideoSkillDefault: 'Default skill (video-prompt-assist)',
   generateRewriteFailed: 'Skill rewrite failed',
   generateRewriteEmpty: 'The rewritten prompt is empty',
   generateRewriting: 'Rewriting...',
@@ -3116,7 +3118,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelDetails: 'Model details',
   defaultsFollow: 'Follow default',
   defaultSeriesName: 'First series',
-  generateRefsHint: 'First image is the base, the rest are style references. Drag a thumbnail to reorder.',
   generateRefsAdd: 'Add selected asset',
   generateRefsFull: 'At most 8 reference images',
   generateRefsMoveUp: 'Move earlier',
@@ -3129,7 +3130,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   videoLastFrame: 'Last frame image',
   videoReferenceVideo: 'Reference video',
-  videoEditHint: 'Video generation only: the last frame goes out as media[].type=last_frame; a reference video as reference_video (keeps the original framing and motion, rewrites content from your prompt).',
   videoRealPerson: 'The reference video shows a real person',
   videoEditPending: 'Last frame / reference video ride along in the request (media field) — they take effect once the host forwards them on media/generate.',
 
@@ -4046,7 +4046,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generatePromptPlaceholder: '描述你想要的画面…',
   generateBlockRewriting: '正在按技能改写提示词，改完会自动解锁。',
   generateBlockNoEpisode: '先选一个剧集。',
-  generateBlockBusyOther: '视频正在生成，取消或等它跑完再来。',
   generateBlockNoPrompt: '先写提示词。',
   generateImage: '生成图片',
   generateVideo: '生成视频',
@@ -4316,6 +4315,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramSpeechInstruction: '语气指令',
   paramSpeechSpeed: '语速',
   paramPrompt: '提示词',
+  paramPromptSkill: '提示词辅助 skill',
   paramRatio: '比例',
   paramSize: '尺寸',
   paramDuration: '时长（秒）',
@@ -4604,16 +4604,18 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickTabPrompt: '提取提示词',
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   quickRefsLabel: '参考图',
+  referenceImageTag: '参考图{n}',
   quickRefsBase: '底图',
   quickRefsAdd: '添加',
-  quickRefsEmptyHint: '拖拽或点击添加参考图 · 首张图作为底图',
+  quickRefsEmptyHint: '参考图，可以多张；拖拽缩略图可调整顺序',
   quickAdvanced: '高级参数',
   quickAdvancedDefaults: '当前：{model} · {size}',
   quickAdvancedHint: '跟随宿主默认',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
-  quickSkillLabel: '导演技能',
-  quickSkillHint: '生成前先改写提示词',
+  quickSkillLabel: '技能选择',
   quickSkillNone: '不使用（直接生成）',
+  quickSkillDefault: '默认技能（Prompt-expand）',
+  quickVideoSkillDefault: '默认技能（video-prompt-assist）',
   generateRewriteFailed: '技能改写失败',
   generateRewriteEmpty: '改写后的提示词为空',
   generateRewriting: '改写中…',
@@ -4976,7 +4978,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelDetails: '模型详情',
   defaultsFollow: '跟随默认',
   defaultSeriesName: '三视剧集',
-  generateRefsHint: '首图为底图，其余作风格参考；拖拽缩略图可调整顺序',
   generateRefsAdd: '加入选中素材',
   createTabImage: '生图',
   createTabVideo: '生视频',
@@ -5001,7 +5002,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   videoLastFrame: '尾帧图',
   videoReferenceVideo: '参考视频',
-  videoEditHint: '仅视频生成生效：尾帧图按 media[].type=last_frame 提交；参考视频按 reference_video 提交（保留原片构图与动作，按提示词改写内容）。',
   videoRealPerson: '参考视频含真人出镜',
   videoEditPending: '尾帧/参考视频已随请求透传（media 字段），待宿主 media/generate 转发后生效。',
 

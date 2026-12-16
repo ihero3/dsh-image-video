@@ -15,7 +15,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -83,6 +83,8 @@ export function fakeApi(options: {
   modelLive?: { probe: { attemptedAt: string; ok: boolean; ids: readonly string[]; reason?: string }, targets: Record<string, { status: 'available' | 'missing' | 'unknown'; detail?: string }> }
   /** 生效默认视频模型（L1 分辨率下拉显隐判断用）；缺省 minimax-h3。 */
   modelDefaultVideo?: string
+  /** 提示词辅助 skill 选项（测试替身）；缺省给三个内置 skill。 */
+  promptSkills?: readonly PromptSkillOption[]
   /** 默认值白名单（测试替身）；不给时 `defaults/options` 返回最小白名单。 */
   defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[] }
   /** `A-5` 提示词库初始内容（B-10 测试替身）。 */
@@ -191,7 +193,7 @@ export function fakeApi(options: {
   /** `B-9`：`composeMedia` 收到的入参（测试断言用，含 B-3 参数化字段）。 */
   const composePayloads: Array<{ projectId: string; prompt: string; resourceIds?: readonly string[]; pose?: string; lens?: string; styleNote?: string; cropScene?: unknown }> = []
   /** `B-10`：`extractPrompt` 收到的入参（测试断言用）。 */
-  const extractInputs: Array<{ path?: string; instructions?: string; provider?: string; model?: string }> = []
+  const extractInputs: Array<{ path?: string; instructions?: string; provider?: string; model?: string; skillId?: string; skillIds?: readonly string[] }> = []
   /** `B-15`：`planStoryboard` 收到的入参（测试断言用）。 */
   const storyboardPayloads: Array<{ projectId: string; script: string; shots?: number }> = []
   /** `B-4`：`generateMedia` 收到的入参（含续写意图与集归属，测试断言用）。 */
@@ -301,6 +303,7 @@ export function fakeApi(options: {
       ...input.size === undefined ? {} : { size: input.size },
       ...input.resolution === undefined ? {} : { resolution: input.resolution },
       ...input.images === undefined ? {} : { images: input.images },
+      ...input.promptSkill === undefined ? {} : { promptSkill: input.promptSkill },
     })
     if (input.mediaMode === 'video') {
       // 任务 id 必须唯一：固定 id 会让同时排两条视频的任务列表出现重复 key（React 会报
@@ -1152,6 +1155,12 @@ export function fakeApi(options: {
       }
       throw new Error(`未知的分镜：${id}`)
     },
+    listPromptSkills: async () => options.promptSkills ?? [
+      { name: 'prompt-expand', description: '默认提示词扩写', mediaMode: 'image', default: true },
+      { name: 'prompt-optimize', description: '提示词四维优化', mediaMode: 'image', default: false },
+      { name: 'prompt-visualize', description: '抽象情绪转视觉描述', mediaMode: 'image', default: false },
+      { name: 'video-prompt-assist', description: '视频提示词辅助', mediaMode: 'video', default: true },
+    ],
     listSkills: async (kind, enabledOnly) => skillRecords.filter(skill =>
       (kind === undefined || skill.kind === kind) && (enabledOnly !== true || skill.enabled)),
     getSkill: async id => {

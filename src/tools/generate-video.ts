@@ -25,6 +25,8 @@ import { downloadAndSave, createVideoContent, resolveImageReference, compressVid
 import type { CompareLayout } from '../compare.ts'
 import { renderComparison } from '../compare.ts'
 import { assertContinuation, composeVideoPrompt, resolveVideoDuration, videoMode, type VideoMode } from '../media/video-intent.ts'
+import { detectExplicitSkillInSession, type PromptSkillService } from '../prompt-skills.ts'
+import { formatGenerationSettings, type MediaPromptParameters } from '../workbench/media-prompt.ts'
 
 /** 视频时长上限（秒），强制规范。 */
 const MAX_VIDEO_DURATION = 30
@@ -42,6 +44,11 @@ export interface GenerateVideoDeps {
   outputsDir?: string
   /** API Key 的凭证引用解析器（插件经 `ctx.credentials` 构造）。 */
   resolveApiKey: ApiKeyResolver
+  /**
+   * 视频提示词辅助 skill 管道。缺省（测试或旧宿主）时跳过提示词改写与参数注入，
+   * 保持原有视频生成链路不变。
+   */
+  promptSkills?: PromptSkillService
 }
 
 /**
@@ -64,6 +71,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '不要自行编写脚本或直接调用服务商 API。'
       + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，wan 系模型不支持自定义时长时会在结果 notes 注明。`
       + '生成完成后视频保存到本地 outputs/ 目录。'
+      + '提示词辅助 skill：生成视频时默认加载 video-prompt-assist，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
+      + '可通过 promptSkill 参数显式指定其它 skill（不叠加默认 skill）。'
       + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空用配置或服务商内置默认模型）、'
       + 'aspectRatio（宽高比，可选，留空 16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
@@ -124,6 +133,10 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           + '需要 media 里传 {video, type:"reference_video"}；缺省时长 -1 = 按原片时长续写。'
           + '与「视频编辑」的区别：续写是"接着往下拍"，编辑是"改这一条已有画面"。',
       },
+      promptSkill: {
+        type: 'string',
+        description: '视频提示词辅助 skill 名称（默认 video-prompt-assist；也可指定 prompt-expand / prompt-optimize / prompt-visualize 或云端/技能库技能名）。留空且本轮未显式加载 skill 时默认使用 video-prompt-assist。',
+      },
     },
 
     output: {
@@ -133,6 +146,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         properties: {
           provider: { type: 'string', required: true },
           prompt: { type: 'string', required: true },
+          promptSkill: { type: 'string', description: '本次实际应用的视频提示词辅助 skill 名称；未加载 skill 时省略。' },
           duration: { type: 'integer', required: true },
           mode: { type: 'string', required: true },
           resolution: { type: 'string', required: true },
@@ -193,6 +207,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         resolution?: string
         compare?: boolean
         continuation?: boolean
+        promptSkill?: string
       }
 
       // 参考视频的**原始**输入（本地路径或 http URL）：素材经 resolveVideoMedia 后会变成
@@ -266,9 +281,63 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           model = MULTI_FRAME_CAPABLE_MODELS[0]
         }
       }
-      const effectivePrompt = composeVideoPrompt({ prompt: typedArgs.prompt, continuation })
+
+      // 视频提示词辅助 skill：把本次选定的素材角色与高级参数一并交给 AI。
+      // - 首帧：起始画面锚点；尾帧：结束画面锚点；
+      // - 续写：参考视频尾帧作为动作/构图延续锚点（同时有用户首帧时作为身份/场景覆盖锚点）；
+      // - 非续写：参考视频作为复刻模板（运镜/动作/人物替换）；
+      // - 视频比例/时长/分辨率/模型进入 Generation Settings。
+      const hasFirstFrame = hasMedia
+        ? (mediaRef?.some((entry) => entry.type === 'first_frame') ?? false)
+        : imageRef !== undefined
+      const hasLastFrame = mediaRef?.some((entry) => entry.type === 'last_frame') ?? false
+      const videoReferenceImageCount = mediaRef?.filter((entry) => entry.type === 'reference_image').length ?? 0
+      const referenceVideoMode = hasRefVideo ? (continuation ? 'continuation' : 'replicate') : undefined
+      const generationAspectRatio = hasRefVideo
+        ? (typedArgs.aspectRatio || 'adaptive')
+        : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
+      const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
+      let promptParameters: MediaPromptParameters | undefined
+      let effectivePrompt = typedArgs.prompt
+      let appliedPromptSkill: string | undefined
+      if (deps.promptSkills !== undefined) {
+        promptParameters = {
+          provider: preferred ?? config.provider,
+          ...(model === undefined || model === '' ? {} : { model }),
+          ...(generationAspectRatio === undefined || generationAspectRatio === '' ? {} : { aspectRatio: generationAspectRatio }),
+          duration,
+          ...(typedArgs.resolution === undefined || typedArgs.resolution === '' ? {} : { resolution: typedArgs.resolution }),
+          ...(hasFirstFrame ? { firstFrame: true } : {}),
+          ...(hasLastFrame ? { lastFrame: true } : {}),
+          ...(videoReferenceImageCount > 0 ? { referenceImages: videoReferenceImageCount } : {}),
+          ...(referenceVideoMode === undefined ? {} : { referenceVideoMode }),
+          ...(continuation && hasRefVideo ? { referenceVideoTailAsFirstFrame: true } : {}),
+        }
+        const sessionSkill = requestedPromptSkill === '' ? detectExplicitSkillInSession(exec) : undefined
+        if (sessionSkill === undefined) {
+          const prepared = await deps.promptSkills.apply({
+            prompt: typedArgs.prompt,
+            ...(requestedPromptSkill === '' ? {} : { skill: requestedPromptSkill }),
+            mediaMode: 'video',
+            parameters: promptParameters,
+            signal: exec.signal,
+          })
+          effectivePrompt = prepared.prompt
+          if (prepared.applied && prepared.skill !== undefined) appliedPromptSkill = prepared.skill.name
+        }
+      }
+      // 先去掉 PromptSkillService 可能已追加到末尾的 Generation Settings 段，
+      // 再补续写固定要求，最后统一追加设置段——保证设置段始终位于最终提示词末尾。
+      const settings = promptParameters === undefined ? undefined : formatGenerationSettings(promptParameters)
+      const basePrompt = settings === undefined
+        ? effectivePrompt
+        : effectivePrompt.replace(/(^|\n)Generation Settings\s*\n(?:- .*\n?)*$/u, '').trimEnd()
+      const composedPrompt = composeVideoPrompt({ prompt: basePrompt, continuation })
+      const finalPrompt = settings === undefined || /(^|\n)Generation Settings\s*(\n|$)/u.test(composedPrompt)
+        ? composedPrompt
+        : `${composedPrompt.trim()}\n\n${settings}`
       const videoParams: VideoGenParams = {
-        prompt: effectivePrompt,
+        prompt: finalPrompt,
         duration,
         model,
         // 文档承诺「留空使用 16:9」在此落地：MiniMax 等上游纯文生场景要求显式 ratio；
@@ -377,7 +446,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
 
       const output: GenerateVideoOutput = {
         provider,
-        prompt: effectivePrompt,
+        prompt: finalPrompt,
+        ...(appliedPromptSkill === undefined ? {} : { promptSkill: appliedPromptSkill }),
         duration,
         mode: videoMode({ continuation, hasRefVideo, hasImage: imageRef !== undefined }),
         resolution: typedArgs.resolution ?? '',
@@ -409,6 +479,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
 interface GenerateVideoOutput {
   provider: string
   prompt: string
+  /** 本次实际应用的视频提示词辅助 skill 名称；未加载 skill 时省略。 */
+  promptSkill?: string
   duration: number
   /** 生成模式：text-to-video / image-to-video / video-edit（编辑原片）/ video-continue（续写原片）。 */
   mode: VideoMode

@@ -1,24 +1,34 @@
 // @vitest-environment jsdom
 /**
- * M4「提取提示词」标签页：引用图片 / 视频 → 提取要点 + 文本模型 → 可编辑
- * → 存入本集提示词库 → 一键带入生成表单 / 删除。
+ * M4「提取提示词」标签页：引用图片 / 视频 → 逆向 Skill / 文本模型 → 提取。
  *
+ * 页面已精简为一条主链：结果自动复制到剪贴板，不再渲染草稿、提示词库和分镜列表。
  * 只用假宿主验证界面行为，重点覆盖「引用列表同时给出画面与文件名」「提取不可用时
- * 如实报错、不伪造结果」与「只列本集提示词」三条契约。
+ * 如实报错、不伪造结果」与「默认推荐技能随提取送进宿主」。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import type { PromptRecord } from '../src/client/api.ts'
 import type { EpisodeRecord } from '../src/workbench/episodes.ts'
+import type { SkillRecord } from '../src/workbench/skills.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 
-afterEach(cleanup)
+/** 提取结果自动写剪贴板：测试里给一个可断言的替身。 */
+function stubClipboard() {
+  const writeText = vi.fn(async (_text: string): Promise<void> => {})
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  return writeText
+}
+
+afterEach(() => {
+  cleanup()
+  Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+})
 
 const STAMP = '2026-11-09T00:00:00.000Z'
 
-/** 一集 + 两张图片 / 一条视频素材 + 可选本集提示词种子。 */
-function renderStudio(seed?: readonly PromptRecord[]) {
+/** 一集 + 两张图片 / 一条视频素材 + 可选技能库。 */
+function renderStudio(skills: readonly SkillRecord[] = []) {
   const episode: EpisodeRecord = {
     schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 1, title: '第1集',
     script: { text: '', updatedAt: STAMP }, segments: [], storyboards: [],
@@ -31,7 +41,7 @@ function renderStudio(seed?: readonly PromptRecord[]) {
       { schemaVersion: 4, id: 'ast-2', projectId: 'prj-1', kind: 'image', path: '/tmp/outputs/wide.png', bytes: 2048, createdAt: STAMP },
       { schemaVersion: 4, id: 'ast-3', projectId: 'prj-1', kind: 'video', path: '/tmp/outputs/clip.mp4', bytes: 4096, createdAt: STAMP },
     ] as never,
-    prompts: seed === undefined ? undefined : [...seed],
+    skills: [...skills],
   })
   host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '提示词', createdAt: STAMP, updatedAt: STAMP } as never)
   const view = render(<Workbench {...clientProps({ api: host.api })} />)
@@ -69,7 +79,8 @@ describe('提取提示词标签页', () => {
     expect(screen.getByText(/2\/8/)).toBeTruthy()
   })
 
-  it('extracts prompts from the selected references into one editable draft', async () => {
+  it('extracts prompts from the selected references and copies the merged result', async () => {
+    const writeText = stubClipboard()
     const { host, view } = renderStudio()
     await openStudio(view)
 
@@ -80,12 +91,12 @@ describe('提取提示词标签页', () => {
     await waitFor(() => { expect(host.extractInputs).toHaveLength(2) })
     expect(host.extractInputs[0]).toMatchObject({ path: '/tmp/outputs/shot.png' })
 
-    // 每个引用拼成一段，按选择顺序用空行分隔
-    const draft = view.container.querySelector('[data-studio-draft="true"]') as HTMLTextAreaElement
-    await waitFor(() => {
-      expect(draft.value.split('\n\n')).toHaveLength(2)
-      expect(draft.value).toContain('a courier in the rain')
-    })
+    // 每个引用拼成一段，按选择顺序用空行分隔；结果自动进剪贴板
+    await waitFor(() => { expect(writeText).toHaveBeenCalledTimes(1) })
+    const copied = writeText.mock.calls[0]?.[0] as string
+    expect(copied.split('\n\n')).toHaveLength(2)
+    expect(copied).toContain('a courier in the rain')
+    expect(view.container.querySelector('[data-studio-draft="true"]')).toBeNull()
   })
 
   it('lets you reference an output that is not registered as media yet', async () => {
@@ -138,7 +149,8 @@ describe('提取提示词标签页', () => {
     expect(view.container.querySelector('[data-studio-sources-missing="true"]')?.textContent).toContain('Nothing to reference yet')
   })
 
-  it('sends the extraction key points and the chosen text model', async () => {    const { host, view } = renderStudio()
+  it('sends the extraction key points and the chosen text model', async () => {
+    const { host, view } = renderStudio()
     await openStudio(view)
 
     addSource(view, 'ast-1')
@@ -159,42 +171,24 @@ describe('提取提示词标签页', () => {
     })
   })
 
-  it('saves the draft into the episode prompt library and applies it to the generate form', async () => {
-    const { host, view } = renderStudio()
+  it('只保留引用 / 技能 / 文本模型 / 提取要点 / 提取按钮', async () => {
+    const { view } = renderStudio()
     await openStudio(view)
 
-    const draft = view.container.querySelector('[data-studio-draft="true"]') as HTMLTextAreaElement
-    fireEvent.change(draft, { target: { value: '柔和电影感人像' } })
-    fireEvent.change(view.container.querySelector('[data-studio-name="true"]') as HTMLInputElement, {
-      target: { value: 'Portrait' },
-    })
-    fireEvent.click(view.container.querySelector('[data-studio-save="true"]') as HTMLElement)
-
-    await waitFor(() => { expect(host.prompts).toHaveLength(1) })
-    expect(host.prompts[0]).toMatchObject({ name: 'Portrait', text: '柔和电影感人像', projectId: 'prj-1', episodeId: 'ep-1' })
-
-    await waitFor(() => { expect(view.container.querySelector('[data-studio-prompt]')).toBeTruthy() })
-    fireEvent.click(view.container.querySelector('[data-studio-prompt-apply]') as HTMLElement)
-    const promptBox = view.container.querySelector('[data-generate-prompt="true"]') as HTMLTextAreaElement
-    await waitFor(() => { expect(promptBox.value).toBe('柔和电影感人像') })
+    // 顶部说明行、清空按钮、提示词名称、草稿、提示词库、分镜列表都已移除
+    expect(view.container.querySelector('.iv-fusion-head')).toBeNull()
+    expect(view.container.querySelector('[data-studio-clear="true"]')).toBeNull()
+    expect(view.container.querySelector('[data-studio-name="true"]')).toBeNull()
+    expect(view.container.querySelector('[data-studio-draft="true"]')).toBeNull()
+    expect(view.container.querySelector('[data-studio-library="true"]')).toBeNull()
+    expect(view.container.querySelector('[data-studio-storyboards="true"]')).toBeNull()
+    const extract = view.container.querySelector('[data-studio-extract="true"]') as HTMLButtonElement
+    expect(extract).toBeTruthy()
+    expect(extract.className).toContain('iv-btn--acc')
   })
 
-  it('only lists prompts belonging to the current episode and removes one', async () => {
-    const { host, view } = renderStudio([
-      { id: 'prm-ep', name: '本集', text: '本集提示词', episodeId: 'ep-1' },
-      { id: 'prm-other', name: '别的集', text: '别的集提示词', episodeId: 'ep-2' },
-    ])
-    await openStudio(view)
-
-    await waitFor(() => { expect(view.container.querySelector('[data-studio-prompt="prm-ep"]')).toBeTruthy() })
-    expect(view.container.querySelector('[data-studio-prompt="prm-other"]')).toBeNull()
-
-    fireEvent.click(view.container.querySelector('[data-studio-prompt-remove="prm-ep"]') as HTMLElement)
-    await waitFor(() => { expect(host.prompts.some(record => record.id === 'prm-ep')).toBe(false) })
-    await waitFor(() => { expect(view.container.querySelector('[data-studio-prompt="prm-ep"]')).toBeNull() })
-  })
-
-  it('reports extraction failure honestly and never fabricates a draft', async () => {
+  it('reports extraction failure honestly and copies nothing', async () => {
+    const writeText = stubClipboard()
     const { host, view } = renderStudio()
     await openStudio(view)
 
@@ -205,8 +199,7 @@ describe('提取提示词标签页', () => {
     await waitFor(() => {
       expect((document.querySelector('.iv-notice')?.textContent ?? '')).toContain('vision model unavailable')
     })
-    const draft = view.container.querySelector('[data-studio-draft="true"]') as HTMLTextAreaElement
-    expect(draft.value).toBe('')
+    expect(writeText).not.toHaveBeenCalled()
   })
 
   it('caps the references at eight sources', async () => {
@@ -240,5 +233,31 @@ describe('提取提示词标签页', () => {
     expect((view.container.querySelector('.iv-dock-preview img') as HTMLImageElement).getAttribute('src'))
       .toBe('/outputs/wide.png')
     expect(screen.getByText(/2\/8/)).toBeTruthy()
+  })
+
+  it('默认选中推荐的视频逆向技能，并把 skillId 随提取送进宿主', async () => {
+    const defaultSkill: SkillRecord = {
+      schemaVersion: 1, id: 'builtin-reverse-storyboard', kind: 'reverse',
+      name: '视频分镜剧本逆向', description: '推荐', prompt: '输出分镜 JSON',
+      builtin: true, enabled: true, createdAt: STAMP, updatedAt: STAMP,
+    }
+    const { host, view } = renderStudio([defaultSkill])
+    await openStudio(view)
+
+    await waitFor(() => {
+      expect((view.container.querySelector('[data-studio-rules="true"]') as HTMLTextAreaElement).value)
+        .toBe('【@视频分镜剧本逆向】')
+    })
+    addSource(view, 'ast-3')
+    fireEvent.click(view.container.querySelector('[data-studio-extract="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(host.extractInputs).toHaveLength(1) })
+    expect(host.extractInputs[0]).toMatchObject({
+      path: '/tmp/outputs/clip.mp4',
+      skillId: 'builtin-reverse-storyboard',
+      skillIds: ['builtin-reverse-storyboard'],
+    })
+    // 技能标记从提取要点里剥离，不会当成正文发给模型
+    expect(host.extractInputs[0]?.instructions).toBeUndefined()
   })
 })

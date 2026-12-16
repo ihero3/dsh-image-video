@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * 快速创建的导演技能选择：生图 / 生视频各一个下拉，
- * 提交前先按技能改写提示词；改写失败时不生成，也不拿原文悄悄顶上。
+ * 快速创建的技能选择：
+ * - 生图/生视频的提示词辅助 skill 都统一走宿主生成工具，客户端只透传 promptSkill；
+ * - 未选择时透传空串（生图默认 prompt-expand，生视频默认 video-prompt-assist）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -31,8 +32,10 @@ function renderQuick(skills: readonly SkillRecord[]) {
   return { host, view }
 }
 
+const IMAGE_OPTIONS = ['', 'prompt-expand', 'prompt-optimize', 'prompt-visualize', 'dir-a']
+
 describe('quick create skill selection', () => {
-  it('只列启用中的制作技能，并把改写结果送去生成', async () => {
+  it('生图列出提示词辅助 skill 与启用中的制作技能，并把显式选择透传给宿主', async () => {
     const { host, view } = renderQuick([
       skill('dir-a', '电影感技能'),
       skill('dir-off', '停用技能', { enabled: false }),
@@ -48,70 +51,86 @@ describe('quick create skill selection', () => {
     ;(host.api as unknown as { rewriteMediaPrompt: typeof rewrite }).rewriteMediaPrompt = rewrite
     ;(host.api as unknown as { generateMedia: typeof generate }).generateMedia = generate
 
-    // 技能目录是异步拉取的，等选项真正出现再操作
     await waitFor(() => {
       const pending = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-      expect([...pending.options].map(option => option.value)).toEqual(['', 'dir-a'])
+      expect([...pending.options].map(option => option.value)).toEqual(IMAGE_OPTIONS)
     })
     const select = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-    fireEvent.change(select, { target: { value: 'dir-a' } })
+    // 技能区不再显示改写提示；默认项显示「默认技能（Prompt-expand）」
+    expect(select.closest('.iv-qc-field--skill')?.querySelector('.iv-qc-field-hint')).toBeNull()
+    expect(select.options[0]?.textContent).toBe(en.quickSkillDefault)
+    // 参考图空态提示使用新的「参考图，可以多张；…」文案，不再有下方的重复说明
+    expect(screen.getByText(en.quickRefsEmptyHint)).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'prompt-optimize' } })
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '雨夜霓虹' } })
     fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
 
-    await waitFor(() => { expect(rewrite).toHaveBeenCalledTimes(1) })
-    expect(rewrite.mock.calls[0]![0]).toMatchObject({ skillId: 'dir-a', mediaMode: 'image', prompt: '雨夜霓虹' })
     await waitFor(() => { expect(generate).toHaveBeenCalledTimes(1) })
-    expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '雨夜霓虹｜镜头语言已加强' })
+    // 生图提示词技能由宿主统一应用，客户端不再先调 rewriteMediaPrompt，避免叠加改写
+    expect(rewrite).not.toHaveBeenCalled()
+    expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '雨夜霓虹', promptSkill: 'prompt-optimize' })
+
+    // 不选择 skill 时不传 promptSkill，由宿主默认加载 prompt-expand
+    fireEvent.change(select, { target: { value: '' } })
+    fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '海边灯塔' } })
+    fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
+    await waitFor(() => { expect(generate).toHaveBeenCalledTimes(2) })
+    expect(generate.mock.calls[1]![0]).toMatchObject({ prompt: '海边灯塔' })
+    expect((generate.mock.calls[1]![0] as { promptSkill?: string }).promptSkill).toBeUndefined()
   })
 
   it('生图与生视频各记一份选择，切页不互相覆盖', async () => {
     const { host, view } = renderQuick([skill('dir-a', '电影感技能'), skill('dir-b', '动画技能')])
-    const rewrite = vi.fn(async (input: { skillId: string; mediaMode: string }) => ({ text: `改写-${input.skillId}` }))
     const generate = vi.fn(async () => ({ mediaMode: 'video' as const, pending: true, taskId: 'tsk-skill-1' }))
+    const rewrite = vi.fn(async () => ({ text: '不该由客户端改写' }))
     ;(host.api as unknown as { rewriteMediaPrompt: typeof rewrite }).rewriteMediaPrompt = rewrite
     ;(host.api as unknown as { generateMedia: typeof generate }).generateMedia = generate
 
     await waitFor(() => {
       const pending = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-      expect([...pending.options].map(option => option.value)).toEqual(['', 'dir-a', 'dir-b'])
+      expect([...pending.options].map(option => option.value)).toEqual([
+        '', 'prompt-expand', 'prompt-optimize', 'prompt-visualize', 'dir-a', 'dir-b',
+      ])
     })
     const imageSelect = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
     fireEvent.change(imageSelect, { target: { value: 'dir-a' } })
     await openCreateTab(view, 'video')
     const videoSelect = await view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
     expect(videoSelect.value).toBe('')
+    // 视频下拉列出默认视频 skill + 启用中的制作技能
+    expect([...videoSelect.options].map(option => option.value)).toEqual([
+      '', 'video-prompt-assist', 'dir-a', 'dir-b',
+    ])
     fireEvent.change(videoSelect, { target: { value: 'dir-b' } })
 
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '海面日落' } })
     fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))
 
-    await waitFor(() => { expect(rewrite).toHaveBeenCalledTimes(1) })
-    expect(rewrite.mock.calls[0]![0]).toMatchObject({ skillId: 'dir-b', mediaMode: 'video' })
     await waitFor(() => { expect(generate).toHaveBeenCalledTimes(1) })
-    expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '改写-dir-b', mediaMode: 'video' })
+    // 视频技能同样由宿主 generate_video 统一应用，客户端只透传 promptSkill
+    expect(rewrite).not.toHaveBeenCalled()
+    expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '海面日落', mediaMode: 'video', promptSkill: 'dir-b' })
     await openCreateTab(view, 'image')
     expect((view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement).value).toBe('dir-a')
   })
 
-  it('改写失败时停住生成，并给出可看懂的原因', async () => {
+  it('视频默认技能显示 video-prompt-assist，选择后透传给宿主', async () => {
     const { host, view } = renderQuick([skill('dir-a', '电影感技能')])
-    const rewrite = vi.fn(async () => { throw new Error('没有可用的文本模型') })
-    const generate = vi.fn(async () => ({ mediaMode: 'image' as const, path: '/tmp/x.png', bytes: 1 }))
-    ;(host.api as unknown as { rewriteMediaPrompt: typeof rewrite }).rewriteMediaPrompt = rewrite
+    const generate = vi.fn(async () => ({ mediaMode: 'video' as const, path: '/tmp/x.mp4', bytes: 1 }))
     ;(host.api as unknown as { generateMedia: typeof generate }).generateMedia = generate
 
+    await openCreateTab(view, 'video')
     await waitFor(() => {
-      const pending = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-      expect([...pending.options].map(option => option.value)).toContain('dir-a')
+      const pending = view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
+      expect([...pending.options].map(option => option.value)).toEqual(['', 'video-prompt-assist', 'dir-a'])
     })
-    const select = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
+    const select = view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
+    expect(select.options[0]?.textContent).toBe(en.quickVideoSkillDefault)
     fireEvent.change(select, { target: { value: 'dir-a' } })
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '雨夜' } })
-    fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
+    fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))
 
-    await waitFor(() => { expect(generate).not.toHaveBeenCalled() })
-    await waitFor(() => {
-      expect(document.querySelector('.iv-notice')?.textContent ?? '').toContain(en.generateRewriteFailed)
-    })
+    await waitFor(() => { expect(generate).toHaveBeenCalledTimes(1) })
+    expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '雨夜', mediaMode: 'video', promptSkill: 'dir-a' })
   })
 })

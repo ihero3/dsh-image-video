@@ -108,19 +108,27 @@ describe('页面 · 模块化分区', () => {
     expect(view.container.querySelector('[data-module="advanced"]')).toBeNull()
   })
 
-  it('默认停在生图页，切到生视频后提示词仍保留', async () => {
+  it('默认停在生图页，生图与生视频提示词各自一份互不串', async () => {
     const { view } = await renderQuick()
     expect(view.container.querySelector('[data-create-tab="image"]')?.getAttribute('aria-selected')).toBe('true')
     const box = await screen.findByPlaceholderText(en.generatePromptPlaceholder)
     fireEvent.change(box, { target: { value: '雨夜霓虹，一名撑伞的少女' } })
 
+    // 切到生视频页：不继承生图提示词，自己写一份
     await openCreateTab(view, 'video')
     const videoBox = await screen.findByPlaceholderText(en.generatePromptPlaceholder) as HTMLTextAreaElement
-    expect(videoBox.value).toBe('雨夜霓虹，一名撑伞的少女')
+    expect(videoBox.value).toBe('')
+    fireEvent.change(videoBox, { target: { value: '海面日落，镜头缓推' } })
 
+    // 切回生图页：仍是生图自己的提示词，不被视频覆盖
     fireEvent.click(view.container.querySelector('[data-create-tab="image"]') as HTMLElement)
     const backBox = await screen.findByPlaceholderText(en.generatePromptPlaceholder) as HTMLTextAreaElement
     expect(backBox.value).toBe('雨夜霓虹，一名撑伞的少女')
+
+    // 再切回生视频页：视频自己的提示词也保留着
+    await openCreateTab(view, 'video')
+    const backVideoBox = await screen.findByPlaceholderText(en.generatePromptPlaceholder) as HTMLTextAreaElement
+    expect(backVideoBox.value).toBe('海面日落，镜头缓推')
   })
 
   it('keeps both script modules flat and always visible (2026-11-26)', async () => {

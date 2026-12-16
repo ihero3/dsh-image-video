@@ -1016,6 +1016,15 @@ export interface CloudSkillReviewView {
   }
 }
 
+/** 宿主下发的提示词辅助 skill 选项。 */
+export interface PromptSkillOption {
+  readonly name: string
+  readonly description: string
+  /** 该 skill 服务的媒体类型（图片 / 视频）。 */
+  readonly mediaMode: 'image' | 'video'
+  readonly default: boolean
+}
+
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
@@ -1253,6 +1262,8 @@ export interface WorkbenchApi {
   removeStoryboard: (id: string) => Promise<StoryboardRecord>
   /** 技能库列表；`kind` 缺省列出两库。 */
   listSkills: (kind?: SkillKind, enabledOnly?: boolean) => Promise<SkillRecord[]>
+  /** 提示词辅助 skill 列表（三个内置 skill + DSH skills 服务可用时由宿主下发）。 */
+  listPromptSkills: () => Promise<readonly PromptSkillOption[]>
   /** 单条技能。 */
   getSkill: (id: string) => Promise<SkillRecord>
   /** 新建 / 修改一条用户技能（内置只读）。 */
@@ -1353,6 +1364,8 @@ export interface WorkbenchApi {
     readonly aspectRatio?: string
     readonly resolution?: string
     readonly wait?: boolean
+    /** 提示词辅助 skill：显式选择优先，缺省由宿主默认加载 prompt-expand。 */
+    readonly promptSkill?: string
     /** 显式续写（`B-4`）：紧接参考视频往后拍；缺参考视频时宿主响亮报错。 */
     readonly continuation?: boolean
     /** 集归属（集重构 M2）：就地生成时把任务挂到集 / 分段 / 镜头。 */
@@ -1947,6 +1960,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       return (await call<{ storyboard: StoryboardRecord }>('storyboards/save', { ...input, shots })).storyboard
     },
     removeStoryboard: async id => (await call<{ removed: StoryboardRecord }>('storyboards/remove', { id })).removed,
+    listPromptSkills: async () => (await call<{ skills: PromptSkillOption[] }>('prompt-skills/list', {})).skills,
     listSkills: async (kind, enabledOnly) => (await call<{ skills: SkillRecord[] }>('skills/list', {
       ...kind === undefined ? {} : { kind },
       ...enabledOnly === true ? { enabled: true } : {},

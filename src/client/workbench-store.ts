@@ -119,7 +119,7 @@ export interface WorkbenchPreviewTarget {
   /** 三种媒体都能进预览（`F12` 加了音频素材）。 */
   readonly kind: MediaKind
   /**
-   * 实际提交的服务商与模型（`#6` 来源展示）。仅本次结果 `lastResult` 会带：
+   * 实际提交的服务商与模型（`#6` 来源展示）。仅本次结果（`lastResultImage` / `lastResultVideo`）会带：
    * 图片取 `MediaGenerateResult` 回执、视频取 `TaskRecord`，缺省就是宿主没回报 →
    * 界面显示「未知」，绝不拿激活服务商顶替（模型路由回退时两者不是同一个）。
    * 预览目标（previewPath）不带这两个字段。
@@ -152,12 +152,20 @@ export interface WorkbenchUiState {
   readonly previewPath: WorkbenchPreviewTarget | undefined
   /** 最近一次任务列表快照（生成进度的显示来源）。 */
   readonly tasks: readonly TaskRecord[]
-  /** 最近一次生成结果（结果卡）。 */
-  readonly lastResult: WorkbenchPreviewTarget | undefined
-  /** 单条生成表单：提示词。 */
-  readonly generatePrompt: string
-  /** 单条生成表单：参考图（按序）。 */
+  /** 生图页最近一次生成结果（结果卡；与生视频页各自独立）。 */
+  readonly lastResultImage: WorkbenchPreviewTarget | undefined
+  /** 生视频页最近一次生成结果（结果卡；与生图页各自独立）。 */
+  readonly lastResultVideo: WorkbenchPreviewTarget | undefined
+  /** 生图页提示词（与生视频页各自独立）。 */
+  readonly generateImagePrompt: string
+  /** 生视频页提示词（与生图页各自独立）。 */
+  readonly generateVideoPrompt: string
+  /** 生图页参考图（按序）。 */
   readonly generateImages: readonly string[]
+  /** 生视频页首帧图（与生图参考图完全独立）。 */
+  readonly generateVideoFirstFrame: string | undefined
+  /** 生视频页额外参考图（按序；与首帧/尾帧/参考视频独立）。 */
+  readonly generateVideoReferenceImages: readonly string[]
   /** 单条生成表单：尾帧图。 */
   readonly generateLastFrame: string | undefined
   /** 单条生成表单：参考视频。 */
@@ -229,9 +237,13 @@ const INITIAL: WorkbenchUiState = {
   selectedAssetIds: [],
   previewPath: undefined,
   tasks: [],
-  lastResult: undefined,
-  generatePrompt: '',
+  lastResultImage: undefined,
+  lastResultVideo: undefined,
+  generateImagePrompt: '',
+  generateVideoPrompt: '',
   generateImages: [],
+  generateVideoFirstFrame: undefined,
+  generateVideoReferenceImages: [],
   generateLastFrame: undefined,
   generateRefVideo: undefined,
   generateSize: '',
