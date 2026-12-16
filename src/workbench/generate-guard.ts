@@ -23,21 +23,20 @@ export type GenerateKind = 'image' | 'video'
  *
  * - `rewriting`：正在按导演技能改写提示词，改写完按钮自己会解禁。
  * - `no-episode`：没选剧集。提示词写了也没地方落，且生成结果无处归档。
- * - `busy-other`：另一种生成还在跑。界面是互斥的，得先取消或等它完成。
  * - `no-prompt`：提示词是空的（或只有空白）。
+ *
+ * 生图与生视频完全隔离：另一种生成在跑不影响本按钮，因此没有互斥原因。
  */
-export type GenerateBlockReason = 'rewriting' | 'no-episode' | 'busy-other' | 'no-prompt'
+export type GenerateBlockReason = 'rewriting' | 'no-episode' | 'no-prompt'
 
 /** 判定入参；字段名与按钮处读的状态一一对应。 */
 export interface GenerateGuardInput {
-  /** 这条按钮对应的生成方式。 */
-  readonly kind: GenerateKind
   /** 当前是否选中了剧集（`activeId !== undefined`）。 */
   readonly hasEpisode: boolean
-  /** 提示词的原始值（未 trim）；空串与全空白都算没写。 */
+  /** 本按钮对应页签的提示词（未 trim）；空串与全空白都算没写。 */
   readonly prompt: string
-  /** 当前正在跑的生成方式；都没跑时为 `undefined`。 */
-  readonly generating: GenerateKind | undefined
+  /** 本按钮对应的生成是否正在跑（另一类是否在跑与本按钮无关）。 */
+  readonly generating: boolean
   /** 是否正在按技能改写提示词。 */
   readonly rewriting: boolean
 }
@@ -52,9 +51,7 @@ export function generateBlockReason(input: GenerateGuardInput): GenerateBlockRea
   if (input.rewriting) return 'rewriting'
   if (!input.hasEpisode) return 'no-episode'
   // 生成中：按钮已变成「取消生成」，不是"被禁用"，所以不给原因。
-  if (input.generating !== undefined) {
-    return input.generating === input.kind ? undefined : 'busy-other'
-  }
+  if (input.generating) return undefined
   if (input.prompt.trim() === '') return 'no-prompt'
   return undefined
 }

@@ -70,12 +70,17 @@ describe('F2 multi-reference selector (B-1)', () => {
     await addReference(view, 1)
     await addReference(view, 2)
 
-    // 三枚 chip，按点击顺序排列；第一枚标"底图"，其余标"参考"
+    // 三枚 chip，按点击顺序排列；所有参考图统一从 1 开始编号
     const chips = view.container.querySelectorAll('[data-generate-ref]')
     expect(chips).toHaveLength(3)
     expect(chips[0]!.getAttribute('data-generate-ref')).toBe('/tmp/outputs/ref-0.png')
     expect(chips[1]!.getAttribute('data-generate-ref')).toBe('/tmp/outputs/ref-1.png')
     expect(chips[2]!.getAttribute('data-generate-ref')).toBe('/tmp/outputs/ref-2.png')
+    expect([...chips].map(chip => chip.querySelector('.iv-ref-base-badge')?.textContent)).toEqual([
+      en.referenceImageTag.replace('{n}', '1'),
+      en.referenceImageTag.replace('{n}', '2'),
+      en.referenceImageTag.replace('{n}', '3'),
+    ])
 
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '同一角色的三个镜头' } })
     fireEvent.click(screen.getByRole('button', { name: en.generateImage }))

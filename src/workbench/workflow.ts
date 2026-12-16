@@ -244,6 +244,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
       // 只有 `prompt` 一个提示词框：最终提示词由上游分镜节点合成后拼在前面，这里是用户额外补的词。
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
+      // 提示词辅助 skill：留空默认加载 prompt-expand；也可显式选内置/云端/技能库中的 skill
+      { id: 'promptSkill', labelKey: 'paramPromptSkill', type: 'text', default: '' },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '3:4', options: RATIO_OPTIONS },
       ...SHOT_FIELD_PARAMS,
     ],
@@ -253,6 +255,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
+      // 视频提示词辅助 skill：留空默认加载 video-prompt-assist；也可显式选内置/云端/技能库中的 skill
+      { id: 'promptSkill', labelKey: 'paramPromptSkill', type: 'text', default: '' },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '16:9', options: VIDEO_RATIO_OPTIONS },
       { id: 'duration', labelKey: 'paramDuration', type: 'number', default: 5 },
       { id: 'resolution', labelKey: 'paramResolution', type: 'select', default: '', options: VIDEO_RESOLUTION_OPTIONS },

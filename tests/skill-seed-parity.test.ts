@@ -48,6 +48,9 @@ async function loadSeed(path = seedPath): Promise<SeedFile | undefined> {
   }
 }
 
+/** 云端种子协议收录的 kind；`stage` 等仅本地使用的内置技能不进种子。 */
+const CLOUD_SKILL_KINDS = ['director', 'reverse', 'production']
+
 async function builtinSkills() {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-seed-parity-'))
   const library = new SkillLibrary({ directory })
@@ -55,14 +58,14 @@ async function builtinSkills() {
 }
 
 describe('官方种子逐字比对（B2）', () => {
-  it('五条内置技能的 name/description/prompt 与代码常量相同', async () => {
+  it('八条云端内置技能的 name/description/prompt 与代码常量相同', async () => {
     const seed = await loadSeed()
     if (seed === undefined) return
-    const builtins = await builtinSkills()
-    // 云端协议已收录 director / reverse / production（相邻仓 domain.IsSkillKind），
-    // 本地内置技能应全部进种子；多出未知 kind 时同样按失败处理，避免云端整包拒收。
+    const builtins = (await builtinSkills()).filter(record => CLOUD_SKILL_KINDS.includes(record.kind))
+    // 云端协议已收录 director / reverse / production（相邻仓 domain.IsSkillKind）；
+    // 仅本地使用的 stage 内置技能不进种子，其余每条都必须在种子里找到逐字一致的副本。
     expect(seed.definitions).toHaveLength(builtins.length)
-    expect(builtins).toHaveLength(5)
+    expect(builtins).toHaveLength(8)
 
     for (const record of builtins) {
       const entry = seed.definitions.find(candidate => candidate.slug === record.id)

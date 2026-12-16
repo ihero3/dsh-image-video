@@ -21,7 +21,8 @@
     "lib/index.d.ts",
     "lib/client/**",
     "lib/types/client/**",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "skills/**"
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\"",

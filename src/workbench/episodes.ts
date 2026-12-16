@@ -891,8 +891,8 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.dialogue, dialogue === '' ? undefined : speaker === '' ? dialogue : `${speaker}：${dialogue}`)
   append(labels.sound, shot.sound)
   append(labels.camera, shot.camera)
-  // 站位只合成一次：旧代码这里 append 了两遍（第二遍带兜底标签），
-  // 传了完整 labels 时提示词里会出现两行「站位：…」。保留带兜底的一行。
+  // 站位 / 轨迹各只合成一次：旧代码这里 append 了两遍（某遍带兜底标签），
+  // 传了完整 labels 时提示词里会出现两行「角色站位：…」。保留带兜底的一行。
   append(labels.blocking ?? '站位', shot.blocking)
   append(labels.trajectory ?? '角色轨迹', shot.trajectory)
   append(labels.imagePrompt, shot.imagePrompt)

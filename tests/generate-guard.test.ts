@@ -5,10 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { generateBlockReason, type GenerateGuardInput } from '../src/workbench/generate-guard.ts'
 
 const base: GenerateGuardInput = {
-  kind: 'image',
   hasEpisode: true,
   prompt: '一个雨夜街道',
-  generating: undefined,
+  generating: false,
   rewriting: false,
 }
 
@@ -34,18 +33,8 @@ describe('generateBlockReason', () => {
     expect(reason({ rewriting: true, prompt: '', hasEpisode: false })).toBe('rewriting')
   })
 
-  it('另一种生成在跑时说明互斥，而不是让人以为按钮坏了', () => {
-    expect(reason({ generating: 'video' })).toBe('busy-other')
-    expect(reason({ kind: 'video', generating: 'image' })).toBe('busy-other')
-  })
-
   it('自己正在生成时不给原因（按钮此时是「取消生成」，不是禁用）', () => {
-    expect(reason({ generating: 'image', prompt: '' })).toBeUndefined()
-    expect(reason({ kind: 'video', generating: 'video', prompt: '' })).toBeUndefined()
-  })
-
-  it('两个按钮对同一份状态各自作答', () => {
-    expect(reason({ kind: 'image', generating: 'video' })).toBe('busy-other')
-    expect(reason({ kind: 'video', generating: 'video' })).toBeUndefined()
+    expect(reason({ generating: true, prompt: '' })).toBeUndefined()
+    expect(reason({ generating: true, prompt: '', hasEpisode: false })).toBe('no-episode')
   })
 })

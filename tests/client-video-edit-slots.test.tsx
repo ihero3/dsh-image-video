@@ -89,8 +89,14 @@ describe('G4 video edit slots (B-3)', () => {
   it('keeps a first-frame reference inside media when both are set', async () => {
     const { view, spy } = renderQuick()
     await openCreateTab(view, 'video')
-    // 首帧参考走 F2 的多参考图列表（第一张）
-    fireEvent.click(screen.getByRole('button', { name: `${en.referenceAsset} portrait.png` }))
+    // 首帧走「选择首帧」弹层（素材行的引用入口现在进入视频参考图槽）
+    fireEvent.click(await screen.findByRole('button', { name: en.videoFirstFramePick }))
+    const firstFramePanel = await waitFor(() => {
+      const node = view.container.querySelector('[data-ref-picker="firstFrame"]')
+      if (node === null) throw new Error('missing first frame picker')
+      return node as HTMLElement
+    })
+    fireEvent.click(firstFramePanel.querySelector('[data-ref-option="asset:ast-img"]') as HTMLElement)
     // 尾帧
     await selectAsset('portrait.png')
     fireEvent.click(view.container.querySelector('[data-video-last-frame-use]') as HTMLElement)

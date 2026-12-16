@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
 import {
-  MAX_SKILL_IMPORT_BYTES, SkillLibrary, isWindowsDrivePath, normalizeSkillId, normalizeSkillKind, normalizeSkillPrompt,
+  DEFAULT_REVERSE_SKILL_ID, MAX_SKILL_IMPORT_BYTES, SkillLibrary, isWindowsDrivePath,
+  normalizeSkillId, normalizeSkillKind, normalizeSkillPrompt,
 } from '../src/workbench/skills.ts'
 
 const roots: string[] = []
@@ -112,6 +113,21 @@ describe('SkillLibrary', () => {
     const stored = JSON.parse(await readFile(join(root, 'skills', 'director', director[0]!.id, 'skill.json'), 'utf8'))
     expect(stored.id).toBe(director[0]!.id)
     expect(stored.prompt).toContain('分镜')
+  })
+
+  it('内置视频逆向技能覆盖分镜剧本、角色场景资产与走位调度，并指定推荐默认', async () => {
+    const root = await workbenchRoot()
+    const library = new SkillLibrary({ directory: root })
+    const reverse = await library.list({ kind: 'reverse' })
+    const ids = reverse.map(skill => skill.id)
+    expect(ids).toEqual(expect.arrayContaining([
+      'builtin-reverse-storyboard', 'builtin-reverse-assets', 'builtin-reverse-blocking',
+    ]))
+    expect(reverse.find(skill => skill.id === 'builtin-reverse-storyboard')?.prompt).toContain('imagePrompt')
+    expect(reverse.find(skill => skill.id === 'builtin-reverse-storyboard')?.prompt).toContain('videoPrompt')
+    expect(reverse.find(skill => skill.id === 'builtin-reverse-assets')?.prompt).toContain('lockPhrase')
+    expect(reverse.find(skill => skill.id === 'builtin-reverse-blocking')?.prompt).toContain('screenPosition')
+    expect(DEFAULT_REVERSE_SKILL_ID).toBe('builtin-reverse-storyboard')
   })
 
   it('内置制作技能覆盖短剧编剧口径：分集表、场次标头与对白写法', async () => {

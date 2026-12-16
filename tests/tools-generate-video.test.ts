@@ -68,6 +68,7 @@ function harness(overrides: {
   config?: Partial<NormalizedConfig>
   runtime?: Partial<ReturnType<RuntimeDefaultsStore['get']>>
   poll?: (...args: unknown[]) => Promise<{ mediaUrl: string; elapsedMs: number }>
+  promptSkills?: unknown
 } = {}) {
   const runtime = {
     mediaMode: 'video', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
@@ -80,6 +81,7 @@ function harness(overrides: {
   const resolveApiKey = vi.fn(async () => 'sk-from-ref')
   const tool = createGenerateVideoTool({
     config: config(overrides.config), taskManager, runtimeDefaults, outputsDir: '/out', resolveApiKey,
+    ...(overrides.promptSkills === undefined ? {} : { promptSkills: overrides.promptSkills as never }),
   })
   return { tool, poll, resolveApiKey }
 }
@@ -205,6 +207,73 @@ describe('generate_video 参数与编排', () => {
     }, exec) as Record<string, unknown>
     expect(value.mode).toBe('video-continue')
     expect((value.notes as string[]).join(' ')).toContain('续写')
+  })
+
+  it('视频默认走提示词辅助 skill，并把首尾帧、续写关系与高级参数交给 AI', async () => {
+    reset()
+    const apply = vi.fn(async () => ({
+      prompt: '重写后的视频提示词',
+      applied: true,
+      skill: { name: 'video-prompt-assist', description: '视频提示词辅助', content: 'VIDEO' },
+    }))
+    const { tool } = harness({ promptSkills: { apply } })
+    media.resolveVideoMedia.mockResolvedValue([
+      { type: 'first_frame', url: 'data:image/png;base64,A' },
+      { type: 'last_frame', url: 'data:image/png;base64,B' },
+      { type: 'reference_video', url: 'data:video/mp4;base64,AAA' },
+    ])
+    const frames = [
+      { image: '/out/first.png', type: 'first_frame' },
+      { image: '/out/last.png', type: 'last_frame' },
+      { video: '/out/src.mp4', type: 'reference_video' },
+    ]
+    const value = await tool.execute({
+      prompt: '把里面的人换成首帧里的人', continuation: true, model: 'wan3.0-video',
+      aspectRatio: '9:16', duration: 5, resolution: '720P', media: frames,
+    }, exec) as Record<string, unknown>
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: '把里面的人换成首帧里的人',
+      mediaMode: 'video',
+      parameters: {
+        provider: 'threevideo', model: 'wan3.0-video', aspectRatio: '9:16', duration: 5, resolution: '720P',
+        firstFrame: true, lastFrame: true, referenceVideoMode: 'continuation', referenceVideoTailAsFirstFrame: true,
+      },
+    }))
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(String(params.prompt)).toContain('重写后的视频提示词')
+    expect(String(params.prompt)).toContain('Generation Settings')
+    expect(String(params.prompt)).toContain('- Aspect Ratio: 9:16')
+    expect(String(params.prompt)).toContain('- Duration: 5s')
+    expect(String(params.prompt)).toContain('- Resolution: 720P')
+    expect(String(params.prompt)).toContain('- Model: wan3.0-video')
+    expect(value.promptSkill).toBe('video-prompt-assist')
+  })
+
+  it('视频参考图以 reference_image 透传，并把张数作为 referenceImages 交给 AI', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '按参考图替换人物', applied: true }))
+    const { tool } = harness({ promptSkills: { apply } })
+    media.resolveVideoMedia.mockResolvedValue([
+      { type: 'reference_image', url: 'data:image/png;base64,A' },
+      { type: 'reference_image', url: 'data:image/png;base64,B' },
+    ])
+    await tool.execute({
+      prompt: '把人物换成参考图1',
+      media: [
+        { image: '/out/ref-1.png', type: 'reference_image' },
+        { image: '/out/ref-2.png', type: 'reference_image' },
+      ],
+    }, exec)
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: '把人物换成参考图1',
+      mediaMode: 'video',
+      parameters: expect.objectContaining({ referenceImages: 2 }),
+    }))
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.media).toEqual([
+      { type: 'reference_image', url: 'data:image/png;base64,A' },
+      { type: 'reference_image', url: 'data:image/png;base64,B' },
+    ])
   })
 
   it('参考视频配不支持的模型时响亮失败', async () => {

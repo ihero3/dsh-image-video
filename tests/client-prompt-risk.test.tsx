@@ -48,8 +48,9 @@ describe('快速路径不再做提示词风控（2026-11-05 删除）', () => {
     await waitFor(() => {
       expect((screen.getByRole('button', { name: en.generateImage }) as HTMLButtonElement).disabled).toBe(false)
     })
-    // 生视频是独立页签：提示词跨页保留，切过去按钮同样可用
+    // 生视频是独立页签：提示词各管各的，写完视频自己的提示词后按钮同样可用
     await openCreateTab(view, 'video')
+    fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '海面日落' } })
     expect((screen.getByRole('button', { name: en.generateVideo }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
