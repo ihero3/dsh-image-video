@@ -28,7 +28,7 @@ import { mergeFramePrompts } from '../../workbench/frame-prompt.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
 import { composeShotPrompt } from '../../workbench/shot-prompt.ts'
-import { ANGLE_PRESETS, appendPhrase, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS } from '../../workbench/shot-phrases.ts'
+import { ANGLE_PRESETS, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS, togglePhrase } from '../../workbench/shot-phrases.ts'
 import { checkMultiRole } from '../../workbench/role-consistency.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
@@ -2516,7 +2516,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 className={`iv-chip iv-chip--toggle${(shot.angle ?? '').includes(preset.text) ? ' on' : ''}`}
                                 data-shot-angle-preset={`${preset.id}:${shot.id}`}
                                 onClick={() => {
-                                  const angle = appendPhrase(shot.angle ?? '', preset.text)
+                                  const angle = togglePhrase(shot.angle ?? '', preset.text)
                                   updateStoryboard(segment.id, current => ({
                                     ...current,
                                     shots: current.shots.map(candidate => (candidate.id === shot.id
@@ -2539,7 +2539,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 className={`iv-chip iv-chip--toggle${(shot.blocking ?? '').includes(preset.text) ? ' on' : ''}`}
                                 data-shot-blocking-preset={`${preset.id}:${shot.id}`}
                                 onClick={() => {
-                                  const blocking = appendPhrase(shot.blocking ?? '', preset.text)
+                                  const blocking = togglePhrase(shot.blocking ?? '', preset.text)
                                   updateStoryboard(segment.id, current => ({
                                     ...current,
                                     shots: current.shots.map(candidate => (candidate.id === shot.id
@@ -2562,7 +2562,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 className={`iv-chip iv-chip--toggle${(shot.camera ?? '').includes(preset.text) ? ' on' : ''}`}
                                 data-shot-lens-preset={`${preset.id}:${shot.id}`}
                                 onClick={() => {
-                                  const camera = appendPhrase(shot.camera ?? '', preset.text)
+                                  const camera = togglePhrase(shot.camera ?? '', preset.text)
                                   updateStoryboard(segment.id, current => ({
                                     ...current,
                                     shots: current.shots.map(candidate => (candidate.id === shot.id

@@ -199,6 +199,24 @@ type HealthState =
   }
   | { status: 'failed'; message: string }
 
+/**
+ * 宿主 `health` 事实 → 顶栏健康状态。
+ *
+ * 每个拿到新 `health` 的地方都必须整份走这里：漏拷 `outputsDir` 会让输出目录 chip
+ * 误报「未设置」，漏拷 `options` 会把快速创作高级参数的下拉清到只剩「自动」。
+ * @param facts - `api.health()` 的返回值。
+ * @returns 完整的 ok 状态。
+ */
+function healthStateFromFacts(facts: Awaited<ReturnType<WorkbenchApi['health']>>): Extract<HealthState, { status: 'ok' }> {
+  return {
+    status: 'ok', version: facts.version, provider: facts.provider,
+    ...facts.outputsDir === undefined ? {} : { outputsDir: facts.outputsDir },
+    ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
+    ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
+    ...facts.options === undefined ? {} : { options: facts.options },
+  }
+}
+
 /** Mode → dictionary key, in switch order. */
 const MODE_KEYS: Record<WorkbenchMode, WorkbenchLocaleKey> = {
   quick: 'modeQuick',
@@ -4234,13 +4252,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       try {
         const facts = await apiRef.current.health()
         hostOk = true
-        setHealth({
-          status: 'ok', version: facts.version, provider: facts.provider,
-          ...facts.outputsDir === undefined ? {} : { outputsDir: facts.outputsDir },
-          ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
-          ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
-          ...facts.options === undefined ? {} : { options: facts.options },
-        })
+        setHealth(healthStateFromFacts(facts))
 
       } catch (error) {
         setHealth({ status: 'failed', message: hostErrorMessage(error) })
@@ -5362,11 +5374,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           if (Object.keys(patch).length > 0) await apiRef.current.saveDefaults(patch)
                           setDefaultsDraft(undefined)
                           const facts = await apiRef.current.health()
-                          setHealth({
-                            status: 'ok', version: facts.version, provider: facts.provider,
-                            ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
-                            ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
-                          })
+                          setHealth(healthStateFromFacts(facts))
                           setNotice({ text: t('defaultsSaved'), tone: 'info' })
                         })
                       }}
@@ -5978,6 +5986,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-last-frame-use="true"
                             disabled={currentAsset?.kind !== 'image'}
+                            title={currentAsset?.kind === 'image' ? t('generateUseSelected') : t('generateUseSelectedImageHint')}
                             onClick={() => { setGenerateLastFrame(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
@@ -6034,6 +6043,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-reference-use="true"
                             disabled={currentAsset?.kind !== 'video'}
+                            title={currentAsset?.kind === 'video' ? t('generateUseSelected') : t('generateUseSelectedVideoHint')}
                             onClick={() => { setGenerateRefVideo(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
@@ -9539,7 +9549,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     className="iv-row-main iv-ellipsis iv-ref-name"
                                     data-episode-preview-resource={ref.resourceId}
                                     disabled={path === undefined}
-                                    title={label}
+                                    title={path === undefined ? `${label} · ${t('episodeResourceNoPreview')}` : label}
                                     onClick={() => { if (path !== undefined) openMediaPreview(path, kind) }}
                                   >{label}</button>
                                   <select

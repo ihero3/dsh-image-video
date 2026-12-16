@@ -541,6 +541,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           className="iv-btn iv-btn--sm"
           data-project-sync-pull="true"
           disabled={disabled || (!remoteAhead && cloud === undefined)}
+          title={disabled || (!remoteAhead && cloud === undefined) ? t('projectSyncPullHint') : t('projectSyncPull')}
           onClick={() => { void pullAsCopy(remote) }}
         >
           <Icon name="download" size={11} />{t('projectSyncPull')}
@@ -700,6 +701,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           className="iv-btn iv-btn--ghost iv-btn--sm"
           data-project-sync-inspect="true"
           disabled={busy !== undefined || packageDir.trim() === ''}
+          title={packageDir.trim() === '' ? t('projectSyncInspectHint') : t('projectSyncInspect')}
           onClick={() => { void inspectPackage() }}
         >
           {t('projectSyncInspect')}
@@ -709,6 +711,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           className="iv-btn iv-btn--sm"
           data-project-sync-import-package="true"
           disabled={busy !== undefined || packageDir.trim() === ''}
+          title={packageDir.trim() === '' ? t('projectSyncImportPackageHint') : t('projectSyncImportPackage')}
           onClick={() => { void importPackage() }}
         >
           {t('projectSyncImportPackage')}

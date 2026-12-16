@@ -42,4 +42,26 @@ describe('output dir chip', () => {
       expect(view.container.querySelector('[data-output-dir-dialog]')).toBeNull()
     })
   })
+
+  it('keeps the outputs folder chip and host options after saving defaults', async () => {
+    // 起因：保存默认值后的 setHealth 只拷了 defaults/defaultsSources，漏了 outputsDir 与 options：
+    // 输出目录 chip 翻红误报「未设置」，快速创作高级参数下拉也只剩「自动」。
+    const view = render(<Workbench {...clientProps({ api: fakeApi().api })} />)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-output-dir-chip="true"]')).toBeTruthy()
+      expect(view.container.querySelector('[data-generate-size]')).toBeTruthy()
+    })
+    fireEvent.click(view.container.querySelector('[data-workbench-defaults-edit]') as HTMLElement)
+    const save = await waitFor(() => view.container.querySelector('[data-workbench-defaults-save]') as HTMLButtonElement)
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workbench-defaults-editor]')).toBeNull()
+    })
+    const chip = view.container.querySelector('[data-output-dir-chip="true"]') as HTMLButtonElement
+    expect(chip.getAttribute('title')).toContain('/tmp/outputs')
+    expect(chip.className).not.toContain('iv-chip--err')
+    const size = view.container.querySelector('[data-generate-size]') as HTMLSelectElement
+    expect(size.options.length).toBe(3)
+  })
 })

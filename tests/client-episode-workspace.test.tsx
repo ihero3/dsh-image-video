@@ -514,11 +514,19 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       const chips = view.container.querySelectorAll('[data-shot-blocking-preset$=":shot-1"]')
       expect([...chips].filter(chip => chip.classList.contains('on'))).toHaveLength(2)
     })
-    // 同一句再点一次不会重复
+    // 再点一次已选中的短语 = 取消选中：只移除这一句并取消高亮，其余保留
     fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
     await waitFor(() => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
-        .toBe('双人相对，左高右低；前后景：主角近景在前，对手虚化在后；合围：三人呈三角围住主角，主角居中')
+        .toBe('双人相对，左高右低；合围：三人呈三角围住主角，主角居中')
+      const chips = view.container.querySelectorAll('[data-shot-blocking-preset$=":shot-1"]')
+      expect([...chips].filter(chip => chip.classList.contains('on'))).toHaveLength(1)
+    })
+    // 取消后再点重新叠加，不重复插
+    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
+        .toBe('双人相对，左高右低；合围：三人呈三角围住主角，主角居中；前后景：主角近景在前，对手虚化在后')
     })
     // 镜头语言短语插进「运镜」，同样只动文本并高亮
     const lensChip = view.container.querySelector('[data-shot-lens-preset="aperture-wide:shot-1"]') as HTMLElement
