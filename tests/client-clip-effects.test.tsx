@@ -89,6 +89,24 @@ describe('clip keyframes in the inspector (P1-3)', () => {
     })
   })
 
+  it('writes a speed curve for video clips and clears it back to constant', async () => {
+    const { host, view } = await renderTimelineWithVideoClip()
+    const select = view.container.querySelector('[data-timeline-insp-field="speedCurve"]') as HTMLSelectElement
+    expect(select).toBeTruthy()
+    expect(select.value).toBe('')
+    const clip = () => host.timelines[0]?.tracks.find(track => track.kind === 'video')?.clips[0]
+
+    fireEvent.change(select, { target: { value: 'in-out' } })
+    await waitFor(() => { expect(clip()?.speedCurve).toBe('in-out') })
+    const before = clip()!.durationMs
+    expect(before).toBeGreaterThan(0)
+
+    // 改回「匀速」= 删字段（缺省即匀速），片段时长不受影响
+    fireEvent.change(select, { target: { value: '' } })
+    await waitFor(() => { expect(clip()?.speedCurve).toBeUndefined() })
+    expect(clip()?.durationMs).toBe(before)
+  })
+
   it('writes per-keyframe easing and clears it back to linear', async () => {
     const { host, view } = await renderTimelineWithVideoClip()
     fireEvent.click(view.container.querySelector('[data-timeline-kf-add="true"]') as HTMLButtonElement)

@@ -1,3 +1,43 @@
+## 新增：导出前质检（P1，2026-12-15）
+
+导出前此前只有**结构**校验（片段重叠、素材缺失、越界…），看不见素材本身：黑屏 3 秒、整段没人声、爆音削波都要等成片导出来才发现，返工成本就是一次完整渲染。本轮补「导出前扫一遍素材，把问题落到时间轴的具体毫秒上」，全程本机 ffmpeg，零付费。
+
+- **纯解析**：[export-qc.ts](file:///d:/li/dsh-image-video/src/media/export-qc.ts) 的 `parseQcStderr` 解析 ffmpeg 的 `blackdetect` / `silencedetect` / `volumedetect` 输出：黑场 ≥0.5 秒、静音 ≥2 秒、峰值 ≥-0.1 dB 才报（短闪黑与台词停顿不该刷屏）；问题按时间升序、`loud`（整段削波）排最后，最多 40 条并如实报 `dropped` 条数。
+- **扫描与落点**：`inspectExportQc` 用 `-f null` 扫一遍（不落临时文件，≤5 分钟、30s 超时）；`anchorQcIssue` 按 `inMs` / `speed` 把素材内时间换算成时间轴位置，落在裁剪区间之外的（这段根本没用到）不硬指。
+- **宿主**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 的 `timelines/preflight` 新增 `qc: true` 分支：返回加法字段 `qc[]` + `qcNotes[]`（ffmpeg 不可用、素材超过 8 个、解码失败、截断都如实说）。`ok` 仍只表示结构问题——**质检是建议不是阻断**，不因一条误报卡住交付。
+- **界面**：导出条多「导出前检查」按钮（`data-timeline-preflight`）；结果留在条上，结构问题与质检问题分开列，带时间轴的质检问题可点，播放头直接送过去。
+- **没做（如实）**：不做画质评分 / 人脸缺失 / 音画不同步检测（要音频指纹或模型，收益与成本不划算）；不自动修复（只报告 + 给一句怎么改）；质检不随拖动自动重跑（每次都要解码素材）。
+- **验证**：两仓 typecheck 0 错；`export-qc` 8/8（固定 stderr 解析与阈值、削波、条数上限、时间格式、参数常量、落点换算、**真机 ffmpeg** 黑屏视频与静音 WAV）、`client-preflight` 4/4、`rpc-new-endpoints` +1 例（不带 `qc` 无新字段、带 `qc` 黑屏落回片段起点 1000ms）；回归 `workbench-rpc-endpoints` 34/34 等 6 个文件共 69 例全绿。
+
+## 新增：BGM 节拍网格与卡点吸附（P1，2026-12-15）
+
+体检报告 8.3 里唯一还没做的 P0：画面切换只能手动拖到鼓点附近，没有节拍网格，也没有吸附。本轮补「从 BGM 解出 BPM → 画拍点 → 拖片段时吸上去」，全程零付费（只在本机跑 ffmpeg 解码）。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.beatGrid?`（`bpm` 40–240 + `offsetMs` 相位，加法字段、仅音频轨、缺省不写、旧文档逐字节不变，越界拒收）。只存两个数：3 分钟 120BPM 有 360 拍，全写成 `cutPoints` 会撞 200 上限，所以拍点由 [beat-grid.ts](file:///d:/li/dsh-image-video/src/workbench/beat-grid.ts) 的 `beatTimes` 随时算。
+- **检测**：[beat-detect.ts](file:///d:/li/dsh-image-video/src/media/beat-detect.ts) 纯函数 `detectBeatsFromSamples`：能量起音 → 自相关 + 梳状打分估 60–180 BPM（半拍也齐时取快档）→ 1/4 帧相位搜索；`detectBeatsFromFile` 只负责调 ffmpeg 解 22050Hz 单声道 16 位 PCM（≤5 分钟、20s 超时）。
+- **宿主**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 新增 `timelines/detect-beats`，只回 `{bpm, offsetMs, confidence}` 不落库；ffmpeg 不可用或听不出稳定节拍直接报错，不返回编造的数。
+- **界面**：音频轨头多「检测节拍 / 清除节拍」与 BPM 显示；泳道按比例画拍点线（每 4 拍加粗、上限 800 条、不吃鼠标）；手柄吸附目标改为「手打切点 ∪ 拍点」，键盘与鼠标同规则（阈值仍 60ms < 100ms 步长，不会被吸死）。
+- **没做（如实）**：不做小节/和弦识别、不检测人声、不开放手改 BPM；拍点不参与导出（只影响剪辑对齐）。
+- **验证**：两仓 typecheck 0 错；`beat-grid` 11/11（含**真机 ffmpeg** 解码 WAV 仍估出约 120BPM）、`client-timeline-beat-grid` 4/4；回归 `timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-cut-points` 3/3、`client-i18n` 4/4、`client-modern-theme` 18/18、`workbench-rpc-endpoints` 34/34、`rpc-contract-drift` 1/1。
+
+## 修复：分镜同步把视频比例写死 16:9（2026-12-15）
+
+竖屏项目（9:16）把分镜同步到画布后，`storyboard` 节点的 `ratio` 永远是 `16:9`——生成节点拿着横屏比例去出图出片，与项目设置相反。
+
+- **修法**：[storyboard-workflow.ts](file:///d:/li/dsh-image-video/src/workbench/storyboard-workflow.ts) 的 `buildEpisodeWorkflow(episode, ratio?)` 与 [store.ts](file:///d:/li/dsh-image-video/src/workbench/store.ts) 的 `syncEpisodeWorkflow(episodeId, ratio?)` 接受比例参数，缺省仍是 `16:9`（旧调用方与老数据行为不变）。
+- **取值**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 的 `workflows/sync-episode` 从宿主运行时 `defaults().videoAspectRatio` 取比例，并按 `VIDEO_ASPECT_RATIOS` 白名单校验；取不到或非法就回落到 `16:9`，不把脏值写进画布。
+- **验证**：两仓 typecheck 0 错；`workbench-episode-sync-export` 与 `workflow-storyboard-node` 共 22 例全绿（含「不传比例 = 16:9」「传 9:16 落到节点参数」「宿主按运行时设置透传」三条新用例）。顺带修了一处既有测试漂移：`workflow-storyboard-node` 仍在断言旧标签「站位：」，而代码早已改为「角色站位：」。
+
+## 新增：速度曲线（P2，2026-12-15）
+
+体检报告 11.2 剪辑层缺口：变速只有固定倍率，快慢切换只能靠切片段硬切。本轮补「总时长不变」的速度曲线，避免改动时间轴排布带来的连锁影响。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineClip.speedCurve?`（`in` / `out` / `in-out`，加法字段；仅视频片段——音频链的 `atempo` 不支持动态倍率，直接拒收；缺省不写、旧文档逐字节不变）。`speed` 仍是**平均**倍率，片段占用时长不变。
+- **导出**：[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 新增 `speedCurveSetpts`：把「输出进度 → 源进度」的二次曲线**取逆**，得到 `setpts='sqrt(...)*outSec/TB'`；二次曲线有闭式逆，只用 `sqrt`，不查表不近似。后面仍接原有 `fps` 重采样与 `tpad/trim`，所以成片时长不变。
+- **界面**：片段检查器在视频片段上多「速度曲线」下拉（匀速 / 先慢后快 / 先快后慢 / 两端慢中间快，`data-timeline-insp-field="speedCurve"`）；中英文案与提示注明「预览按平均倍率播放，导出按曲线」。
+- **没做（如实）**：音频不做变速率（`atempo` 不支持动态倍率）；预览不做逐帧变速（浏览器 `playbackRate` 只能恒定倍率），曲线只体现在导出；不开放任意曲线编辑器。
+- **验证**：两仓 typecheck 0 错；`speed-curve` 6/6（含**真机 ffmpeg**：2s 素材套 in-out 曲线后成片仍约 2s）、`client-clip-effects` 9/9；回归 `timeline-effects` 4/4、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-effects` 4/4、`client-i18n` 4/4。
+
 ## 新增：关键帧缓动（P2，2026-12-15）
 
 体检报告 11.2 剪辑层最后几项之一：关键帧插值此前只有线性，运镜 / 淡入到点会「一顿」。本轮补二次缓动，预览插值与 ffmpeg 表达式共用同一公式。

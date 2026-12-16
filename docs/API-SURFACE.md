@@ -71,10 +71,11 @@
 | 撤销/重做 | **纯逻辑模块** `src/workbench/history.ts` 的 `HistoryStack<T>`（commit/commitWith/undo/redo/peekUndo/peekRedo/reset）→ B 包一层 React hook 即可 | ✅ A3 |
 | 渲染排队 | `timelines/renders` 任务多出**加法字段** `queued?`/`queuePosition?`（`status` 仍是 running，不破坏编译）；`timelines/render-cancel` 可取消排队项 | ✅ A4 |
 
-> 时间轴片段支持 `speed`(0.25–4) / `fade`(0–2000ms) / `crop{x,y,width,height}` / `transition`(`fade|wipeleft|circleopen`) + `transitionDurationMs`(0–2000，缺省 400)（`A13`/`A13b`，可选字段，不改变 schemaVersion）。
+> 时间轴片段支持 `speed`(0.25–4) / `speedCurve`(`in|out|in-out`，仅视频片段；总时长不变、`speed` 仍是平均倍率，缺省不写、旧文档逐字节不变) / `fade`(0–2000ms) / `crop{x,y,width,height}` / `transition`(`fade|wipeleft|circleopen`) + `transitionDurationMs`(0–2000，缺省 400)（`A13`/`A13b`，可选字段，不改变 schemaVersion）。
 > **表现力加法字段（`P1-3`，2026-12-04，可选、不改变 schemaVersion）**：
 > - 视频/音频片段 `keyframes?: ClipKeyframe[]`（**≤24 条**，`atMs` 升序、同一时间点不许重复、落在 0–有效时长内；每帧至少要有一个属性；`opacity` 0–1 / `scale` 1–3（只放大不缩小）/ `x`·`y` ±50（百分比）/ `volume` 0–2。**稀疏**：同一帧只写设了的属性，各属性独立成曲线；只有一帧 = 该属性全程常量）。`ease?: in|out|in-out` 是加法字段：二次缓动，作用于**本帧到下一帧**这一段；缺省不写 = 线性，旧文档插值与导出表达式逐字节不变。越界/重复/超出数量/未知缓动一律**拒收**，不做静默截断。
 > - 视频片段 `color?: ClipColorGrade{preset?: warm|cool|mono|vivid|film|none, brightness −1–1, contrast 0–2, saturation 0–3, hue −180–180}`；恒等值（亮度 0 / 对比 1 / 饱和 1 / 色相 0）不落库，全为缺省时该字段整体不写。
+> - 音频轨 `beatGrid?: {bpm: 40–240, offsetMs: 0–1800000}`（`P1` BGM 节拍网格，加法字段）：只存 BPM 与第一拍相位，拍点由 `beat-grid.ts` 的 `beatTimes` 随时算出（3 分钟 120BPM 有 360 拍，全写成 `cutPoints` 会撞 200 上限）；缺省不写 = 没检测过，旧文档逐字节不变；非音频轨、BPM 越界一律拒收。拍点与手打 `cutPoints` 一起参与手柄吸附。
 > - 字幕片段 `style` 增补 `outlineWidth`(0–20) / `outlineColor`(`#rrggbb`) / `backgroundColor`(`#rrggbb`) / `backgroundOpacity`(0–1) / `boxPadding`(0–40)：`outlineColor` 只在同一样式里有 `outlineWidth` 时才保留（否则无效果、直接丢弃，不报错）；`backgroundColor` 存在时缺省的 `backgroundOpacity`/`boxPadding` 分别补 0.6 / 8，保证「设了底色就有可见色块」。
 >
 > 导出映射：关键帧 → ffmpeg 表达式（缩放/位移走按帧 `scale`+`pad`+`crop`，不透明度走 `blend` 与纯黑混合，音量走 `volume=…:eval=frame`）；调色 → `colorbalance`/`eq`/`curves`/`hue` 组合；字幕 → drawtext 的 `borderw`/`bordercolor`/`box`/`boxcolor@alpha`/`boxborderw`。**无关键帧/无调色的片段滤镜链与旧版逐字节一致**。
@@ -185,8 +186,9 @@
 | `workflows/runs` | `{projectId,workflowId?}` | `{runs}`（`nodeRuns[].note` 是执行说明：视频节点会写「首帧承接上一镜尾帧（x.mp4）」或「…尾帧提取失败/取不到，已回落到本镜首帧图」，便于核对跨镜连续性；不影响成败判定） |
 | `workflows/run-cancel` | `{runId}` | `{cancelled}` |
 | `workflows/run-retry` | `{runId}` | `{run}`（复用上次产物的成功节点） |
-| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `storyboard → image-generate → video-generate`，末尾 `preview`；storyboard 是一镜一节点，提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数都是输入，`compose` 执行器纯计算合成最终提示词供下游引用；**每个镜头的每条资源引用额外映射成一个 `resource-reference` 节点**，连到该镜的 `image-generate` 与 `video-generate` 作为上游输入（`asset` 端口，`shotId`/`resourceId` 作回写定位键；只有 `refs` 里的资源 id，不凭空造）；image/video 只留 `prompt` 一个提示词字段（不再有 `finalPrompt`）与景别/光照/对白/音效/运镜/秒数副本；**各镜 `video-generate` 按整集镜头顺序串成一条链**（`vid-N → vid-N+1`，跨段连续，`media → media` 端口兼容），执行时下游视频节点抽上游成片的**尾帧**当自己的首帧（覆盖本镜首帧图），抽不到就回落本镜首帧图并记进 `nodeRuns[].note`；工作流 id 按集固定 `wfl-ep-<id>`，任意集都能同步、重复同步幂等） |
+| `workflows/sync-episode` | `{episodeId}` | `{workflow}`（分镜逐镜映射成 `storyboard → image-generate → video-generate`，末尾 `preview`；storyboard 是一镜一节点，提示词/比例/尺寸/引用/景别/光照/对白/音效/运镜/秒数都是输入，`compose` 执行器纯计算合成最终提示词供下游引用；**每个镜头的每条资源引用额外映射成一个 `resource-reference` 节点**，连到该镜的 `image-generate` 与 `video-generate` 作为上游输入（`asset` 端口，`shotId`/`resourceId` 作回写定位键；只有 `refs` 里的资源 id，不凭空造）；image/video 只留 `prompt` 一个提示词字段（不再有 `finalPrompt`）与景别/光照/对白/音效/运镜/秒数副本；**各镜 `video-generate` 按整集镜头顺序串成一条链**（`vid-N → vid-N+1`，跨段连续，`media → media` 端口兼容），执行时下游视频节点抽上游成片的**尾帧**当自己的首帧（覆盖本镜首帧图），抽不到就回落本镜首帧图并记进 `nodeRuns[].note`；工作流 id 按集固定 `wfl-ep-<id>`，任意集都能同步、重复同步幂等；**分镜节点的 `ratio` 取宿主运行时 `videoAspectRatio`**（白名单校验，非法/缺省回落 `16:9`），竖屏项目不再被写死横屏） |
 | `workflows/sync-shot-fields` | `{workflowId}` | `{updated:number}` —— 画布→剧本反向同步：按节点 `shotId` 把景别/光照/对白/音效/运镜/秒数回写**已存在**镜头（storyboard 节点属性也参与，生成节点副本后写覆盖；不增删镜头、不改顺序；字段无变化时 0 次写盘；生成节点的 `prompt` 是给模型的提示词，不回写镜头 `finalPrompt`） |
+| `timelines/detect-beats` | `{assetPath}`（时间轴里的素材相对路径，宿主按 `outputs` 解析） | `{bpm, offsetMs, confidence}` —— `P1` BGM 节拍检测：ffmpeg 解码单声道 16 位 PCM（22050Hz，最多 5 分钟）→ 能量起音 → 自相关 + 梳状打分估 60–180 BPM → 相位搜索给出第一拍偏移；**不落库**（拍点由界面写回轨道 `beatGrid`）。ffmpeg 不可用或节拍不稳时直接报错，不返回编造的 BPM |
 | `pipelines/compose` | `{projectId, script, mode?, shots?, shotDurations?, duration?, imageModel?, videoModel?, ratio?, strictResources?, styleNote?, resourceIds?, provider?, model?, skillId?}` | `{pipeline: {workflowId, name, mode, shots, nodes, warnings, missingResources, matchedResources}}` —— **只编排不跑**（零花费；`P0-2`） |
 | `pipelines/run` | 同上 | `{pipeline, run}` —— 编排并立刻起跑（剧本 → 分镜 →（生图）→ 生视频） |
 | `voice/status` | `{}` | `{voice: {available, provider, reason?, voices, defaultVoice?, model?, cloneModel?, baseURL?, asyncThresholdChars?}}` —— 语音可用性：`voices` 合并「配置的预设音色 + 已复刻音色」（复刻音色 `kind:'clone'`，id 形如 `mmxvc_…`）；未配置凭证时 `available:false` + 可操作原因 |
@@ -217,7 +219,7 @@
 | `timelines/remove` | `{timelineId}` | `{removed}` |
 | `timelines/validate` | `{timelineId?}` 或 `{document?}`（inline ≤2MB / 片段 ≤400 / 轨道 ≤50） | `{ok,issues}` |
 | `timelines/render` | `{timelineId,priority?,resolution?,fps?,aspect?,retryTransient?,thumbnailAtMs?,subtitleFormat?,publish?}` | `{render}`（`resolution`/`fps`/`aspect` 是导出条档位：`480`/`768`/`1080`/`2k`/`default`、`24`/`25`/`30`/`60`、`landscape`/`portrait`/`square`/`vertical`；宿主换算成 `exportFormat` **只作用于本次导出**，不改时间轴；未知档位直接报错，`B2`。`1080` 档是 `P2-4` 平台预设的落点：抖音/视频号短边 1080 竖屏 = 1080×1920、B 站/YouTube = 1920×1080。`publish` 见下方说明）|
-| `timelines/preflight` | `{timelineId}` | `{ok,issues,estimate,usage,summaryLine}`（`A84` 导出前体检：问题+体积+素材浪费一次给全）|
+| `timelines/preflight` | `{timelineId, qc?}` | `{ok,issues,estimate,usage,summaryLine, qc?, qcNotes?}`（`A84` 导出前体检：问题+体积+素材浪费一次给全。**`F-64` 加法字段**：传 `qc: true` 才解码素材做质检——`qc:[{kind:'black'\|'silence'\|'loud', message, assetPath, trackId?, clipId?, startMs?}]`（`startMs` 是**时间轴**位置，按 `inMs`/`speed` 换算，落不到片段时没有该字段），`qcNotes` 如实说明 ffmpeg 不可用 / 素材过多（最多 8 个）/ 解码失败 / 截断；质检只给建议，`ok` 仍只表示结构问题。不传 `qc` 时返回与旧版逐字段一致）|
 | `timelines/estimate` | `{timelineId,width?,height?,frameRate?,bitrateKbps?,resolution?,fps?,aspect?}` | `{estimate}`（时长/规格/比例/预估体积；覆盖分辨率时码率自动重估，`A80`；档位与 `timelines/render` 同口径，显式 `width/height/frameRate` 优先，`B2`）|
 > **发布级导出 `publish`（`P2-4`，2026-12-04，加法字段）**：`{platform, title?, description?, tags?, coverAtMs?, fileName?}`。
 > - `platform` 必须是 `douyin` / `channels` / `xiaohongshu` / `bilibili` / `youtube` / `generic` 之一（未知值**入队前就拒**，别等编码完才说没生效）；

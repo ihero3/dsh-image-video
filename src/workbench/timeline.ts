@@ -8,6 +8,7 @@
 import {
   normalizeColorGrade, normalizeFontFile, normalizeKeyframes, type ClipColorGrade, type ClipKeyframe,
 } from './clip-effects.ts'
+import { BEAT_BPM_RANGE, type BeatGrid } from './beat-grid.ts'
 
 /** 轨道种类。 */
 export type TrackKind = 'video' | 'audio' | 'subtitle'
@@ -57,6 +58,15 @@ export const DEFAULT_CLIP_TRANSITION_MS = 400
 
 /** 变速的允许范围。 */
 export const CLIP_SPEED_RANGE = { min: 0.25, max: 4 } as const
+
+/**
+ * 速度曲线（`P2`）：片段在**总时长不变**的前提下做二次变速。
+ * 缺省不写 = 匀速；`in` 先慢后快、`out` 先快后慢、`in-out` 两端慢中间快。
+ * 只对视频片段生效——音频链的 `atempo` 不支持动态倍率，不假装能变。
+ */
+export type SpeedCurve = 'in' | 'out' | 'in-out'
+/** 允许的速度曲线（白名单）。 */
+export const SPEED_CURVES: readonly SpeedCurve[] = ['in', 'out', 'in-out']
 /** 淡入淡出时长上限（毫秒）。 */
 export const MAX_CLIP_FADE_MS = 2000
 /** 音频轨淡入淡出时长上限（毫秒，`A20`）。 */
@@ -117,6 +127,11 @@ export interface TimelineClip {
    * 所有占位计算（时长/播放头/导出排布）都按**折算后**时长算，见 {@link effectiveDurationMs}。
    */
   readonly speed?: number
+  /**
+   * 速度曲线（`P2`，加法字段）：总时长不变，只改变片段时间轴上的疏密节奏；
+   * `speed` 仍是**平均**倍率。缺省不写 = 匀速，旧文档输出逐字节不变。
+   */
+  readonly speedCurve?: SpeedCurve
   /** 淡入淡出时长（毫秒，0–2000；缺省无效果）。导出用 ffmpeg `fade` 实现（`A13`）。 */
   readonly fade?: number
   /** 画面裁剪（像素，相对源；导出时在缩放前应用）。 */
@@ -182,6 +197,12 @@ export interface TimelineTrack {
    * 高通 + 降噪 + 齿音 + EQ + 压缩；缺省不写 = 完全不做处理，旧文档逐字节不变。
    */
   readonly voiceEnhance?: VoiceEnhancePreset
+  /**
+   * 节拍网格（`P1`，仅音频轨）：检测出的 BPM 与第一拍相位；拍点由
+   * `beat-grid.ts` 的 `beatTimes` 随时算出，**不**落库几百个点。
+   * 缺省不写 = 没检测过（旧文档逐字节不变），网格与手打 `cutPoints` 互不覆盖。
+   */
+  readonly beatGrid?: BeatGrid
 }
 
 /**
@@ -378,6 +399,15 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       const speed = clip.speed === undefined
         ? undefined
         : numberField(clip.speed, `clip ${id} speed`, { min: CLIP_SPEED_RANGE.min, max: CLIP_SPEED_RANGE.max, integer: false })
+      // 速度曲线（P2）：白名单 + 只允许视频片段（音频 atempo 不支持动态倍率）
+      let speedCurve: SpeedCurve | undefined
+      if (clip.speedCurve !== undefined) {
+        if (typeof clip.speedCurve !== 'string' || !SPEED_CURVES.includes(clip.speedCurve as SpeedCurve)) {
+          throw new Error(`clip ${id} speedCurve must be one of ${SPEED_CURVES.join('/')}`)
+        }
+        if (kind !== 'video') throw new Error(`clip ${id} speedCurve is only allowed on video clips`)
+        speedCurve = clip.speedCurve as SpeedCurve
+      }
       const fade = clip.fade === undefined
         ? undefined
         : numberField(clip.fade, `clip ${id} fade`, { min: 0, max: MAX_CLIP_FADE_MS })
@@ -428,6 +458,7 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         ...transition === undefined ? {} : { transition },
         ...transitionDurationMs === undefined ? {} : { transitionDurationMs },
         ...speed === undefined ? {} : { speed },
+        ...speedCurve === undefined ? {} : { speedCurve },
         ...fade === undefined ? {} : { fade },
         ...crop === undefined ? {} : { crop },
         ...keyframes.length === 0 ? {} : { keyframes },
@@ -540,6 +571,22 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       if (kind !== 'audio') throw new Error(`track ${trackIndex} voiceEnhance is only allowed on audio tracks`)
       voiceEnhance = track.voiceEnhance as VoiceEnhancePreset
     }
+    // 节拍网格（P1）：BPM 夹在 40–240、相位必须是非负毫秒；只认音频轨。
+    let beatGrid: BeatGrid | undefined
+    if (track.beatGrid !== undefined) {
+      if (typeof track.beatGrid !== 'object' || track.beatGrid === null) {
+        throw new Error(`track ${trackIndex} beatGrid must be an object`)
+      }
+      const raw = track.beatGrid as Record<string, unknown>
+      const bpm = numberField(raw.bpm, `track ${trackIndex} beatGrid.bpm`, {
+        min: BEAT_BPM_RANGE.min, max: BEAT_BPM_RANGE.max, integer: false,
+      })
+      const offsetMs = Math.round(numberField(raw.offsetMs ?? 0, `track ${trackIndex} beatGrid.offsetMs`, {
+        min: 0, max: MAX_CLIP_DURATION_MS,
+      }))
+      if (kind !== 'audio') throw new Error(`track ${trackIndex} beatGrid is only allowed on audio tracks`)
+      beatGrid = { bpm, offsetMs }
+    }
     return {
       id: typeof track.id === 'string' && track.id !== '' ? track.id : `track-${trackIndex + 1}`,
       kind: kind as TrackKind,
@@ -553,6 +600,7 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       ...duckingDb === undefined ? {} : { duckingDb },
       ...cutPoints === undefined ? {} : { cutPoints },
       ...voiceEnhance === undefined ? {} : { voiceEnhance },
+      ...beatGrid === undefined ? {} : { beatGrid },
     }
   })
   return tracks

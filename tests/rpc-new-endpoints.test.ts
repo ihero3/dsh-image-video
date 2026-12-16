@@ -5,9 +5,11 @@
  * 这里补上：assets/usage、assets/size-report、assets/project-stats、maintenance/integrity、
  * maintenance/archive、renders/overview、diagnostics、subtitles/export|import、timelines/estimate|preflight。
  */
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
@@ -15,6 +17,9 @@ import { GenerationRegistry } from '../src/workbench/cancel.ts'
 import { WorkflowRunner } from '../src/workbench/runner.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { RenderService } from '../src/media/render.ts'
+import { FFMPEG, hasFfmpeg } from './ffmpeg-path.ts'
+
+const execFilePromise = promisify(execFile)
 
 async function harness(options: { llm?: unknown; outputsDir?: string } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-cov-rpc-'))
@@ -125,6 +130,40 @@ describe('new endpoint coverage (A136)', () => {
     const preflight = await ok<{ summaryLine: string; ok: boolean }>('timelines/preflight', { timelineId: saved.id })
     expect(preflight.summaryLine.length).toBeGreaterThan(0)
   })
+
+  it.skipIf(!hasFfmpeg)('timelines/preflight 质检（F-64）：qc:true 才扫素材，黑屏能落回时间轴', async () => {
+    const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-qc-out-'))
+    try {
+      await execFilePromise(FFMPEG, [
+        '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=160x120:r=10', '-t', '2',
+        '-pix_fmt', 'yuv420p', join(outputsDir, 'black.mp4'),
+      ])
+      const { ok, store, project } = await harness({ outputsDir })
+      const saved = await store.saveTimeline({
+        projectId: project.id,
+        tracks: [{
+          id: 'v1', kind: 'video',
+          clips: [{ id: 'c1', assetPath: 'black.mp4', startMs: 1000, durationMs: 2000 }],
+        }],
+      })
+      // 老调用方（不带 qc）字段一个不多：加法字段零迁移
+      const plain = await ok<{ qc?: unknown; qcNotes?: unknown }>('timelines/preflight', { timelineId: saved.id })
+      expect(plain.qc).toBeUndefined()
+      expect(plain.qcNotes).toBeUndefined()
+
+      const checked = await ok<{
+        qc?: Array<{ kind: string; assetPath: string; clipId?: string; startMs?: number }>
+      }>('timelines/preflight', { timelineId: saved.id, qc: true })
+      const black = checked.qc?.find(issue => issue.kind === 'black')
+      expect(black).toBeTruthy()
+      expect(black!.assetPath).toBe('black.mp4')
+      // 素材内 0ms 对应片段起点 1000ms
+      expect(black!.clipId).toBe('c1')
+      expect(black!.startMs).toBe(1000)
+    } finally {
+      await rm(outputsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
+  }, 60_000)
 
   it('generates episodes → segments → shots in one call (rules fallback)', async () => {
     const { ok, store, project } = await harness({ llm: failingLlm })
