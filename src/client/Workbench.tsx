@@ -104,7 +104,9 @@ import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
-import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type ClipColorGrade, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+// `F-65` 整集调色套用：纯函数在域层，界面只管确认与提示
+import { applyColorGradeToVideoClips } from '../workbench/color-apply.ts'
 import { generateBlockReason, type GenerateBlockReason } from '../workbench/generate-guard.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
@@ -2820,6 +2822,55 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dropTrackId, setDropTrackId] = useState<string | undefined>(undefined)
   /** 选中的片段（键盘 Delete 与复制按钮用；UI 瞬时状态，不入库）。 */
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>(undefined)
+  /**
+   * `F-65` 整集调色：待确认的套用/清除。
+   * 只有"会覆盖已有调色"时才进待确认——没覆盖就当场生效，少一次点击。
+   * 换选中片段 / 换时间轴就作废：确认框必须对着用户刚看的那一档。
+   */
+  const [pendingColorApply, setPendingColorApply] = useState<
+    { grade: ClipColorGrade | undefined; overwritten: number } | undefined
+  >(undefined)
+  /** `F-65` 整集套用的一次性撤销快照：一次改几十条，误确认要能一键回去（口径同 `rangeUndo`）。 */
+  const [colorUndo, setColorUndo] = useState<readonly TimelineTrack[] | undefined>(undefined)
+  useEffect(() => { setPendingColorApply(undefined) }, [selectedClipId, timeline?.id])
+  // 撤销快照指向上一支片的轨道，换时间轴就作废
+  useEffect(() => { setColorUndo(undefined) }, [timeline?.id])
+
+  /**
+   * `F-65` 套用/清除整集调色：先算改动与覆盖数。
+   * 没有覆盖就当场落库；会覆盖已有调色则先进待确认，避免一键抹掉别人的手调。
+   */
+  const requestColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    if (outcome.changed === 0) {
+      setNotice({ text: grade === undefined ? t('colorClearNone') : t('colorApplyNone'), tone: 'info' })
+      return
+    }
+    if (outcome.overwritten > 0) {
+      setPendingColorApply({ grade, overwritten: outcome.overwritten })
+      return
+    }
+    commitColorApply(grade)
+  }
+
+  /** 真正写进时间轴（确认后走同一段）：数字按**当下**的文档重算，不沿用确认前的快照。 */
+  const commitColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    setPendingColorApply(undefined)
+    if (outcome.changed === 0) return
+    // 先留一份撤销快照：整集改动面大，只在界面上给一次回退机会
+    setColorUndo(timeline.tracks)
+    setTimeline(current => current === undefined ? current : { ...current, tracks: [...outcome.tracks] })
+    setTimelineState('dirty')
+    // 字幕/音频片段不参与调色，改了几条、跳过几条都要如实说（`skipped` 不藏着）
+    const base = (grade === undefined ? t('colorClearDone') : t('colorApplyDone')).replace('{n}', String(outcome.changed))
+    setNotice({
+      text: outcome.skipped === 0 ? base : `${base} · ${t('colorSkipped').replace('{n}', String(outcome.skipped))}`,
+      tone: 'info',
+    })
+  }
   /** `P1-5`：时间轴片段「回开画布」的定位请求（revision 自增触发一次）。 */
   const [focusNodeRequest, setFocusNodeRequest] = useState<{ readonly nodeId: string; readonly revision: number } | undefined>(undefined)
   /** `P1-5`：节点重跑后的「可更新」提示条是否展开。 */
@@ -7154,17 +7205,56 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     />
                                     {inspTrack.kind === 'video'
                                       ? (
-                                        <ClipColorEditor
-                                          color={inspClip.color}
-                                          t={t}
-                                          onChange={next => {
-                                            claim()
-                                            patchClip(inspTrack.id, inspClip.id, item => ({
-                                              ...item,
-                                              ...next === undefined ? { color: undefined } : { color: next },
-                                            }))
-                                          }}
-                                        />
+                                        <>
+                                          <ClipColorEditor
+                                            color={inspClip.color}
+                                            t={t}
+                                            onChange={next => {
+                                              claim()
+                                              patchClip(inspTrack.id, inspClip.id, item => ({
+                                                ...item,
+                                                ...next === undefined ? { color: undefined } : { color: next },
+                                              }))
+                                            }}
+                                          />
+                                          {/* `F-65` 整集套用：把这一档写到本集所有视频片段，或整集清除。
+                                              会覆盖别人的手调时先确认，不静默抹掉。 */}
+                                          <div className="iv-add-row" data-timeline-color-episode="true">
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-apply-episode="true"
+                                              disabled={inspClip.color === undefined}
+                                              title={t('colorApplyEpisodeHint')}
+                                              onClick={() => { requestColorApply(inspClip.color) }}>
+                                              <Icon name="layers" size={11} />{t('colorApplyEpisode')}
+                                            </button>
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-clear-episode="true"
+                                              title={t('colorClearEpisodeHint')}
+                                              onClick={() => { requestColorApply(undefined) }}>
+                                              <Icon name="trash" size={11} />{t('colorClearEpisode')}
+                                            </button>
+                                          </div>
+                                          {pendingColorApply === undefined
+                                            ? null
+                                            : (
+                                              <div className="iv-add-row" data-timeline-color-confirm="true">
+                                                <span className="iv-hint" data-timeline-color-confirm-text="true">
+                                                  {(pendingColorApply.grade === undefined ? t('colorClearConfirm') : t('colorApplyConfirm'))
+                                                    .replace('{n}', String(pendingColorApply.overwritten))}
+                                                </span>
+                                                <button type="button" className="iv-btn iv-btn--sm"
+                                                  data-timeline-color-confirm-apply="true"
+                                                  onClick={() => { commitColorApply(pendingColorApply.grade) }}>
+                                                  {t('colorApplyConfirmGo')}
+                                                </button>
+                                                <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                                  data-timeline-color-confirm-cancel="true"
+                                                  onClick={() => { setPendingColorApply(undefined) }}>
+                                                  {t('cancel')}
+                                                </button>
+                                              </div>
+                                            )}
+                                        </>
                                       )
                                       : null}
                                   </div>
@@ -7837,6 +7927,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             })
                             setSelectedClipId(clip.id)
                             setClipUndo(undefined)
+                          }}>
+                          {t('timelineUndo')}
+                        </button>
+                      </p>
+                    )}
+                  {colorUndo === undefined
+                    ? null
+                    : (
+                      <p className="iv-notice" role="status" data-timeline-color-undo="true">
+                        {t('colorUndoHint')}
+                        <button type="button" className="iv-btn iv-btn--sm" data-timeline-color-undo-button="true"
+                          onClick={() => {
+                            const snapshot = colorUndo
+                            setTimeline(current => current === undefined ? current : { ...current, tracks: snapshot })
+                            setTimelineState('dirty')
+                            setColorUndo(undefined)
                           }}>
                           {t('timelineUndo')}
                         </button>

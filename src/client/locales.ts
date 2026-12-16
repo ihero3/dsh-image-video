@@ -1167,6 +1167,19 @@ export type WorkbenchLocaleKey =
   | 'preflightFailed'
   | 'preflightQcNone'
   | 'preflightJump'
+  | 'colorApplyEpisode'
+  | 'colorApplyEpisodeHint'
+  | 'colorClearEpisode'
+  | 'colorClearEpisodeHint'
+  | 'colorApplyConfirm'
+  | 'colorClearConfirm'
+  | 'colorApplyConfirmGo'
+  | 'colorApplyDone'
+  | 'colorClearDone'
+  | 'colorApplyNone'
+  | 'colorClearNone'
+  | 'colorSkipped'
+  | 'colorUndoHint'
   | 'voiceEnhance'
   | 'voiceEnhanceHint'
   | 'voiceEnhanceOff'
@@ -3112,6 +3125,19 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   preflightFailed: 'Pre-export check failed',
   preflightQcNone: 'No black frames, long silences or clipping found',
   preflightJump: 'Jump the playhead to this problem',
+  colorApplyEpisode: 'Apply to episode',
+  colorApplyEpisodeHint: 'Write this clip\'s grade onto every video clip in this timeline (subtitle and audio clips are untouched)',
+  colorClearEpisode: 'Clear episode grade',
+  colorClearEpisodeHint: 'Remove the grade from every video clip in this timeline',
+  colorApplyConfirm: 'This overwrites the grade on {n} clips — apply anyway?',
+  colorClearConfirm: 'This clears the grade on {n} clips — continue?',
+  colorApplyConfirmGo: 'Apply anyway',
+  colorApplyDone: 'Applied the grade to {n} clip(s)',
+  colorClearDone: 'Cleared the grade on {n} clip(s)',
+  colorApplyNone: 'No video clip needs this grade',
+  colorClearNone: 'No clip in this episode has a grade',
+  colorSkipped: '{n} subtitle/audio clip(s) untouched',
+  colorUndoHint: 'Episode grade changed',
   voiceEnhance: 'Voice enhance',
   voiceEnhanceHint: 'One-tap chain for narration / dialogue tracks: high-pass, denoise, de-ess, 3kHz lift and compression (fixed preset)',
   voiceEnhanceOff: 'Off',
@@ -5011,6 +5037,19 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   preflightFailed: '导出前检查失败',
   preflightQcNone: '没发现黑屏、长静音或削波',
   preflightJump: '把播放头跳到这个问题',
+  colorApplyEpisode: '套用到整集',
+  colorApplyEpisodeHint: '把当前片段的调色写到本集所有视频片段（字幕/音频轨不动）',
+  colorClearEpisode: '清除整集调色',
+  colorClearEpisodeHint: '移除本集所有视频片段的调色',
+  colorApplyConfirm: '会覆盖 {n} 个片段已有的调色，确认套用？',
+  colorClearConfirm: '将清除 {n} 个片段的调色，确认？',
+  colorApplyConfirmGo: '仍然套用',
+  colorApplyDone: '已套用到 {n} 个片段',
+  colorClearDone: '已清除 {n} 个片段的调色',
+  colorApplyNone: '整集没有需要套用的视频片段',
+  colorClearNone: '整集没有片段设过调色',
+  colorSkipped: '{n} 条字幕/音频片段未动',
+  colorUndoHint: '整集调色已改',
   voiceEnhance: '人声增强',
   voiceEnhanceHint: '旁白 / 对白轨一键处理：高通 + 降噪 + 齿音抑制 + 3kHz 提升 + 压缩，参数全部内置',
   voiceEnhanceOff: '关',
