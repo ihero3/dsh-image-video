@@ -343,15 +343,15 @@ export interface StoryboardInput {
 /**
  * 校验集标题。
  * @param value - 原始输入；缺省时按集号生成默认标题。
- * @param no - 集号，用于默认标题。
+ * @param no - 集号（0 起），默认标题按界面口径显示 no+1。
  * @returns 去空白后的标题。
  * @throws {Error} 非字符串、为空或超长时。
  */
 export function normalizeEpisodeTitle(value: unknown, no: number): string {
-  if (value === undefined || value === null || value === '') return `第${no}集`
+  if (value === undefined || value === null || value === '') return `第${no + 1}集`
   if (typeof value !== 'string') throw new Error('集标题必须是字符串')
   const title = value.trim()
-  if (title === '') return `第${no}集`
+  if (title === '') return `第${no + 1}集`
   if (title.length > MAX_EPISODE_TITLE_LENGTH) {
     throw new Error(`集标题最多 ${MAX_EPISODE_TITLE_LENGTH} 个字符（收到 ${title.length}）`)
   }

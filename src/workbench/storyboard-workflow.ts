@@ -207,7 +207,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord, ratio?: string): Ep
 
   return {
     id: episodeWorkflowId(episode.id),
-    name: `第${episode.no}集 分镜`,
+    name: `第${episode.no + 1}集 分镜`,
     nodes,
     edges,
   }

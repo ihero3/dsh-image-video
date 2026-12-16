@@ -1443,7 +1443,7 @@ export function fakeApi(options: {
       const no = episodeRecords.filter(episode => episode.projectId === input.projectId).length + 1
       const created: EpisodeRecord = {
         schemaVersion: 1, id: `ep-import-${episodeRecords.length + 1}`, projectId: input.projectId, no,
-        title: parsed.episode?.title ?? `第${no}集`,
+        title: parsed.episode?.title ?? `第${no + 1}集`,
         script: { text: parsed.episode?.script ?? '', updatedAt: '2026-11-09T00:00:00.000Z' },
         segments: [], storyboards: [], resourceRefs: [], assetRefs: [],
         createdAt: '2026-11-09T00:00:00.000Z', updatedAt: '2026-11-09T00:00:00.000Z',

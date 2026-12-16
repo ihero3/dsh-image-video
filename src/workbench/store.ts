@@ -704,7 +704,7 @@ export class WorkbenchStore {
     const siblings = document.episodes.filter(episode => episode.projectId === input.projectId)
     const fallback = siblings.length === 0 ? FIRST_EPISODE_NO : Math.max(...siblings.map(episode => episode.no)) + 1
     const no = normalizeEpisodeNo(fallback, fallback)
-    if (siblings.some(episode => episode.no === no)) throw new Error(`第${no}集已存在，无法导入`)
+    if (siblings.some(episode => episode.no === no)) throw new Error(`第${no + 1}集已存在，无法导入`)
     const result = buildImportedEpisode({
       manifest: input.manifest, projectId: input.projectId, no, stamp: this.now().toISOString(),
     })
@@ -1372,7 +1372,7 @@ export class WorkbenchStore {
       ? FIRST_EPISODE_NO
       : Math.max(...siblings.map(episode => episode.no)) + 1
     const no = normalizeEpisodeNo(input.no, nextNo)
-    if (siblings.some(episode => episode.no === no)) throw new Error(`第${no}集已存在`)
+    if (siblings.some(episode => episode.no === no)) throw new Error(`第${no + 1}集已存在`)
     const stamp = this.now().toISOString()
     const card = normalizeEpisodeCard(input.card)
     const episode: EpisodeRecord = {
@@ -1411,13 +1411,15 @@ export class WorkbenchStore {
       const clash = document.episodes.some(episode => (
         episode.projectId === current.projectId && episode.id !== current.id && episode.no === no
       ))
-      if (clash) throw new Error(`第${no}集已存在`)
+      if (clash) throw new Error(`第${no + 1}集已存在`)
     }
     const stamp = this.now().toISOString()
     const remark = patch.remark === undefined ? undefined : normalizeRemark(patch.remark)
     const card = patch.card === undefined ? undefined : normalizeEpisodeCard(patch.card)
+    // 旧默认标题「第0集」与新版「第1集」都视为可随集号改写的默认标题，避免存量集卡住。
+    const isDefaultTitle = current.title === `第${current.no}集` || current.title === `第${current.no + 1}集`
     const title = patch.title === undefined
-      ? current.title === `第${current.no}集` && no !== current.no ? `第${no}集` : current.title
+      ? isDefaultTitle && no !== current.no ? `第${no + 1}集` : current.title
       : normalizeEpisodeTitle(patch.title, no)
     const updated: EpisodeRecord = {
       ...current,
@@ -1445,7 +1447,7 @@ export class WorkbenchStore {
     const current = this.findEpisode(document, episodeId)
     const related = document.tasks.filter(task => task.episodeId === episodeId)
     if (related.length > 0 && !force) {
-      throw new Error(`第${current.no}集有 ${related.length} 个关联任务；确认后请传 force`)
+      throw new Error(`第${current.no + 1}集有 ${related.length} 个关联任务；确认后请传 force`)
     }
     document.episodes = document.episodes.filter(episode => episode.id !== episodeId)
     // 任务账本是历史记录：保留任务，只清掉悬空的集归属，避免按已删除的集继续筛选。
@@ -1472,7 +1474,9 @@ export class WorkbenchStore {
       return {
         ...episode,
         no,
-        title: episode.title === `第${episode.no}集` ? `第${no}集` : episode.title,
+        title: episode.title === `第${episode.no}集` || episode.title === `第${episode.no + 1}集`
+          ? `第${no + 1}集`
+          : episode.title,
         updatedAt: stamp,
       }
     })
@@ -1693,7 +1697,7 @@ export class WorkbenchStore {
     const document = await this.load()
     const { episode } = this.findSegment(document, input.segmentId)
     if (input.episodeId !== undefined && input.episodeId !== episode.id) {
-      throw new Error(`分段属于第${episode.no}集，不能写入 ${input.episodeId}`)
+      throw new Error(`分段属于第${episode.no + 1}集，不能写入 ${input.episodeId}`)
     }
     const existing = input.id === undefined ? undefined : episode.storyboards.find(storyboard => storyboard.id === input.id)
     if (input.id !== undefined && existing === undefined) throw new Error(`未知的分镜：${input.id}`)

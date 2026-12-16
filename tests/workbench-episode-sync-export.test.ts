@@ -63,7 +63,7 @@ describe('buildEpisodeWorkflow', () => {
     const graph = buildEpisodeWorkflow(episode)
 
     expect(graph.id).toBe(episodeWorkflowId(episode.id))
-    expect(graph.name).toBe('第0集 分镜')
+    expect(graph.name).toBe('第1集 分镜')
     // 两镜：分镜 → 图 → 视频 ×2 + 预览
     expect(graph.nodes).toHaveLength(7)
     expect(graph.nodes.filter(node => node.kind === 'storyboard')).toHaveLength(2)

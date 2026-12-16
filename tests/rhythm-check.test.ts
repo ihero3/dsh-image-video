@@ -28,7 +28,7 @@ function makeEpisode(
     updatedAt: STAMP,
   }))
   return {
-    schemaVersion: 1, id: `ep-${no}`, projectId: 'prj-1', no, title: `第${no}集`,
+    schemaVersion: 1, id: `ep-${no}`, projectId: 'prj-1', no, title: `第${no + 1}集`,
     ...card === undefined ? {} : { card },
     script: { text: '正文', updatedAt: STAMP }, segments, storyboards, resourceRefs: [], assetRefs: [],
     createdAt: STAMP, updatedAt: STAMP,
