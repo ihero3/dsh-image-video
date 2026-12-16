@@ -41,6 +41,13 @@ describe('分镜结构化字段', () => {
     expect(shot?.finalPrompt).toBe('合成结果')
   })
 
+  it('机位角度落库不被规范化丢弃（短语点选后刷新还在）', () => {
+    const [shot] = normalizeShots([{ ...baseShot, angle: '  俯拍，机位略高于角色，压出弱势  ' }])
+    expect(shot?.angle).toBe('俯拍，机位略高于角色，压出弱势')
+    const [withoutAngle] = normalizeShots([baseShot])
+    expect(withoutAngle?.angle).toBeUndefined()
+  })
+
   it('单项超过 500 字直接拒绝，不静默截断', () => {
     expect(() => normalizeShots([{ ...baseShot, shotSize: 'x'.repeat(501) }])).toThrow(/景别最多/)
     expect(() => normalizeShots([{ ...baseShot, lighting: 42 }])).toThrow(/光照氛围必须是字符串/)

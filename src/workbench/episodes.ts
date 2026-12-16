@@ -730,6 +730,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const imageModel = normalizeOptionalId(entry.imageModel, '镜头图片模型')
     const videoModel = normalizeOptionalId(entry.videoModel, '镜头视频模型')
     const shotSize = normalizeShotMeta(entry.shotSize, '景别')
+    const angle = normalizeShotMeta(entry.angle, '机位角度')
     const lighting = normalizeShotMeta(entry.lighting, '光照氛围')
     const speaker = normalizeShotMeta(entry.speaker, '说话人')
     const dialogue = normalizeShotMeta(entry.dialogue, '对白/旁白')
@@ -756,6 +757,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...videoModel === undefined ? {} : { videoModel },
       refs: normalizeSegmentRefs(entry.refs),
       ...shotSize === '' ? {} : { shotSize },
+      ...angle === '' ? {} : { angle },
       ...lighting === '' ? {} : { lighting },
       ...speaker === '' ? {} : { speaker },
       ...dialogue === '' ? {} : { dialogue },
