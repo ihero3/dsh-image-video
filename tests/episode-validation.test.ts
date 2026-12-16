@@ -9,8 +9,10 @@ import {
   MAX_EPISODE_NO, MAX_EPISODE_REMARK_LENGTH, MAX_EPISODE_TITLE_LENGTH, MAX_SCRIPT_LENGTH,
   MAX_SEGMENT_DURATION_SEC, MAX_SEGMENT_PROMPT_LENGTH, applyReorder, distributeDurationToShots, nextOrder,
   normalizeEpisodeNo, normalizeEpisodeRefCategory, normalizeEpisodeTitle, normalizeOptionalId, normalizePromptText,
-  normalizeRemark, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs, normalizeShots, shotsDurationSec,
+  episodeDurationSec, normalizeRemark, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
+  normalizeShots, shotsDurationSec,
 } from '../src/workbench/episodes.ts'
+import type { SegmentRecord } from '../src/workbench/episodes.ts'
 
 describe('episode field validation', () => {
   it('derives the default title from the episode number', () => {
@@ -127,5 +129,18 @@ describe('episode field validation', () => {
       { id: 's1', order: 1, durationSec: 3, imagePrompt: '', videoPrompt: '', refs: [] },
       { id: 's2', order: 2, durationSec: 2, imagePrompt: '', videoPrompt: '', refs: [] },
     ])).toBe(5)
+  })
+
+  it('总时长默认全量累加，传入有镜头的段集合时排除 0 镜空段', () => {
+    const seg = (id: string, durationSec: number): SegmentRecord => ({
+      id, episodeId: 'ep-1', order: 1, durationSec, promptText: '', refs: [],
+    } as SegmentRecord)
+    const segments = [seg('a', 10), seg('b', 10), seg('c', 10), seg('empty', 30)]
+    // 不传集合：保持旧行为（全量），兼容尚无分镜信息的调用方
+    expect(episodeDurationSec(segments)).toBe(60)
+    // 传有镜头的段：空段不计入，与成片 / 时间轴口径一致
+    expect(episodeDurationSec(segments, new Set(['a', 'b', 'c']))).toBe(30)
+    expect(episodeDurationSec(segments, new Set(['a']))).toBe(10)
+    expect(episodeDurationSec(segments, new Set())).toBe(0)
   })
 })

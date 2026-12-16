@@ -223,8 +223,36 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       .toEqual(['30s', '60s', '180s'])
   })
 
-  it('keeps the episode total equal to the sum of all segment durations, including new segments', async () => {
-    const { host, view } = await renderWorkspace()
+  it('段级主按钮禁用时给出原因 title，可用时移除', async () => {
+    const { view } = await renderWorkspace()
+    // 默认夹具：段有提示词、无分镜 →「生成分镜脚本」可用无 title，
+    //「一键生成图片」禁用且解释原因
+    const plan = view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLButtonElement
+    const genImages = view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    expect(plan.disabled).toBe(false)
+    expect(plan.getAttribute('title')).toBeNull()
+    expect(genImages.disabled).toBe(true)
+    expect(genImages.getAttribute('title')).toBeTruthy()
+    view.unmount()
+
+    // 造出分镜后「一键生成图片」可用，title 撤掉
+    const withShots = await renderWorkspace({ storyboards: [storyboard('seg-1', [shot('shot-1', 1)])] })
+    const genEnabled = withShots.view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    await waitFor(() => { expect(genEnabled.disabled).toBe(false) })
+    expect(genEnabled.getAttribute('title')).toBeNull()
+    withShots.view.unmount()
+
+    // 提示词为空的段：「生成分镜脚本」禁用且解释原因
+    const noPrompt = await renderWorkspace({ segments: [segment('seg-empty', 1, { promptText: '' })] })
+    const planDisabled = noPrompt.view.container.querySelector('[data-segment-plan="seg-empty"]') as HTMLButtonElement
+    expect(planDisabled.disabled).toBe(true)
+    expect(planDisabled.getAttribute('title')).toBeTruthy()
+  })
+
+  it('总时长只累加有镜头的段，新增的空段不计入', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
     const total = () => Number((view.container.querySelector('[data-episode-duration]') as HTMLElement)
       .getAttribute('data-episode-total-seconds'))
     expect(total()).toBe(5)
@@ -232,10 +260,11 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.click(view.container.querySelector('[data-segment-duration="60"]') as HTMLElement)
     await waitFor(() => { expect(total()).toBe(60) })
 
+    // 新段是空段（0 镜），不该把它的 30s 算进总时长，否则又和成片 / 时间轴对不上
     fireEvent.click(view.container.querySelector('[data-segment-add]') as HTMLElement)
     await waitFor(() => {
-      const durations = host.episodes[0]?.segments.map(candidate => candidate.durationSec) ?? []
-      expect(total()).toBe(durations.reduce((sum, value) => sum + value, 0))
+      expect(host.episodes[0]?.segments).toHaveLength(2)
+      expect(total()).toBe(60)
     })
   })
 

@@ -784,8 +784,22 @@ export function normalizeShots(value: unknown): ShotRecord[] {
  * @param segments - 分段列表。
  * @returns 秒数。
  */
-export function episodeDurationSec(segments: readonly SegmentRecord[]): number {
-  return segments.reduce((total, segment) => total + segment.durationSec, 0)
+/**
+ * 一集所有分段的设定时长之和（秒）。
+ *
+ * @param segments - 分段列表。
+ * @param activeSegmentIds - 可选：只统计这些段（有镜头的段）。空段（0 镜）不计入，
+ *   因为成片里不会有它的画面，把它算进去会让顶部「总时长」和时间轴 / 成片对不上。
+ *   不传时保持旧行为（全量累加），供尚无分镜信息的调用方使用。
+ */
+export function episodeDurationSec(
+  segments: readonly SegmentRecord[],
+  activeSegmentIds?: ReadonlySet<string>,
+): number {
+  return segments.reduce(
+    (total, segment) => total + (activeSegmentIds === undefined || activeSegmentIds.has(segment.id) ? segment.durationSec : 0),
+    0,
+  )
 }
 
 /** 一组分镜的时长之和。 */

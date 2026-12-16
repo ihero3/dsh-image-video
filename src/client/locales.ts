@@ -291,6 +291,7 @@ export type WorkbenchLocaleKey =
   | 'healthFailed'
   | 'panePlanned'
   | 'newProject'
+  | 'createNeedsName'
   | 'projectNamePlaceholder'
   | 'create'
   | 'remove'
@@ -1011,6 +1012,8 @@ export type WorkbenchLocaleKey =
   | 'segmentRemoveFailed'
   | 'segmentStoryboardPlan'
   | 'segmentStoryboardNone'
+  | 'segmentPlanDisabledHint'
+  | 'segmentGenImagesDisabledHint'
   | 'storyboardSave'
   | 'shotName'
   | 'shotGenerateImage'
@@ -2280,6 +2283,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   healthFailed: 'Host unavailable',
   panePlanned: 'Not runnable yet — planned for a later phase',
   newProject: 'New series',
+  createNeedsName: 'Enter a series name first.',
   projectNamePlaceholder: 'Series name',
   create: 'Create',
   remove: 'Remove',
@@ -2637,7 +2641,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   removeIrreversible: 'This cannot be undone.',
   removeConfirmYes: 'Delete',
   removeConfirmNo: 'Cancel',
-  dupeSeriesBadge: '{n} duplicates',
+  dupeSeriesBadge: '{groups} groups · {n} series',
   dupeSeriesHint: 'Several series share the same name. Merge them before you lose track of which one holds your shots.',
   dupeSeriesMerge: 'Merge duplicates',
   dupeSeriesMergeTitle: 'Merge series named "{name}"',
@@ -2970,7 +2974,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: 'No usable reference image in these refs',
   shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
   shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
-  shotPromptSubjectsHint: 'Shot prompt will include {n} linked resource description(s)',
+  shotPromptSubjectsHint: 'Shot prompt will include {n} linked resource text description(s) (names / notes, not images)',
   shotPromptSubjectsTitle: 'Linked resource names and notes are appended to the shot prompt; video stays on your video prompt',
   shotMultiRoleRoles: 'Multiple characters in this shot: {names}',
   shotMultiRoleHint: 'Several characters\' reference images compete here. Generation still runs; consider keeping one lead per shot and letting the others appear without a reference.',
@@ -3011,6 +3015,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRemoveFailed: 'Could not delete the segment',
   segmentStoryboardPlan: 'Generate storyboard',
   segmentStoryboardNone: 'No storyboard yet — generate one from this segment’s prompt.',
+  segmentPlanDisabledHint: 'Add this segment’s prompt first, then generate the storyboard.',
+  segmentGenImagesDisabledHint: 'Generate the storyboard for this segment first, then you can generate images for its shots.',
   storyboardSave: 'Save storyboard',
   shotName: 'Shot {n}',
   shotGenerateImage: 'Generate image',
@@ -4234,6 +4240,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   healthFailed: '宿主未就绪',
   panePlanned: '暂不可运行——排在后续阶段',
   newProject: '新建剧集',
+  createNeedsName: '先填一个剧集名称，才能创建。',
   projectNamePlaceholder: '剧集名称',
   create: '创建',
   remove: '删除',
@@ -4591,7 +4598,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   removeIrreversible: '此操作不可恢复。',
   removeConfirmYes: '确认删除',
   removeConfirmNo: '取消',
-  dupeSeriesBadge: '{n} 个重名',
+  dupeSeriesBadge: '{groups} 组重名 · 共 {n} 个',
   dupeSeriesHint: '有多个剧集同名。先合并去重，免得分不清哪一集装着你改过的分镜。',
   dupeSeriesMerge: '合并去重',
   dupeSeriesMergeTitle: '合并同名剧集「{name}」',
@@ -4923,7 +4930,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: '这些引用里没有可用的参考图',
   shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
   shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
-  shotPromptSubjectsHint: '分镜提示词将拼入 {n} 条引用资源描述',
+  shotPromptSubjectsHint: '分镜提示词将拼入 {n} 条引用资源的文字描述（名称 / 备注，不是图片）',
   shotPromptSubjectsTitle: '引用资源的名称与备注会拼进分镜提示词；视频仍按视频提示词生成',
   shotMultiRoleRoles: '同镜有多个角色：{names}',
   shotMultiRoleHint: '多个角色的参考图会互相竞争。生成照常执行；建议每镜只留一个主角带参考图，其他角色靠提示词出现。',
@@ -4964,6 +4971,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRemoveFailed: '删除分段失败',
   segmentStoryboardPlan: '生成分镜脚本',
   segmentStoryboardNone: '还没有分镜——用本段提示词生成一份。',
+  segmentPlanDisabledHint: '先填本段的分段提示词，再生成分镜脚本。',
+  segmentGenImagesDisabledHint: '先为本段生成分镜脚本，有了镜头后才能一键生成图片。',
   storyboardSave: '保存分镜',
   shotName: '镜头 {n}',
   shotGenerateImage: '生成图片',

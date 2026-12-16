@@ -1955,6 +1955,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             className={`iv-btn iv-btn--action iv-btn--action--${planEmphasis}${planningId === segment.id ? ' iv-btn--busy' : ''}`}
             data-segment-plan={segment.id}
             aria-busy={planningId === segment.id ? 'true' : undefined}
+            title={cleanPrompt.trim() === '' ? t('segmentPlanDisabledHint') : undefined}
             disabled={planningId === segment.id || busy || cleanPrompt.trim() === ''}
             onClick={() => { void planSegment(segment) }}
           >
@@ -1965,6 +1966,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             type="button"
             className="iv-btn iv-btn--action iv-btn--action--soft"
             data-segment-generate-all-images={segment.id}
+            title={storyboard === undefined || storyboard.shots.length === 0 ? t('segmentGenImagesDisabledHint') : undefined}
             disabled={busy || generatingAll !== undefined || storyboard === undefined || storyboard.shots.length === 0}
             onClick={() => { void generateAllShots(segment, 'image') }}
           >
@@ -2684,12 +2686,16 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     })()
   }
 
+  // 总时长只累加有镜头的段：0 镜的空段不会有画面，算进去会和成片 / 时间轴对不上。
+  const segmentsWithShots = new Set(storyboards.filter(storyboard => storyboard.shots.length > 0).map(storyboard => storyboard.segmentId))
+  const episodeTotalSec = episodeDurationSec(segments, segmentsWithShots)
+
   return (
     <section className="iv-sb" data-episode-workspace={episode.id}>
       <div className="iv-sb-head" data-episode-status="true">
         {episodePicker}
-        <span className="iv-meta" data-episode-duration="true" data-episode-total-seconds={episodeDurationSec(segments)}>
-          {t('episodeTotalDuration').replace('{n}', String(episodeDurationSec(segments)))}
+        <span className="iv-meta" data-episode-duration="true" data-episode-total-seconds={episodeTotalSec}>
+          {t('episodeTotalDuration').replace('{n}', String(episodeTotalSec))}
         </span>
         {/* 同步 / 导出 / 导入：从底栏搬到头部；同步是高频动作，直接外露不藏进折叠菜单 */}
         <div className="iv-row iv-sb-head-actions" data-episode-actions="true">

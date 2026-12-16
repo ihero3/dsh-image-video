@@ -4564,7 +4564,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               onClick={() => setDupeOpen(true)}
             >
               {t('dupeSeriesMerge')}
-              <span className="iv-dupe-badge">{t('dupeSeriesBadge').replace('{n}', String(dupeGroups.length))}</span>
+              <span className="iv-dupe-badge">{t('dupeSeriesBadge')
+                .replace('{groups}', String(dupeGroups.length))
+                .replace('{n}', String(dupeGroups.reduce((sum, group) => sum + group.projects.length, 0)))}</span>
             </button>
           )}
           {activeProject === undefined || renaming ? null : (
@@ -4627,6 +4629,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button
               type="button"
               className={`iv-btn iv-btn--sm${name.trim().length > 0 ? ' iv-btn--acc' : ''}`}
+              title={name.trim().length === 0 ? t('createNeedsName') : undefined}
               disabled={busy || name.trim().length === 0}
               onClick={() => {
                 void run(async () => {
