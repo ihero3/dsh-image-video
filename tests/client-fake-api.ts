@@ -726,6 +726,7 @@ export function fakeApi(options: {
       const created: EpisodeRecord = {
         schemaVersion: 1, id: `ep-${episodeRecords.length + 1}`, projectId, no,
         title: (input?.title as string | undefined) ?? `Episode ${no}`,
+        ...input?.card === undefined ? {} : { card: input.card as EpisodeRecord['card'] },
         script: { text: '', updatedAt: '2026-11-09T00:00:00.000Z' },
         segments: [], storyboards: [], resourceRefs: [], assetRefs: [],
         createdAt: '2026-11-09T00:00:00.000Z', updatedAt: '2026-11-09T00:00:00.000Z',

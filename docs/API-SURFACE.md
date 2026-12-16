@@ -247,7 +247,7 @@
 | 端点 | 参数 | 返回 |
 | --- | --- | --- |
 | `episodes/list` | `{projectId}` | `{episodes}`（空剧集首次访问自动补建第 0 集） |
-| `episodes/create` | `{projectId,title?,no?}` | `{episode}`（集号从 0 起，缺省取最大值 +1；冲突如实报错） |
+| `episodes/create` | `{projectId,title?,no?,card?}` | `{episode}`（集号从 0 起，缺省取最大值 +1；冲突如实报错；`card` 同 `episodes/update` 的分集表卡片口径，缺省无卡） |
 | `episodes/get` | `{id}` | `{episode}`（含剧本、分段、分镜与两类引用） |
 | `episodes/update` | `{id,no?,title?,remark?,card?,script?}` | `{episode}`（`no` 可改，按剧集内唯一校验；`script` 可传正文或 `{text}`；`remark:null` 清空备注；`card` 是分集表卡片 `{logline,goal?,conflict?,payoff?,hook?,paywall?}`——`logline` 必填、文本字段上限 200 字、`paywall` 只收布尔，传 `card:null` 清空卡片、不传则不动） |
 | `episodes/remove` | `{id,force?}` | `{removed}`（有归属任务时需 `force`；只删元引用，`outputs` 文件保留） |

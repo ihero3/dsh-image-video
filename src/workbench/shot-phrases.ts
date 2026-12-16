@@ -31,6 +31,16 @@ export const BLOCKING_PRESETS: readonly PhrasePreset[] = [
   { id: 'back-to-back', text: '背对背，同一水平线，各自朝外' },
 ] as const
 
+/** 机位角度短语：平视 / 俯拍 / 仰拍 / 过肩等，插进 `angle`（机位角度）字段。 */
+export const ANGLE_PRESETS: readonly PhrasePreset[] = [
+  { id: 'eye-level', text: '平视，视线与角色等高' },
+  { id: 'high-angle', text: '俯拍，机位略高于角色，压出弱势' },
+  { id: 'low-angle', text: '仰拍，机位低于角色，强化气场' },
+  { id: 'over-shoulder', text: '过肩机位，前景是角色肩背' },
+  { id: 'bird-eye', text: '鸟瞰俯视，交代空间关系' },
+  { id: 'dutch-angle', text: '轻微倾斜构图，制造不安' },
+] as const
+
 /** 镜头语言短语：焦段 / 光圈 / 质感，插进 `camera`（运镜）字段。 */
 export const LENS_LANGUAGE_PRESETS: readonly PhrasePreset[] = [
   { id: '35mm-shallow', text: '35mm 焦段，浅景深，背景柔和虚化' },

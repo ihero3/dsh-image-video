@@ -636,6 +636,47 @@ export type WorkbenchLocaleKey =
   | 'episodeNew'
   | 'episodeRename'
   | 'episodeRemove'
+  // P2：删除二次确认（写明连带数量 + 不可恢复）、重复剧集合并去重
+  | 'removeProjectConfirmTitle'
+  | 'removeProjectConfirmBody'
+  | 'removeEpisodeConfirmTitle'
+  | 'removeEpisodeConfirmBody'
+  | 'removeIrreversible'
+  | 'removeConfirmYes'
+  | 'removeConfirmNo'
+  | 'dupeSeriesBadge'
+  | 'dupeSeriesHint'
+  | 'dupeSeriesMerge'
+  | 'dupeSeriesMergeTitle'
+  | 'dupeSeriesMergeBody'
+  | 'dupeSeriesKeep'
+  | 'dupeSeriesMergeDone'
+  | 'dupeSeriesNoDupes'
+  // P3：输出目录常驻状态 + 未设置的后果提示
+  | 'outputDirChipUnset'
+  | 'outputDirChipSet'
+  | 'outputDirUnsetWarn'
+  | 'outputDirWarnStay'
+  | 'outputDirWarnEnter'
+  | 'outputDirDialogTitle'
+  | 'outputDirDialogHint'
+  // 导演2：生视频连续性检查（非阻断提示）
+  | 'continuityNoRef'
+  | 'continuityMultiRole'
+  | 'continuityRemind'
+  | 'continuityHint'
+  // 导演3：分镜节奏标记
+  | 'beatTagLabel'
+  | 'beatTagNone'
+  | 'beatTagHook'
+  | 'beatTagSuspense'
+  | 'beatTagTwist'
+  | 'beatTagClose'
+  | 'beatTagHint'
+  | 'rhythmMarkedCount'
+  | 'rhythmNoHook'
+  | 'rhythmNoClose'
+  | 'rhythmDistribution'
   | 'episodeResourcesSelected'
   | 'episodeResourcesAll'
   | 'episodeResourcesAllHint'
@@ -667,14 +708,10 @@ export type WorkbenchLocaleKey =
   | 'episodeOutlineTitle'
   | 'episodeOutlineHint'
   | 'episodeOutlineCount'
-  | 'episodeOutlineRowTitle'
   | 'episodeOutlineGenerate'
   | 'episodeOutlineGenerating'
-  | 'episodeOutlineEmpty'
-  | 'episodeOutlineMore'
-  | 'episodeOutlineExpand'
-  | 'episodeOutlineExpanded'
   | 'episodeOutlineGenerated'
+  | 'episodeOutlineEmptyRows'
   | 'episodeOutlineFailed'
   | 'episodeOutlineNoModel'
   | 'rhythmTitle'
@@ -1752,6 +1789,7 @@ export type WorkbenchLocaleKey =
   | 'shotViewCard'
   | 'shotViewTable'
   | 'shotFieldShotSize'
+  | 'shotFieldAngle'
   | 'shotFieldLighting'
   | 'shotFieldDialogue'
   | 'shotFieldSpeaker'
@@ -1760,7 +1798,10 @@ export type WorkbenchLocaleKey =
   | 'shotFieldBlocking'
   | 'shotFieldTrajectory'
   | 'shotBlockingPresets'
+  | 'shotAnglePresets'
   | 'shotLensPresets'
+  | 'shotApplyFields'
+  | 'shotApplyFieldsHint'
   | 'shotFieldFinalPrompt'
   | 'shotComposePrompt'
   | 'shotComposeDone'
@@ -2588,6 +2629,47 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeNew: 'New episode',
   episodeRename: 'Rename episode',
   episodeRemove: 'Delete episode',
+  // P2：删除二次确认 + 重复剧集合并去重
+  removeProjectConfirmTitle: 'Delete series "{name}"?',
+  removeProjectConfirmBody: 'This also removes {episodes} episode(s), {shots} shot(s) and {assets} registered asset(s).',
+  removeEpisodeConfirmTitle: 'Delete episode "{name}"?',
+  removeEpisodeConfirmBody: 'This also removes {segments} segment(s), {shots} shot(s) and {refs} asset reference(s) in it.',
+  removeIrreversible: 'This cannot be undone.',
+  removeConfirmYes: 'Delete',
+  removeConfirmNo: 'Cancel',
+  dupeSeriesBadge: '{n} duplicates',
+  dupeSeriesHint: 'Several series share the same name. Merge them before you lose track of which one holds your shots.',
+  dupeSeriesMerge: 'Merge duplicates',
+  dupeSeriesMergeTitle: 'Merge series named "{name}"',
+  dupeSeriesMergeBody: 'Keep one series; its episodes and assets stay. The other {n} are deleted. Review each series before merging.',
+  dupeSeriesKeep: 'Keep',
+  dupeSeriesMergeDone: 'Merged {n} duplicate series into "{name}"',
+  dupeSeriesNoDupes: 'No duplicate series names',
+  // P3：输出目录
+  outputDirChipUnset: 'Output folder not set',
+  outputDirChipSet: 'Output folder',
+  outputDirUnsetWarn: 'No output folder is set. Generated images and videos may fail to save, and finished-video export will fail. Set it before you start.',
+  outputDirWarnStay: 'Go set it',
+  outputDirWarnEnter: 'Enter anyway',
+  outputDirDialogTitle: 'Output folder',
+  outputDirDialogHint: 'The output folder comes from the host plugin setting outputsDir (default ./outputs). To change it, edit that plugin setting and restart the host — it cannot be changed at runtime from here.',
+  // 导演2：连续性检查
+  continuityNoRef: 'Character "{name}" has no reference image - cross-shot looks may drift.',
+  continuityMultiRole: 'Multiple roles ({names}) share this shot - competing references may break continuity.',
+  continuityRemind: 'Before generating, check that first/last frames show the same character, wardrobe and props stay consistent, and lighting matches across shots.',
+  continuityHint: 'Continuity check (advisory only, never blocks generation)',
+  // 导演3：节奏标记
+  beatTagLabel: 'Beat mark',
+  beatTagNone: 'None',
+  beatTagHook: 'Hook',
+  beatTagSuspense: 'Suspense',
+  beatTagTwist: 'Twist',
+  beatTagClose: 'Payoff',
+  beatTagHint: 'Mark the beat of each shot; the rhythm bar below shows the shape of the whole episode.',
+  rhythmMarkedCount: '{n} of {total} shots marked',
+  rhythmNoHook: 'No shot marked as Hook - the golden first 3 seconds need a hook.',
+  rhythmNoClose: 'No shot marked as Payoff - the ending needs a button / cliffhanger.',
+  rhythmDistribution: 'Rhythm map',
   episodeResourcesSelected: 'This episode',
   episodeResourcesAll: 'Series resources',
   episodeResourcesAllHint: 'Every resource registered in this series, including ones no episode uses yet — keep them here as spares.',
@@ -2607,8 +2689,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: 'Saving…',
   episodeScriptFailed: 'Save failed',
   episodeTotalDuration: '{n}s total',
-  episodeCardTitle: 'Episode card',
-  episodeCardHint: 'Lock the table before writing: a logline is required; goal, conflict, payoff and hook each say one concrete thing. Tick "Paywall" for the paid cliffhanger episode. Filled by the model on generation, editable here.',
+  episodeCardTitle: 'This episode card',
+  episodeCardHint: 'A logline is required; goal, conflict, payoff and hook each say one concrete thing. Tick "Paywall" for the paid cliffhanger episode. Filled by the model on generation, editable here.',
   episodeCardLogline: 'Logline',
   episodeCardGoal: 'Goal',
   episodeCardConflict: 'Conflict',
@@ -2617,16 +2699,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeCardPaywall: 'Paywall',
   episodeCardFailed: 'Failed to save the episode card',
   episodeOutlineTitle: 'Outline',
-  episodeOutlineHint: 'Step 1: turn the script or a one-line idea into a table (one row per episode). Edit rows, then expand each row into its own episode; nothing is written to the project before you expand.',
+  episodeOutlineHint: 'Turn the script or a one-line idea into an outline and create the episodes in one go (title + card). They show up in the episode dropdown right away; write each episode afterward.',
   episodeOutlineCount: 'Episodes (blank = auto)',
-  episodeOutlineRowTitle: 'Episode title',
-  episodeOutlineGenerate: 'Generate outline',
+  episodeOutlineGenerate: 'Generate & create',
   episodeOutlineGenerating: 'Generating…',
-  episodeOutlineEmpty: 'No outline yet. Generate one first, or fill the rows after generation.',
-  episodeOutlineMore: 'More fields',
-  episodeOutlineExpand: 'Expand into episode',
-  episodeOutlineExpanded: 'Expanded',
-  episodeOutlineGenerated: 'Outline ready — review the rows, then expand them one by one',
+  episodeOutlineGenerated: 'Created {n} episode(s) from the outline — switch in the dropdown above',
+  episodeOutlineEmptyRows: 'No usable rows in the outline — no episode was created',
+
   episodeOutlineFailed: 'Outline step failed',
   episodeOutlineNoModel: 'Pick a text model first',
   rhythmTitle: 'Rhythm check',
@@ -3548,6 +3627,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotViewCard: 'Cards',
   shotViewTable: 'Table',
   shotFieldShotSize: 'Shot size',
+  shotFieldAngle: 'Camera angle',
   shotFieldLighting: 'Lighting',
   shotFieldDialogue: 'Dialogue',
   shotFieldSpeaker: 'Speaker',
@@ -3556,7 +3636,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldBlocking: 'Character blocking',
   shotFieldTrajectory: 'Character trajectory',
   shotBlockingPresets: 'Blocking phrases',
+  shotAnglePresets: 'Angle phrases',
   shotLensPresets: 'Lens phrases',
+  shotApplyFields: 'Apply to all shots',
+  shotApplyFieldsHint: 'Copy this shot\'s shot size / angle / lighting / camera / blocking / trajectory to every shot in this segment (final prompts are recomputed).',
   shotFieldFinalPrompt: 'Final prompt',
   shotComposePrompt: 'Compose final prompt',
   shotComposeDone: 'Final prompt composed',
@@ -4500,6 +4583,47 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeNew: '新建集',
   episodeRename: '重命名集',
   episodeRemove: '删除集',
+  // P2：删除二次确认 + 重复剧集合并去重
+  removeProjectConfirmTitle: '删除剧集「{name}」？',
+  removeProjectConfirmBody: '将同时删除 {episodes} 集、{shots} 个分镜、{assets} 条已登记素材。',
+  removeEpisodeConfirmTitle: '删除第 {name} 集？',
+  removeEpisodeConfirmBody: '将同时删除本集 {segments} 段、{shots} 个分镜、{refs} 条素材引用。',
+  removeIrreversible: '此操作不可恢复。',
+  removeConfirmYes: '确认删除',
+  removeConfirmNo: '取消',
+  dupeSeriesBadge: '{n} 个重名',
+  dupeSeriesHint: '有多个剧集同名。先合并去重，免得分不清哪一集装着你改过的分镜。',
+  dupeSeriesMerge: '合并去重',
+  dupeSeriesMergeTitle: '合并同名剧集「{name}」',
+  dupeSeriesMergeBody: '保留其中一个剧集，其集数与素材保留；其余 {n} 个将被删除。合并前请先查看各剧集内容。',
+  dupeSeriesKeep: '保留',
+  dupeSeriesMergeDone: '已将 {n} 个重名剧集合并到「{name}」',
+  dupeSeriesNoDupes: '没有重名的剧集',
+  // P3：输出目录
+  outputDirChipUnset: '输出目录未设置',
+  outputDirChipSet: '输出目录',
+  outputDirUnsetWarn: '尚未设置输出目录。生成的图片与视频可能保存失败，成片导出一定会失败。建议先设置再开始创作。',
+  outputDirWarnStay: '去设置',
+  outputDirWarnEnter: '仍然进入',
+  outputDirDialogTitle: '输出目录',
+  outputDirDialogHint: '输出目录来自宿主插件配置 outputsDir（默认 ./outputs）。要更换请修改该插件配置并重启宿主，工作台运行时无法即时修改。',
+  // 导演2：连续性检查
+  continuityNoRef: '角色「{name}」没有参考图——跨镜头长相容易漂。',
+  continuityMultiRole: '本镜有多个角色（{names}）——多张参考图互相竞争，容易穿帮。',
+  continuityRemind: '生成前请核对：首尾帧是否为同一角色、服装道具是否连贯、场景光线是否接续。',
+  continuityHint: '连续性检查（仅提示，绝不阻断生成）',
+  // 导演3：节奏标记
+  beatTagLabel: '节奏标记',
+  beatTagNone: '无',
+  beatTagHook: '钩子',
+  beatTagSuspense: '悬念',
+  beatTagTwist: '反转',
+  beatTagClose: '收束',
+  beatTagHint: '给每个镜头标上节奏点，下方节奏带会显示整集的节奏形状。',
+  rhythmMarkedCount: '{total} 镜中已标 {n} 镜',
+  rhythmNoHook: '没有镜头标为「钩子」——黄金前 3 秒需要钩子。',
+  rhythmNoClose: '没有镜头标为「收束」——结尾需要留扣子或落点。',
+  rhythmDistribution: '节奏分布',
   episodeResourcesSelected: '本集已选',
   episodeResourcesAll: '剧集资源',
   episodeResourcesAllHint: '本剧所有集登记过的资源；哪怕当前没有集用到，也留在这里备用。',
@@ -4519,8 +4643,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: '保存中…',
   episodeScriptFailed: '保存失败',
   episodeTotalDuration: '总时长 {n} 秒',
-  episodeCardTitle: '分集表',
-  episodeCardHint: '先定表再写正文：一句话梗概必填，目标 / 核心矛盾 / 爽点兑现 / 集尾钩子各写一件具体的事。是付费卡点集就勾上「付费卡点」。生成时由模型填写，也可以在这里手改。',
+  episodeCardTitle: '本集编剧卡',
+  episodeCardHint: '一句话梗概必填，目标 / 核心矛盾 / 爽点兑现 / 集尾钩子各写一件具体的事。是付费卡点集就勾上「付费卡点」。生成时由模型填写，也可以在这里手改。',
   episodeCardLogline: '一句话梗概',
   episodeCardGoal: '本集目标',
   episodeCardConflict: '核心矛盾',
@@ -4528,17 +4652,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeCardHook: '集尾钩子',
   episodeCardPaywall: '付费卡点',
   episodeCardFailed: '分集表保存失败',
-  episodeOutlineTitle: '分集表（先定表）',
-  episodeOutlineHint: '第一步：把剧本或一句创意变成分集表（每集一行）。先改表，再逐行展开成集；没展开前不会写进工程。',
+  episodeOutlineTitle: '分集表',
+  episodeOutlineHint: '把剧本或一句创意变成分集表，一次建好对应各集（标题 + 梗概等卡片），建完就出现在顶部下拉框，可逐集继续写正文。',
   episodeOutlineCount: '集数（留空按剧情自动）',
-  episodeOutlineRowTitle: '集标题',
-  episodeOutlineGenerate: '生成分集表',
+  episodeOutlineGenerate: '生成并建集',
   episodeOutlineGenerating: '生成中…',
-  episodeOutlineEmpty: '还没有分集表：先点「生成分集表」，生成后可在下面逐行修改。',
-  episodeOutlineMore: '更多字段',
-  episodeOutlineExpand: '展开成本集',
-  episodeOutlineExpanded: '已展开',
-  episodeOutlineGenerated: '分集表已生成：确认每行内容后再逐集展开',
+  episodeOutlineGenerated: '已按分集表建好 {n} 集，可在顶部下拉框切换',
+  episodeOutlineEmptyRows: '分集表没有可用行，未建集',
   episodeOutlineFailed: '分集表操作失败',
   episodeOutlineNoModel: '请先选择一个文本模型',
   rhythmTitle: '节奏体检',
@@ -5343,6 +5463,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotViewCard: '卡片',
   shotViewTable: '表格',
   shotFieldShotSize: '景别',
+  shotFieldAngle: '机位角度',
   shotFieldLighting: '光照氛围',
   shotFieldDialogue: '对白/旁白',
   shotFieldSpeaker: '说话人',
@@ -5351,7 +5472,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldBlocking: '角色站位',
   shotFieldTrajectory: '角色轨迹',
   shotBlockingPresets: '站位短语',
+  shotAnglePresets: '机位角度短语',
   shotLensPresets: '镜头语言短语',
+  shotApplyFields: '应用到本段所有镜头',
+  shotApplyFieldsHint: '把本镜的景别 / 机位角度 / 光照 / 运镜 / 站位 / 轨迹复制到本段每一镜（最终提示词同步重算）。',
   shotFieldFinalPrompt: '最终提示词',
   shotComposePrompt: '合成最终提示词',
   shotComposeDone: '最终提示词已合成',

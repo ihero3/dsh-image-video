@@ -1,3 +1,22 @@
+## 调整：三级边界 / 分集表合并 / 输出目录 chip（2026-12-16）
+
+用户第二轮走查三项（边界不明显、两个「分集表」重复、输出目录点不动）落地。
+
+- **三级边界**：段与镜此前共用 `.iv-sb-shot` 的 13% 淡描边，叠一起分不出层级。改为每级一个描边锚点：集=外框 + 头部底线（`--iv-line-2`）、段=蓝色左色条 + 抬升面、镜=中性描边 + 序号圆点。`WORKBENCH_STYLE_VERSION` 升到 `2026-12-16.1`，深浅主题都走令牌。
+- **两个「分集表」合并**：此前「一键建集骨架」与「本集编剧卡」是两个同名折叠块。现并成一个 `<details>`：顶部是集数 + 生成并建集 + 导出编剧包，分隔线下是本集编剧卡（`data-episode-card-*` 契约不动，节奏体检 / 导出照读）。展开状态共用，`episodeCardTitle` 改「本集编剧卡」以区分。用户选的是「合并成一块」而非「改名 + 去重复集数」，故集数输入保留——建集数量与「生成设置·集数」是两条独立流程的参数。
+- **输出目录 chip 修复**：根因是 `Workbench` 组装 `HealthState` 时**漏拷 `facts.outputsDir`**（RPC 一直有返回），导致 chip 永远读空串、常亮「未设置」。补拷后显示宿主真实目录；chip 从 `<span>` 改 `<button>`，点开显示当前路径 + 「输出目录来自宿主插件配置 `outputsDir`、改后重启宿主」的说明。输出目录是启动配置、运行时无 setter，浮层不伪装成可即时生效的设置框。新增 `outputDirDialogTitle` / `outputDirDialogHint`（zh/en + 键三处同步）。
+- **验证**：typecheck 0 错；定向 vitest 全绿（`client-episode-workspace` 含合并块与生成即建集、`client-design-system` 含三级边界、`client-i18n`、`client-output-dir-chip`、`client-modern-theme`、`client-guide`）。按用户「一天一次全量」口径未跑全量；本轮未重编 lib、未重启宿主。
+
+## 调整：分集表生成即建集 + 镜头短语持久高亮（2026-12-16）
+
+用户走查三问（集/段是否重复、生成后下拉为何不变、短语是否单选）落地两项口径调整。
+
+- **生成即建集**：「分集表（先定表）」两步流程（生成草稿 → 逐行展开）改为一步——`episodes/outline` 拿到草稿后直接逐行 `createEpisode(projectId, {title, card})` 落库，建完刷新集列表并切到第一集，下拉框当场可见。仍只发生 outline 那一次文本调用，**展开不再调模型、零额外付费**；这一步只建「标题 + 卡片」，正文仍走逐集写剧本 / 分段。集/段不重复：集是发布 / 付费单位，段是集内场景，镜是段内镜头；此前看着重复是因为规则兜底按「场」把原文切成了集。草稿手改 / 逐行展开入口与相关 state 一并移除。
+- **宿主**：`episodes/create` 增加可选 `card` 透传（store 早已支持），一次建集即带卡片；四处同步见 `rpc.ts` / `api.ts`（`EpisodeInput` 原有字段）/ `docs/API-SURFACE.md` / 本条。旧载荷不带 `card` 时行为不变。
+- **短语高亮**：机位角度 / 站位 / 镜头语言三组 chip 按当前字段值是否含该短语挂 `.on`，形成持久选中反馈；点击仍走 `appendPhrase` **叠加**、不互斥（焦段 + 光圈 + 质感本就可共存）。
+- **文案**：`episodeOutlineTitle` 改「分集表」，生成按钮改「生成并建集」，新增 `episodeOutlineEmptyRows`（空草稿如实报错）；zh/en 与 WorkbenchLocaleKey 三处同步。
+- **验证**：两仓 typecheck 0 错；`client-episode-workspace` 定向通过（生成即建集 + 下拉刷新 + 短语高亮叠加），`client-i18n` 4/4、`host-episode-outline`、`rpc-contract-drift` 随改动核对。
+
 ## 新增：整集调色一键套用（P2，2026-12-16）
 
 调色此前是纯片段级字段（`TimelineClip.color`）：一集几十个 AI 镜头想统一成同一档暖色，得在检查器里一个个点。本轮补「把当前片段的调色一次写到本集所有视频片段」，以及整集清除。

@@ -105,6 +105,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--ghost:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-tx)}
 .iv .iv-btn--danger{background:transparent;border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);color:var(--iv-danger)}
 .iv .iv-btn--danger:hover:not(:disabled){background:var(--iv-danger-soft);border-color:var(--iv-danger)}
+/* P2 视觉区分：删除入口平时就带弱化红色，与改名(ghost)一眼可分；不会被顶栏 icon 弱化规则吞掉 */
+.iv .iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85;background:transparent}
+.iv .iv-proj>.iv-btn--danger-quiet,.iv .iv-episode>.iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85}
+.iv .iv-btn--danger-quiet:hover:not(:disabled){opacity:1;color:var(--iv-danger);background:var(--iv-danger-soft)}
 .iv .iv-input,.iv .iv-select{height:36px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:10px;background:var(--iv-panel);color:var(--iv-tx);font-size:13px;line-height:1.5}
 .iv .iv-input::placeholder{color:var(--iv-tx3);opacity:1}
 .iv .iv-input:hover,.iv .iv-select:hover{border-color:color-mix(in srgb,var(--iv-tx) 30%,transparent)}

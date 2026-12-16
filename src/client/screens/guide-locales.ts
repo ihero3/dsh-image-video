@@ -36,6 +36,10 @@ export type GuideLocaleKey =
   | 'outputsDirLabel'
   | 'outputsUnset'
   | 'change'
+  | 'outputsSetDefault'
+  | 'outputsUnsetWarn'
+  | 'outputsWarnEnter'
+  | 'outputsWarnBack'
   | 'step3Title'
   | 'step3Desc'
   | 'imageModelLabel'
@@ -74,6 +78,10 @@ export const zh: Record<GuideLocaleKey, string> = {
   outputsDirLabel: '输出目录',
   outputsUnset: '未设置',
   change: '改',
+  outputsSetDefault: '用默认目录',
+  outputsUnsetWarn: '未设置输出目录：生成的图片 / 视频可能保存失败，成片导出一定会失败。建议先设置再开始创作。',
+  outputsWarnEnter: '仍然进入',
+  outputsWarnBack: '去设置',
 
   step3Title: '选默认模型与尺寸',
   step3Desc: '之后每次生成都从这里取默认值，随时可以在顶栏「参数条」里改。',
@@ -115,6 +123,10 @@ export const en: Record<GuideLocaleKey, string> = {
   outputsDirLabel: 'Outputs folder',
   outputsUnset: 'Not set',
   change: 'Change',
+  outputsSetDefault: 'Use default folder',
+  outputsUnsetWarn: 'No output folder is set. Generated images / videos may fail to save, and finished-video export will fail. Set it before you start.',
+  outputsWarnEnter: 'Enter anyway',
+  outputsWarnBack: 'Go set it',
 
   step3Title: 'Pick default model and size',
   step3Desc: 'Every generation starts from these defaults; the parameter strip in the header can override them anytime.',

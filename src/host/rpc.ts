@@ -3101,6 +3101,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         episode: await deps.store.createEpisode(text(payload, 'projectId'), {
           ...field(payload, 'no') === undefined ? {} : { no: field(payload, 'no') },
           ...field(payload, 'title') === undefined ? {} : { title: field(payload, 'title') },
+          ...field(payload, 'card') === undefined ? {} : { card: field(payload, 'card') },
         }),
       }
     case 'episodes/get':

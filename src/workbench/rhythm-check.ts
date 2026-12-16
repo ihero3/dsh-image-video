@@ -7,7 +7,37 @@
  *
  * @module dsh-image-video/workbench/rhythm-check
  */
-import type { EpisodeRecord, ShotRecord } from './episodes.ts'
+import type { BeatTag, EpisodeRecord, ShotRecord } from './episodes.ts'
+
+/** 一段分镜的节奏标记分布（导演3：结构化标记的可视化数据源）。 */
+export interface BeatTagSummary {
+  readonly marked: number
+  readonly total: number
+  readonly counts: Readonly<Record<BeatTag, number>>
+  readonly hasHook: boolean
+  readonly hasClose: boolean
+}
+
+/**
+ * 统计一段分镜里各节奏标记的出现次数。
+ * 纯计数，不判定好坏；是否提示由界面按 `hasHook` / `hasClose` 决定。
+ */
+export function beatTagSummary(shots: readonly { readonly beatTag?: BeatTag }[]): BeatTagSummary {
+  const counts: Record<BeatTag, number> = { hook: 0, suspense: 0, twist: 0, close: 0 }
+  let marked = 0
+  for (const shot of shots) {
+    if (shot.beatTag === undefined) continue
+    counts[shot.beatTag] += 1
+    marked += 1
+  }
+  return {
+    marked,
+    total: shots.length,
+    counts,
+    hasHook: counts.hook > 0,
+    hasClose: counts.close > 0,
+  }
+}
 
 /** 阈值单一真源：短剧单集约 1–3 分钟、15–30 镜、单镜 2–5 秒、黄金前 3 秒。 */
 export const RHYTHM_LIMITS = {

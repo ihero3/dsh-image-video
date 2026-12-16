@@ -28,7 +28,7 @@ import { mergeFramePrompts } from '../../workbench/frame-prompt.ts'
 import { activeShotTake, selectShotTake } from '../../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../../workbench/shot-refs.ts'
 import { composeShotPrompt } from '../../workbench/shot-prompt.ts'
-import { appendPhrase, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS } from '../../workbench/shot-phrases.ts'
+import { ANGLE_PRESETS, appendPhrase, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS } from '../../workbench/shot-phrases.ts'
 import { checkMultiRole } from '../../workbench/role-consistency.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
@@ -42,8 +42,7 @@ import type {
   EpisodeCardField, EpisodePlanCard, EpisodeRecord, SceneIntExt, SceneTimeOfDay,
   SegmentPatch, SegmentRecord, SegmentRef, ShotRecord, StoryboardRecord,
 } from '../../workbench/episodes.ts'
-import type { EpisodeOutlineItem } from '../../workbench/episode-plan.ts'
-import type { RhythmReport } from '../../workbench/rhythm-check.ts'
+import { beatTagSummary, type RhythmReport } from '../../workbench/rhythm-check.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { WorkbenchOptions } from '../../workbench-contract.ts'
 
@@ -137,10 +136,11 @@ const RESOURCE_REF_GROUPS: readonly { readonly kind: ResourceKind; readonly titl
 
 /** 分镜表结构化字段；卡片与表格视图共用同一组键（站位/轨迹/说话人）。 */
 const SHOT_META_FIELDS: readonly {
-  readonly key: 'shotSize' | 'lighting' | 'speaker' | 'dialogue' | 'sound' | 'camera' | 'blocking' | 'trajectory'
+  readonly key: 'shotSize' | 'angle' | 'lighting' | 'speaker' | 'dialogue' | 'sound' | 'camera' | 'blocking' | 'trajectory'
   readonly labelKey: WorkbenchLocaleKey
 }[] = [
   { key: 'shotSize', labelKey: 'shotFieldShotSize' },
+  { key: 'angle', labelKey: 'shotFieldAngle' },
   { key: 'lighting', labelKey: 'shotFieldLighting' },
   { key: 'speaker', labelKey: 'shotFieldSpeaker' },
   { key: 'dialogue', labelKey: 'shotFieldDialogue' },
@@ -161,6 +161,52 @@ const EPISODE_CARD_UI_FIELDS: readonly {
   { key: 'payoff', labelKey: 'episodeCardPayoff' },
   { key: 'hook', labelKey: 'episodeCardHook' },
 ]
+
+/**
+ * 导演3：节奏分布条。把本段每个镜头的节奏标记铺成一条可读的带：
+ * 一眼看出钩子落在第几镜、结尾有没有收束、哪些镜还没标。纯展示、不阻断、不写数据。
+ */
+function RhythmStrip({
+  shots, t,
+}: {
+  readonly shots: readonly ShotRecord[]
+  readonly t: (key: WorkbenchLocaleKey) => string
+}) {
+  if (shots.length === 0) return null
+  const summary = beatTagSummary(shots)
+  const marked = summary.marked
+  const hasHook = summary.hasHook
+  const hasClose = summary.hasClose
+  const tagTone: Record<NonNullable<ShotRecord['beatTag']>, string> = {
+    hook: 'hook', suspense: 'suspense', twist: 'twist', close: 'close',
+  }
+  const tagLabel: Record<NonNullable<ShotRecord['beatTag']>, string> = {
+    hook: t('beatTagHook'), suspense: t('beatTagSuspense'),
+    twist: t('beatTagTwist'), close: t('beatTagClose'),
+  }
+  return (
+    <div className="iv-rhythm-strip" data-rhythm-strip="true">
+      <div className="iv-rhythm-strip-head">
+        <span className="iv-micro">{t('rhythmDistribution')}</span>
+        <span className="iv-meta">{t('rhythmMarkedCount').replace('{n}', String(marked)).replace('{total}', String(shots.length))}</span>
+      </div>
+      <div className="iv-rhythm-cells" role="img" aria-label={t('rhythmDistribution')}>
+        {shots.map(shot => (
+          <span
+            key={shot.id}
+            className={`iv-rhythm-cell${shot.beatTag === undefined ? '' : ` iv-rhythm-cell--${tagTone[shot.beatTag]}`}`}
+            data-rhythm-cell={shot.id}
+            title={shot.beatTag === undefined ? t('beatTagNone') : tagLabel[shot.beatTag]}
+          >
+            {shot.order}
+          </span>
+        ))}
+      </div>
+      {hasHook ? null : <span className="iv-rhythm-warn">{t('rhythmNoHook')}</span>}
+      {hasClose ? null : <span className="iv-rhythm-warn">{t('rhythmNoClose')}</span>}
+    </div>
+  )
+}
 
 /**
  * 资源没有本地文件，只有挂过定妆照/基准图的才有图；`assetPaths` 为准，
@@ -578,21 +624,16 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set())
   /** 分集剧本默认折叠；分段为空（只有长剧本这一处编辑面）时自动展开。 */
   const [scriptOpen, setScriptOpen] = useState(() => episode.segments.length === 0)
-  /** 分集表：有内容就展开，没有就收起（生成过剧本的集直接能看到卡片）。 */
-  const [cardOpen, setCardOpen] = useState(() => episode.card !== undefined)
+  /** 分集表合并块：有卡片就展开，空集收起（生成/建集后能看到本集编剧卡）。 */
   const [cardDraft, setCardDraft] = useState<EpisodePlanCard>(() => episode.card ?? { logline: '' })
   /** 宿主最后确认过的分集表：失焦时只有真的改过才写盘。 */
   const cardSavedRef = useRef(JSON.stringify(episode.card ?? {}))
   const cardDraftRef = useRef<EpisodePlanCard>(episode.card ?? { logline: '' })
-  /** 步一分集表草稿：生成不落库，确认后逐行展开才写进工程。 */
-  const [outlineOpen, setOutlineOpen] = useState(false)
-  const [outlineDraft, setOutlineDraft] = useState<readonly EpisodeOutlineItem[]>([])
+  /** 分集表（合并块）：生成即建集 + 本集编剧卡共用一个展开状态。 */
+  const [outlineOpen, setOutlineOpen] = useState(() => episode.card !== undefined)
   const [outlineWarnings, setOutlineWarnings] = useState<readonly string[]>([])
   const [outlineBusy, setOutlineBusy] = useState(false)
   const [outlineCount, setOutlineCount] = useState('')
-  /** 单集目标时长（秒）：展开这一集时约束合计镜头时长，空串 = 不约束。 */
-  const [outlineTargetSec, setOutlineTargetSec] = useState('')
-  const [outlineExpanded, setOutlineExpanded] = useState<ReadonlySet<number>>(() => new Set())
   /** 节奏体检结果：null = 还没跑过；纯规则、零模型。 */
   const [rhythmReport, setRhythmReport] = useState<RhythmReport | null>(null)
   const [rhythmBusy, setRhythmBusy] = useState(false)
@@ -706,7 +747,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     if (switched) {
       setCollapsedIds(new Set())
       setSplitCountDraft('')
-      setCardOpen(episode.card !== undefined)
+      setOutlineOpen(episode.card !== undefined)
     }
     // 分集表随集切换 / 生成后刷新；用户正在输入时不覆盖本地草稿。
     const serverCard = episode.card ?? { logline: '' }
@@ -799,13 +840,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     })()
   }
 
-  /** 分集表行编辑：只改本地草稿，展开时才提交宿主。 */
-  const updateOutlineRow = (index: number, patch: { readonly title?: string, readonly card?: EpisodePlanCard }): void => {
-    setOutlineDraft(current => current.map((item, row) => row === index
-      ? { title: patch.title ?? item.title, card: patch.card ?? item.card }
-      : item))
-  }
-
   /** 文本模型前置检查：没选就提示并请求父级弹登录 / 选择。 */
   const requireTextModel = (): { readonly provider: string, readonly model: string } | undefined => {
     if (textModel !== undefined) return textModel
@@ -814,7 +848,10 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     return undefined
   }
 
-  /** 步一：生成分集表草稿（不落库，也不动现有集）。 */
+  /**
+   * 生成分集表即建集：outline 草稿不再停在界面手改，直接逐行 createEpisode(title + card) 落库。
+   * 只是复用已发生的那一次文本调用产出的卡片，不再调模型，零额外付费；建完刷新集列表并切到第一集。
+   */
   const generateOutline = (): void => {
     const model = requireTextModel()
     if (model === undefined) return
@@ -834,47 +871,23 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           model: model.model,
           ...defaults.skillId === undefined ? {} : { skillIds: [defaults.skillId] },
         })
-        setOutlineDraft(result.episodes)
+        const created: EpisodeRecord[] = []
+        for (const row of result.episodes) {
+          created.push(await api.createEpisode(projectId, { title: row.title, card: row.card }))
+        }
         setOutlineWarnings(result.warnings)
-        setOutlineExpanded(new Set())
         setOutlineOpen(true)
-        onNotice(t('episodeOutlineGenerated'), 'info')
+        if (created.length === 0) {
+          await onEpisodeChanged()
+          onNotice(`${t('episodeOutlineFailed')}：${t('episodeOutlineEmptyRows')}`, 'error')
+          return
+        }
+        await onEpisodeImported?.(created[0]!)
+        onNotice(t('episodeOutlineGenerated').replace('{n}', String(created.length)), 'info')
       } catch (error) {
         onNotice(`${t('episodeOutlineFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
       } finally {
         setOutlineBusy(false)
-      }
-    })()
-  }
-
-  /** 步二：把一行展开成本集（落库）；失败时恢复按钮，行内容不丢。 */
-  const expandOutlineRow = (index: number): void => {
-    const row = outlineDraft[index]
-    if (row === undefined || outlineExpanded.has(index)) return
-    const model = requireTextModel()
-    if (model === undefined) return
-    setOutlineExpanded(current => new Set(current).add(index))
-    const targetSec = outlineTargetSec.trim() === '' ? undefined : Number(outlineTargetSec)
-    void (async () => {
-      try {
-        const result = await api.expandEpisode({
-          projectId,
-          outline: row,
-          provider: model.provider,
-          model: model.model,
-          ...targetSec === undefined || !Number.isFinite(targetSec) ? {} : { episodeTargetSec: targetSec },
-          ...defaults.skillId === undefined ? {} : { skillIds: [defaults.skillId] },
-        })
-        result.warnings.forEach(warning => { onNotice(warning, 'info') })
-        await onEpisodeChanged()
-        onNotice(`${t('episodeOutlineExpanded')}：${result.episode.title}`, 'info')
-      } catch (error) {
-        setOutlineExpanded(current => {
-          const next = new Set(current)
-          next.delete(index)
-          return next
-        })
-        onNotice(`${t('episodeOutlineFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
       }
     })()
   }
@@ -1220,13 +1233,31 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             }
           }
           // 角色站位 / 轨迹是提示词的一部分：改动时同步重算最终提示词，供下游生成节点取用。
-          if (patch.blocking !== undefined || patch.trajectory !== undefined) {
+          if (patch.blocking !== undefined || patch.trajectory !== undefined || patch.angle !== undefined) {
             return { ...next, finalPrompt: composeFinalPrompt(next, GENERATED_FINAL_PROMPT_LABELS) }
           }
           return next
         }),
       }
       : storyboard)))
+  }
+
+  /**
+   * 导演1：把一镜的「四要素」（景别 / 机位角度 / 光照 / 运镜 / 站位 / 轨迹）复用到本段所有镜头。
+   * 只覆盖这六个结构化字段，不动提示词 / 时长 / 引用 / 逐秒帧；目标镜的最终提示词同步重算。
+   */
+  const applyShotFieldsToSegment = (segmentId: string, sourceShot: ShotRecord): void => {
+    const fields = {
+      shotSize: sourceShot.shotSize, angle: sourceShot.angle, lighting: sourceShot.lighting,
+      camera: sourceShot.camera, blocking: sourceShot.blocking, trajectory: sourceShot.trajectory,
+    }
+    updateStoryboard(segmentId, current => ({
+      ...current,
+      shots: current.shots.map(candidate => {
+        const merged = { ...candidate, ...fields }
+        return { ...merged, finalPrompt: composeFinalPrompt(merged, GENERATED_FINAL_PROMPT_LABELS) }
+      }),
+    }))
   }
 
   /** 本地改一组分镜后立即落库（镜头的增删移、引用调整）。 */
@@ -2129,6 +2160,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             )
             : (
             <div className="iv-sb-list" data-segment-storyboard={segment.id}>
+              {/* 导演3：节奏分布可视化——本段镜头的钩子/悬念/反转/收束标记一览 */}
+              <RhythmStrip shots={storyboard.shots} t={t} />
               {storyboard.shots.map(shot => {
                 const shotCollapsed = collapsedIds.has(shotKey(shot.id))
                 // 引用 → 参考图（`P1-4` 补全）：界面如实显示「这次会带几张、几条没带成」
@@ -2196,6 +2229,36 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                     </span>
                     {/* 编号、镜头名、秒数与操作按钮同处标题行 */}
                     <span className="iv-sb-seg-actions iv-shot-actions" data-shot-actions={shot.id}>
+                      {/* 导演3：分镜级节奏标记（钩子/悬念/反转/收束），结构化落字段不做提示词解析。
+                          放在操作区容器内，保持标题行「编号/镜头名/秒数/操作区」四段契约不被破坏。 */}
+                      <label
+                        className="iv-shot-beat"
+                        data-shot-beat={shot.id}
+                        title={t('beatTagHint')}
+                        onClick={event => { event.stopPropagation() }}
+                      >
+                        <select
+                          className="iv-input"
+                          data-shot-beat-select={shot.id}
+                          aria-label={t('beatTagLabel')}
+                          value={shot.beatTag ?? ''}
+                          onChange={event => {
+                            const beatTag = event.target.value === '' ? undefined : event.target.value as ShotRecord['beatTag']
+                            updateStoryboard(segment.id, current => ({
+                              ...current,
+                              shots: current.shots.map(candidate => (candidate.id === shot.id
+                                ? { ...candidate, ...(beatTag === undefined ? { beatTag: undefined } : { beatTag }) }
+                                : candidate)),
+                            }))
+                          }}
+                        >
+                          <option value="">{t('beatTagNone')}</option>
+                          <option value="hook">{t('beatTagHook')}</option>
+                          <option value="suspense">{t('beatTagSuspense')}</option>
+                          <option value="twist">{t('beatTagTwist')}</option>
+                          <option value="close">{t('beatTagClose')}</option>
+                        </select>
+                      </label>
                       <button
                         type="button"
                         className="iv-btn iv-btn--icon iv-btn--sm"
@@ -2441,6 +2504,29 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                               </label>
                             ))}
                           </div>
+                          {/* 机位角度短语：点一下把「俯拍 / 仰拍 / 过肩」插进角度字段（导演四要素之一） */}
+                          <div className="iv-blocking-presets" data-shot-angle-presets={shot.id}>
+                            <span className="iv-meta">{t('shotAnglePresets')}：</span>
+                            {ANGLE_PRESETS.map(preset => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                className={`iv-chip iv-chip--toggle${(shot.angle ?? '').includes(preset.text) ? ' on' : ''}`}
+                                data-shot-angle-preset={`${preset.id}:${shot.id}`}
+                                onClick={() => {
+                                  const angle = appendPhrase(shot.angle ?? '', preset.text)
+                                  updateStoryboard(segment.id, current => ({
+                                    ...current,
+                                    shots: current.shots.map(candidate => (candidate.id === shot.id
+                                      ? { ...candidate, angle, finalPrompt: composeFinalPrompt({ ...candidate, angle }, GENERATED_FINAL_PROMPT_LABELS) }
+                                      : candidate)),
+                                  }))
+                                }}
+                              >
+                                {preset.text}
+                              </button>
+                            ))}
+                          </div>
                           {/* 站位短语：点击只把文本插进「站位」字段，不做坐标绑定（体检报告 13.1） */}
                           <div className="iv-blocking-presets" data-shot-blocking-presets={shot.id}>
                             <span className="iv-meta">{t('shotBlockingPresets')}：</span>
@@ -2448,7 +2534,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                               <button
                                 key={preset.id}
                                 type="button"
-                                className="iv-chip iv-chip--toggle"
+                                className={`iv-chip iv-chip--toggle${(shot.blocking ?? '').includes(preset.text) ? ' on' : ''}`}
                                 data-shot-blocking-preset={`${preset.id}:${shot.id}`}
                                 onClick={() => {
                                   const blocking = appendPhrase(shot.blocking ?? '', preset.text)
@@ -2471,7 +2557,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                               <button
                                 key={preset.id}
                                 type="button"
-                                className="iv-chip iv-chip--toggle"
+                                className={`iv-chip iv-chip--toggle${(shot.camera ?? '').includes(preset.text) ? ' on' : ''}`}
                                 data-shot-lens-preset={`${preset.id}:${shot.id}`}
                                 onClick={() => {
                                   const camera = appendPhrase(shot.camera ?? '', preset.text)
@@ -2486,6 +2572,18 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                                 {preset.text}
                               </button>
                             ))}
+                          </div>
+                          {/* 导演1：跨镜头复用——把本镜四要素应用到本段所有镜头，省去逐镜重填 */}
+                          <div className="iv-blocking-presets" data-shot-apply-fields={shot.id}>
+                            <button
+                              type="button"
+                              className="iv-btn iv-btn--ghost iv-btn--sm"
+                              data-shot-apply-fields-btn={shot.id}
+                              title={t('shotApplyFieldsHint')}
+                              onClick={() => applyShotFieldsToSegment(segment.id, shot)}
+                            >
+                              {t('shotApplyFields')}
+                            </button>
                           </div>
                         </div>}
                   </div>
@@ -2683,7 +2781,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               : scriptState === 'failed' ? 'episodeScriptFailed' : 'episodeScriptDirty')}
         </span>
       </div>
-      {/* 分集表（先定表）：生成不落库，确认后逐行展开成集 */}
+      {/* 分集表（生成即建集）：一次文本调用产卡片，直接逐行 createEpisode 落库并刷新下拉 */}
       <details className="iv-disclosure iv-sc-outline" data-episode-outline-block="true"
         open={outlineOpen}
         onToggle={event => { setOutlineOpen(event.currentTarget.open) }}>
@@ -2703,17 +2801,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               value={outlineCount}
               disabled={outlineBusy}
               onChange={event => { setOutlineCount(event.target.value.replace(/\D/gu, '')) }}
-            />
-            <input
-              className="iv-input iv-outline-count"
-              inputMode="numeric"
-              aria-label={t('pipelineTargetSec')}
-              title={t('pipelineTargetSecHint')}
-              placeholder={t('pipelineTargetSec')}
-              data-episode-outline-target-sec="true"
-              value={outlineTargetSec}
-              disabled={outlineBusy}
-              onChange={event => { setOutlineTargetSec(event.target.value.replace(/\D/gu, '')) }}
             />
             <button
               type="button"
@@ -2753,82 +2840,37 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               {outlineWarnings.map(warning => <li key={warning} className="iv-meta">{warning}</li>)}
             </ul>
           )}
-          {outlineDraft.length === 0
-            ? <p className="iv-meta" data-episode-outline-empty="true">{t('episodeOutlineEmpty')}</p>
-            : (
-              <ol className="iv-outline-rows" data-episode-outline-rows="true">
-                {outlineDraft.map((item, index) => (
-                  <li key={index} className="iv-outline-row" data-episode-outline-row={index}>
-                    <label className="iv-sb-field">
-                      <span className="iv-meta">{t('episodeOutlineRowTitle')}</span>
-                      <input
-                        className="iv-input"
-                        data-episode-outline-title={index}
-                        value={item.title}
-                        disabled={outlineBusy}
-                        onChange={event => { updateOutlineRow(index, { title: event.target.value }) }}
-                      />
-                    </label>
-                    <label className="iv-sb-field">
-                      <span className="iv-meta">{t('episodeCardLogline')}</span>
-                      <input
-                        className="iv-input"
-                        data-episode-outline-logline={index}
-                        value={item.card.logline}
-                        disabled={outlineBusy}
-                        onChange={event => { updateOutlineRow(index, { card: { ...item.card, logline: event.target.value } }) }}
-                      />
-                    </label>
-                    <details className="iv-outline-more">
-                      <summary className="iv-meta">{t('episodeOutlineMore')}</summary>
-                      <div className="iv-episode-card">
-                        {EPISODE_CARD_UI_FIELDS.filter(field => field.key !== 'logline').map(field => (
-                          <label key={field.key} className="iv-sb-field">
-                            <span className="iv-meta">{t(field.labelKey)}</span>
-                            <input
-                              className="iv-input"
-                              data-episode-outline-field={`${index}-${field.key}`}
-                              value={item.card[field.key] ?? ''}
-                              disabled={outlineBusy}
-                              onChange={event => {
-                                updateOutlineRow(index, { card: { ...item.card, [field.key]: event.target.value } })
-                              }}
-                            />
-                          </label>
-                        ))}
-                        <label className="iv-sb-field iv-episode-card-paywall">
-                          <span className="iv-meta">{t('episodeCardPaywall')}</span>
-                          <input
-                            type="checkbox"
-                            data-episode-outline-paywall={index}
-                            checked={item.card.paywall === true}
-                            disabled={outlineBusy}
-                            onChange={event => {
-                              updateOutlineRow(index, {
-                                card: event.target.checked
-                                  ? { ...item.card, paywall: true }
-                                  : { ...item.card, paywall: undefined },
-                              })
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </details>
-                    <div className="iv-outline-actions">
-                      <button
-                        type="button"
-                        className="iv-btn iv-btn--ghost iv-btn--sm"
-                        data-episode-outline-expand={index}
-                        disabled={outlineBusy || outlineExpanded.has(index) || item.card.logline.trim() === ''}
-                        onClick={() => { expandOutlineRow(index) }}
-                      >
-                        {outlineExpanded.has(index) ? t('episodeOutlineExpanded') : t('episodeOutlineExpand')}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
+          {/* 本集编剧卡并入同一块：生成骨架与逐集填写不再拆成两个「分集表」 */}
+          <div className="iv-outline-card-split" data-episode-card-block="true">
+            <p className="iv-meta">{t('episodeCardTitle')}</p>
+            <p className="iv-meta">{t('episodeCardHint')}</p>
+            <div className="iv-episode-card">
+              {EPISODE_CARD_UI_FIELDS.map(field => (
+                <label key={field.key} className="iv-sb-field">
+                  <span className="iv-meta">{t(field.labelKey)}</span>
+                  <input
+                    className="iv-input"
+                    data-episode-card={field.key}
+                    value={cardDraft[field.key] ?? ''}
+                    disabled={busy}
+                    onChange={event => { updateCardField(field.key, event.target.value) }}
+                    onBlur={() => { flushCard() }}
+                  />
+                </label>
+              ))}
+              <label className="iv-sb-field iv-episode-card-paywall">
+                <span className="iv-meta">{t('episodeCardPaywall')}</span>
+                <input
+                  type="checkbox"
+                  data-episode-card="paywall"
+                  checked={cardDraft.paywall === true}
+                  disabled={busy}
+                  onChange={event => { updateCardPaywall(event.target.checked) }}
+                  onBlur={() => { flushCard() }}
+                />
+              </label>
+            </div>
+          </div>
         </div>
       </details>
       {/* 节奏体检：纯规则、零模型；只给提示，永不阻断生成 / 导出 */}
@@ -2885,44 +2927,6 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               </ul>
             </details>
           )}
-        </div>
-      </details>
-      {/* 分集表：结构化编剧卡，比自由文本备注更好读、也能被导出与体检读到 */}
-      <details className="iv-disclosure iv-sc-card" data-episode-card-block="true"
-        open={cardOpen}
-        onToggle={event => { setCardOpen(event.currentTarget.open) }}>
-        <summary className="iv-disclosure-head">
-          <Icon name="script" size={12} />{t('episodeCardTitle')}
-          <Icon name="chevron" size={10} className="iv-caret" />
-        </summary>
-        <div className="iv-disclosure-body">
-          <p className="iv-meta">{t('episodeCardHint')}</p>
-          <div className="iv-episode-card">
-            {EPISODE_CARD_UI_FIELDS.map(field => (
-              <label key={field.key} className="iv-sb-field">
-                <span className="iv-meta">{t(field.labelKey)}</span>
-                <input
-                  className="iv-input"
-                  data-episode-card={field.key}
-                  value={cardDraft[field.key] ?? ''}
-                  disabled={busy}
-                  onChange={event => { updateCardField(field.key, event.target.value) }}
-                  onBlur={() => { flushCard() }}
-                />
-              </label>
-            ))}
-            <label className="iv-sb-field iv-episode-card-paywall">
-              <span className="iv-meta">{t('episodeCardPaywall')}</span>
-              <input
-                type="checkbox"
-                data-episode-card="paywall"
-                checked={cardDraft.paywall === true}
-                disabled={busy}
-                onChange={event => { updateCardPaywall(event.target.checked) }}
-                onBlur={() => { flushCard() }}
-              />
-            </label>
-          </div>
         </div>
       </details>
       <details className="iv-disclosure iv-sc-script" data-episode-script-block="true"

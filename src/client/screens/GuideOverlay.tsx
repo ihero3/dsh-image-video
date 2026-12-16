@@ -92,6 +92,14 @@ export function GuideOverlay({
   const [imageModel, setImageModel] = useState('')
   const [videoModel, setVideoModel] = useState('')
   const [imageSize, setImageSize] = useState<string>(GUIDE_IMAGE_SIZES[0] ?? '')
+  // P3：输出目录未设置时，「进入工作台」先亮出后果提示，用户二次确认才真的进。
+  const [outputsWarned, setOutputsWarned] = useState(false)
+  const outputsUnset = outputsDir.trim() === ''
+  /** 提交入口：目录为空且未确认过后果时，只切到警告态，不调 onDone。 */
+  const submitEntry = (): void => {
+    if (outputsUnset && !outputsWarned) { setOutputsWarned(true); return }
+    onDone({ imageModel: imageValue, videoModel: videoValue, imageSize })
+  }
 
   const modelsReady = models.length > 0
   /** 选中项不在清单里（含初始空串 / 清单换了一版）时回落到第一项。 */
@@ -233,6 +241,19 @@ export function GuideOverlay({
                       {t('change')}
                     </button>
                   )}
+                {/* P3 一键默认：把设置动作交给接线方（宿主可在这一步写默认 outputs 路径） */}
+                {onChangeOutputsDir === undefined || !outputsUnset
+                  ? null
+                  : (
+                    <button
+                      type="button"
+                      className="ivg-btn ivg-btn--sm ivg-btn--acc"
+                      data-guide-outputs-default="true"
+                      onClick={() => onChangeOutputsDir()}
+                    >
+                      {t('outputsSetDefault')}
+                    </button>
+                  )}
               </div>
             </div>
           </li>
@@ -307,11 +328,33 @@ export function GuideOverlay({
                   </select>
                 </label>
               </div>
+              {/* P3：目录未设置时的后果提示 + 二次确认，绝不静默放行 */}
+              {outputsUnset && outputsWarned ? (
+                <p className="ivg-note" data-tone="warn" data-guide-outputs-warn="true" role="status">
+                  {t('outputsUnsetWarn')}
+                  <span className="ivg-row ivg-outputs-warn-actions">
+                    {onChangeOutputsDir === undefined ? null : (
+                      <button type="button" className="ivg-btn ivg-btn--sm" onClick={() => onChangeOutputsDir()}>
+                        {t('outputsWarnBack')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ivg-btn ivg-btn--sm ivg-btn--acc"
+                      data-guide-outputs-enter="true"
+                      onClick={submitEntry}
+                    >
+                      {t('outputsWarnEnter')}
+                    </button>
+                  </span>
+                </p>
+              ) : null}
               <div className="ivg-row">
                 <button
                   type="button"
                   className="ivg-btn ivg-btn--acc"
-                  onClick={() => onDone({ imageModel: imageValue, videoModel: videoValue, imageSize })}
+                  data-guide-enter="true"
+                  onClick={submitEntry}
                 >
                   {t('enterWorkbench')}
                 </button>
