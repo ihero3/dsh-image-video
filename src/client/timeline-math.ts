@@ -64,6 +64,44 @@ export function resizeClipRight(
   return { startMs: clip.startMs, durationMs }
 }
 
+/** 情绪切点吸附阈值（毫秒）：手柄离切点这么近就吸上去。 */
+export const CUT_SNAP_THRESHOLD_MS = 60
+
+/**
+ * 把被拖动的片段边吸到最近的**情绪切点**上（`P1` BGM 卡点）。
+ *
+ * 阈值必须小于键盘步长（{@link KEYBOARD_NUDGE_MS} = 100ms）：否则按一下方向键
+ * 又被吸回原位，看起来就是"打不动"。60ms 在鼠标拖动里仍是一段能感觉到的磁吸。
+ *
+ * 左缘吸附保持右缘不动（改起点 + 时长），右缘吸附保持起点不动（改时长）；
+ * 都会用 {@link MIN_CLIP_MS} 兜底，不会把片段吸没。
+ * @param clip - 已经按拖动量算好的 `{startMs, durationMs}`。
+ * @param side - 被拖的是哪一侧。
+ * @param cutPoints - 切点（毫秒，升序）；缺省或为空时返回 `undefined`。
+ * @param thresholdMs - 吸附阈值（毫秒）。
+ * @returns 吸附后的几何；未命中阈值时 `undefined`（调用方原样保留）。
+ */
+export function snapClipEdgeToCutPoints(
+  clip: { readonly startMs: number; readonly durationMs: number },
+  side: 'left' | 'right',
+  cutPoints: readonly number[] | undefined,
+  thresholdMs = CUT_SNAP_THRESHOLD_MS,
+): { startMs: number; durationMs: number } | undefined {
+  if (cutPoints === undefined || cutPoints.length === 0) return undefined
+  const edge = side === 'left' ? clip.startMs : clip.startMs + clip.durationMs
+  let nearest: number | undefined
+  for (const point of cutPoints) {
+    if (nearest === undefined || Math.abs(point - edge) < Math.abs(nearest - edge)) nearest = point
+  }
+  if (nearest === undefined || Math.abs(nearest - edge) > thresholdMs) return undefined
+  if (side === 'left') {
+    const startMs = Math.max(0, Math.min(nearest, clip.startMs + clip.durationMs - MIN_CLIP_MS))
+    return { startMs, durationMs: clip.startMs + clip.durationMs - startMs }
+  }
+  const durationMs = Math.max(MIN_CLIP_MS, Math.min(MAX_CLIP_DURATION_MS, nearest - clip.startMs))
+  return { startMs: clip.startMs, durationMs }
+}
+
 /**
  * 顺序播放：某一时刻之后的下一个视频片段起点（跳过空隙）。
  * @param tracks - 轨道。

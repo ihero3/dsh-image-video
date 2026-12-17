@@ -39,6 +39,7 @@ import { downloadWorkflowFile, parseWorkflowFile, serializeWorkflow } from './wo
 import { readWorkflowFromImage } from './image-workflow.ts'
 import { autoLayout, filterItems } from './workflow-layout.ts'
 import { ModelPicker } from './panels/ModelPicker.tsx'
+import { PromptSkillPicker } from './panels/PromptSkillPicker.tsx'
 import { useDialogFocus } from './use-dialog-focus.ts'
 import type { WorkbenchApi } from './api.ts'
 import type { WorkbenchLocaleKey } from './locales.ts'
@@ -1577,7 +1578,7 @@ function CanvasSurface({
 
   // 节点库：已本地化的登记表 + 检索（分组在渲染时再切）
   const libraryEntries = useMemo(() => NODE_CATALOG
-    .filter(spec => spec.availability !== 'external')
+    .filter(spec => spec.availability !== 'external' && spec.libraryHidden !== true)
     .map(spec => ({ spec, kind: spec.kind, label: t(spec.labelKey as WorkbenchLocaleKey) })), [t])
   const filteredEntries = useMemo(
     () => filterItems(libraryEntries, libraryQuery),
@@ -2095,6 +2096,17 @@ function CanvasSurface({
                             mediaMode={selectedNodes[0]!.data.kind === 'video-generate' ? 'video' : 'image'}
                             value={String(selectedNodes[0]!.data.params.model ?? '')}
                             onChange={model => { updateParam(selectedNodes[0]!.id, field.id, model) }}
+                            selectAttrs={{ 'data-workflow-param': field.id }}
+                          />
+                        )
+                        : field.id === 'promptSkill' && api !== undefined
+                        ? (
+                          <PromptSkillPicker
+                            api={api}
+                            t={t}
+                            mediaMode={selectedNodes[0]!.data.kind === 'video-generate' ? 'video' : 'image'}
+                            value={String(selectedNodes[0]!.data.params.promptSkill ?? '')}
+                            onChange={skill => { updateParam(selectedNodes[0]!.id, field.id, skill) }}
                             selectAttrs={{ 'data-workflow-param': field.id }}
                           />
                         )

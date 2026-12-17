@@ -569,9 +569,8 @@ describe('workbench channel endpoints', () => {
     const started = await ok<{ run: { id: string; nodeRuns: Array<{ nodeId: string; status: string; error?: string }> } }>(
       'workflows/run', { workflowId: saved.workflow.id, only: ['v'] },
     )
-    expect(started.run.nodeRuns.find(node => node.nodeId === 'i')).toMatchObject({
-      status: 'skipped', error: 'not part of this run',
-    })
+    // 上游未参与本次运行：不建记录（总数只算真正要跑的节点）
+    expect(started.run.nodeRuns.find(node => node.nodeId === 'i')).toBeUndefined()
     await vi.waitFor(async () => {
       const runs = await ok<{ runs: Array<{ id: string; status: string; nodeRuns: Array<{ nodeId: string; status: string; error?: string; outputPath?: string }> }> }>(
         'workflows/runs', { projectId: created.project.id },
@@ -616,12 +615,11 @@ describe('workbench channel endpoints', () => {
       const run = runs.runs.find(item => item.id === started.run.id)
       expect(run?.status).toBe('succeeded')
       expect(run?.nodeRuns.find(node => node.nodeId === 'i')?.status).toBe('succeeded')
-      // 下游两个节点都是"不在本次运行"，而不是跑完再标成功
+      // 下游两个节点不参与本次运行：不建记录，计数就是 1/1
       for (const downstream of ['v', 'p']) {
-        expect(run?.nodeRuns.find(node => node.nodeId === downstream)).toMatchObject({
-          status: 'skipped', error: 'not part of this run',
-        })
+        expect(run?.nodeRuns.find(node => node.nodeId === downstream)).toBeUndefined()
       }
+      expect(run?.nodeRuns).toHaveLength(1)
     })
   })
 

@@ -160,7 +160,7 @@ describe('预览媒体类型归一化', () => {
     host.projects.push({
       schemaVersion: 1, id: 'prj-1', name: '预览测试', createdAt: STAMP, updatedAt: STAMP,
     } as never)
-    setWorkbenchField(host.api, 'lastResult', { path: '/tmp/outputs/mislabeled.mp4', kind: 'image' })
+    setWorkbenchField(host.api, 'lastResultImage', { path: '/tmp/outputs/mislabeled.mp4', kind: 'image' })
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
 
     const thumb = await waitFor(() => {
@@ -188,7 +188,7 @@ describe('预览媒体类型归一化', () => {
     host.projects.push({
       schemaVersion: 1, id: 'prj-1', name: '预览测试', createdAt: STAMP, updatedAt: STAMP,
     } as never)
-    setWorkbenchField(host.api, 'lastResult', { path: '/tmp/outputs/mislabeled.mp4', kind: 'image' })
+    setWorkbenchField(host.api, 'lastResultImage', { path: '/tmp/outputs/mislabeled.mp4', kind: 'image' })
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
 
     const open = await waitFor(() => {

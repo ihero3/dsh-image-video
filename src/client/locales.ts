@@ -25,7 +25,6 @@ export type WorkbenchLocaleKey =
   | 'generatePromptPlaceholder'
   | 'generateBlockRewriting'
   | 'generateBlockNoEpisode'
-  | 'generateBlockBusyOther'
   | 'generateBlockNoPrompt'
   | 'generateImage'
   | 'generateVideo'
@@ -291,6 +290,7 @@ export type WorkbenchLocaleKey =
   | 'healthFailed'
   | 'panePlanned'
   | 'newProject'
+  | 'createNeedsName'
   | 'projectNamePlaceholder'
   | 'create'
   | 'remove'
@@ -363,6 +363,7 @@ export type WorkbenchLocaleKey =
   | 'ffmpegRecheck'
   | 'ffmpegOk'
   | 'stylePosition'
+  | 'stylePositionBottomSafe'
   | 'styleColor'
   | 'styleFontSize'
   | 'playhead'
@@ -531,6 +532,7 @@ export type WorkbenchLocaleKey =
   | 'paramSpeechInstruction'
   | 'paramSpeechSpeed'
   | 'paramPrompt'
+  | 'paramPromptSkill'
   | 'paramRatio'
   | 'paramSize'
   | 'paramDuration'
@@ -538,6 +540,8 @@ export type WorkbenchLocaleKey =
   | 'paramReferenceVideo'
   | 'paramCompare'
   | 'paramAssetName'
+  | 'paramResourceName'
+  | 'paramResourceDescription'
   | 'ratioSquare'
   | 'ratioPortrait'
   | 'ratioLandscape'
@@ -635,6 +639,47 @@ export type WorkbenchLocaleKey =
   | 'episodeNew'
   | 'episodeRename'
   | 'episodeRemove'
+  // P2：删除二次确认（写明连带数量 + 不可恢复）、重复剧集合并去重
+  | 'removeProjectConfirmTitle'
+  | 'removeProjectConfirmBody'
+  | 'removeEpisodeConfirmTitle'
+  | 'removeEpisodeConfirmBody'
+  | 'removeIrreversible'
+  | 'removeConfirmYes'
+  | 'removeConfirmNo'
+  | 'dupeSeriesBadge'
+  | 'dupeSeriesHint'
+  | 'dupeSeriesMerge'
+  | 'dupeSeriesMergeTitle'
+  | 'dupeSeriesMergeBody'
+  | 'dupeSeriesKeep'
+  | 'dupeSeriesMergeDone'
+  | 'dupeSeriesNoDupes'
+  // P3：输出目录常驻状态 + 未设置的后果提示
+  | 'outputDirChipUnset'
+  | 'outputDirChipSet'
+  | 'outputDirUnsetWarn'
+  | 'outputDirWarnStay'
+  | 'outputDirWarnEnter'
+  | 'outputDirDialogTitle'
+  | 'outputDirDialogHint'
+  // 导演2：生视频连续性检查（非阻断提示）
+  | 'continuityNoRef'
+  | 'continuityMultiRole'
+  | 'continuityRemind'
+  | 'continuityHint'
+  // 导演3：分镜节奏标记
+  | 'beatTagLabel'
+  | 'beatTagNone'
+  | 'beatTagHook'
+  | 'beatTagSuspense'
+  | 'beatTagTwist'
+  | 'beatTagClose'
+  | 'beatTagHint'
+  | 'rhythmMarkedCount'
+  | 'rhythmNoHook'
+  | 'rhythmNoClose'
+  | 'rhythmDistribution'
   | 'episodeResourcesSelected'
   | 'episodeResourcesAll'
   | 'episodeResourcesAllHint'
@@ -666,14 +711,10 @@ export type WorkbenchLocaleKey =
   | 'episodeOutlineTitle'
   | 'episodeOutlineHint'
   | 'episodeOutlineCount'
-  | 'episodeOutlineRowTitle'
   | 'episodeOutlineGenerate'
   | 'episodeOutlineGenerating'
-  | 'episodeOutlineEmpty'
-  | 'episodeOutlineMore'
-  | 'episodeOutlineExpand'
-  | 'episodeOutlineExpanded'
   | 'episodeOutlineGenerated'
+  | 'episodeOutlineEmptyRows'
   | 'episodeOutlineFailed'
   | 'episodeOutlineNoModel'
   | 'rhythmTitle'
@@ -819,6 +860,7 @@ export type WorkbenchLocaleKey =
   | 'quickTabPrompt'
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   | 'quickRefsLabel'
+  | 'referenceImageTag'
   | 'quickRefsBase'
   | 'quickRefsAdd'
   | 'quickRefsEmptyHint'
@@ -827,11 +869,20 @@ export type WorkbenchLocaleKey =
   | 'quickAdvancedHint'
   | 'quickGenShortcut'
   | 'quickSkillLabel'
-  | 'quickSkillHint'
   | 'quickSkillNone'
+  | 'quickSkillDefault'
+  | 'quickVideoSkillDefault'
   | 'generateRewriteFailed'
   | 'generateRewriteEmpty'
   | 'generateRewriting'
+  | 'generateUseSelectedImageHint'
+  | 'generateUseSelectedVideoHint'
+  | 'projectSyncPullHint'
+  | 'projectSyncInspectHint'
+  | 'projectSyncImportPackageHint'
+  | 'skillImportNeedsSource'
+  | 'voiceCloneNeedsSample'
+  | 'episodeResourceNoPreview'
   | 'studioTitle'
   | 'studioDesc'
   | 'studioSkillLabel'
@@ -973,6 +1024,8 @@ export type WorkbenchLocaleKey =
   | 'segmentRemoveFailed'
   | 'segmentStoryboardPlan'
   | 'segmentStoryboardNone'
+  | 'segmentPlanDisabledHint'
+  | 'segmentGenImagesDisabledHint'
   | 'storyboardSave'
   | 'shotName'
   | 'shotGenerateImage'
@@ -1076,6 +1129,12 @@ export type WorkbenchLocaleKey =
   | 'clipResizeEnd'
   | 'fps'
   | 'clipSpeed'
+  | 'clipSpeedCurve'
+  | 'speedCurveLinear'
+  | 'speedCurveIn'
+  | 'speedCurveOut'
+  | 'speedCurveInOut'
+  | 'speedCurveHint'
   | 'clipFade'
   | 'clipTransition'
   | 'clipTransitionDuration'
@@ -1095,6 +1154,11 @@ export type WorkbenchLocaleKey =
   | 'kfOffsetX'
   | 'kfOffsetY'
   | 'kfVolume'
+  | 'kfEase'
+  | 'kfEaseLinear'
+  | 'kfEaseIn'
+  | 'kfEaseOut'
+  | 'kfEaseInOut'
   | 'kfHint'
   | 'colorPreset'
   | 'colorPreset_none'
@@ -1115,16 +1179,64 @@ export type WorkbenchLocaleKey =
   | 'subtitlePreset_plain'
   | 'subtitlePreset_outline'
   | 'subtitlePreset_box'
+  | 'subtitlePreset_flower'
+  | 'subtitlePreset_vertical'
   | 'subtitlePresetApplyAll'
   | 'subtitlePresetApplyAllHint'
   | 'subtitlePresetApplyAllDone'
   | 'subtitlePresetApplyAllDoneSame'
   | 'subtitlePresetApplyAllNoop'
+  | 'subtitleSpeakerColors'
+  | 'subtitleSpeakerColorsHint'
+  | 'subtitleSpeakerColorsDone'
+  | 'subtitleSpeakerColorsNoop'
+  | 'subtitleSpeakerColorsNone'
   | 'subtitleOutline'
   | 'subtitleOutlineColor'
   | 'subtitleBackground'
   | 'subtitleBackgroundOpacity'
   | 'trackFade'
+  | 'trackCutPoints'
+  | 'cutPointAdd'
+  | 'cutPointClear'
+  | 'cutPointExists'
+  | 'cutPointFull'
+  | 'cutPointOutOfRange'
+  | 'cutPointCleared'
+  | 'trackBeatGrid'
+  | 'beatGridNone'
+  | 'beatDetect'
+  | 'beatDetecting'
+  | 'beatDetectDone'
+  | 'beatDetectFailed'
+  | 'beatDetectNoClip'
+  | 'beatGridClear'
+  | 'beatGridCleared'
+  | 'beatGridHint'
+  | 'preflightRun'
+  | 'preflightRunning'
+  | 'preflightHint'
+  | 'preflightFailed'
+  | 'preflightQcNone'
+  | 'preflightJump'
+  | 'colorApplyEpisode'
+  | 'colorApplyEpisodeHint'
+  | 'colorClearEpisode'
+  | 'colorClearEpisodeHint'
+  | 'colorApplyConfirm'
+  | 'colorClearConfirm'
+  | 'colorApplyConfirmGo'
+  | 'colorApplyDone'
+  | 'colorClearDone'
+  | 'colorApplyNone'
+  | 'colorClearNone'
+  | 'colorSkipped'
+  | 'colorUndoHint'
+  | 'voiceEnhance'
+  | 'voiceEnhanceHint'
+  | 'voiceEnhanceOff'
+  | 'voiceEnhanceClean'
+  | 'voiceEnhanceStrong'
   | 'normalizeLoudness'
   | 'transitionFade'
   | 'transitionWipeleft'
@@ -1174,7 +1286,6 @@ export type WorkbenchLocaleKey =
   | 'modelDetails'
   | 'defaultsFollow'
   | 'defaultSeriesName'
-  | 'generateRefsHint'
   | 'generateRefsAdd'
   | 'generateRefsFull'
   | 'generateRefsMoveUp'
@@ -1187,7 +1298,6 @@ export type WorkbenchLocaleKey =
   // ---- G4 首尾帧 / 视频编辑 ----
   | 'videoLastFrame'
   | 'videoReferenceVideo'
-  | 'videoEditHint'
   | 'videoRealPerson'
   | 'videoEditPending'
   // ---- G2 物料库分栏 ----
@@ -1693,6 +1803,7 @@ export type WorkbenchLocaleKey =
   | 'shotViewCard'
   | 'shotViewTable'
   | 'shotFieldShotSize'
+  | 'shotFieldAngle'
   | 'shotFieldLighting'
   | 'shotFieldDialogue'
   | 'shotFieldSpeaker'
@@ -1701,7 +1812,10 @@ export type WorkbenchLocaleKey =
   | 'shotFieldBlocking'
   | 'shotFieldTrajectory'
   | 'shotBlockingPresets'
+  | 'shotAnglePresets'
   | 'shotLensPresets'
+  | 'shotApplyFields'
+  | 'shotApplyFieldsHint'
   | 'shotFieldFinalPrompt'
   | 'shotComposePrompt'
   | 'shotComposeDone'
@@ -2156,7 +2270,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generatePromptPlaceholder: 'Describe the shot you want…',
   generateBlockRewriting: 'Rewriting the prompt with the skill — this unlocks itself.',
   generateBlockNoEpisode: 'Pick an episode first.',
-  generateBlockBusyOther: 'A video is generating — cancel it or wait for it to finish.',
   generateBlockNoPrompt: 'Write a prompt first.',
   generateImage: 'Generate image',
   generateVideo: 'Generate video',
@@ -2181,6 +2294,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   healthFailed: 'Host unavailable',
   panePlanned: 'Not runnable yet — planned for a later phase',
   newProject: 'New series',
+  createNeedsName: 'Enter a series name first.',
   projectNamePlaceholder: 'Series name',
   create: 'Create',
   remove: 'Remove',
@@ -2257,6 +2371,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: 'Re-check ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: 'Position',
+  stylePositionBottomSafe: 'Bottom safe area',
   styleColor: 'Color',
   styleFontSize: 'Size',
   playhead: 'Playhead',
@@ -2269,7 +2384,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineTotal: 'Total',
   clipDuration: 'Duration (ms)',
   clipStart: 'Start (ms)',
-  timelineEmpty: 'No clips yet — add from the assets on the right',
+  timelineEmpty: 'No clips yet — add one with the controls below',
   timelineEmptyAction: 'Add from assets',
   dropRejectSubtitle: 'The subtitle track only takes subtitles',
   dropRejectAudio: 'The audio track takes video (audio extracted at export) or audio files; images have no audio to extract',
@@ -2353,7 +2468,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   canvasPalette: 'Node library',
   canvasLibraryHint: 'Search nodes',
   canvasLibraryEmpty: 'No node matches that search',
-  canvasGroupInput: 'Input & copy',
+  canvasGroupInput: 'Prompts',
   canvasGroupStory: 'Storyboard & assets',
   canvasGroupGenerate: 'Generate',
   canvasGroupFinishPlanned: 'Finish & deliver (planned)',
@@ -2425,6 +2540,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramSpeechInstruction: 'Tone instruction',
   paramSpeechSpeed: 'Speech rate',
   paramPrompt: 'Prompt',
+  paramPromptSkill: 'Prompt helper skill',
   paramRatio: 'Aspect ratio',
   paramSize: 'Size',
   paramDuration: 'Duration (s)',
@@ -2432,6 +2548,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramReferenceVideo: 'Reference video',
   paramCompare: 'Also render a comparison clip',
   paramAssetName: 'Asset name',
+  paramResourceName: 'Resource name',
+  paramResourceDescription: 'Resource description',
   ratioSquare: '1:1',
   ratioPortrait: '3:4',
   ratioLandscape: '16:9',
@@ -2440,7 +2558,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
-  resolution1080: '1080',
+  resolution1080: '1080P',
   publishPlatform: 'Platform',
   publishNone: 'No preset',
   publishMeta: 'Publish copy',
@@ -2529,6 +2647,47 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeNew: 'New episode',
   episodeRename: 'Rename episode',
   episodeRemove: 'Delete episode',
+  // P2：删除二次确认 + 重复剧集合并去重
+  removeProjectConfirmTitle: 'Delete series "{name}"?',
+  removeProjectConfirmBody: 'This also removes {episodes} episode(s), {shots} shot(s) and {assets} registered asset(s).',
+  removeEpisodeConfirmTitle: 'Delete episode "{name}"?',
+  removeEpisodeConfirmBody: 'This also removes {segments} segment(s), {shots} shot(s) and {refs} asset reference(s) in it.',
+  removeIrreversible: 'This cannot be undone.',
+  removeConfirmYes: 'Delete',
+  removeConfirmNo: 'Cancel',
+  dupeSeriesBadge: '{groups} groups · {n} series',
+  dupeSeriesHint: 'Several series share the same name. Merge them before you lose track of which one holds your shots.',
+  dupeSeriesMerge: 'Merge duplicates',
+  dupeSeriesMergeTitle: 'Merge series named "{name}"',
+  dupeSeriesMergeBody: 'Keep one series; its episodes and assets stay. The other {n} are deleted. Review each series before merging.',
+  dupeSeriesKeep: 'Keep',
+  dupeSeriesMergeDone: 'Merged {n} duplicate series into "{name}"',
+  dupeSeriesNoDupes: 'No duplicate series names',
+  // P3：输出目录
+  outputDirChipUnset: 'Output folder not set',
+  outputDirChipSet: 'Output folder',
+  outputDirUnsetWarn: 'No output folder is set. Generated images and videos may fail to save, and finished-video export will fail. Set it before you start.',
+  outputDirWarnStay: 'Go set it',
+  outputDirWarnEnter: 'Enter anyway',
+  outputDirDialogTitle: 'Output folder',
+  outputDirDialogHint: 'The output folder comes from the host plugin setting outputsDir (default ./outputs). To change it, edit that plugin setting and restart the host — it cannot be changed at runtime from here.',
+  // 导演2：连续性检查
+  continuityNoRef: 'Character "{name}" has no reference image - cross-shot looks may drift.',
+  continuityMultiRole: 'Multiple roles ({names}) share this shot - competing references may break continuity.',
+  continuityRemind: 'Before generating, check that first/last frames show the same character, wardrobe and props stay consistent, and lighting matches across shots.',
+  continuityHint: 'Continuity check (advisory only, never blocks generation)',
+  // 导演3：节奏标记
+  beatTagLabel: 'Beat mark',
+  beatTagNone: 'None',
+  beatTagHook: 'Hook',
+  beatTagSuspense: 'Suspense',
+  beatTagTwist: 'Twist',
+  beatTagClose: 'Payoff',
+  beatTagHint: 'Mark the beat of each shot; the rhythm bar below shows the shape of the whole episode.',
+  rhythmMarkedCount: '{n} of {total} shots marked',
+  rhythmNoHook: 'No shot marked as Hook - the golden first 3 seconds need a hook.',
+  rhythmNoClose: 'No shot marked as Payoff - the ending needs a button / cliffhanger.',
+  rhythmDistribution: 'Rhythm map',
   episodeResourcesSelected: 'This episode',
   episodeResourcesAll: 'Series resources',
   episodeResourcesAllHint: 'Every resource registered in this series, including ones no episode uses yet — keep them here as spares.',
@@ -2548,8 +2707,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: 'Saving…',
   episodeScriptFailed: 'Save failed',
   episodeTotalDuration: '{n}s total',
-  episodeCardTitle: 'Episode card',
-  episodeCardHint: 'Lock the table before writing: a logline is required; goal, conflict, payoff and hook each say one concrete thing. Tick "Paywall" for the paid cliffhanger episode. Filled by the model on generation, editable here.',
+  episodeCardTitle: 'This episode card',
+  episodeCardHint: 'A logline is required; goal, conflict, payoff and hook each say one concrete thing. Tick "Paywall" for the paid cliffhanger episode. Filled by the model on generation, editable here.',
   episodeCardLogline: 'Logline',
   episodeCardGoal: 'Goal',
   episodeCardConflict: 'Conflict',
@@ -2558,16 +2717,13 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeCardPaywall: 'Paywall',
   episodeCardFailed: 'Failed to save the episode card',
   episodeOutlineTitle: 'Outline',
-  episodeOutlineHint: 'Step 1: turn the script or a one-line idea into a table (one row per episode). Edit rows, then expand each row into its own episode; nothing is written to the project before you expand.',
+  episodeOutlineHint: 'Turn the script or a one-line idea into an outline and create the episodes in one go (title + card). They show up in the episode dropdown right away; write each episode afterward.',
   episodeOutlineCount: 'Episodes (blank = auto)',
-  episodeOutlineRowTitle: 'Episode title',
-  episodeOutlineGenerate: 'Generate outline',
+  episodeOutlineGenerate: 'Generate & create',
   episodeOutlineGenerating: 'Generating…',
-  episodeOutlineEmpty: 'No outline yet. Generate one first, or fill the rows after generation.',
-  episodeOutlineMore: 'More fields',
-  episodeOutlineExpand: 'Expand into episode',
-  episodeOutlineExpanded: 'Expanded',
-  episodeOutlineGenerated: 'Outline ready — review the rows, then expand them one by one',
+  episodeOutlineGenerated: 'Created {n} episode(s) from the outline — switch in the dropdown above',
+  episodeOutlineEmptyRows: 'No usable rows in the outline — no episode was created',
+
   episodeOutlineFailed: 'Outline step failed',
   episodeOutlineNoModel: 'Pick a text model first',
   rhythmTitle: 'Rhythm check',
@@ -2713,19 +2869,29 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickTabPrompt: 'Extract prompts',
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   quickRefsLabel: 'References',
+  referenceImageTag: 'Reference {n}',
   quickRefsBase: 'Base',
   quickRefsAdd: 'Add',
-  quickRefsEmptyHint: 'Drag or click to add · first image becomes the base',
+  quickRefsEmptyHint: 'Reference images — multiple allowed; drag thumbnails to reorder.',
   quickAdvanced: 'Advanced settings',
   quickAdvancedDefaults: 'Current: {model} · {size}',
   quickAdvancedHint: 'Follows host defaults',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
-  quickSkillLabel: 'Director skill',
-  quickSkillHint: 'Rewrites the prompt first',
+  quickSkillLabel: 'Skill',
   quickSkillNone: 'None (use prompt as is)',
+  quickSkillDefault: 'Default skill (Prompt-expand)',
+  quickVideoSkillDefault: 'Default skill (video-prompt-assist)',
   generateRewriteFailed: 'Skill rewrite failed',
   generateRewriteEmpty: 'The rewritten prompt is empty',
   generateRewriting: 'Rewriting...',
+  generateUseSelectedImageHint: 'Select an image asset in the Assets panel first, then click to use it.',
+  generateUseSelectedVideoHint: 'Select a video asset in the Assets panel first, then click to use it.',
+  projectSyncPullHint: 'No cloud project or local baseline yet: submit to the cloud first, then pull a copy.',
+  projectSyncInspectHint: 'Enter a project package folder first, then inspect.',
+  projectSyncImportPackageHint: 'Enter a project package folder first, then import.',
+  skillImportNeedsSource: 'Enter a local path or https://.../skill.json first.',
+  voiceCloneNeedsSample: 'Pick a sample audio file and enter a voice name first.',
+  episodeResourceNoPreview: 'No reference image yet - nothing to preview.',
   studioTitle: 'Extract prompts',
   studioDesc: 'Turn each reference into a prompt with your key points, then save it to this episode.',
   studioSkillLabel: 'Reverse skill',
@@ -2832,7 +2998,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: 'No usable reference image in these refs',
   shotRefImagesTitle: 'References feed image generation only; video still starts from your video prompt',
   shotRefSkipped: '{n} ref(s) skipped (no reference image / not an image)',
-  shotPromptSubjectsHint: 'Shot prompt will include {n} linked resource description(s)',
+  shotPromptSubjectsHint: 'Shot prompt will include {n} linked resource text description(s) (names / notes, not images)',
   shotPromptSubjectsTitle: 'Linked resource names and notes are appended to the shot prompt; video stays on your video prompt',
   shotMultiRoleRoles: 'Multiple characters in this shot: {names}',
   shotMultiRoleHint: 'Several characters\' reference images compete here. Generation still runs; consider keeping one lead per shot and letting the others appear without a reference.',
@@ -2873,6 +3039,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRemoveFailed: 'Could not delete the segment',
   segmentStoryboardPlan: 'Generate storyboard',
   segmentStoryboardNone: 'No storyboard yet — generate one from this segment’s prompt.',
+  segmentPlanDisabledHint: 'Add this segment’s prompt first, then generate the storyboard.',
+  segmentGenImagesDisabledHint: 'Generate the storyboard for this segment first, then you can generate images for its shots.',
   storyboardSave: 'Save storyboard',
   shotName: 'Shot {n}',
   shotGenerateImage: 'Generate image',
@@ -2976,6 +3144,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   clipResizeEnd: 'Drag to change clip duration',
   fps: 'FPS',
   clipSpeed: 'Speed',
+  clipSpeedCurve: 'Speed curve',
+  speedCurveLinear: 'Constant',
+  speedCurveIn: 'Slow start',
+  speedCurveOut: 'Slow end',
+  speedCurveInOut: 'Slow both ends',
+  speedCurveHint: 'Clip length stays the same; only the pacing inside changes. Preview plays at the average speed, the export follows the curve.',
   clipFade: 'Fade (ms)',
   clipTransition: 'Transition',
   clipTransitionDuration: 'Transition duration (ms)',
@@ -2995,7 +3169,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: 'Pan X (%)',
   kfOffsetY: 'Pan Y (%)',
   kfVolume: 'Volume',
-  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Exported as ffmpeg expressions.',
+  kfEase: 'Ease',
+  kfEaseLinear: 'Linear',
+  kfEaseIn: 'Ease in',
+  kfEaseOut: 'Ease out',
+  kfEaseInOut: 'In-out',
+  kfHint: 'Empty cell = that property has no keyframe there. One keyframe alone holds that value for the whole clip. Ease applies from this keyframe to the next; exported as ffmpeg expressions.',
   colorPreset: 'Look',
   colorPreset_none: 'None',
   colorPreset_warm: 'Warm',
@@ -3015,16 +3194,64 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: 'Plain',
   subtitlePreset_outline: 'Outline',
   subtitlePreset_box: 'Box',
+  subtitlePreset_flower: 'Pop',
+  subtitlePreset_vertical: 'Vertical-safe',
   subtitlePresetApplyAll: 'Apply "{preset}" to all ({count})',
-  subtitlePresetApplyAllHint: 'Styles only — every clip keeps its own font size and position',
+  subtitlePresetApplyAllHint: 'Style presets only touch styles; the vertical-safe layout template also sets size and position',
   subtitlePresetApplyAllDone: 'Applied "{preset}" to {count} subtitle clips',
   subtitlePresetApplyAllDoneSame: 'Applied "{preset}" to {count} subtitle clips; {same} already used it',
   subtitlePresetApplyAllNoop: 'All {count} subtitle clips already use "{preset}" — nothing changed',
+  subtitleSpeakerColors: 'Color by speaker',
+  subtitleSpeakerColorsHint: 'Same speaker, same color; speaker comes from the clip field or a "Name:" prefix, narration stays white',
+  subtitleSpeakerColorsDone: 'Colored {count} subtitle clips across {speakers} speakers',
+  subtitleSpeakerColorsNoop: 'Those {speakers} speakers already use these colors — nothing changed',
+  subtitleSpeakerColorsNone: 'No speaker found: clips have neither a speaker field nor a "Name:" prefix',
   subtitleOutline: 'Outline (px)',
   subtitleOutlineColor: 'Outline color',
   subtitleBackground: 'Background',
   subtitleBackgroundOpacity: 'Background opacity',
   trackFade: 'Fade',
+  trackCutPoints: 'Cut points',
+  cutPointAdd: 'Mark',
+  cutPointClear: 'Clear',
+  cutPointExists: 'A cut point already sits at {time}',
+  cutPointFull: 'At most {max} cut points — clear some first',
+  cutPointOutOfRange: 'Cut points only cover 0–30 min — move the playhead back',
+  cutPointCleared: 'Cleared {count} cut points',
+  trackBeatGrid: 'Beats',
+  beatGridNone: 'not detected',
+  beatDetect: 'Detect beats',
+  beatDetecting: 'Detecting…',
+  beatDetectDone: 'Found {bpm} BPM — beat lines are on the lane and clip edges snap to them',
+  beatDetectFailed: 'Beat detection failed',
+  beatDetectNoClip: 'This track has no audio clip yet — add a BGM clip first',
+  beatGridClear: 'Clear beats',
+  beatGridCleared: 'Cleared the beat grid',
+  beatGridHint: 'Analyse this track\'s audio for BPM and first-beat phase (ffmpeg decode, no network). Beat lines snap clip edges; hand-placed cut points are kept.',
+  preflightRun: 'Pre-export check',
+  preflightRunning: 'Checking…',
+  preflightHint: 'First checks whether the timeline can export, then scans the media for black frames, long silences and clipping. The scan decodes media, so it only runs when you click.',
+  preflightFailed: 'Pre-export check failed',
+  preflightQcNone: 'No black frames, long silences or clipping found',
+  preflightJump: 'Jump the playhead to this problem',
+  colorApplyEpisode: 'Apply to episode',
+  colorApplyEpisodeHint: 'Write this clip\'s grade onto every video clip in this timeline (subtitle and audio clips are untouched)',
+  colorClearEpisode: 'Clear episode grade',
+  colorClearEpisodeHint: 'Remove the grade from every video clip in this timeline',
+  colorApplyConfirm: 'This overwrites the grade on {n} clips — apply anyway?',
+  colorClearConfirm: 'This clears the grade on {n} clips — continue?',
+  colorApplyConfirmGo: 'Apply anyway',
+  colorApplyDone: 'Applied the grade to {n} clip(s)',
+  colorClearDone: 'Cleared the grade on {n} clip(s)',
+  colorApplyNone: 'No video clip needs this grade',
+  colorClearNone: 'No clip in this episode has a grade',
+  colorSkipped: '{n} subtitle/audio clip(s) untouched',
+  colorUndoHint: 'Episode grade changed',
+  voiceEnhance: 'Voice enhance',
+  voiceEnhanceHint: 'One-tap chain for narration / dialogue tracks: high-pass, denoise, de-ess, 3kHz lift and compression (fixed preset)',
+  voiceEnhanceOff: 'Off',
+  voiceEnhanceClean: 'Light',
+  voiceEnhanceStrong: 'Strong',
   normalizeLoudness: 'Normalize loudness',
   transitionFade: 'Fade',
   transitionWipeleft: 'Wipe left',
@@ -3078,7 +3305,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelDetails: 'Model details',
   defaultsFollow: 'Follow default',
   defaultSeriesName: 'First series',
-  generateRefsHint: 'First image is the base, the rest are style references. Drag a thumbnail to reorder.',
   generateRefsAdd: 'Add selected asset',
   generateRefsFull: 'At most 8 reference images',
   generateRefsMoveUp: 'Move earlier',
@@ -3091,7 +3317,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   videoLastFrame: 'Last frame image',
   videoReferenceVideo: 'Reference video',
-  videoEditHint: 'Video generation only: the last frame goes out as media[].type=last_frame; a reference video as reference_video (keeps the original framing and motion, rewrites content from your prompt).',
   videoRealPerson: 'The reference video shows a real person',
   videoEditPending: 'Last frame / reference video ride along in the request (media field) — they take effect once the host forwards them on media/generate.',
 
@@ -3430,6 +3655,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotViewCard: 'Cards',
   shotViewTable: 'Table',
   shotFieldShotSize: 'Shot size',
+  shotFieldAngle: 'Camera angle',
   shotFieldLighting: 'Lighting',
   shotFieldDialogue: 'Dialogue',
   shotFieldSpeaker: 'Speaker',
@@ -3438,7 +3664,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotFieldBlocking: 'Character blocking',
   shotFieldTrajectory: 'Character trajectory',
   shotBlockingPresets: 'Blocking phrases',
+  shotAnglePresets: 'Angle phrases',
   shotLensPresets: 'Lens phrases',
+  shotApplyFields: 'Apply to all shots',
+  shotApplyFieldsHint: 'Copy this shot\'s shot size / angle / lighting / camera / blocking / trajectory to every shot in this segment (final prompts are recomputed).',
   shotFieldFinalPrompt: 'Final prompt',
   shotComposePrompt: 'Compose final prompt',
   shotComposeDone: 'Final prompt composed',
@@ -4009,7 +4238,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generatePromptPlaceholder: '描述你想要的画面…',
   generateBlockRewriting: '正在按技能改写提示词，改完会自动解锁。',
   generateBlockNoEpisode: '先选一个剧集。',
-  generateBlockBusyOther: '视频正在生成，取消或等它跑完再来。',
   generateBlockNoPrompt: '先写提示词。',
   generateImage: '生成图片',
   generateVideo: '生成视频',
@@ -4034,6 +4262,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   healthFailed: '宿主未就绪',
   panePlanned: '暂不可运行——排在后续阶段',
   newProject: '新建剧集',
+  createNeedsName: '先填一个剧集名称，才能创建。',
   projectNamePlaceholder: '剧集名称',
   create: '创建',
   remove: '删除',
@@ -4110,6 +4339,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: '重新检查 ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: '位置',
+  stylePositionBottomSafe: '底部安全区（竖屏）',
   styleColor: '颜色',
   styleFontSize: '字号',
   playhead: '播放头',
@@ -4122,7 +4352,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineTotal: '总时长',
   clipDuration: '时长(ms)',
   clipStart: '起点(ms)',
-  timelineEmpty: '还没有片段——从右侧素材里加入',
+  timelineEmpty: '还没有片段——用下方输入添加',
   timelineEmptyAction: '从素材添加',
   dropRejectSubtitle: '字幕轨只能放字幕',
   dropRejectAudio: '音频轨只接视频（导出时从视频取音）或音频文件，图片没有音轨可抽',
@@ -4206,7 +4436,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   canvasPalette: '节点库',
   canvasLibraryHint: '搜索节点',
   canvasLibraryEmpty: '没有匹配的节点',
-  canvasGroupInput: '输入与文案',
+  canvasGroupInput: '提示词',
   canvasGroupStory: '分镜与素材',
   canvasGroupGenerate: '生成',
   canvasGroupFinishPlanned: '后期与交付（规划中）',
@@ -4278,6 +4508,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramSpeechInstruction: '语气指令',
   paramSpeechSpeed: '语速',
   paramPrompt: '提示词',
+  paramPromptSkill: '提示词辅助 skill',
   paramRatio: '比例',
   paramSize: '尺寸',
   paramDuration: '时长（秒）',
@@ -4285,6 +4516,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramReferenceVideo: '参考视频',
   paramCompare: '同时生成对比片',
   paramAssetName: '素材名',
+  paramResourceName: '资源名',
+  paramResourceDescription: '资源设定',
   ratioSquare: '1:1',
   ratioPortrait: '3:4',
   ratioLandscape: '16:9',
@@ -4293,7 +4526,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resolution480: '480P',
   resolution768: '768P',
   resolution2k: '2K',
-  resolution1080: '1080',
+  resolution1080: '1080P',
   publishPlatform: '发布平台',
   publishNone: '不套预设',
   publishMeta: '发布文案',
@@ -4382,6 +4615,47 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeNew: '新建集',
   episodeRename: '重命名集',
   episodeRemove: '删除集',
+  // P2：删除二次确认 + 重复剧集合并去重
+  removeProjectConfirmTitle: '删除剧集「{name}」？',
+  removeProjectConfirmBody: '将同时删除 {episodes} 集、{shots} 个分镜、{assets} 条已登记素材。',
+  removeEpisodeConfirmTitle: '删除第 {name} 集？',
+  removeEpisodeConfirmBody: '将同时删除本集 {segments} 段、{shots} 个分镜、{refs} 条素材引用。',
+  removeIrreversible: '此操作不可恢复。',
+  removeConfirmYes: '确认删除',
+  removeConfirmNo: '取消',
+  dupeSeriesBadge: '{groups} 组重名 · 共 {n} 个',
+  dupeSeriesHint: '有多个剧集同名。先合并去重，免得分不清哪一集装着你改过的分镜。',
+  dupeSeriesMerge: '合并去重',
+  dupeSeriesMergeTitle: '合并同名剧集「{name}」',
+  dupeSeriesMergeBody: '保留其中一个剧集，其集数与素材保留；其余 {n} 个将被删除。合并前请先查看各剧集内容。',
+  dupeSeriesKeep: '保留',
+  dupeSeriesMergeDone: '已将 {n} 个重名剧集合并到「{name}」',
+  dupeSeriesNoDupes: '没有重名的剧集',
+  // P3：输出目录
+  outputDirChipUnset: '输出目录未设置',
+  outputDirChipSet: '输出目录',
+  outputDirUnsetWarn: '尚未设置输出目录。生成的图片与视频可能保存失败，成片导出一定会失败。建议先设置再开始创作。',
+  outputDirWarnStay: '去设置',
+  outputDirWarnEnter: '仍然进入',
+  outputDirDialogTitle: '输出目录',
+  outputDirDialogHint: '输出目录来自宿主插件配置 outputsDir（默认 ./outputs）。要更换请修改该插件配置并重启宿主，工作台运行时无法即时修改。',
+  // 导演2：连续性检查
+  continuityNoRef: '角色「{name}」没有参考图——跨镜头长相容易漂。',
+  continuityMultiRole: '本镜有多个角色（{names}）——多张参考图互相竞争，容易穿帮。',
+  continuityRemind: '生成前请核对：首尾帧是否为同一角色、服装道具是否连贯、场景光线是否接续。',
+  continuityHint: '连续性检查（仅提示，绝不阻断生成）',
+  // 导演3：节奏标记
+  beatTagLabel: '节奏标记',
+  beatTagNone: '无',
+  beatTagHook: '钩子',
+  beatTagSuspense: '悬念',
+  beatTagTwist: '反转',
+  beatTagClose: '收束',
+  beatTagHint: '给每个镜头标上节奏点，下方节奏带会显示整集的节奏形状。',
+  rhythmMarkedCount: '{total} 镜中已标 {n} 镜',
+  rhythmNoHook: '没有镜头标为「钩子」——黄金前 3 秒需要钩子。',
+  rhythmNoClose: '没有镜头标为「收束」——结尾需要留扣子或落点。',
+  rhythmDistribution: '节奏分布',
   episodeResourcesSelected: '本集已选',
   episodeResourcesAll: '剧集资源',
   episodeResourcesAllHint: '本剧所有集登记过的资源；哪怕当前没有集用到，也留在这里备用。',
@@ -4401,8 +4675,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeScriptSaving: '保存中…',
   episodeScriptFailed: '保存失败',
   episodeTotalDuration: '总时长 {n} 秒',
-  episodeCardTitle: '分集表',
-  episodeCardHint: '先定表再写正文：一句话梗概必填，目标 / 核心矛盾 / 爽点兑现 / 集尾钩子各写一件具体的事。是付费卡点集就勾上「付费卡点」。生成时由模型填写，也可以在这里手改。',
+  episodeCardTitle: '本集编剧卡',
+  episodeCardHint: '一句话梗概必填，目标 / 核心矛盾 / 爽点兑现 / 集尾钩子各写一件具体的事。是付费卡点集就勾上「付费卡点」。生成时由模型填写，也可以在这里手改。',
   episodeCardLogline: '一句话梗概',
   episodeCardGoal: '本集目标',
   episodeCardConflict: '核心矛盾',
@@ -4410,17 +4684,13 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeCardHook: '集尾钩子',
   episodeCardPaywall: '付费卡点',
   episodeCardFailed: '分集表保存失败',
-  episodeOutlineTitle: '分集表（先定表）',
-  episodeOutlineHint: '第一步：把剧本或一句创意变成分集表（每集一行）。先改表，再逐行展开成集；没展开前不会写进工程。',
+  episodeOutlineTitle: '分集表',
+  episodeOutlineHint: '把剧本或一句创意变成分集表，一次建好对应各集（标题 + 梗概等卡片），建完就出现在顶部下拉框，可逐集继续写正文。',
   episodeOutlineCount: '集数（留空按剧情自动）',
-  episodeOutlineRowTitle: '集标题',
-  episodeOutlineGenerate: '生成分集表',
+  episodeOutlineGenerate: '生成并建集',
   episodeOutlineGenerating: '生成中…',
-  episodeOutlineEmpty: '还没有分集表：先点「生成分集表」，生成后可在下面逐行修改。',
-  episodeOutlineMore: '更多字段',
-  episodeOutlineExpand: '展开成本集',
-  episodeOutlineExpanded: '已展开',
-  episodeOutlineGenerated: '分集表已生成：确认每行内容后再逐集展开',
+  episodeOutlineGenerated: '已按分集表建好 {n} 集，可在顶部下拉框切换',
+  episodeOutlineEmptyRows: '分集表没有可用行，未建集',
   episodeOutlineFailed: '分集表操作失败',
   episodeOutlineNoModel: '请先选择一个文本模型',
   rhythmTitle: '节奏体检',
@@ -4566,19 +4836,29 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickTabPrompt: '提取提示词',
   // ---- 快速创作简化版（QUICK-CREATE-REDESIGN v1.2 §4）----
   quickRefsLabel: '参考图',
+  referenceImageTag: '参考图{n}',
   quickRefsBase: '底图',
   quickRefsAdd: '添加',
-  quickRefsEmptyHint: '拖拽或点击添加参考图 · 首张图作为底图',
+  quickRefsEmptyHint: '参考图，可以多张；拖拽缩略图可调整顺序',
   quickAdvanced: '高级参数',
   quickAdvancedDefaults: '当前：{model} · {size}',
   quickAdvancedHint: '跟随宿主默认',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
-  quickSkillLabel: '导演技能',
-  quickSkillHint: '生成前先改写提示词',
+  quickSkillLabel: '技能选择',
   quickSkillNone: '不使用（直接生成）',
+  quickSkillDefault: '默认技能（Prompt-expand）',
+  quickVideoSkillDefault: '默认技能（video-prompt-assist）',
   generateRewriteFailed: '技能改写失败',
   generateRewriteEmpty: '改写后的提示词为空',
   generateRewriting: '改写中…',
+  generateUseSelectedImageHint: '先在「素材」面板选中一张图片，再点这里填入。',
+  generateUseSelectedVideoHint: '先在「素材」面板选中一段视频，再点这里填入。',
+  projectSyncPullHint: '还没有云端项目或本机基线：先提交到云端建立云端项目，之后才能拉取为副本。',
+  projectSyncInspectHint: '先在左侧填「项目包目录」，再点预检。',
+  projectSyncImportPackageHint: '先在左侧填「项目包目录」，再点导入。',
+  skillImportNeedsSource: '先填本地路径或 https://…/skill.json，再点导入。',
+  voiceCloneNeedsSample: '先选择样本音频并填音色名，再点复刻音色。',
+  episodeResourceNoPreview: '还没有参考图，暂无预览。',
   studioTitle: '提取提示词',
   studioDesc: '按提取要点把每一份引用转成提示词，再存入本集提示词库。',
   studioSkillLabel: '逆向 Skill',
@@ -4685,7 +4965,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotRefImagesNone: '这些引用里没有可用的参考图',
   shotRefImagesTitle: '参考图只用于图片生成；视频仍按视频提示词生成',
   shotRefSkipped: '{n} 条引用未带上（没有参考图 / 不是图片）',
-  shotPromptSubjectsHint: '分镜提示词将拼入 {n} 条引用资源描述',
+  shotPromptSubjectsHint: '分镜提示词将拼入 {n} 条引用资源的文字描述（名称 / 备注，不是图片）',
   shotPromptSubjectsTitle: '引用资源的名称与备注会拼进分镜提示词；视频仍按视频提示词生成',
   shotMultiRoleRoles: '同镜有多个角色：{names}',
   shotMultiRoleHint: '多个角色的参考图会互相竞争。生成照常执行；建议每镜只留一个主角带参考图，其他角色靠提示词出现。',
@@ -4726,6 +5006,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRemoveFailed: '删除分段失败',
   segmentStoryboardPlan: '生成分镜脚本',
   segmentStoryboardNone: '还没有分镜——用本段提示词生成一份。',
+  segmentPlanDisabledHint: '先填本段的分段提示词，再生成分镜脚本。',
+  segmentGenImagesDisabledHint: '先为本段生成分镜脚本，有了镜头后才能一键生成图片。',
   storyboardSave: '保存分镜',
   shotName: '镜头 {n}',
   shotGenerateImage: '生成图片',
@@ -4829,6 +5111,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   clipResizeEnd: '拖动改变片段时长',
   fps: '帧率',
   clipSpeed: '变速',
+  clipSpeedCurve: '速度曲线',
+  speedCurveLinear: '匀速',
+  speedCurveIn: '先慢后快',
+  speedCurveOut: '先快后慢',
+  speedCurveInOut: '两端慢中间快',
+  speedCurveHint: '片段总时长不变，只改内部节奏；预览按平均倍率播放，导出按曲线变速。',
   clipFade: '淡入淡出(ms)',
   clipTransition: '转场',
   clipTransitionDuration: '转场时长(ms)',
@@ -4848,7 +5136,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   kfOffsetX: '横移(%)',
   kfOffsetY: '纵移(%)',
   kfVolume: '音量',
-  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。导出为 ffmpeg 表达式。',
+  kfEase: '缓动',
+  kfEaseLinear: '线性',
+  kfEaseIn: '缓入',
+  kfEaseOut: '缓出',
+  kfEaseInOut: '缓入缓出',
+  kfHint: '留空的格子表示该属性在这一帧没有关键帧；只有一帧时该属性全程取这个值。缓动作用于本帧到下一帧这一段；导出为 ffmpeg 表达式。',
   colorPreset: '调色',
   colorPreset_none: '不调色',
   colorPreset_warm: '暖调',
@@ -4868,16 +5161,64 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitlePreset_plain: '纯白',
   subtitlePreset_outline: '描边',
   subtitlePreset_box: '底色块',
+  subtitlePreset_flower: '花字',
+  subtitlePreset_vertical: '竖屏安全区',
   subtitlePresetApplyAll: '「{preset}」套到全部（{count}）',
-  subtitlePresetApplyAllHint: '只套样式：每条字幕的字号与位置保留',
+  subtitlePresetApplyAllHint: '样式预设只套样式；版式模板（竖屏安全区）会同时改字号与位置',
   subtitlePresetApplyAllDone: '已把「{preset}」套用到 {count} 条字幕',
   subtitlePresetApplyAllDoneSame: '已把「{preset}」套用到 {count} 条字幕，另 {same} 条本来就是该样式',
   subtitlePresetApplyAllNoop: '{count} 条字幕本来就是「{preset}」，没有改动',
+  subtitleSpeakerColors: '按说话人分色',
+  subtitleSpeakerColorsHint: '同一说话人同色；说话人取自片段字段或「名字：」前缀，旁白保持白色',
+  subtitleSpeakerColorsDone: '已按 {speakers} 位说话人给 {count} 条字幕分色',
+  subtitleSpeakerColorsNoop: '{speakers} 位说话人的字幕已经是这套配色，没有改动',
+  subtitleSpeakerColorsNone: '没有识别到说话人：字幕里既没有说话人字段，也没有「名字：」前缀',
   subtitleOutline: '描边(px)',
   subtitleOutlineColor: '描边颜色',
   subtitleBackground: '底色',
   subtitleBackgroundOpacity: '底色不透明度',
   trackFade: '淡入淡出',
+  trackCutPoints: '情绪切点',
+  cutPointAdd: '打点',
+  cutPointClear: '清空',
+  cutPointExists: '{time} 已经有一个切点了',
+  cutPointFull: '情绪切点最多 {max} 个，先清空一些再打',
+  cutPointOutOfRange: '情绪切点只在 0–30 分钟内生效，请把播放头移回范围内',
+  cutPointCleared: '已清空 {count} 个情绪切点',
+  trackBeatGrid: '节拍',
+  beatGridNone: '未检测',
+  beatDetect: '检测节拍',
+  beatDetecting: '检测中…',
+  beatDetectDone: '检测到 {bpm} BPM，拍点已画在泳道上，拖片段会自动吸附',
+  beatDetectFailed: '节拍检测失败',
+  beatDetectNoClip: '这条轨还没有音频片段，先放一段 BGM 再检测',
+  beatGridClear: '清除节拍',
+  beatGridCleared: '已清除节拍网格',
+  beatGridHint: '分析这条轨的音频得出 BPM 与第一拍相位（本机 ffmpeg 解码，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
+  preflightRun: '导出前检查',
+  preflightRunning: '检查中…',
+  preflightHint: '先看结构能不能导，再扫一遍素材：黑屏、长时间静音、音频削波。质检要解码素材，只在点按钮时跑。',
+  preflightFailed: '导出前检查失败',
+  preflightQcNone: '没发现黑屏、长静音或削波',
+  preflightJump: '把播放头跳到这个问题',
+  colorApplyEpisode: '套用到整集',
+  colorApplyEpisodeHint: '把当前片段的调色写到本集所有视频片段（字幕/音频轨不动）',
+  colorClearEpisode: '清除整集调色',
+  colorClearEpisodeHint: '移除本集所有视频片段的调色',
+  colorApplyConfirm: '会覆盖 {n} 个片段已有的调色，确认套用？',
+  colorClearConfirm: '将清除 {n} 个片段的调色，确认？',
+  colorApplyConfirmGo: '仍然套用',
+  colorApplyDone: '已套用到 {n} 个片段',
+  colorClearDone: '已清除 {n} 个片段的调色',
+  colorApplyNone: '整集没有需要套用的视频片段',
+  colorClearNone: '整集没有片段设过调色',
+  colorSkipped: '{n} 条字幕/音频片段未动',
+  colorUndoHint: '整集调色已改',
+  voiceEnhance: '人声增强',
+  voiceEnhanceHint: '旁白 / 对白轨一键处理：高通 + 降噪 + 齿音抑制 + 3kHz 提升 + 压缩，参数全部内置',
+  voiceEnhanceOff: '关',
+  voiceEnhanceClean: '轻',
+  voiceEnhanceStrong: '强',
   normalizeLoudness: '响度归一化',
   transitionFade: '淡入',
   transitionWipeleft: '左擦除',
@@ -4919,7 +5260,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelDetails: '模型详情',
   defaultsFollow: '跟随默认',
   defaultSeriesName: '三视剧集',
-  generateRefsHint: '首图为底图，其余作风格参考；拖拽缩略图可调整顺序',
   generateRefsAdd: '加入选中素材',
   createTabImage: '生图',
   createTabVideo: '生视频',
@@ -4944,7 +5284,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   videoLastFrame: '尾帧图',
   videoReferenceVideo: '参考视频',
-  videoEditHint: '仅视频生成生效：尾帧图按 media[].type=last_frame 提交；参考视频按 reference_video 提交（保留原片构图与动作，按提示词改写内容）。',
   videoRealPerson: '参考视频含真人出镜',
   videoEditPending: '尾帧/参考视频已随请求透传（media 字段），待宿主 media/generate 转发后生效。',
 
@@ -5166,6 +5505,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotViewCard: '卡片',
   shotViewTable: '表格',
   shotFieldShotSize: '景别',
+  shotFieldAngle: '机位角度',
   shotFieldLighting: '光照氛围',
   shotFieldDialogue: '对白/旁白',
   shotFieldSpeaker: '说话人',
@@ -5174,7 +5514,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFieldBlocking: '角色站位',
   shotFieldTrajectory: '角色轨迹',
   shotBlockingPresets: '站位短语',
+  shotAnglePresets: '机位角度短语',
   shotLensPresets: '镜头语言短语',
+  shotApplyFields: '应用到本段所有镜头',
+  shotApplyFieldsHint: '把本镜的景别 / 机位角度 / 光照 / 运镜 / 站位 / 轨迹复制到本段每一镜（最终提示词同步重算）。',
   shotFieldFinalPrompt: '最终提示词',
   shotComposePrompt: '合成最终提示词',
   shotComposeDone: '最终提示词已合成',

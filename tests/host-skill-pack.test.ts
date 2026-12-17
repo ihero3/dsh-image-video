@@ -91,7 +91,7 @@ describe('skill pack host round trip (P2-2)', () => {
       'skills/inspect-pack', { path: exported.pack.path, projectId: freshProject.id },
     )
     expect(inspection.inspection.compatible).toBe(true)
-    expect(inspection.inspection.counts).toEqual({ skills: 1, director: 1, reverse: 0, prompts: 1, workflows: 1 })
+    expect(inspection.inspection.counts).toEqual({ skills: 1, director: 1, reverse: 0, production: 0, prompts: 1, workflows: 1 })
     // 预检只读：目标机只有内置技能，没有任何用户技能
     const before = (await target.ok<{ skills: SkillRecord[] }>('skills/list')).skills
     expect(before.filter(skill => !skill.builtin)).toEqual([])

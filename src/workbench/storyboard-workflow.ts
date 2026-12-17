@@ -59,10 +59,11 @@ export interface EpisodeWorkflowGraph {
 /**
  * 把一集的分镜映射成工作流图。
  * @param episode - 集记录（分镜取自 `storyboards`）。
+ * @param ratio - 视频比例（如 `9:16`）：跟随宿主运行时的视频比例设置；缺省保持旧的 `16:9`。
  * @returns 固定的工作流 id、名称与画布图。
  * @throws {Error} 本集没有镜头时（同步空图没有意义，如实拒绝而不是产出空画布）。
  */
-export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGraph {
+export function buildEpisodeWorkflow(episode: EpisodeRecord, ratio?: string): EpisodeWorkflowGraph {
   const shots = episode.storyboards.flatMap(storyboard => [...storyboard.shots].sort((left, right) => left.order - right.order))
   if (shots.length === 0) throw new Error('本集还没有分镜镜头，无法同步到工作流')
 
@@ -101,7 +102,8 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
       prompt: storyboardPromptText(shot.imagePrompt, shot.videoPrompt),
       frames: frameText,
       assetRefs: assetRefsText,
-      ratio: '16:9',
+      // 比例跟随宿主设置（缺省 16:9 只给老数据兜底）：竖屏短剧不再被写死成横屏
+      ratio: ratio ?? '16:9',
       size: '',
       duration: shot.durationSec,
       shotSize: shot.shotSize ?? '',
@@ -205,7 +207,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord): EpisodeWorkflowGra
 
   return {
     id: episodeWorkflowId(episode.id),
-    name: `第${episode.no}集 分镜`,
+    name: `第${episode.no + 1}集 分镜`,
     nodes,
     edges,
   }

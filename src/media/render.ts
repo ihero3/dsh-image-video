@@ -23,7 +23,7 @@ import {
 import type { TimelineRecord, TimelineTrack } from '../workbench/timeline.ts'
 import {
   DEFAULT_EXPORT_FORMAT, MAX_TRACK_VOLUME, effectiveDurationMs, normalizeExportFormat, timelineDurationMs,
-  transitionDurationMs, type TimelineExportFormat,
+  transitionDurationMs, type SpeedCurve, type TimelineExportFormat, type VoiceEnhancePreset,
 } from '../workbench/timeline.ts'
 
 /** 渲染用的时间轴快照（冻结后与原文档再无关系）。 */
@@ -49,8 +49,10 @@ export type VideoSegment =
       readonly assetPath: string
       readonly inMs: number
       readonly durationMs: number
-      /** 变速倍数（缺省 1）。 */
+      /** 变速倍数；占用长度 = durationMs / speed，与时间轴同口径。 */
       readonly speed?: number
+      /** 速度曲线（`P2`）：片段总时长不变，只在内部改节奏。 */
+      readonly speedCurve?: SpeedCurve
       /** 淡入淡出时长（毫秒）。 */
       readonly fade?: number
       /** 画面裁剪（像素，相对源）。 */
@@ -208,6 +210,7 @@ export function planVideoSegments(snapshot: TimelineSnapshot): VideoSegment[] {
     segments.push({
       kind: 'clip', clipId: clip.id, assetPath, inMs: clip.inMs ?? 0, durationMs: clip.durationMs,
       ...clip.speed === undefined ? {} : { speed: clip.speed },
+      ...clip.speedCurve === undefined ? {} : { speedCurve: clip.speedCurve },
       ...clip.fade === undefined ? {} : { fade: clip.fade },
       ...clip.crop === undefined ? {} : { crop: clip.crop },
       ...clip.transition === undefined ? {} : { transition: clip.transition, transitionMs: transitionDurationMs(clip) },
@@ -220,6 +223,31 @@ export function planVideoSegments(snapshot: TimelineSnapshot): VideoSegment[] {
   // 视频轨比字幕轨短时，尾部补黑让总时长与快照一致
   if (snapshot.durationMs > cursor) segments.push({ kind: 'filler', durationMs: snapshot.durationMs - cursor })
   return segments
+}
+
+/**
+ * 速度曲线（`P2`）的 `setpts` 表达式：把「输出进度 → 源进度」的二次曲线**取逆**，
+ * 让片段在总时长不变的前提下先慢后快 / 先快后慢（平均倍率仍是 `speed`）。
+ *
+ * 为什么取逆：`setpts` 拿到的是源时间 `T`（秒），要算它该出现在输出的哪一刻，
+ * 而曲线定义的是「输出 → 源」。二次曲线有闭式逆，只用 `sqrt`，不需要查表或近似。
+ * 末尾 `/TB` 把秒换算成时间基单位；涉及 `if` 的表达式由调用方加单引号包住。
+ * @param speed - 平均倍率（缺省 1）。
+ * @param durationMs - 片段源时长（毫秒）。
+ * @param curve - 曲线。
+ * @returns `setpts='...'` 引号内的表达式。
+ */
+export function speedCurveSetpts(speed: number, durationMs: number, curve: SpeedCurve): string {
+  const safeSpeed = Math.max(0.01, Number.isFinite(speed) ? speed : 1)
+  const sourceSec = Math.max(0.001, durationMs / 1000)
+  const outSec = sourceSec / safeSpeed
+  const q = `(T/${sourceSec.toFixed(4)})`
+  const progress = curve === 'in'
+    ? `sqrt(min(1,max(0,${q})))`
+    : curve === 'out'
+      ? `1-sqrt(min(1,max(0,1-${q})))`
+      : `if(lt(${q},0.5),sqrt(max(0,${q})/2),1-sqrt(max(0,1-${q})/2))`
+  return `(${progress})*${outSec.toFixed(4)}/TB`
 }
 
 /** 转义 drawtext 的文本与字体路径。 */
@@ -369,7 +397,10 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
       if (segment.color?.lutFile !== undefined) {
         pre.push(...lut3dFilter(options.clipLutFiles?.[segment.clipId]))
       }
-      if (segment.speed !== undefined && segment.speed !== 1) {
+      if (segment.speedCurve !== undefined) {
+        // 速度曲线（`P2`）：总时长仍按平均倍率，只在片段内部把时间疏密改成曲线
+        pre.push(`setpts='${speedCurveSetpts(segment.speed ?? 1, segment.durationMs, segment.speedCurve)}'`)
+      } else if (segment.speed !== undefined && segment.speed !== 1) {
         pre.push(`setpts=${(1 / segment.speed).toFixed(4)}*PTS`)
       }
       if (segment.fade !== undefined && segment.fade > 0) {
@@ -452,9 +483,13 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     for (const clip of subtitleTracks.flatMap(track => track.clips)) {
       const fontSize = clip.style?.fontSize ?? 32
       const color = (clip.style?.color ?? '#ffffff').replace('#', '0x')
+      // 竖屏安全区（`P2`）：bottom-safe 抬到 78% 处，给平台底部 UI 留遮挡区；
+      // 其余位置保持旧坐标，旧时间轴出片逐字节不变。
       const y = clip.style?.position === 'top'
         ? 'h*0.08'
-        : clip.style?.position === 'middle' ? '(h-text_h)/2' : 'h*0.85'
+        : clip.style?.position === 'middle'
+          ? '(h-text_h)/2'
+          : clip.style?.position === 'bottom-safe' ? 'h*0.78' : 'h*0.85'
       // 字体族（`P1-3`）：片段指定了自己的字体且文件存在就用它，否则退回全局探测到的字体。
       // 存在性在 start 里验过，这里只查表；浏览器预览不需要字体文件（drawtext 只在导出时生效）。
       const chosenFont = clip.id === undefined ? undefined : options.clipFontFiles?.[clip.id] ?? options.fontFile
@@ -533,14 +568,21 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     } else {
       chains.push(`${labels.join('')}concat=n=${labels.length}:v=0:a=1[${out}]`)
     }
+    // 人声增强（`P2`）：轨内拼接之后、淡入淡出之前处理，淡入淡出作用在处理后的信号上
+    let trackOut = out
+    if (track.voiceEnhance !== undefined) {
+      const enhanced = `ve${trackIndex}`
+      chains.push(`[${out}]${voiceEnhanceChain(track.voiceEnhance)}[${enhanced}]`)
+      trackOut = enhanced
+    }
     // 淡入淡出（`A20`）：轨内总长 = 快照时长（间隙已补静音），所以淡出从末尾往前推
     if (track.fadeMs > 0) {
       const fadeSeconds = (track.fadeMs / 1000).toFixed(3)
       const outStart = Math.max(0, (snapshot.durationMs - track.fadeMs) / 1000).toFixed(3)
-      chains.push(`[${out}]afade=t=in:st=0:d=${fadeSeconds},afade=t=out:st=${outStart}:d=${fadeSeconds}[atf${trackIndex}]`)
+      chains.push(`[${trackOut}]afade=t=in:st=0:d=${fadeSeconds},afade=t=out:st=${outStart}:d=${fadeSeconds}[atf${trackIndex}]`)
       audioLabels.push(`[atf${trackIndex}]`)
     } else {
-      audioLabels.push(`[${out}]`)
+      audioLabels.push(`[${trackOut}]`)
     }
   })
   // 侧链压缩（`A33`）：被压轨 × 触发轨 → sidechaincompress（ratio 由压低分贝数换算）
@@ -597,6 +639,8 @@ export interface PlannedAudioTrack {
   /** 侧链压缩（`A33`）：被哪条轨触发，以及压低多少分贝。 */
   readonly duckUnderTrackId?: string
   readonly duckingDb?: number
+  /** 人声增强预设（`P2`）：缺省 = 不处理。 */
+  readonly voiceEnhance?: VoiceEnhancePreset
   readonly segments: readonly VideolessSegment[]
 }
 
@@ -628,6 +672,24 @@ export function atempoChain(speed: number | undefined): string {
   while (remaining > 2) { parts.push('atempo=2.0000'); remaining /= 2 }
   if (Math.abs(remaining - 1) > 1e-6) parts.push(`atempo=${remaining.toFixed(4)}`)
   return parts.length === 0 ? '' : `${parts.join(',')},`
+}
+
+/**
+ * 人声增强滤镜链（`P2`）：高通去低频轰鸣 → FFT 降噪 → 齿音抑制 → 3kHz 存在感 EQ → 压缩。
+ *
+ * 参数固定、和用户素材无关：`clean` 轻度处理，`strong` 加强降噪 / 压缩并抬 3kHz，
+ * 适合手机录制、房间混响重的旁白。链尾用 makeup 增益把压缩后的整体响度补回来。
+ * @param preset - 预设（白名单在域层校验）。
+ * @returns 逗号分隔的 ffmpeg 音频滤镜串。
+ */
+export function voiceEnhanceChain(preset: VoiceEnhancePreset): string {
+  return preset === 'strong'
+    ? 'highpass=f=95,afftdn=nr=18:nf=-28,deesser=i=0.4,'
+      + 'equalizer=f=3000:width_type=o:width=1.2:g=3,'
+      + 'acompressor=threshold=0.063:ratio=4:attack=3:release=100:makeup=2'
+    : 'highpass=f=80,afftdn=nr=12:nf=-30,deesser=i=0.25,'
+      + 'equalizer=f=3000:width_type=o:width=1.4:g=2,'
+      + 'acompressor=threshold=0.089:ratio=3:attack=5:release=120:makeup=1.5'
 }
 
 /**
@@ -672,6 +734,7 @@ export function planAudioTracks(snapshot: TimelineSnapshot): PlannedAudioTrack[]
         duckUnderTrackId: track.duckUnderTrackId,
         duckingDb: Math.max(-30, Math.min(0, track.duckingDb ?? -12)),
       },
+      ...track.voiceEnhance === undefined ? {} : { voiceEnhance: track.voiceEnhance },
       segments,
     })
   }

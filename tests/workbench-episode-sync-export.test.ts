@@ -40,13 +40,30 @@ async function episodeWithShots(store: WorkbenchStore) {
 }
 
 describe('buildEpisodeWorkflow', () => {
+  it('ratio follows the passed setting and falls back to 16:9 for old callers', async () => {
+    const { store } = await makeStore()
+    const { episode } = await episodeWithShots(store)
+
+    const legacy = buildEpisodeWorkflow(episode)
+    const storyboards = (graph: ReturnType<typeof buildEpisodeWorkflow>) =>
+      graph.nodes.filter(node => node.kind === 'storyboard')
+    expect(storyboards(legacy).every(node => node.params.ratio === '16:9')).toBe(true)
+
+    const vertical = buildEpisodeWorkflow(episode, '9:16')
+    expect(storyboards(vertical).every(node => node.params.ratio === '9:16')).toBe(true)
+
+    // 落库路径同样透传（rpc 从宿主运行时取比例后走这里）
+    const saved = await store.syncEpisodeWorkflow(episode.id, '9:16')
+    expect(saved.nodes.filter(node => node.kind === 'storyboard').every(node => node.params.ratio === '9:16')).toBe(true)
+  })
+
   it('maps every shot to a storyboard → image → video branch, chaining the videos in shot order', async () => {
     const { store } = await makeStore()
     const { episode } = await episodeWithShots(store)
     const graph = buildEpisodeWorkflow(episode)
 
     expect(graph.id).toBe(episodeWorkflowId(episode.id))
-    expect(graph.name).toBe('第0集 分镜')
+    expect(graph.name).toBe('第1集 分镜')
     // 两镜：分镜 → 图 → 视频 ×2 + 预览
     expect(graph.nodes).toHaveLength(7)
     expect(graph.nodes.filter(node => node.kind === 'storyboard')).toHaveLength(2)

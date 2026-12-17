@@ -1,3 +1,250 @@
+## [1.1.3] - 2026-12-16
+
+本版汇总 1.1.2 之后（12-05 ~ 12-16）累积的全部改动，是功能批次最多的一版；逐条明细见下方各条（按日期倒序排列）。
+
+**时间轴精剪**：速度曲线、关键帧缓动（二次曲线）、人声增强三档预设、整集调色一键套用；BGM 节拍网格 / 卡点吸附 / 情绪切点标记；字幕花字预设 + 说话人分色、竖屏安全区字幕模板、字幕预设一键套到全部字幕；导出前质检。
+
+**创作链路**：提示词辅助 Skill 统一管道（生图 / 视频提示词辅助、三条视频逆向 Skill 与多帧提取、视频参考图多张 + 全插件参考图统一标号、快速创作生图 / 生视频页签彻底隔离）；短剧分集表（卡片 / 大纲 / 展开）、场次标头、角色卡 `roleCard`、分镜站位与镜头语言短语、单集目标时长、竖屏 9:16 模板、节奏体检、编剧协作包导出、对白结构化 `speaker`；多技能叠加协议（1 主 + ≤2 增强）与云端技能库 `production` kind。
+
+**稳定性与修复**：宿主写盘风暴导致生成剧本 OOM、逐秒关键帧超 800 字整集落库失败、机位角度落库丢失、集号统一从 1 起、三方登录态统一与 token 保鲜、生成按钮禁用原因提示、全模块走查系列修复、工作流节点库精简、分镜短语 chip 再点取消、提取提示词页精简。
+
+**测试**：`client-unified-polling` 活跃节奏用例改为从「已知跳点」起量下一跳间隔，不再依赖 React 状态更新在假定时器下何时落地（此前 `--retry=0` 下随机失败）。
+
+## 调整：工作流节点库精简（2026-12-16）
+
+- **节点库移除三项**：红框里的「脚本」「资源引用」「运动轨迹」不再出现在节点库（搜索、拖拽与双击快速添加同源过滤）。它们只在展示层隐藏，目录项、执行器与校验规则保留，已有工作流里正在使用的节点仍能加载、保存、运行。
+- **分组改名**：「输入与文案」改为「提示词」（英文 `Prompts`），分组 id 与历史工作流结构不变。
+- **验证**：`workflow-canvas` 44 例、目录与 i18n 回归共 64 例全绿；typecheck、build、体积门禁通过；真机节点库仅余 12 项，三项已消失，分组标题为「提示词」。
+
+## 修复：全模块走查——保存默认值后输出目录误报、1080P 标签、空轨提示、禁用原因（2026-12-16）
+
+按「从上到下、从左到右」逐个模块扫完快速创作 / 剧本生成 / 专业工作流 / 时间轴精剪：
+
+- **保存默认值后输出目录 chip 翻红、高级参数下拉清空**：`Workbench.tsx` 保存默认值后的 `health()` 回填 `setHealth` 只拷了 `defaults/defaultsSources`，漏了 `outputsDir` 与 `options`。抽出 `healthStateFromFacts()` 统一整份组装，两处调用共用；回归 `tests/client-output-dir-chip.test.tsx` 新增「保存默认值后 chip 仍带路径、不红、尺寸下拉仍有 3 项」。
+- **导出分辨率 1080 缺 P**：`resolution1080` 中英文案均改为 `1080P`，与 480P / 768P / 2K 对齐。
+- **时间轴空轨提示指错位置**：`timelineEmpty` 原写「从右侧素材里加入」，但右侧素材面板为空，改为「用下方输入添加」（EN 同步）。
+- **禁用按钮无原因**：底帧/参考视频「用选中素材」、云端同步「拉取为副本 / 预检 / 导入为新项目」、技能库「导入」、音色「复刻音色」、剧集资源预览在禁用时补 `title` 说明原因（新增 8 个 i18n key，中英同步）；可用时保持原提示。
+- **验证**：`typecheck` 通过；定向测试 11 个文件 144 例全过；重编 `lib` 后真机复验（保存默认值后 chip 标题仍带路径且不红、尺寸下拉 6 组选项保留、时间轴导出分辨率出 1080P、空轨与禁用按钮提示生效）。
+
+## 优化：分镜短语 chip 再点一次即取消选中（2026-12-16）
+
+- 机位角度 / 站位 / 镜头语言三组短语 chip 原来只追加不清除：高亮的 chip 再点一次无反应，无法从界面取消选中。
+- 新增 `togglePhrase` / `removePhrase`（`src/workbench/shot-phrases.ts`）：已含该短语时从字段里移除（按「；」片段整段删，手改过的长句按子串删并收掉残留分号），未含时仍走 `appendPhrase` 追加；多选仍互不排斥，高亮随字段内容即时变化。
+- 回归：`tests/shot-phrases.test.ts` 5 例、`tests/client-episode-workspace.test.tsx` 71 例通过；`typecheck`、`tsdown` 通过。
+
+## 调整：全模块走查收口——重名口径 / 空段时长 / 禁用提示（2026-12-16）
+
+从上到下扫完四个视图（快速创作 / 剧本生成 / 专业工作流 / 时间轴精剪），按用户拍板修掉三处：
+
+- **同名剧集 badge**：原先只报「1 个重名」（其实是组数），下拉里却列着 8 个同名，口径对不上。改成「1 组重名 · 共 8 个」，组数 + 涉及剧集个数都给。
+- **本集总时长**：原先累加所有段的设定时长，含 0 镜空段，导致顶部「60 秒」与成片 / 时间轴「30s」不符。`episodeDurationSec` 加可选的有镜头段集合，只统计真正会出画面的段；不传时保持旧行为，兼容其它调用方。
+- **禁用按钮无提示**：「生成分镜脚本」（段无提示词）、「一键生成图片」（本段无分镜）、「创建」剧集（名称为空）禁用时补 title 说明原因，可用时移除；引用提示改成明确写「文字描述（名称 / 备注，不是图片）」，避免和上一行「没有可用参考图」读成矛盾。
+
+机位角度短语的真机 bug 另见下方条目：源码修复在 `28af1e0`，但产物 `15:46` 早于提交 `15:50` 没编进去，本轮重编后真机复验值稳定、高亮生效。
+
+## 优化：提取提示词页精简为主链（2026-12-16）
+
+- **删掉顶部说明行**：不再渲染「提取提示词」chip 与「按提取要点把每一份引用转成提示词，再存入本集提示词库。」整行。
+- **核心按钮改为主操作**：提取按钮从灰色小按钮改为 accent CTA（`iv-btn--acc iv-btn--cta`，带 sparkles 图标与 busy 态）；旁边的「清空」按钮删除，引用仍可逐条移除。
+- **删掉名称与下方整块**：提示词名称、可编辑提示词、恢复/复制/清空草稿、存入本集 / 提示词库 / 带入生成、本集提示词库、分镜镜头全部移除；组件不再读取本集提示词列表，也不再需要 `projectId` / `onApplyPrompt` / `onAddToLibrary` 三个 props。
+- **结果去处**：结果区删除后，提取成功后自动把合并文本写入剪贴板，并在 notice 里同时报告「已合并 N 段 + 已复制 / 复制失败」；提取失败或取消不再写入剪贴板。
+- **验证**：`client-prompt-library` 10/10（新增「只保留主链、移除名称/草稿/库/分镜」断言与剪贴板断言）、`host-prompt-extract-video` 1/1、`typecheck` 通过；`pnpm run build` 通过。
+
+## 修复：快速创作生图 / 生视频两个页签彻底隔离（2026-12-16）
+
+- **用户反馈**：截图红框「本次结果」串到不该出现的页签，原话「让生图的这里和生视频的这里不要串了，各个tab页面显示自己的，这两个生图生视频的tab页面所有地方都各自做各自的事情」。
+- **根因**：两个页签共用一份 `generatePrompt`（两个输入框绑同一状态）、`lastResult`（结果卡共用一份）、`generating/generateTaskId/cancelling`（一个在跑另一页被互斥挡住）、以及视频首帧借用 `generateImages[0]`（生图参考图）。
+- **改法**：状态按页签拆成两份并同步进工作台 store——提示词 `generateImagePrompt` / `generateVideoPrompt`；本次结果 `lastResultImage` / `lastResultVideo`（结果卡只渲染当前页签自己的）；视频首帧独立 `generateVideoFirstFrame`；在飞任务 `generateJobs`（image / video 各一份）各自记录、各自进度与取消、可同时生成互不阻塞；成功只清当前页签的提示词与结果；`generate-guard` 去掉 `busy-other` 互斥原因与对应中英文案；`currentAsset` 兜底只取当前页签自己的素材。参考图 / 视频参考图 / 尾帧 / 参考视频 / 参数 / 技能原本已按页签各一份，本次补齐所有交叉点。
+- **验证**（macOS 实测）：新增 `tests/client-create-tab-isolation.test.tsx` 4 例（结果卡各存各的 / 成功只清自己提示词 / 视频首帧与生图参考图隔离且请求互不带 / 两页签可同时生成且取消只取消自己）；更新 `client-quick-modules`、`client-generate-block`、`client-prompt-risk`、`generate-guard` 的旧共享口径断言；`pnpm run typecheck` 通过；`npx tsdown` 通过；`pnpm run check:bundle` 通过（总产物 raw 98% / gzip 98%）；全量 `npx vitest run`：330 文件通过 / 5 跳过，2457 通过 / 9 跳过 / 2 失败——2 条失败均为 HEAD 既有、与本次无关的分镜「站位」文案断言（`tests/episode-shot-fields.test.ts`、`tests/workflow-storyboard-node.test.ts`，单跑同样失败，未改）。
+
+## 新增：三条视频逆向 Skill 与多帧视频提取（2026-12-16）
+
+- **内置逆向库**：新增「视频分镜剧本逆向」（`builtin-reverse-storyboard`）、「角色场景资产逆向」（`builtin-reverse-assets`）、「角色走位调度逆向」（`builtin-reverse-blocking`）。三条技能都只认画面可见事实，输出严格 JSON，分别覆盖：分镜剧本（风格/人物/场景/走位/每镜 imagePrompt+videoPrompt）、可复用资产（固定本体/阶段状态/lockPhrase）、走位调度（screenPosition/朝向/视线/轴线/镜头运动）。原有「镜头逆向解析」「短剧节拍逆向」保留。
+- **默认推荐**：`DEFAULT_REVERSE_SKILL_ID = builtin-reverse-storyboard`；「提取提示词」页首次加载会默认选中「视频分镜剧本逆向」，用户删掉技能标记后不再强行塞回。
+- **视频多帧**：`prompts/extract` 的视频输入由 ffmpeg 按时间轴均匀抽最多 6 帧（每帧带时间点）交给文本模型，不再只取第 1 秒一帧；图片仍单帧。分镜/节拍/走位类技能因此能拿到时间变化。视觉适配器回落路径仍为单帧。
+- **技能优先级**：提取系统口径改为「用户消息里有逆向 Skill 即按 Skill 的字段/格式（含 JSON）输出；没有 Skill 才用旧的提示词顺序」；输出预算 2048 → 4096 tokens。
+- **云端种子**：相邻仓 `threerouter-sub2api` 同步支持 `production` kind 并重新生成 8 条内置技能种子（导演 2 / 逆向 5 / 制作 1）；本仓 `tests/skill-seed-parity.test.ts` 只比对云端收录的 kind，本地 `stage` 技能不进种子。
+- **验证**：`workbench-skills` / `client-prompt-library` / `skill-seed-parity` / `host-prompt-extract-video` 共 30 例通过；相邻仓 `go test ./internal/domain/ ./cmd/skill-library-seed/` 通过。
+
+## 新增：视频参考图（多张）与全插件参考图统一标号（2026-12-16）
+
+- **视频参考图**：快速创作视频页在「首帧」与「尾帧」之间新增「参考图」槽，支持多张（上限 8）、从素材/资源选择、外部拖入、拖拽排序、删除和清空，与首帧/尾帧/参考视频各自独立；随 `media[].type=reference_image` 提交，可用于替换参考视频中的人物或锁定身份/外观。
+- **统一标号**：新增 `src/workbench/reference-images.ts`，所有参考图统一按 `参考图1`、`参考图2`……编号；图片参考图缩略图、视频参考图缩略图、提示词上下文与 `video-prompt-assist` skill 全部复用同一口径（`视频`中的参考图仍禁止使用 `@图片1`/`@视频1` 编号语法）。
+- **参数传递**：`generate_video` 将视频参考图张数作为 `referenceImages` 交给 AI，提示词改写上下文按 `参考图1`、`参考图2` 标注可用素材；video-prompt-assist 也新增参考图素材的自然语言描述规则。
+- **生图参考图**：原先只给首张画「底图」徽标，现在所有参考图都显示统一的 `参考图N` 标号，首张仍保留底图语义与视觉强调。
+
+## 新增：视频提示词辅助 Skill 与参数传递（2026-12-16）
+
+把视频提示词生成也纳入统一的 `PromptSkillService` 管道，并补齐素材角色与高级参数的传递：
+
+- **内置 skill**：新增 `skills/video-prompt-assist/SKILL.md`（整理自 MapleShaw/seedance2.0-prompt-skill 的提示词生成方法，移除 API/CLI 执行部分）；注册到 DSH `ctx.skills`，provider=`dsh-image-video`、source=`bundled`，作为视频默认 skill，用户可用 `/` 菜单或快捷下拉选择其它 skill 覆盖。输出约束明确要求素材用自然语言描述（如“以首帧图片中的人物为主体”“参考视频中的运镜与动作编排”），禁止 `@图片1`、`@视频1` 等编号语法。
+- **参数传递**：点击生成视频时，`generate_video` 将首帧素材、尾帧素材、参考视频续写/复刻模式、参考视频尾帧延续锚点、用户首帧与参考视频尾帧的优先级关系、视频比例/时长/分辨率/模型一并交给 AI；最终提示词末尾由宿主追加固定格式的 `Generation Settings` 段（Aspect Ratio / Duration / Resolution / Model）。
+- **渲染/降级**：`ctx.get('skills')` 为空或注册失败时跳过 skill 加载，但仍把原始提示词与参数交给 AI 生成最终提示词（生图保持原有静默降级）；显式选择不可用 skill 仍响亮报错。
+- **UI**：隐藏视频区“仅视频生成生效：尾帧图按 … 提交；参考视频按 … 提交 …”说明；视频技能选择默认项显示「默认技能（video-prompt-assist）」，并移除客户端前置改写（生图/生视频统一在宿主工具应用 skill）。工作流 `video-generate` 节点也新增 `promptSkill` 参数。
+
+## 新增：生图提示词辅助 Skill 统一管道（2026-12-16）
+
+把三个彼此独立、不合并的提示词辅助 skill 集成进插件，并让所有生图路径统一经过同一条管道：
+
+- **内置 skill**：`skills/prompt-expand/SKILL.md`（粗稿扩写，中文优先、按需控制复杂度，默认）、`skills/prompt-optimize/SKILL.md`（主体/环境/光线/构图四维优化）、`skills/prompt-visualize/SKILL.md`（抽象情绪转视觉描述）；均由 `apply(ctx)` 注册到 DSH `ctx.skills`，provider=`dsh-image-video`、source=`bundled`、用户与模型均可调用。`package.json` 的 `files` 已包含 `skills/**`。
+- **统一入口**：`src/prompt-skills.ts` 的 `PromptSkillService`（`PromptSkillPipeline` 接口）负责解析与改写；`src/workbench/prompt-rewrite.ts` 统一文本模型选择与改写调用。所有生图最终都经过 `generate_image` 工具：显式传入 `promptSkill` 或本轮 `/skill`/`skill` 工具显式加载时只加载该 skill、不叠加默认；否则默认 `prompt-expand`。
+- **快速创作与工作流**：快速创作生图下拉列出三个内置 skill + 启用中的制作技能（含云端导入），选择值经 `media/generate.promptSkill` 透传到 `generate_image`；视频仍走原有导演技能前置改写。工作流 `image-generate` 节点新增 `promptSkill` 参数（选择器同样列出内置 + 技能库技能），runner 原样透传。
+- **降级**：`ctx.get('skills')` 为空或注册失败时静默跳过；默认 `prompt-expand` 改写失败（无文本模型/模型报错）退回原文；显式选择的 skill 不可用或改写失败时响亮报错。新增 `prompt-skills/list` RPC（文档见 `docs/API-SURFACE.md`）。
+- **体积**：入口新增 `prompt-skills/list` 转发约 80 B，实测 36,142 B；按仓库口径把入口基线从 30,000 B / 10,100 B 抬到 31,000 B / 10,400 B（见 `scripts/bundle-budget.mjs`）。
+- **生成参数送给 AI**：点击生成图片时，提示词改写 AI 除原始提示词与所选 skill 外，还会收到本次已选定的参考图张数、画面尺寸、图像模型、图像风格与服务商（`MediaPromptParameters`）；`buildMediaRewritePrompt` 用单独的参数段约束画面，并明确禁止把模型名/服务商名/参数清单写进最终提示词。
+- **界面文案**：快速创作移除「生成前先改写提示词」提示；「导演技能」改为「技能选择」；默认项改为「默认技能（Prompt-expand）」；参考图空态提示改为「参考图，可以多张；拖拽缩略图可调整顺序」，并删除下方重复说明。
+
+## 合并同步（第二批）：并入走查收口与机位角度修复（2026-12-16）
+
+- **合并**：远端 `ed12bb7` 走查收口（集段镜边界 / 分集表合并与建集 / 输出目录修复）、`414bdbb` 抬体积基线、`a9cdbb2`+`e93f4c6` 集号从 1 起、`28af1e0`+`16f5207` 机位角度落库不被清空。
+- **冲突三处**：`CHANGELOG.md`（两侧条目全留）、`scripts/bundle-budget.mjs`（两条各自把入口基线抬到 31_000，合并取 `raw 31_000 / gzip 10_400`，注释写清两条增长来源）、`src/workbench/episodes.ts`（站位重复的修复**两侧各自做过**：本地删残留旧行、远端保留带兜底标签的一行。采远端修法，注释合并为「站位 / 轨迹各只合成一次」）。
+- **验证**（macOS 实测）：typecheck 0 错；全量 `npx vitest run` — **343 文件通过 / 5 跳过，2538 通过 / 9 跳过 / 0 失败**；`pnpm run build` + `check:bundle` 通过（入口与总产物均在预算内，gzip 98%）。
+
+## 合并同步：本地提示词 Skill 批次并入远端剪辑批次（2026-12-16）
+
+- **合并**：本地「提示词辅助 Skill 统一管道 / 视频参考图 / 快速创作页签隔离」一批（54 文件）与远端 `848c268` 关键帧缓动、`231d60a` 速度曲线+节拍网格+导出前质检、`9a88556` 整集调色一键套用合并。冲突三处，均按「两侧功能都保留」解决：`CHANGELOG.md`（两侧条目全留）、`src/client/Workbench.tsx`（`PromptSkillOption` 与 `TimelinePreflightView` 两个导入合并、`ClipColorGrade`/`applyColorGradeToVideoClips` 与 `GenerateKind` 两组导入共存）、`tests/client-fake-api.ts`（假 API 类型导入取并集）。
+- **顺带修掉三处合并后暴露的问题**（都不是本批新写，是守卫在合并后变红）：
+  1. `composeFinalPrompt` 在 `append(labels.blocking, shot.blocking)` 之后还有一行旧式 `append(labels.blocking ?? '站位', shot.blocking)`，**角色站位会在最终提示词里重复出现两次**（实测输出两行「角色站位：…」）。已删旧行。
+  2. 导出前质检样式 `.iv-preflight` / `.iv-preflight-list` 直接写了 `gap:2px`，被设计系统 `不再出现裸 gap` 门禁拦下；改用 `var(--iv-sp-1)`（值同为 2px），视觉不变。
+  3. `docs/需求功能台账.md` 两侧新增条目撞号：本地新条与远端既有条目都用 `F-60`/`F-61`。新条改号 `F-66`/`F-67`，历史编号不动。
+- **测试**：`tests/episode-shot-fields.test.ts` 的 `labels` 夹具补 `blocking` / `trajectory`（`FinalPromptLabels` 早已必填，夹具漏填导致标签渲染成 `undefined`），站位断言按 `a4480d1` 起的文案改成「角色站位」。
+- **验证**（macOS 实测）：`pnpm run typecheck` 0 错；全量 `npx vitest run` — **340 文件通过 / 5 跳过，2516 通过 / 9 跳过 / 0 失败**（合并前本地遗留的 2 条站位死断言与服务端已有的裸 gap、台账撞号共 3 处问题在本轮一并修掉）。
+## 修复：机位角度短语点选后被落库清空（2026-12-16）
+
+真机反馈：点「机位角度短语」后输入框闪一下就空了，站位 / 镜头语言两组正常。根因是 `normalizeShots` 的字段白名单漏了 `angle`——本地 state 与最终提示词都更新了，但 `saveStoryboard` 写到宿主时被规范化丢掉，父级刷新回来就空。补上 `angle` 的规范化（去空白、空串不落键、超长按「机位角度最多 N 字」拒绝），并加回归：angle 往返保留、老镜头不塞空键。
+
+## 修复：统一集号展示口径为从 1 起（2026-12-16）
+
+`EpisodeRecord.no` 从 0 起（`FIRST_EPISODE_NO=0`），但多处文案直接拿它拼「第 N 集」，导致第一集在体检提示、新建默认标题、同步工作流名和报错里都显示「第 0 集」，与顶部「第 1 集」对不上。节奏体检先修（`a9cdbb2`），本轮把余下几处一并统一：
+
+- `normalizeEpisodeTitle` 缺省标题、`buildEpisodeWorkflow` 的工作流名、`store` 的集号冲突 / 关联任务 / 分段归属报错，全部按 `no + 1` 显示；编剧包与 `titleWithEpisodeNumber` 本来就是这个口径。
+- `updateEpisode` / `reorderEpisodes` 改写默认标题时**同时识别旧版「第0集」和新版「第1集」**，存量的默认标题仍能跟随集号更新，用户手写的标题不动。
+- 验证：typecheck 0 错；定向 183 例全绿（集号口径 122 + 界面回归 61），含新增回归：no=0 的集默认标题为「第1集」、体检提示以「第 1 集」开头。`tsdown` + `check:bundle` 绿。
+
+## 构建：抬体积基线以覆盖 12-16 走查收口（2026-12-16）
+
+重建 `lib/` 后体积门禁实测：入口 raw 36,292 B（对旧预算超 292 B）、总产物 raw 2,415,316 B / gzip 559,998 B（gzip 超旧预算 3,198 B）。没有新增依赖，增长全在懒加载的 `client.Workbench.js`（删除确认 / 同名合并弹层、输出目录浮层、三级边界样式、导演四要素与节奏带）与入口的 API 转发；属可解释的功能增长，按仓库既有「实测 + 约 1% 余量」口径把入口基线抬到 31,000 / 10,100、总产物抬到 2,060,000 / 480,000（预算 37,200 / 12,120 与 2,472,000 / 576,000，实测占 98% / 97%）。
+
+## 调整：三级边界 / 分集表合并 / 输出目录 chip（2026-12-16）
+
+用户第二轮走查三项（边界不明显、两个「分集表」重复、输出目录点不动）落地。
+
+- **三级边界**：段与镜此前共用 `.iv-sb-shot` 的 13% 淡描边，叠一起分不出层级。改为每级一个描边锚点：集=外框 + 头部底线（`--iv-line-2`）、段=蓝色左色条 + 抬升面、镜=中性描边 + 序号圆点。`WORKBENCH_STYLE_VERSION` 升到 `2026-12-16.1`，深浅主题都走令牌。
+- **两个「分集表」合并**：此前「一键建集骨架」与「本集编剧卡」是两个同名折叠块。现并成一个 `<details>`：顶部是集数 + 生成并建集 + 导出编剧包，分隔线下是本集编剧卡（`data-episode-card-*` 契约不动，节奏体检 / 导出照读）。展开状态共用，`episodeCardTitle` 改「本集编剧卡」以区分。用户选的是「合并成一块」而非「改名 + 去重复集数」，故集数输入保留——建集数量与「生成设置·集数」是两条独立流程的参数。
+- **输出目录 chip 修复**：根因是 `Workbench` 组装 `HealthState` 时**漏拷 `facts.outputsDir`**（RPC 一直有返回），导致 chip 永远读空串、常亮「未设置」。补拷后显示宿主真实目录；chip 从 `<span>` 改 `<button>`，点开显示当前路径 + 「输出目录来自宿主插件配置 `outputsDir`、改后重启宿主」的说明。输出目录是启动配置、运行时无 setter，浮层不伪装成可即时生效的设置框。新增 `outputDirDialogTitle` / `outputDirDialogHint`（zh/en + 键三处同步）。
+- **验证**：typecheck 0 错；定向 vitest 全绿（`client-episode-workspace` 含合并块与生成即建集、`client-design-system` 含三级边界、`client-i18n`、`client-output-dir-chip`、`client-modern-theme`、`client-guide`）。按用户「一天一次全量」口径未跑全量；本轮未重编 lib、未重启宿主。
+
+## 调整：分集表生成即建集 + 镜头短语持久高亮（2026-12-16）
+
+用户走查三问（集/段是否重复、生成后下拉为何不变、短语是否单选）落地两项口径调整。
+
+- **生成即建集**：「分集表（先定表）」两步流程（生成草稿 → 逐行展开）改为一步——`episodes/outline` 拿到草稿后直接逐行 `createEpisode(projectId, {title, card})` 落库，建完刷新集列表并切到第一集，下拉框当场可见。仍只发生 outline 那一次文本调用，**展开不再调模型、零额外付费**；这一步只建「标题 + 卡片」，正文仍走逐集写剧本 / 分段。集/段不重复：集是发布 / 付费单位，段是集内场景，镜是段内镜头；此前看着重复是因为规则兜底按「场」把原文切成了集。草稿手改 / 逐行展开入口与相关 state 一并移除。
+- **宿主**：`episodes/create` 增加可选 `card` 透传（store 早已支持），一次建集即带卡片；四处同步见 `rpc.ts` / `api.ts`（`EpisodeInput` 原有字段）/ `docs/API-SURFACE.md` / 本条。旧载荷不带 `card` 时行为不变。
+- **短语高亮**：机位角度 / 站位 / 镜头语言三组 chip 按当前字段值是否含该短语挂 `.on`，形成持久选中反馈；点击仍走 `appendPhrase` **叠加**、不互斥（焦段 + 光圈 + 质感本就可共存）。
+- **文案**：`episodeOutlineTitle` 改「分集表」，生成按钮改「生成并建集」，新增 `episodeOutlineEmptyRows`（空草稿如实报错）；zh/en 与 WorkbenchLocaleKey 三处同步。
+- **验证**：两仓 typecheck 0 错；`client-episode-workspace` 定向通过（生成即建集 + 下拉刷新 + 短语高亮叠加），`client-i18n` 4/4、`host-episode-outline`、`rpc-contract-drift` 随改动核对。
+
+## 新增：整集调色一键套用（P2，2026-12-16）
+
+调色此前是纯片段级字段（`TimelineClip.color`）：一集几十个 AI 镜头想统一成同一档暖色，得在检查器里一个个点。本轮补「把当前片段的调色一次写到本集所有视频片段」，以及整集清除。
+
+- **域层**：[color-apply.ts](file:///d:/li/dsh-image-video/src/workbench/color-apply.ts) 的 `applyColorGradeToVideoClips` 只碰视频片段（字幕/音频计入 `skipped`），返回 `changed` / `overwritten` / `skipped` 三个计数；恒等档（全默认值或 `preset:'none'`）等价于清除，且清除是**删键**而不是留 `color: undefined`；已经是目标档的片段不重写、不算改动；没有任何改动时原样返回轨道数组，界面据此跳过落库。`normalizeColorGrade` 按 `COLOR_GRADE_RANGES` **夹取**并保留三位小数（写入文档前的最后一道，越界值不会拖到宿主校验才炸），`sameColorGrade` 统一「none 与缺省等价、LUT 忽略首尾空格」的口径。
+- **界面**：片段检查器调色控件下加「套用到整集 / 清除整集调色」。没覆盖已有调色就当场生效并报「真改了几条」；会覆盖别人的手调时先弹确认（可取消），换选中片段或换时间轴自动作废，避免确认框对着另一条片段。改完留一次**撤销**入口（口径同区间删除的 `rangeUndo`），提示里同时报「字幕/音频 N 条未动」。
+- **没做（如实）**：不做跨集批量（一次改写多条时间轴，覆盖了不好回头）；不做「时间轴默认调色 / 新片段自动继承」（那是另一套文档字段与渲染语义）；撤销只留**最近一次**（与现有单条删除同一档，不做多级历史）。
+- **验证**：两仓 typecheck 0 错；`color-apply` 7/7（归一化 / 越界夹取 / 等价判定 / 只改视频 / 覆盖计数 / 原数组不被改写 / 恒等档等于清除）、`client-color-apply` 6/6（当场套用 / 覆盖确认与取消 / 切换片段作废 / 撤销回退 / 清除删键 / 空操作提示）；回归 `client-clip-effects` 9/9、`client-i18n` 4/4、`client-modern-theme` 18/18、`workbench-timeline` 8/8。
+
+## 新增：导出前质检（P1，2026-12-15）
+
+导出前此前只有**结构**校验（片段重叠、素材缺失、越界…），看不见素材本身：黑屏 3 秒、整段没人声、爆音削波都要等成片导出来才发现，返工成本就是一次完整渲染。本轮补「导出前扫一遍素材，把问题落到时间轴的具体毫秒上」，全程本机 ffmpeg，零付费。
+
+- **纯解析**：[export-qc.ts](file:///d:/li/dsh-image-video/src/media/export-qc.ts) 的 `parseQcStderr` 解析 ffmpeg 的 `blackdetect` / `silencedetect` / `volumedetect` 输出：黑场 ≥0.5 秒、静音 ≥2 秒、峰值 ≥-0.1 dB 才报（短闪黑与台词停顿不该刷屏）；问题按时间升序、`loud`（整段削波）排最后，最多 40 条并如实报 `dropped` 条数。
+- **扫描与落点**：`inspectExportQc` 用 `-f null` 扫一遍（不落临时文件，≤5 分钟、30s 超时）；`anchorQcIssue` 按 `inMs` / `speed` 把素材内时间换算成时间轴位置，落在裁剪区间之外的（这段根本没用到）不硬指。
+- **宿主**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 的 `timelines/preflight` 新增 `qc: true` 分支：返回加法字段 `qc[]` + `qcNotes[]`（ffmpeg 不可用、素材超过 8 个、解码失败、截断都如实说）。`ok` 仍只表示结构问题——**质检是建议不是阻断**，不因一条误报卡住交付。
+- **界面**：导出条多「导出前检查」按钮（`data-timeline-preflight`）；结果留在条上，结构问题与质检问题分开列，带时间轴的质检问题可点，播放头直接送过去。
+- **没做（如实）**：不做画质评分 / 人脸缺失 / 音画不同步检测（要音频指纹或模型，收益与成本不划算）；不自动修复（只报告 + 给一句怎么改）；质检不随拖动自动重跑（每次都要解码素材）。
+- **验证**：两仓 typecheck 0 错；`export-qc` 8/8（固定 stderr 解析与阈值、削波、条数上限、时间格式、参数常量、落点换算、**真机 ffmpeg** 黑屏视频与静音 WAV）、`client-preflight` 4/4、`rpc-new-endpoints` +1 例（不带 `qc` 无新字段、带 `qc` 黑屏落回片段起点 1000ms）；回归 `workbench-rpc-endpoints` 34/34 等 6 个文件共 69 例全绿。
+
+## 新增：BGM 节拍网格与卡点吸附（P1，2026-12-15）
+
+体检报告 8.3 里唯一还没做的 P0：画面切换只能手动拖到鼓点附近，没有节拍网格，也没有吸附。本轮补「从 BGM 解出 BPM → 画拍点 → 拖片段时吸上去」，全程零付费（只在本机跑 ffmpeg 解码）。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.beatGrid?`（`bpm` 40–240 + `offsetMs` 相位，加法字段、仅音频轨、缺省不写、旧文档逐字节不变，越界拒收）。只存两个数：3 分钟 120BPM 有 360 拍，全写成 `cutPoints` 会撞 200 上限，所以拍点由 [beat-grid.ts](file:///d:/li/dsh-image-video/src/workbench/beat-grid.ts) 的 `beatTimes` 随时算。
+- **检测**：[beat-detect.ts](file:///d:/li/dsh-image-video/src/media/beat-detect.ts) 纯函数 `detectBeatsFromSamples`：能量起音 → 自相关 + 梳状打分估 60–180 BPM（半拍也齐时取快档）→ 1/4 帧相位搜索；`detectBeatsFromFile` 只负责调 ffmpeg 解 22050Hz 单声道 16 位 PCM（≤5 分钟、20s 超时）。
+- **宿主**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 新增 `timelines/detect-beats`，只回 `{bpm, offsetMs, confidence}` 不落库；ffmpeg 不可用或听不出稳定节拍直接报错，不返回编造的数。
+- **界面**：音频轨头多「检测节拍 / 清除节拍」与 BPM 显示；泳道按比例画拍点线（每 4 拍加粗、上限 800 条、不吃鼠标）；手柄吸附目标改为「手打切点 ∪ 拍点」，键盘与鼠标同规则（阈值仍 60ms < 100ms 步长，不会被吸死）。
+- **没做（如实）**：不做小节/和弦识别、不检测人声、不开放手改 BPM；拍点不参与导出（只影响剪辑对齐）。
+- **验证**：两仓 typecheck 0 错；`beat-grid` 11/11（含**真机 ffmpeg** 解码 WAV 仍估出约 120BPM）、`client-timeline-beat-grid` 4/4；回归 `timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-cut-points` 3/3、`client-i18n` 4/4、`client-modern-theme` 18/18、`workbench-rpc-endpoints` 34/34、`rpc-contract-drift` 1/1。
+
+## 修复：分镜同步把视频比例写死 16:9（2026-12-15）
+
+竖屏项目（9:16）把分镜同步到画布后，`storyboard` 节点的 `ratio` 永远是 `16:9`——生成节点拿着横屏比例去出图出片，与项目设置相反。
+
+- **修法**：[storyboard-workflow.ts](file:///d:/li/dsh-image-video/src/workbench/storyboard-workflow.ts) 的 `buildEpisodeWorkflow(episode, ratio?)` 与 [store.ts](file:///d:/li/dsh-image-video/src/workbench/store.ts) 的 `syncEpisodeWorkflow(episodeId, ratio?)` 接受比例参数，缺省仍是 `16:9`（旧调用方与老数据行为不变）。
+- **取值**：[rpc.ts](file:///d:/li/dsh-image-video/src/host/rpc.ts) 的 `workflows/sync-episode` 从宿主运行时 `defaults().videoAspectRatio` 取比例，并按 `VIDEO_ASPECT_RATIOS` 白名单校验；取不到或非法就回落到 `16:9`，不把脏值写进画布。
+- **验证**：两仓 typecheck 0 错；`workbench-episode-sync-export` 与 `workflow-storyboard-node` 共 22 例全绿（含「不传比例 = 16:9」「传 9:16 落到节点参数」「宿主按运行时设置透传」三条新用例）。顺带修了一处既有测试漂移：`workflow-storyboard-node` 仍在断言旧标签「站位：」，而代码早已改为「角色站位：」。
+
+## 新增：速度曲线（P2，2026-12-15）
+
+体检报告 11.2 剪辑层缺口：变速只有固定倍率，快慢切换只能靠切片段硬切。本轮补「总时长不变」的速度曲线，避免改动时间轴排布带来的连锁影响。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineClip.speedCurve?`（`in` / `out` / `in-out`，加法字段；仅视频片段——音频链的 `atempo` 不支持动态倍率，直接拒收；缺省不写、旧文档逐字节不变）。`speed` 仍是**平均**倍率，片段占用时长不变。
+- **导出**：[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 新增 `speedCurveSetpts`：把「输出进度 → 源进度」的二次曲线**取逆**，得到 `setpts='sqrt(...)*outSec/TB'`；二次曲线有闭式逆，只用 `sqrt`，不查表不近似。后面仍接原有 `fps` 重采样与 `tpad/trim`，所以成片时长不变。
+- **界面**：片段检查器在视频片段上多「速度曲线」下拉（匀速 / 先慢后快 / 先快后慢 / 两端慢中间快，`data-timeline-insp-field="speedCurve"`）；中英文案与提示注明「预览按平均倍率播放，导出按曲线」。
+- **没做（如实）**：音频不做变速率（`atempo` 不支持动态倍率）；预览不做逐帧变速（浏览器 `playbackRate` 只能恒定倍率），曲线只体现在导出；不开放任意曲线编辑器。
+- **验证**：两仓 typecheck 0 错；`speed-curve` 6/6（含**真机 ffmpeg**：2s 素材套 in-out 曲线后成片仍约 2s）、`client-clip-effects` 9/9；回归 `timeline-effects` 4/4、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-effects` 4/4、`client-i18n` 4/4。
+
+## 新增：关键帧缓动（P2，2026-12-15）
+
+体检报告 11.2 剪辑层最后几项之一：关键帧插值此前只有线性，运镜 / 淡入到点会「一顿」。本轮补二次缓动，预览插值与 ffmpeg 表达式共用同一公式。
+
+- **文档字段**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `ClipKeyframe.ease?`（`in` / `out` / `in-out`，加法字段；作用于本帧到下一帧这一段，同一行多个属性共用；缺省不写 = 线性，旧文档零迁移；白名单之外拒收）。
+- **同一条曲线**：`easeRatio` 定义插值口径，`interpolateKeyframes` 与 `keyframeExpression` 都走它；表达式用四则运算复刻（`in` = r²、`out` = 1-(1-r)²、`in-out` = 两段二次），不引入 `pow` 等版本相关函数。
+- **界面**：[ClipEffectsEditor.tsx](file:///d:/li/dsh-image-video/src/client/panels/ClipEffectsEditor.tsx) 关键帧表新增「缓动」列（线性 / 缓入 / 缓出 / 缓入缓出，`data-timeline-kf-field="ease"`），选「线性」即删字段；中英文案与提示同步。
+- **没做（如实）**：不做贝塞尔手柄 / 自定义曲线编辑器（需要新的坐标模型与导出近似，收益低于当前固定三档），也不做逐属性的段级缓动（同一帧的属性共用一档）。
+- **验证**：两仓 typecheck 0 错；`keyframe-easing` 8/8（含**真机 ffmpeg** 解析嵌套 `if` 表达式）、`client-clip-effects` 8/8、`clip-effects` 20/20、`timeline-effects` 4/4、`client-timeline-effects` 4/4、`client-i18n` 4/4。
+
+## 新增：人声增强三档预设（P2，2026-12-15）
+
+体检报告 13.3「人声增强仍成立」与 11.2 剪辑层缺口：导出音频链此前只有 `loudnorm`，手机录的旁白底噪、齿音、忽大忽小只能去外部软件处理。本轮补一条固定、可预期的人声链，零模型零付费。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.voiceEnhance?`（`clean` / `strong`，仅音频轨；白名单校验，写错直接拒；缺省不写，旧文档零迁移）。
+- **导出链**：[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 新增 `voiceEnhanceChain`——`highpass`（80 / 95Hz）→ `afftdn`（降噪 12 / 18dB）→ `deesser` → `equalizer`（3kHz +2 / +3dB）→ `acompressor`（3:1 / 4:1 + makeup），在**轨内拼接之后、淡入淡出之前**插入；没设预设时不出现任何新滤镜，旧成片逐字节不变。
+- **界面**：音频轨头新增「人声增强」下拉（关 / 轻 / 强，`data-timeline-track-voice-enhance`），中英文案；BGM 轨保持「关」即可（不对音乐做降噪）。
+- **没做（如实）**：不做逐段自动判定「这条是旁白」，也不暴露阈值 / 压缩比等参数——固定预设，避免把半成品调音台丢给用户。
+- **验证**：两仓 typecheck 0 错；真机 ffmpeg 两档链都能处理并产出非空音频；`timeline-voice-enhance` 7/7、`client-timeline-voice-enhance` 1/1；回归 `timeline-audio` 7/7、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-interaction` 24/24、`client-timeline-effects` 4/4、`client-timeline-cut-points` 3/3、`client-i18n` 4/4。轨头多了下拉后，素材选择器查询限定到泳道（`[data-timeline-lane="audio"] select`），原选择器不再唯一。
+
+## 新增：BGM 情绪切点标记 + 手柄吸附（P1，2026-12-15）
+
+按体检报告的轻量版做：不自动分析 BPM / 情绪曲线，只给「手动打点 + 拖动吸附」，零模型、零付费，旧文档输出逐字节不变。
+
+- **文档字段**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineTrack.cutPoints?`（毫秒、升序去重、0–30 分钟、单轨最多 200 个）。旧时间轴没有该字段，读取按「无」处理、保存也不写空数组；越界 / 畸形一律拒收。
+- **打点**：`addCutPoint` 纯函数负责取整、去重与上限；音频轨头新增「情绪切点 n」计数与「打点 / 清空」两个按钮（`data-timeline-cut-point-add/clear`），打点取当前播放头，重复点与已满都提示原因。
+- **吸附**：[timeline-math.ts](file:///d:/li/dsh-image-video/src/client/timeline-math.ts) 的 `snapClipEdgeToCutPoints` 把被拖的边吸到 60ms 内的最近切点：左缘吸附保右缘、右缘吸附保起点，最短 / 最长时长照旧兜底。键盘方向键与鼠标拖手柄共用同一套规则；阈值刻意小于键盘步长 100ms，避免「按一下又被吸回去」。
+- **界面**：音频泳道上按时间比例渲染切点刻度（`data-timeline-cut-point`），不接鼠标事件——吸附只发生在手柄上，刻度不会抢拖拽。
+- **没做（如实）**：不自动检测 BPM / 情绪段落（需要音频分析与真实素材标定），也不做自动卡点建议。
+- **验证**：两仓 typecheck 0 错；`timeline-cut-points` 9/9、`client-timeline-cut-points` 3/3、`timeline-nudge` 9/9、`timeline-validate` 6/6、`workbench-timeline` 8/8、`client-timeline-keyboard` 5/5、`client-timeline-interaction` 24/24、`client-i18n` 4/4。
+
+## 新增：竖屏安全区字幕模板（P2，2026-12-15）
+
+短剧默认分镜已是 9:16（F-50），但字幕只有 top/middle/bottom 三个位置，`bottom` 落在画面 85% 处、正文会压进平台底部 UI 的遮挡区。本轮补一个版式模板，纯规则、零付费。
+
+- **版式模板**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `SUBTITLE_PRESETS` 新增 `vertical`（字号 48 + `bottom-safe` + 6px 描边）；`SubtitlePreset.layout` 是唯一会覆盖字号 / 位置的字段，其余四套样式预设行为不变，旧文档输出逐字节不变。
+- **位置**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `SubtitleStyle.position` 增加 `bottom-safe`，[render.ts](file:///d:/li/dsh-image-video/src/media/render.ts) 落到 `h*0.78`（给平台底部 UI 留遮挡区）；top/middle/bottom 坐标原样保留。
+- **界面**：字幕位置下拉新增「底部安全区（竖屏）」，预设行出现「竖屏安全区」；「套到全部」提示改为说明版式模板会同时改字号与位置。
+- **没做（如实）**：只做底部安全区，没有引入逐平台安全区配置（抖音 / 视频号 UI 高度不同），需要真实平台截图测量再定。
+- **验证**：两仓 typecheck 0 错；`clip-effects` 20/20、`subtitle-wrap` 5/5、`client-timeline-subtitle-preset-all` 4/4、`client-i18n` 4/4。
+
+## 新增：字幕花字预设 + 说话人分色（P2 剪辑层缺口，2026-12-15）
+
+体检报告 11.2「仍成立」清单里的一项：字幕此前只有纯白 / 描边 / 底色块三套「能读」样式，没有花字模板，也无法按「谁在说」区分。纯规则、零模型、零付费；旧预设与旧文档输出逐字节不变。
+
+- **花字预设**：[clip-effects.ts](file:///d:/li/dsh-image-video/src/workbench/clip-effects.ts) 的 `SUBTITLE_PRESETS` 增加 `flower`（高饱和字色 `#ffe14d` + 8px 深色描边）。仍只覆盖样式字段，字号 / 位置 / 字体沿用每条自己的值；`subtitlePresetOf` 改为先逐套精确比对（花字与描边都带描边宽度，旧启发式分不开），未命中再回落旧口径，单条高亮与「套到全部」继续共用同一份判定。
+- **字幕说话人**：[timeline.ts](file:///d:/li/dsh-image-video/src/workbench/timeline.ts) 的 `TimelineClip.speaker?`（加法字段，保存时去空白、空串不写、超过 12 字拒收），[subtitles.ts](file:///d:/li/dsh-image-video/src/workbench/subtitles.ts) 的 `planSubtitleClips` 与 `workbench_timeline add-subtitles` 支持传入；旧时间轴零迁移、旧调用不写该字段。
+- **分色规则**：`subtitles.ts` 新增 `SPEAKER_SUBTITLE_COLORS`（8 色确定性调色板）、`subtitleSpeakerOf`（片段字段优先，其次复用 `splitDialogue` 的「名字：」前缀口径，不按首词猜）、`planSpeakerColors` / `applySpeakerColors`（整条时间轴先算一次计划再逐轨套，同一人同色；旁白 / 画外音不分色；只改 `style.color`，描边 / 底色 / 字号 / 位置不动）。
+- **界面**：字幕检视器新增「按说话人分色」（`data-timeline-subtitle-speaker-colors`，中英文案），结果分三种如实回报：已分色 n 条 / 本来就是这套配色 / 没识别到说话人。
+- **没做（如实）**：① 逐字动画与弹幕式排布需要逐字时间码与渲染层改造，不是样式字段能覆盖；② 竖屏安全区专用字号 / 边距模板会让「套预设不改版式」的承诺失效，需单独设计。
+- **验证**：两仓 typecheck 0 错；`subtitles-speaker-colors` 5/5、`clip-effects` 20/20、`subtitles-batch` 6/6、`client-timeline-subtitle-preset-all` 4/4。
+
 ## 新增：云端技能协议收录 `production` kind（2026-12-15）
 
 上一版把 production 内置技能挡在官方种子外；这次连同相邻仓 `threerouter-sub2api` 一起放开，短剧制作技能也能随官方种子进云端库。

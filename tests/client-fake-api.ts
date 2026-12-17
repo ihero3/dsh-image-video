@@ -15,7 +15,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, RunningGeneration, SpeechAudioView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -71,6 +71,10 @@ export function fakeApi(options: {
   workflows?: WorkflowRecord[]
   runs?: WorkflowRunRecord[]
   timelines?: TimelineRecord[]
+  /** `timelines/detect-beats` 替身：缺省回 120BPM/0ms；传 Error 模拟检测失败。 */
+  beats?: { bpm: number; offsetMs: number; confidence: number } | Error
+  /** `timelines/preflight` 替身（`F-64`）：缺省"可以导出、无质检问题"；传 Error 模拟检查失败。 */
+  preflight?: TimelinePreflightView | Error
   ffmpeg?: { available: boolean; code?: string; message?: string; version?: string; path?: string }
   /** `assets/probe` 替身：按路径给真实时长；不给/返回 undefined 时入轨回落 3s 兜底。 */
   assetProbe?: (path: string) => ({ durationMs?: number; hasAudio?: boolean } | undefined) | Promise<{ durationMs?: number; hasAudio?: boolean } | undefined>
@@ -83,6 +87,8 @@ export function fakeApi(options: {
   modelLive?: { probe: { attemptedAt: string; ok: boolean; ids: readonly string[]; reason?: string }, targets: Record<string, { status: 'available' | 'missing' | 'unknown'; detail?: string }> }
   /** 生效默认视频模型（L1 分辨率下拉显隐判断用）；缺省 minimax-h3。 */
   modelDefaultVideo?: string
+  /** 提示词辅助 skill 选项（测试替身）；缺省给三个内置 skill。 */
+  promptSkills?: readonly PromptSkillOption[]
   /** 默认值白名单（测试替身）；不给时 `defaults/options` 返回最小白名单。 */
   defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[] }
   /** `A-5` 提示词库初始内容（B-10 测试替身）。 */
@@ -191,7 +197,7 @@ export function fakeApi(options: {
   /** `B-9`：`composeMedia` 收到的入参（测试断言用，含 B-3 参数化字段）。 */
   const composePayloads: Array<{ projectId: string; prompt: string; resourceIds?: readonly string[]; pose?: string; lens?: string; styleNote?: string; cropScene?: unknown }> = []
   /** `B-10`：`extractPrompt` 收到的入参（测试断言用）。 */
-  const extractInputs: Array<{ path?: string; instructions?: string; provider?: string; model?: string }> = []
+  const extractInputs: Array<{ path?: string; instructions?: string; provider?: string; model?: string; skillId?: string; skillIds?: readonly string[] }> = []
   /** `B-15`：`planStoryboard` 收到的入参（测试断言用）。 */
   const storyboardPayloads: Array<{ projectId: string; script: string; shots?: number }> = []
   /** `B-4`：`generateMedia` 收到的入参（含续写意图与集归属，测试断言用）。 */
@@ -234,6 +240,8 @@ export function fakeApi(options: {
   const reviewSaveRequests: Array<{ timelineId: string; notes: readonly ReviewNote[] }> = []
   /** 每次 `renderTimeline` 的入参（批量导出断言用）。 */
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
+  /** `F-64`：`preflightTimeline` 收到的入参（断言「导出前检查」确实带了 qc）。 */
+  const preflightRequests: Array<{ timelineId: string; qc?: boolean }> = []
   /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
   const redrawPayloads: Array<{ resourceId: string }> = []
   /** `B-6`：`checkPrompt` 收到的入参（测试断言用）。 */
@@ -301,6 +309,7 @@ export function fakeApi(options: {
       ...input.size === undefined ? {} : { size: input.size },
       ...input.resolution === undefined ? {} : { resolution: input.resolution },
       ...input.images === undefined ? {} : { images: input.images },
+      ...input.promptSkill === undefined ? {} : { promptSkill: input.promptSkill },
     })
     if (input.mediaMode === 'video') {
       // 任务 id 必须唯一：固定 id 会让同时排两条视频的任务列表出现重复 key（React 会报
@@ -720,6 +729,7 @@ export function fakeApi(options: {
       const created: EpisodeRecord = {
         schemaVersion: 1, id: `ep-${episodeRecords.length + 1}`, projectId, no,
         title: (input?.title as string | undefined) ?? `Episode ${no}`,
+        ...input?.card === undefined ? {} : { card: input.card as EpisodeRecord['card'] },
         script: { text: '', updatedAt: '2026-11-09T00:00:00.000Z' },
         segments: [], storyboards: [], resourceRefs: [], assetRefs: [],
         createdAt: '2026-11-09T00:00:00.000Z', updatedAt: '2026-11-09T00:00:00.000Z',
@@ -1152,6 +1162,12 @@ export function fakeApi(options: {
       }
       throw new Error(`未知的分镜：${id}`)
     },
+    listPromptSkills: async () => options.promptSkills ?? [
+      { name: 'prompt-expand', description: '默认提示词扩写', mediaMode: 'image', default: true },
+      { name: 'prompt-optimize', description: '提示词四维优化', mediaMode: 'image', default: false },
+      { name: 'prompt-visualize', description: '抽象情绪转视觉描述', mediaMode: 'image', default: false },
+      { name: 'video-prompt-assist', description: '视频提示词辅助', mediaMode: 'video', default: true },
+    ],
     listSkills: async (kind, enabledOnly) => skillRecords.filter(skill =>
       (kind === undefined || skill.kind === kind) && (enabledOnly !== true || skill.enabled)),
     getSkill: async id => {
@@ -1436,7 +1452,7 @@ export function fakeApi(options: {
       const no = episodeRecords.filter(episode => episode.projectId === input.projectId).length + 1
       const created: EpisodeRecord = {
         schemaVersion: 1, id: `ep-import-${episodeRecords.length + 1}`, projectId: input.projectId, no,
-        title: parsed.episode?.title ?? `第${no}集`,
+        title: parsed.episode?.title ?? `第${no + 1}集`,
         script: { text: parsed.episode?.script ?? '', updatedAt: '2026-11-09T00:00:00.000Z' },
         segments: [], storyboards: [], resourceRefs: [], assetRefs: [],
         createdAt: '2026-11-09T00:00:00.000Z', updatedAt: '2026-11-09T00:00:00.000Z',
@@ -1699,6 +1715,24 @@ export function fakeApi(options: {
       timelines.splice(index, 1)
       return true
     },
+    preflightTimeline: async (timelineId, input) => {
+      calls.push('timelines/preflight')
+      preflightRequests.push({ timelineId, ...input?.qc === true ? { qc: true } : {} })
+      if (options.preflight instanceof Error) throw options.preflight
+      const base: TimelinePreflightView = options.preflight ?? {
+        ok: true,
+        issues: [],
+        estimate: { durationMs: 0, width: 1920, height: 1080, frameRate: 30, estimatedBytes: 0, humanBytes: '0 B', aspect: '16:9' },
+        usage: { total: 0, unused: 0, unusedBytes: 0 },
+        summaryLine: '可以导出；约 0 B；导出预计 0 秒；素材都在用',
+      }
+      return input?.qc === true && base.qc === undefined ? { ...base, qc: [] } : base
+    },
+    detectBeats: async () => {
+      calls.push('timelines/detect-beats')
+      if (options.beats instanceof Error) throw options.beats
+      return options.beats ?? { bpm: 120, offsetMs: 0, confidence: 0.62 }
+    },
     listWorkflows: async (projectId) => {
       calls.push('workflows/list')
       return workflows.filter(workflow => workflow.projectId === projectId)
@@ -1879,7 +1913,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

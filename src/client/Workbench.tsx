@@ -24,15 +24,18 @@ import { AUTH_CHANGED_EVENT } from './auth/auth-events.ts'
 import { defaultParams, WORKFLOW_TEMPLATES, type NodeParamValue, type WorkflowRunRecord, type WorkflowRecord } from '../workbench/workflow.ts'
 import { episodeWorkflowId, shotFieldsSignature } from '../workbench/storyboard-workflow.ts'
 import {
-  activeClipAt, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS, MAX_CLIP_TRANSITION_MS, MAX_TRACK_FADE_MS,
-  timelineDurationMs, type ClipTransition, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
+  activeClipAt, addCutPoint, CLIP_SPEED_RANGE, effectiveDurationMs, MAX_CLIP_DURATION_MS, MAX_CLIP_FADE_MS,
+  MAX_CLIP_TRANSITION_MS, MAX_TRACK_CUT_POINTS, MAX_TRACK_FADE_MS,
+  timelineDurationMs, type ClipTransition, type SubtitleStyle, type TimelineClip, type TimelineRecord, type TimelineTrack, type TrackKind,
 } from '../workbench/timeline.ts'
 import { duplicateClip as duplicateClipInTracks, splitClipAt } from '../workbench/edits.ts'
+// `P1` BGM 节拍网格：拍点随时算（只存 bpm/相位），网格与手打切点一起参与吸附
+import { beatTimes, mergeSnapTargets } from '../workbench/beat-grid.ts'
 import { cutTimelineRange } from '../workbench/timeline-cut.ts'
 // `B2`：导出规格预览与宿主共用同一套档位换算，避免"显示 2K、实际 720p"
 import { resolveExportFormat } from '../workbench/export-selection.ts'
 import { DRAMA_TEMPLATES } from '../workbench/drama.ts'
-import { planSubtitleClips } from '../workbench/subtitles.ts'
+import { planSubtitleClips, applySpeakerColors, planSpeakerColors } from '../workbench/subtitles.ts'
 // `P2-4` 发布规格：平台表/文件名/元数据/交付清单都在域层，界面只做选择与预览
 import {
   PUBLISH_PLATFORMS, buildPublishMeta, charCount, planPublishBundle, type PlatformPreset,
@@ -55,15 +58,20 @@ import { PipelineCard } from './PipelineCard.tsx'
 import { VoiceCard } from './VoiceCard.tsx'
 import {
   formatTimecode, LANE_PADDING_PX, laneTimeFromClientX, MIN_CLIP_MS, MIN_TIMELINE_MS, nextVideoClipStart,
-  nudgeDeltaForKey, resizeClipLeft, resizeClipRight,
+  nudgeDeltaForKey, resizeClipLeft, resizeClipRight, snapClipEdgeToCutPoints,
 } from './timeline-math.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
 import { DEFAULT_CLIP_DURATION_MS, resolveClipDurationMs } from '../workbench/clip-duration.ts'
 import { EPISODE_REF_CATEGORIES } from '../workbench/episodes.ts'
 import type { EpisodeRecord, EpisodeRefCategory, ShotRecord, StoryboardRecord } from '../workbench/episodes.ts'
+// P2 资产安全：删除影响统计 + 同名剧集分组（见 workbench/removal-impact.ts）。
+import { duplicateSeriesGroups, episodeRemovalImpact, projectRemovalImpact } from '../workbench/removal-impact.ts'
+// 导演2：生视频连续性检查（建议态，用现成领域函数，不新造判定）。
+import { checkRoleConsistency } from '../workbench/role-consistency.ts'
 // `P0-4`：异步视频完成后按 taskId 幂等登记 take，并按 shotId 回链替换时间轴片段。
 import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../workbench/shot-refs.ts'
+import { referenceImageNumber } from '../workbench/reference-images.ts'
 import { composeShotPrompt } from '../workbench/shot-prompt.ts'
 // `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
 import {
@@ -77,7 +85,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { ExportRecord, MediaReference, RunningGeneration, TextModelOption, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -101,8 +109,10 @@ import { ModelPicker } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
-import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type SubtitlePresetId } from '../workbench/clip-effects.ts'
-import { generateBlockReason, type GenerateBlockReason } from '../workbench/generate-guard.ts'
+import { applySubtitlePresetToClips, fitKeyframesToClip, subtitlePresetOf, type ClipColorGrade, type SubtitlePresetId } from '../workbench/clip-effects.ts'
+// `F-65` 整集调色套用：纯函数在域层，界面只管确认与提示
+import { applyColorGradeToVideoClips } from '../workbench/color-apply.ts'
+import { generateBlockReason, type GenerateBlockReason, type GenerateKind } from '../workbench/generate-guard.ts'
 import { ClipWaveform } from './panels/ClipWaveform.tsx'
 import { TaskCard } from './panels/TaskCard.tsx'
 import { EpisodeWorkspace } from './panels/EpisodeWorkspace.tsx'
@@ -180,12 +190,32 @@ type HealthState =
     status: 'ok'
     version: string
     provider: string
+    /** 宿主启动配置里的输出目录绝对路径；缺失时按未设置处理。 */
+    outputsDir?: string
     defaults?: Record<string, string | number | null>
     /** 每个默认值字段的来源：只有「已覆盖」会挂徽章（宿主未下发时不标注）。 */
     defaultsSources?: Record<string, 'override' | 'settings' | 'none'>
     options?: WorkbenchOptions
   }
   | { status: 'failed'; message: string }
+
+/**
+ * 宿主 `health` 事实 → 顶栏健康状态。
+ *
+ * 每个拿到新 `health` 的地方都必须整份走这里：漏拷 `outputsDir` 会让输出目录 chip
+ * 误报「未设置」，漏拷 `options` 会把快速创作高级参数的下拉清到只剩「自动」。
+ * @param facts - `api.health()` 的返回值。
+ * @returns 完整的 ok 状态。
+ */
+function healthStateFromFacts(facts: Awaited<ReturnType<WorkbenchApi['health']>>): Extract<HealthState, { status: 'ok' }> {
+  return {
+    status: 'ok', version: facts.version, provider: facts.provider,
+    ...facts.outputsDir === undefined ? {} : { outputsDir: facts.outputsDir },
+    ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
+    ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
+    ...facts.options === undefined ? {} : { options: facts.options },
+  }
+}
 
 /** Mode → dictionary key, in switch order. */
 const MODE_KEYS: Record<WorkbenchMode, WorkbenchLocaleKey> = {
@@ -384,7 +414,6 @@ const QUICK_TEMPLATE_IDS: readonly string[] = ['quick-image', 'quick-video', 'st
 const GENERATE_BLOCK_KEYS: Readonly<Record<GenerateBlockReason, WorkbenchLocaleKey>> = {
   rewriting: 'generateBlockRewriting',
   'no-episode': 'generateBlockNoEpisode',
-  'busy-other': 'generateBlockBusyOther',
   'no-prompt': 'generateBlockNoPrompt',
 }
 
@@ -407,6 +436,16 @@ function resourceRefs(resource: ResourceRecord): readonly string[] {
  * 请求体先变大），不是宿主限制。
  */
 const MAX_REFERENCE_IMAGES = 8
+
+/** 单条生成的在飞状态：生图 / 生视频各记一份，各自显示进度与取消，互不干扰。 */
+interface GenerateJob {
+  /** 进度条起点（本地点击时间）；拿到宿主任务后再用 `tasks/running` 的 startedAt 校正。 */
+  readonly startedAt: number
+  /** 宿主任务 id（非阻塞返回时）；没有就不能取消。 */
+  readonly taskId?: string
+  /** 取消已发出，等待宿主终态。 */
+  readonly cancelling: boolean
+}
 
 /** 参考图 / 首帧选择弹层的期望宽度（px）；实际宽度按视口夹紧，贴边时不溢出。 */
 const REF_PICKER_WIDTH = 340
@@ -877,6 +916,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const timelineRef = useRef(timeline)
   timelineRef.current = timeline
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  /** `P1` 节拍检测中的轨道 id：只锁这一条轨的按钮，不冻结整个时间轴。 */
+  const [beatBusyTrackId, setBeatBusyTrackId] = useState<string | undefined>(undefined)
   /** `P1-5`：画布节点最新产物按 shotId 归拢；只有成功运行里的视频/图片节点算数。 */
   const canvasOutputsByShot = useMemo(
     () => latestOutputsByShot(workflow?.nodes ?? [], runs),
@@ -990,6 +1031,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }>({
     platform: '', title: '', description: '', tags: '', slices: [],
   })
+  /**
+   * `F-64` 导出前检查：一次拿到结构问题 + 素材质检（黑屏 / 长静音 / 削波）。
+   * 结果留在导出条上，**不随每次拖动自动重跑**——那等于每挪一下都解码一遍素材。
+   */
+  const [preflight, setPreflight] = useState<TimelinePreflightView | undefined>(undefined)
+  const [preflightBusy, setPreflightBusy] = useState(false)
   useEffect(() => {
     const id = timeline?.id
     if (id === undefined) return
@@ -1003,6 +1050,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setReviewImportDraft('')
     setReviewImportSummary(undefined)
     setReviewUploadWarnings([])
+    // 换片子要清掉上一支片的检查结果：旧问题指到这一支的时间轴上就是错指
+    setPreflight(undefined)
     if (id === undefined) { setReviewNotes([]); setReviewShares([]); return }
     let cancelled = false
     void apiRef.current.listReviewNotes(id)
@@ -1108,19 +1157,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * `F9`：两个主按钮各自"点不动"的原因。纯函数、无副作用，直接算不缓存——
    * 判的是同一份 `disabled` 条件，界面与按钮不可能各说一套。
    */
-  const createBlockReason = (kind: 'image' | 'video'): GenerateBlockReason | undefined =>
+  const createBlockReason = (kind: GenerateKind): GenerateBlockReason | undefined =>
     generateBlockReason({
-      kind,
       hasEpisode: activeId !== undefined,
-      prompt: generatePrompt,
-      generating,
+      prompt: kind === 'image' ? generateImagePrompt : generateVideoPrompt,
+      generating: generateJobs[kind] !== undefined,
       rewriting: rewritingPrompt,
     })
   /**
    * `F9`：按钮下方那句「为什么点不动」。没有原因就不渲染节点（不是渲染空串占位）。
    * `role="status"` 让原因变化时读屏能播报，而不是只在视觉上多一行灰字。
    */
-  const renderGenerateBlock = (kind: 'image' | 'video'): JSX.Element | null => {
+  const renderGenerateBlock = (kind: GenerateKind): JSX.Element | null => {
     const reason = createBlockReason(kind)
     if (reason === undefined) return null
     return (
@@ -1193,29 +1241,49 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
   // 被引用的素材/资源：首次删除被拒后，亮出"仍要删除"（force）让用户明确承担后果
   const [forceTarget, setForceTarget] = useState<string | undefined>(undefined)
+  // P2 资产安全：删除剧集/集的内联二次确认（写明连带删除的数量 + 不可恢复）。
+  // 与 `confirming` 分开：后者也服务于素材行，语义是「再点一次」；这里是一段可读的确认条。
+  const [removeConfirm, setRemoveConfirm] = useState<
+    | { readonly kind: 'project'; readonly id: string }
+    | { readonly kind: 'episode'; readonly id: string }
+    | undefined
+  >(undefined)
+  // P2 资产安全：同名剧集的合并去重弹层开关（只成一个状态，重复组从 projects 现算）。
+  const [dupeOpen, setDupeOpen] = useState(false)
+  /** 去重弹层里每组选中的「保留项目 id」；缺省 = 每组第一个。 */
+  const [dupeKeep, setDupeKeep] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | undefined>(undefined)
 
+  // 导演2：生视频连续性检查读本集角色卡（建议态，绝不阻断生成）。
+  const [continuityRoleCards] = useWorkbenchField(api, 'roleCards')
   // `A149`：快速创作里直接生成（图片同步；视频 wait:false + 轮询任务；可取消）
-  const [generatePrompt, setGeneratePrompt] = useWorkbenchField(api, 'generatePrompt')
+  // 生图页与生视频页的提示词、参考图、首帧、在飞状态与结果全部各自一份，互不串。
+  const [generateImagePrompt, setGenerateImagePrompt] = useWorkbenchField(api, 'generateImagePrompt')
+  const [generateVideoPrompt, setGenerateVideoPrompt] = useWorkbenchField(api, 'generateVideoPrompt')
   // 导演技能按生成方式各记一份：生图与生视频可以分别调教，互不覆盖。
   const [generateImageSkillId, setGenerateImageSkillId] = useState('')
   const [generateVideoSkillId, setGenerateVideoSkillId] = useState('')
   /** 提交前的文本改写阶段：这期间按钮禁用，避免同一份创意重复提交。 */
   const [rewritingPrompt, setRewritingPrompt] = useState(false)
-  const [generating, setGenerating] = useState<'image' | 'video' | undefined>(undefined)
-  const [generateTaskId, setGenerateTaskId] = useState<string | undefined>(undefined)
-  // 取消是异步的：宿主收到中断后要等工具真正退出才落 `cancelled`，
-  // 这期间按钮得显示「取消中…」，否则点下去像没反应。
-  const [cancelling, setCancelling] = useState(false)
+  // 生成中状态按生图/生视频各记一份：一个页签在跑不会挡住另一个页签，也不会显示对方的进度。
+  const [generateJobs, setGenerateJobs] = useState<Partial<Record<GenerateKind, GenerateJob>>>({})
   // `F2`：多参考图（**按序**）：首图=底图，其余=风格/脸部参考。
-  // 图片走 `images[]`（≥2 张）或 `image`（1 张，兼容 A151）；视频首帧取第一张。
+  // 图片走 `images[]`（≥2 张）或 `image`（1 张，兼容 A151）。
   const [generateImages, setGenerateImages] = useWorkbenchField(api, 'generateImages')
+  // 视频首帧：与图片参考图完全独立（不再借用 `generateImages[0]`）。
+  const [generateVideoFirstFrame, setGenerateVideoFirstFrame] = useWorkbenchField(api, 'generateVideoFirstFrame')
+  // 视频额外参考图：与图片参考图、首帧/尾帧/参考视频各自独立；统一从 1 开始编号。
+  const [generateVideoReferenceImages, setGenerateVideoReferenceImages] = useWorkbenchField(api, 'generateVideoReferenceImages')
   // 参考图 chip 的拖拽排序：拖着的位置 → 落点（鼠标用户；键盘用前移/后移按钮）
   const [refDragFrom, setRefDragFrom] = useState<number | undefined>(undefined)
   const [refDropAt, setRefDropAt] = useState<number | undefined>(undefined)
   /** 参考图区正在接收外部拖入（素材库 / 资源库），用来点亮落点。 */
   const [refDragOver, setRefDragOver] = useState(false)
+  /** 视频额外参考图的拖拽排序状态（与图片参考图同构，但各自独立）。 */
+  const [videoRefDragFrom, setVideoRefDragFrom] = useState<number | undefined>(undefined)
+  const [videoRefDropAt, setVideoRefDropAt] = useState<number | undefined>(undefined)
+  const [videoRefDragOver, setVideoRefDragOver] = useState(false)
   /** 视频槽（首帧 / 尾帧 / 参考视频）正在接收拖入的那一个。 */
   const [slotDrag, setSlotDrag] = useState<'first' | 'last' | 'video' | undefined>(undefined)
   // `G4`：视频生成的尾帧图 / 参考视频 / 真人勾选——随请求透传 `media[]` 与 `realPerson`。
@@ -1224,8 +1292,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [generateRealPerson, setGenerateRealPerson] = useState(false)
   // `B-4`：视频续写显式模式——开启后必须有参考视频，缺则拒绝（不静默降级）。
   const [generateContinuation, setGenerateContinuation] = useState(false)
-  // `F3`：生成进度的起点——本地点击时间兜底；视频用 `tasks/running` 的 startedAt 校正。
-  const [generateStartedAt, setGenerateStartedAt] = useState<number | undefined>(undefined)
   const [runningGenerations, setRunningGenerations] = useState<readonly RunningGeneration[]>([])
   // `F1`：面板内就地可改的生成参数（初始值取生效默认值；改了就用改后的）
   const [generateSize, setGenerateSize] = useWorkbenchField(api, 'generateSize')
@@ -1237,7 +1303,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [generateImageModel, setGenerateImageModel] = useWorkbenchField(api, 'generateImageModel')
   const [generateVideoModel, setGenerateVideoModel] = useWorkbenchField(api, 'generateVideoModel')
   // `T3`：本次生成结果——生成完就地展示，不用滚到底部停靠区找（结构与 previewPath 同构）。
-  const [lastResult, setLastResult] = useWorkbenchField(api, 'lastResult')
+  // 生图与生视频各记一份：各自页签只显示自己的结果，切页不会看到对方的产物。
+  const [lastResultImage, setLastResultImage] = useWorkbenchField(api, 'lastResultImage')
+  const [lastResultVideo, setLastResultVideo] = useWorkbenchField(api, 'lastResultVideo')
   // `T4`：失败的「下一步」——错误条旁边直接给可点的补救动作，而不是只留一行报错。
   // `T5`：快速路径的风控预检（与融合生图同源）——block 直接禁生成，warn 只提醒不拦。
   // 为什么不是"左物料/中创作/右产物"三栏：DSH 右栏默认只有视口 45%（1280 窗口实测内宽 575px），
@@ -1310,6 +1378,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
   // 首次使用引导：只在「宿主连上了、但一对模型都没接」时自动弹；用户说过「稍后再说」就不再打扰
   const [guideOpen, setGuideOpen] = useState(false)
+  /** 顶栏输出目录 chip 点开的配置说明浮层（输出目录只能在宿主配置里改并重启）。 */
+  const [outputDirOpen, setOutputDirOpen] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
   /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示「欢迎您！用户名（或邮箱）」。 */
@@ -1442,6 +1512,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 启用中的制作技能：生成剧本页与分段页共用这一份，两处下拉始终同步。
   // 以后新增 production 技能会自动出现在两个地方；其他类型不在这两处下拉里显示。
   const [directorSkills, setDirectorSkills] = useState<readonly SkillRecord[]>([])
+  /** 提示词辅助 skill（三个内置：prompt-expand / prompt-optimize / prompt-visualize）。 */
+  const [promptSkills, setPromptSkills] = useState<readonly PromptSkillOption[]>([])
+
+  useEffect(() => {
+    if (typeof apiRef.current.listPromptSkills !== 'function') return
+    let alive = true
+    void apiRef.current.listPromptSkills()
+      .then(skills => { if (alive) setPromptSkills(skills) })
+      .catch(() => { if (alive) setPromptSkills([]) })
+    return () => { alive = false }
+  }, [])
 
   /** 拉取启用中的制作 Skill；失败时退回空列表，不阻断主链路。 */
   const reloadDirectorSkills = useCallback(async (): Promise<void> => {
@@ -1521,13 +1602,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const helpPanelRef = useRef<HTMLDivElement>(null)
   const defaultsPanelRef = useRef<HTMLDivElement>(null)
   const modelDetailsRef = useRef<HTMLDivElement>(null)
+  const outputDirPanelRef = useRef<HTMLDivElement>(null)
   const closeHelp = useCallback(() => { setHelpOpen(false) }, [])
   const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
   const closeModelDetails = useCallback(() => { setModelDetailsOpen(false) }, [])
+  const closeOutputDir = useCallback(() => { setOutputDirOpen(false) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
   useDialogFocus(defaultsDraft !== undefined, defaultsPanelRef, closeDefaults)
   // 关闭后焦点回到参数条上那个入口，不然 Esc 一次就把人丢回文档开头
   useDialogFocus(modelDetailsOpen, modelDetailsRef, closeModelDetails, '[data-model-details-toggle="true"]')
+  useDialogFocus(outputDirOpen, outputDirPanelRef, closeOutputDir, '[data-output-dir-chip="true"]')
 
   /**
    * 查一次新版本。
@@ -1594,8 +1678,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }
 
-  /** 追加一张参考图（`F2`）：按序追加、去重、封顶 6 张。 */
+  /** 追加一张视频参考图（与图片参考图同口径：按序、去重、统一上限）。 */
+  const addVideoReferenceImage = (path: string | undefined): void => {
+    if (path === undefined) return
+    if (generateVideoReferenceImages.includes(path)) return
+    if (generateVideoReferenceImages.length >= MAX_REFERENCE_IMAGES) {
+      setNotice({ text: t('generateRefsFull'), tone: 'error' })
+      return
+    }
+    setGenerateVideoReferenceImages([...generateVideoReferenceImages, path])
+    setNotice({ text: `${t('referenceAsset')}：${baseName(path)}`, tone: 'info' })
+  }
+
+  /** 追加一张参考图（`F2`）：按序追加、去重、封顶 8 张；视频模式下进视频参考图槽。 */
   const addReferenceImage = (path: string | undefined): void => {
+    if (createTab === 'video') {
+      addVideoReferenceImage(path)
+      return
+    }
     if (path === undefined) return
     if (generateImages.includes(path)) return
     if (generateImages.length >= MAX_REFERENCE_IMAGES) {
@@ -1606,9 +1706,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setNotice({ text: `${t('referenceAsset')}：${baseName(path)}`, tone: 'info' })
   }
 
-  /** 视频首帧 = 参考图第 1 张：选首帧时把该图提到队首，已在列表里先摘掉避免重复。 */
+  /** 视频首帧独立保存：不读写生图参考图，两个页签各管各的。 */
   const setFirstFrame = (path: string): void => {
-    setGenerateImages([path, ...generateImages.filter(candidate => candidate !== path)])
+    setGenerateVideoFirstFrame(path)
   }
 
   /** 参考图排序（`F2`）：把 from 位置移到 to 位置（拖拽落点或箭头按钮共用）。 */
@@ -1621,15 +1721,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setGenerateImages(next)
   }
 
+  /** 视频参考图排序：与图片参考图同构。 */
+  const moveVideoReferenceImage = (from: number, to: number): void => {
+    if (from === to || to < 0 || to >= generateVideoReferenceImages.length) return
+    const next = [...generateVideoReferenceImages]
+    const [moved] = next.splice(from, 1)
+    if (moved === undefined) return
+    next.splice(to, 0, moved)
+    setGenerateVideoReferenceImages(next)
+  }
+
   /**
-   * 视频参考素材序列（`G4`）：首帧（若有）+ 尾帧 + 参考视频。
+   * 视频参考素材序列（`G4`）：首帧（若有）+ 参考图（多张）+ 尾帧 + 参考视频。
    * 与工具 `media[]` 同构；`media` 存在时工具的 `image` 字段被忽略，
    * 所以首帧也必须进这个数组，不能只发 `image`。
    */
   const buildVideoMedia = (): MediaReference[] => {
     const entries: MediaReference[] = []
-    const first = generateImages[0]
-    if (first !== undefined) entries.push({ image: first, type: 'first_frame' })
+    if (generateVideoFirstFrame !== undefined) entries.push({ image: generateVideoFirstFrame, type: 'first_frame' })
+    for (const path of generateVideoReferenceImages) entries.push({ image: path, type: 'reference_image' })
     if (generateLastFrame !== undefined) entries.push({ image: generateLastFrame, type: 'last_frame' })
     if (generateRefVideo !== undefined) entries.push({ video: generateRefVideo, type: 'reference_video' })
     return entries
@@ -1643,67 +1753,85 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * @param provider - 实际提交的服务商（`#6` 来源展示）；宿主没回报就留空，界面显示「未知」。
    * @param model - 实际提交的模型 id（同上），不拿激活服务商/选中模型顶替。
    */
-  const finishGenerate = (kind: 'image' | 'video', path: string, provider?: string, model?: string): void => {
-    setLastResult({ path, kind, provider, model })
+  const finishGenerate = (kind: GenerateKind, path: string, provider?: string, model?: string): void => {
+    if (kind === 'video') {
+      setLastResultVideo({ path, kind, provider, model })
+      setGenerateVideoPrompt('')
+    } else {
+      setLastResultImage({ path, kind, provider, model })
+      setGenerateImagePrompt('')
+    }
     void refreshAssetsAfterGenerate()
-    setGeneratePrompt('')
     setNotice({ text: t('generateDone'), tone: 'info' })
   }
 
+  /** 结束某个页签的在飞状态（成功/失败/取消都走这里，只动这一种）。 */
+  const clearGenerateJob = (kind: GenerateKind): void => {
+    setGenerateJobs(current => {
+      if (current[kind] === undefined) return current
+      const next = { ...current }
+      delete next[kind]
+      return next
+    })
+  }
+
+  /** 更新某个页签的在飞状态（只动这一种，另一个页签不受影响）。 */
+  const patchGenerateJob = (kind: GenerateKind, patch: Partial<GenerateJob>): void => {
+    setGenerateJobs(current => {
+      const existing = current[kind]
+      if (existing === undefined) return current
+      return { ...current, [kind]: { ...existing, ...patch } }
+    })
+  }
+
+  /** 清空某个页签的提示词（成功后只清自己这一份）。 */
+  const clearGeneratePrompt = (kind: GenerateKind): void => {
+    if (kind === 'video') setGenerateVideoPrompt('')
+    else setGenerateImagePrompt('')
+  }
+
   /** 发一次生成（图片同步等待；视频立刻拿 taskId 交给轮询）。 */
-  const runGenerate = async (mediaMode: 'image' | 'video'): Promise<void> => {
-    let prompt = generatePrompt.trim()
+  const runGenerate = async (mediaMode: GenerateKind): Promise<void> => {
+    let prompt = (mediaMode === 'video' ? generateVideoPrompt : generateImagePrompt).trim()
     if (prompt === '') return
     if (activeId === undefined) {
       setNotice({ text: t('generateNeedsProject'), tone: 'error' })
       return
     }
-    // 选了导演技能就先让文本模型改写；失败时如实报错并停住，
-    // 绝不拿原提示词悄悄生成——否则用户会以为技能已经生效。
-    const skillId = mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId
-    if (skillId !== '') {
-      setRewritingPrompt(true)
-      try {
-        const rewritten = await apiRef.current.rewriteMediaPrompt({ prompt, skillId, mediaMode })
-        prompt = rewritten.text.trim()
-        if (prompt === '') throw new Error(t('generateRewriteEmpty'))
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        setNotice({ text: `${t('generateRewriteFailed')}：${message}`, tone: 'error' })
-        return
-      } finally {
-        setRewritingPrompt(false)
-      }
-    }
-    setGenerating(mediaMode)
-    setCancelling(false)
-    // `F3`：进度条起点（本地点击时间）；视频随后被 tasks/running 的 startedAt 校正
-    setGenerateStartedAt(Date.now())
+    // 生图/生视频的提示词辅助 skill 都统一在宿主工具里应用（generate_image /
+    // generate_video 默认 skill 分别由媒体类型决定）；这里只把显式选择透传为
+    // promptSkill，空串由宿主默认加载对应媒体类型的 skill。
+    setRewritingPrompt(false)
+    // `F3`：进度条起点（本地点击时间）；拿到服务器 startedAt 后再校正
+    setGenerateJobs(current => ({ ...current, [mediaMode]: { startedAt: Date.now(), cancelling: false } }))
     // `B-4`：续写显式模式——必须有参考视频；缺则响亮拒绝，绝不静默降级成普通生视频。
     if (mediaMode === 'video' && generateContinuation && generateRefVideo === undefined) {
-      setGenerating(undefined)
+      clearGenerateJob('video')
       setNotice({ text: t('videoContinuationNeedsRefVideo'), tone: 'error' })
       return
     }
     let pendingTaskId: string | undefined
     try {
-      const references = generateImages
+      // 两个页签的参考素材完全隔离：生图只带生图参考图，生视频只带视频槽（首帧/参考图/尾帧/参考视频）。
+      const references = mediaMode === 'image' ? generateImages : []
       const first = references[0]
       const videoMedia = mediaMode === 'video' ? buildVideoMedia() : []
       const result = await apiRef.current.generateMedia({
         mediaMode,
         prompt,
         projectId: activeId,
+        // 提示词辅助 skill：显式选择时透传；留空由宿主工具按媒体类型加载默认 skill
+        ...(mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId) === ''
+          ? {}
+          : { promptSkill: mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId },
         // 产物按「剧集名-E集数-序号」命名，因此要把当前选中的集带过去
         ...activeEpisodeId === undefined ? {} : { episodeId: activeEpisodeId },
         // `F2`：1 张走单图字段（工具侧 image 优先于 images，别两个一起发）；
         // ≥2 张才发按序 `images`（首图=底图，其余=风格/脸部参考）。
-        ...references.length === 0
-          ? {}
-          : mediaMode === 'image'
-            ? references.length === 1 ? { image: first as string } : { images: references }
-            : videoMedia.length === 0 && references.length >= 1 ? { image: first as string } : {},
-        // `G4`：视频槽（尾帧/参考视频/真人勾选）随请求透传
+        ...mediaMode === 'image' && references.length > 0
+          ? references.length === 1 ? { image: first as string } : { images: references }
+          : {},
+        // `G4`：视频槽（首帧/参考图/尾帧/参考视频/真人勾选）随请求透传
         ...videoMedia.length > 0 ? { media: videoMedia } : {},
         ...mediaMode === 'video' && generateRealPerson ? { realPerson: true } : {},
         // `B-4`：续写显式模式——宿主要按"紧接参考视频往后拍"处理（缺参考视频已在上面拦截）。
@@ -1726,7 +1854,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       })
       if (result.pending === true && result.taskId !== undefined) {
         pendingTaskId = result.taskId
-        setGenerateTaskId(result.taskId)
+        patchGenerateJob(mediaMode, { taskId: result.taskId })
         return
       }
       if (result.path === undefined) {
@@ -1740,21 +1868,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       // `T4`：失败不止报错——同时给出可点的补救动作
     } finally {
       // 已交给轮询的任务不能在这里清掉「生成中」，否则取消按钮会提前消失
-      if (pendingTaskId === undefined) setGenerating(undefined)
+      if (pendingTaskId === undefined) clearGenerateJob(mediaMode)
     }
   }
 
   /**
-   * 取消在飞生成：`tasks/cancel` 中断宿主侧任务，终态（`cancelled`）由轮询回写。
+   * 取消某个页签的在飞生成：`tasks/cancel` 中断宿主侧任务，终态（`cancelled`）由轮询回写。
    * 拿不到 `taskId` 说明这条请求不可中断，如实告知，不假装已经停了。
    */
-  const cancelGenerate = (): void => {
-    const id = generateTaskId
+  const cancelGenerate = (kind: GenerateKind): void => {
+    const id = generateJobs[kind]?.taskId
     if (id === undefined) {
       setNotice({ text: t('generateCannotCancel'), tone: 'error' })
       return
     }
-    setCancelling(true)
+    patchGenerateJob(kind, { cancelling: true })
     void (async () => {
       try {
         const cancelled = await apiRef.current.cancelTask(id)
@@ -1763,55 +1891,69 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           return
         }
         // 宿主已经找不到这个任务（多半刚跑完）：拉一次账本让界面立刻收敛
-        setCancelling(false)
+        patchGenerateJob(kind, { cancelling: false })
         await loadTasks()
       } catch (error) {
-        setCancelling(false)
+        patchGenerateJob(kind, { cancelling: false })
         const message = error instanceof Error ? error.message : String(error)
         setNotice({ text: `${t('generateFailed')}：${message}`, tone: 'error' })
       }
     })()
   }
 
-  // `T4` 自动定位：结果卡一出现就滚进视口（smooth；已在视口内则等同无操作）。
+  /** 当前页签在飞状态与结果：切页只显示这一页自己的，不串另一页。 */
+  const imageJob = generateJobs.image
+  const videoJob = generateJobs.video
+  const activeLastResult = createTab === 'video' ? lastResultVideo : lastResultImage
+  const activeGenerateJob = createTab === 'video' ? videoJob : imageJob
+  const dismissActiveLastResult = (): void => {
+    if (createTab === 'video') setLastResultVideo(undefined)
+    else setLastResultImage(undefined)
+  }
+
+  // `T4` 自动定位：当前页签的结果卡一出现就滚进视口（smooth；已在视口内则等同无操作）。
   useEffect(() => {
-    if (lastResult === undefined) return
+    if (activeLastResult === undefined) return
     const node = generateOutcomeRef.current
     if (node === null || typeof node.scrollIntoView !== 'function') return
     node.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [lastResult])
+  }, [activeLastResult])
 
-  /** 追踪非阻塞视频生成：任务结束（成功/失败/取消）时收尾。 */
+  /** 追踪非阻塞生成：任务结束（成功/失败/取消）时收尾，只清对应页签。 */
   useEffect(() => {
-    if (generateTaskId === undefined) return
-    const row = tasks.find(task => task.id === generateTaskId)
-    if (row === undefined || row.status === 'running') return
-    setGenerateTaskId(undefined)
-    setGenerating(undefined)
-    setCancelling(false)
-    if (row.status === 'succeeded') {
-      // `T3`：视频是非阻塞返回的，产物路径从任务账本拿，同样就地展示
-      if (row.outputPath !== undefined) {
-        finishGenerate(row.kind === 'video' ? 'video' : 'image', row.outputPath, row.provider, row.model)
-      } else {
-        void refreshAssetsAfterGenerate()
-        setGeneratePrompt('')
-        setNotice({ text: t('generateDone'), tone: 'info' })
+    for (const kind of ['image', 'video'] as const) {
+      const taskId = generateJobs[kind]?.taskId
+      if (taskId === undefined) continue
+      const row = tasks.find(task => task.id === taskId)
+      if (row === undefined || row.status === 'running') continue
+      clearGenerateJob(kind)
+      if (row.status === 'succeeded') {
+        // `T3`：非阻塞返回的产物路径从任务账本拿，同样就地展示到对应页签
+        if (row.outputPath !== undefined) {
+          finishGenerate(kind, row.outputPath, row.provider, row.model)
+        } else {
+          void refreshAssetsAfterGenerate()
+          clearGeneratePrompt(kind)
+          setNotice({ text: t('generateDone'), tone: 'info' })
+        }
+        continue
       }
-      return
+      if (row.status === 'cancelled') {
+        setNotice({ text: t('generateCancelled'), tone: 'info' })
+        continue
+      }
+      setNotice({ text: `${t('generateFailed')}：${row.error ?? ''}`, tone: 'error' })
     }
-    if (row.status === 'cancelled') {
-      setNotice({ text: t('generateCancelled'), tone: 'info' })
-      return
-    }
-    setNotice({ text: `${t('generateFailed')}：${row.error ?? ''}`, tone: 'error' })
-  }, [generateTaskId, tasks, activeId])
+  }, [generateJobs, tasks, activeId])
 
   // `F3`：在飞生成的 `startedAt`（`tasks/running`）——已用时与进度条的数据源。
   // 宿主注册表在生成**开始前**就落账，拿到 taskId 时这条一定在；统一轮询每跳
-  // （refreshTick）顺带刷新，任务结束（generateTaskId 清空）后自然停。
+  // （refreshTick）顺带刷新，所有在飞任务结束后自然停。
+  const hasGeneratingJob = imageJob !== undefined || videoJob !== undefined
+  const imageTaskId = imageJob?.taskId
+  const videoTaskId = videoJob?.taskId
   useEffect(() => {
-    if (generating === undefined) { setRunningGenerations([]); return }
+    if (!hasGeneratingJob) { setRunningGenerations([]); return }
     let stale = false
     void (async () => {
       try {
@@ -1822,18 +1964,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       }
     })()
     return () => { stale = true }
-  }, [generating, generateTaskId, refreshTick])
+  }, [hasGeneratingJob, imageTaskId, videoTaskId, refreshTick])
 
   // `F3`：已用时起点——优先 `tasks/running` 的 startedAt（宿主口径），
   // 退化到本地点击时间（图片同步生成没有 taskId 可对）。
-  const activeRunning = runningGenerations.find(entry => entry.id === generateTaskId)
-  const elapsedStartedAt = ((): number | undefined => {
-    if (generating === undefined) return undefined
-    const stamp = activeRunning?.startedAt
+  const elapsedStartedAt = (job: GenerateJob | undefined): number | undefined => {
+    if (job === undefined) return undefined
+    const stamp = runningGenerations.find(entry => entry.id === job.taskId)?.startedAt
     const parsed = stamp === undefined ? Number.NaN : Date.parse(stamp)
-    return Number.isNaN(parsed) ? generateStartedAt : parsed
-  })()
-  const elapsedSeconds = useElapsedSeconds(elapsedStartedAt)
+    return Number.isNaN(parsed) ? job.startedAt : parsed
+  }
+  const imageElapsedSeconds = useElapsedSeconds(elapsedStartedAt(imageJob))
+  const videoElapsedSeconds = useElapsedSeconds(elapsedStartedAt(videoJob))
+  const activeElapsedSeconds = createTab === 'video' ? videoElapsedSeconds : imageElapsedSeconds
 
   const activeProject = projects.find(project => project.id === activeId)
   /**
@@ -2106,6 +2249,27 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBulkExporting(false)
     }
   }
+  /**
+   * `F-64` 导出前检查：结构问题（能不能导）+ 素材质检（黑屏 / 长静音 / 削波）。
+   *
+   * 质检要解码素材，所以**只在用户点按钮时跑**，不做成每次改动自动触发；
+   * 结果留在条上，问题带时间轴的就能点了跳过去。
+   */
+  const runPreflight = async (): Promise<void> => {
+    const current = timeline
+    if (current === undefined || preflightBusy) return
+    setPreflightBusy(true)
+    try {
+      setPreflight(await apiRef.current.preflightTimeline(current.id, { qc: true }))
+    } catch (error) {
+      setNotice({
+        text: `${t('preflightFailed')}：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      })
+    } finally {
+      setPreflightBusy(false)
+    }
+  }
   useEffect(() => {
     if (mode !== 'timeline' || activeProject === undefined) return
     const project = activeProject
@@ -2309,6 +2473,115 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         .replace('{preset}', presetName),
       tone: 'info',
     })
+  }
+
+  /**
+   * 按说话人给全部字幕分色（剪辑层缺口的另一半：花字之外，让「谁在说」一眼可读）。
+   *
+   * 说话人取自片段 `speaker` 字段或字幕文本里的「名字：」前缀（与逐行配音同一口径）；
+   * 整条时间轴先算一次计划、再逐轨套，保证同一个人在不同字幕轨上也是同一个颜色。
+   * 只改字色，描边 / 底色 / 字号 / 位置原样保留；旁白不分色（保持白色）。
+   */
+  const applySpeakerColorsToAll = (): void => {
+    if (timeline === undefined) return
+    const subtitleTracks = timeline.tracks.filter(track => track.kind === 'subtitle')
+    const plan = planSpeakerColors(subtitleTracks.flatMap(track => track.clips))
+    if (plan.assignments.length === 0) {
+      setNotice({ text: t('subtitleSpeakerColorsNone'), tone: 'info' })
+      return
+    }
+    let changed = 0
+    const tracks = timeline.tracks.map(track => {
+      if (track.kind !== 'subtitle') return track
+      const result = applySpeakerColors(track.clips, plan)
+      changed += result.changed
+      return result.changed === 0 ? track : { ...track, clips: result.clips }
+    })
+    if (changed === 0) {
+      setNotice({
+        text: t('subtitleSpeakerColorsNoop').replace('{speakers}', String(plan.assignments.length)),
+        tone: 'info',
+      })
+      return
+    }
+    setTimeline(current => current === undefined ? current : { ...current, tracks })
+    setTimelineState('dirty')
+    setNotice({
+      text: t('subtitleSpeakerColorsDone')
+        .replace('{speakers}', String(plan.assignments.length))
+        .replace('{count}', String(changed)),
+      tone: 'info',
+    })
+  }
+
+  /**
+   * 在播放头处给音频轨打一个情绪切点（`P1` BGM 卡点）。
+   *
+   * 差 1ms 的切点吸附时等价、只会让文档变胖，所以同一毫秒不重复记；
+   * 重复或已满都如实说明原因，不做「点了没反应」。
+   */
+  const addCutPointAtPlayhead = (track: TimelineTrack): void => {
+    const before = track.cutPoints ?? []
+    const next = addCutPoint(before, playheadMs)
+    if (next.length === before.length) {
+      const rounded = Math.round(playheadMs)
+      setNotice({
+        text: rounded < 0 || rounded > MAX_CLIP_DURATION_MS
+          ? t('cutPointOutOfRange')
+          : before.includes(rounded)
+            ? t('cutPointExists').replace('{time}', timecode(playheadMs))
+            : t('cutPointFull').replace('{max}', String(MAX_TRACK_CUT_POINTS)),
+        tone: 'info',
+      })
+      return
+    }
+    patchTrack(track.id, current => ({ ...current, cutPoints: addCutPoint(current.cutPoints, playheadMs) }))
+  }
+
+  /** 清空某条音频轨的情绪切点：只删标注，片段/音量/淡入淡出一概不动。 */
+  const clearCutPoints = (track: TimelineTrack): void => {
+    const count = track.cutPoints?.length ?? 0
+    if (count === 0) return
+    patchTrack(track.id, current => ({ ...current, cutPoints: undefined }))
+    setNotice({ text: t('cutPointCleared').replace('{count}', String(count)), tone: 'info' })
+  }
+
+  /**
+   * 检测某条音频轨的节拍（`P1` BGM 卡点）：取轨上第一段有素材的片段交给宿主解码。
+   *
+   * 只写 `beatGrid`（bpm + 相位），不写几百个切点——网格是算出来的，
+   * 与手打情绪切点是两套东西，删网格不会连带删掉用户手打的点。
+   * 失败如实说明原因（没素材 / ffmpeg 不可用 / 听不出稳定节拍），不假装成功。
+   */
+  const detectBeatGrid = (track: TimelineTrack): void => {
+    if (beatBusyTrackId !== undefined) return
+    const assetPath = track.clips.find(clip => typeof clip.assetPath === 'string' && clip.assetPath !== '')?.assetPath
+    if (assetPath === undefined) {
+      setNotice({ text: t('beatDetectNoClip'), tone: 'info' })
+      return
+    }
+    setBeatBusyTrackId(track.id)
+    void (async () => {
+      try {
+        const detected = await apiRef.current.detectBeats({ assetPath })
+        patchTrack(track.id, current => ({ ...current, beatGrid: { bpm: detected.bpm, offsetMs: detected.offsetMs } }))
+        setNotice({ text: t('beatDetectDone').replace('{bpm}', detected.bpm.toFixed(1)), tone: 'info' })
+      } catch (error) {
+        setNotice({
+          text: `${t('beatDetectFailed')}：${error instanceof Error ? error.message : String(error)}`,
+          tone: 'error',
+        })
+      } finally {
+        setBeatBusyTrackId(undefined)
+      }
+    })()
+  }
+
+  /** 清除节拍网格：只删网格，手打切点与片段一概不动。 */
+  const clearBeatGrid = (track: TimelineTrack): void => {
+    if (track.beatGrid === undefined) return
+    patchTrack(track.id, current => ({ ...current, beatGrid: undefined }))
+    setNotice({ text: t('beatGridCleared'), tone: 'info' })
   }
 
   /** 末尾追加一个 clip（起点接在该轨当前末尾）。 */
@@ -2677,6 +2950,55 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dropTrackId, setDropTrackId] = useState<string | undefined>(undefined)
   /** 选中的片段（键盘 Delete 与复制按钮用；UI 瞬时状态，不入库）。 */
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>(undefined)
+  /**
+   * `F-65` 整集调色：待确认的套用/清除。
+   * 只有"会覆盖已有调色"时才进待确认——没覆盖就当场生效，少一次点击。
+   * 换选中片段 / 换时间轴就作废：确认框必须对着用户刚看的那一档。
+   */
+  const [pendingColorApply, setPendingColorApply] = useState<
+    { grade: ClipColorGrade | undefined; overwritten: number } | undefined
+  >(undefined)
+  /** `F-65` 整集套用的一次性撤销快照：一次改几十条，误确认要能一键回去（口径同 `rangeUndo`）。 */
+  const [colorUndo, setColorUndo] = useState<readonly TimelineTrack[] | undefined>(undefined)
+  useEffect(() => { setPendingColorApply(undefined) }, [selectedClipId, timeline?.id])
+  // 撤销快照指向上一支片的轨道，换时间轴就作废
+  useEffect(() => { setColorUndo(undefined) }, [timeline?.id])
+
+  /**
+   * `F-65` 套用/清除整集调色：先算改动与覆盖数。
+   * 没有覆盖就当场落库；会覆盖已有调色则先进待确认，避免一键抹掉别人的手调。
+   */
+  const requestColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    if (outcome.changed === 0) {
+      setNotice({ text: grade === undefined ? t('colorClearNone') : t('colorApplyNone'), tone: 'info' })
+      return
+    }
+    if (outcome.overwritten > 0) {
+      setPendingColorApply({ grade, overwritten: outcome.overwritten })
+      return
+    }
+    commitColorApply(grade)
+  }
+
+  /** 真正写进时间轴（确认后走同一段）：数字按**当下**的文档重算，不沿用确认前的快照。 */
+  const commitColorApply = (grade: ClipColorGrade | undefined): void => {
+    if (timeline === undefined) return
+    const outcome = applyColorGradeToVideoClips(timeline.tracks, grade)
+    setPendingColorApply(undefined)
+    if (outcome.changed === 0) return
+    // 先留一份撤销快照：整集改动面大，只在界面上给一次回退机会
+    setColorUndo(timeline.tracks)
+    setTimeline(current => current === undefined ? current : { ...current, tracks: [...outcome.tracks] })
+    setTimelineState('dirty')
+    // 字幕/音频片段不参与调色，改了几条、跳过几条都要如实说（`skipped` 不藏着）
+    const base = (grade === undefined ? t('colorClearDone') : t('colorApplyDone')).replace('{n}', String(outcome.changed))
+    setNotice({
+      text: outcome.skipped === 0 ? base : `${base} · ${t('colorSkipped').replace('{n}', String(outcome.skipped))}`,
+      tone: 'info',
+    })
+  }
   /** `P1-5`：时间轴片段「回开画布」的定位请求（revision 自增触发一次）。 */
   const [focusNodeRequest, setFocusNodeRequest] = useState<{ readonly nodeId: string; readonly revision: number } | undefined>(undefined)
   /** `P1-5`：节点重跑后的「可更新」提示条是否展开。 */
@@ -2905,9 +3227,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       ...current,
       clips: current.clips.map(item => {
         if (item.id !== clipId) return item
-        return side === 'left'
-          ? { ...item, ...resizeClipLeft(item, deltaMs) }
-          : { ...item, ...resizeClipRight(item, deltaMs) }
+        const resized = side === 'left'
+          ? resizeClipLeft(item, deltaMs)
+          : resizeClipRight(item, deltaMs)
+        // 音频轨有情绪切点/节拍网格时，被拖的那条边吸到最近的标记上（键盘与鼠标共用同一套吸附）
+        const snapped = current.kind === 'audio'
+          ? snapClipEdgeToCutPoints(resized, side, mergeSnapTargets(current.cutPoints, current.beatGrid, timelineTotal))
+          : undefined
+        return { ...item, ...(snapped ?? resized) }
       }),
     }))
   }
@@ -2925,9 +3252,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ...current,
         clips: current.clips.map(item => {
           if (item.id !== resizing.clipId) return item
-          return resizing.side === 'left'
-            ? { ...item, ...resizeClipLeft(item, deltaMs) }
-            : { ...item, ...resizeClipRight(item, deltaMs) }
+          const resized = resizing.side === 'left'
+            ? resizeClipLeft(item, deltaMs)
+            : resizeClipRight(item, deltaMs)
+          const snapped = current.kind === 'audio'
+            ? snapClipEdgeToCutPoints(resized, resizing.side, mergeSnapTargets(current.cutPoints, current.beatGrid, timelineTotal))
+            : undefined
+          return { ...item, ...(snapped ?? resized) }
         }),
       }))
     }
@@ -3192,9 +3523,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 会让「只想看一眼片子」顺手改掉生成表单的参考素材。
    * 加"参考图第一张"这一档，是因为「用选中素材」在参考图区可以直接点第一张设为首帧；
    * 只认 `selectedId` 会让这条路走不通（参考图区没有复选框）。
+   * 兜底只取**当前页签自己**的素材：生图页看生图参考图，生视频页看首帧/视频参考图。
    */
+  const currentTabReference = createTab === 'video'
+    ? (generateVideoFirstFrame ?? generateVideoReferenceImages[0])
+    : generateImages[0]
   const currentAsset = selectedAsset ??
-    (generateImages.length === 0 ? undefined : assets.find(asset => asset.path === generateImages[0])) ??
+    (currentTabReference === undefined ? undefined : assets.find(asset => asset.path === currentTabReference)) ??
     assets.find(asset => asset.id === openedAssetId)
   // 预览目标：已登记的素材优先，其次是"从任务行直接看产出"的临时目标
 
@@ -3231,9 +3566,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     ? undefined
     : kindForPath(previewTarget.path, previewTarget.kind)
   // 结果卡同样按扩展名判断：任务账本里的 kind 也可能是错的。
-  const lastResultKind: MediaKind | undefined = lastResult === undefined
+  const lastResultKind: MediaKind | undefined = activeLastResult === undefined
     ? undefined
-    : kindForPath(lastResult.path, lastResult.kind)
+    : kindForPath(activeLastResult.path, activeLastResult.kind)
   // 换目标默认回到缩略图；点播放按钮进来的目标例外——直接挂播放器。
   useEffect(() => {
     setPreviewPlaying(previewAutoplayPath.current === previewTarget?.path)
@@ -3372,9 +3707,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const imageAssets = assets.filter(asset => asset.kind === 'image')
   const videoAssets = assets.filter(asset => asset.kind === 'video')
 
-  /** 把提示词一键带入生成表单（提取提示词页与分镜镜头共用）。 */
+  /** 把提示词一键带入生图表单（提取提示词页与分镜镜头共用；入口会切到生图页签）。 */
   const applyPrompt = (text: string): void => {
-    setGeneratePrompt(text)
+    setGenerateImagePrompt(text)
     setNotice({ text: t('promptApplyDone'), tone: 'info' })
   }
 
@@ -3480,7 +3815,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     setWorkbenchField(apiRef.current, 'roleCards', buildDemoRoleCards())
     setWorkbenchField(apiRef.current, 'voiceCards', buildDemoVoiceCards())
     setWorkbenchField(apiRef.current, 'motionCards', buildDemoMotionCards())
-    setWorkbenchField(apiRef.current, 'generatePrompt', DEMO_QUICK_PROMPT)
+    setWorkbenchField(apiRef.current, 'generateImagePrompt', DEMO_QUICK_PROMPT)
   }, [setActiveEpisodeId])
 
   /** 已经自动建过默认剧集了吗（一次会话只试一次，失败也不反复建）。 */
@@ -3822,11 +4157,34 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         await apiRef.current.removeEpisode(activeEpisode.id, force)
         setConfirming(undefined)
         setForceTarget(undefined)
+        setRemoveConfirm(undefined)
       } catch (error) {
         if (!force) setForceTarget(activeEpisode.id)
         throw error
       }
       await loadEpisodes(activeId)
+    })
+  }
+
+  /**
+   * P2：合并去重——每组保留用户选中的那一个，删除同名其余项。
+   * 口径如实：后端没有「把 A 的集搬到 B」的原子合并，所以这里做「保留一个、删除其余」，
+   * 弹层已明确告知后果并让用户先看各剧集再选保留项；不偷偷搬数据、不假装已合并内容。
+   */
+  const mergeDuplicateSeries = (): void => {
+    if (dupeGroups.length === 0) return
+    const keepIds = new Set(dupeGroups.map(group => dupeKeep[group.name] ?? group.projects[0]!.id))
+    const losers = dupeGroups.flatMap(group => group.projects.filter(project => !keepIds.has(project.id)))
+    void run(async () => {
+      try {
+        for (const project of losers) await apiRef.current.removeProject(project.id)
+        setDupeOpen(false)
+        setDupeKeep({})
+        await loadProjects()
+        setNotice({ text: t('dupeSeriesMergeDone').replace('{n}', String(losers.length)).replace('{name}', dupeGroups[0]!.name), tone: 'info' })
+      } catch (error) {
+        setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
+      }
     })
   }
 
@@ -3863,23 +4221,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
   }
 
-  /** 批量引用：把选中的图片按列表顺序加进生成表单的参考图（封顶 6 张）。 */
+  /** 批量引用：把选中的图片按列表顺序加进当前生成模式的参考图（封顶 8 张）。 */
   const bulkReferenceAssets = (): void => {
+    const target = createTab === 'video' ? generateVideoReferenceImages : generateImages
+    const commit = createTab === 'video' ? setGenerateVideoReferenceImages : setGenerateImages
     const paths = selectedAssets
       .filter(asset => asset.kind === 'image')
       .map(asset => asset.path)
-      .filter(path => !generateImages.includes(path))
+      .filter(path => !target.includes(path))
     if (paths.length === 0) {
       setNotice({ text: t('bulkReferenceNone'), tone: 'error' })
       return
     }
-    const room = Math.max(0, MAX_REFERENCE_IMAGES - generateImages.length)
+    const room = Math.max(0, MAX_REFERENCE_IMAGES - target.length)
     const accepted = paths.slice(0, room)
     if (accepted.length === 0) {
       setNotice({ text: t('generateRefsFull'), tone: 'error' })
       return
     }
-    setGenerateImages([...generateImages, ...accepted])
+    commit([...target, ...accepted])
     setNotice({
       text: `${t('bulkReferenceDone').replace('{n}', String(accepted.length))}${accepted.length < paths.length ? ` · ${t('generateRefsFull')}` : ''}`,
       tone: 'info',
@@ -3892,12 +4252,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       try {
         const facts = await apiRef.current.health()
         hostOk = true
-        setHealth({
-          status: 'ok', version: facts.version, provider: facts.provider,
-          ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
-          ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
-          ...facts.options === undefined ? {} : { options: facts.options },
-        })
+        setHealth(healthStateFromFacts(facts))
 
       } catch (error) {
         setHealth({ status: 'failed', message: hostErrorMessage(error) })
@@ -4217,9 +4572,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 连接弹层的文案独立命名空间（由上面的 layout effect 随 chunk 注册）
   const authT = (key: string): string => (bindLocale?.(AUTH_NS) ?? ((k: string) => k))(key)
   const guideFfmpeg = ffmpeg === undefined ? undefined : { ok: ffmpeg.available, path: ffmpeg.path, message: ffmpeg.message }
-  const guideOutputsDir = health.status === 'ok' ? (health as { outputsDir?: string }).outputsDir ?? '' : ''
+  const guideOutputsDir = health.status === 'ok' ? health.outputsDir ?? '' : ''
   const guideModels: readonly { id: string; label: string }[] = (health.status === 'ok' ? health.options?.imageProviders ?? [] : [])
     .map(id => ({ id, label: id }))
+
+  // ---- P2 派生：删除确认条的数量 + 同名剧集分组 ----
+  const removeImpact = removeConfirm === undefined
+    ? undefined
+    : removeConfirm.kind === 'project'
+      ? (() => {
+        const target = projects.find(project => project.id === removeConfirm.id)
+        if (target === undefined) return undefined
+        const impact = projectRemovalImpact(target.id, episodes, assets)
+        return {
+          title: t('removeProjectConfirmTitle').replace('{name}', target.name),
+          body: t('removeProjectConfirmBody')
+            .replace('{episodes}', String(impact.episodes))
+            .replace('{shots}', String(impact.shots))
+            .replace('{assets}', String(impact.assets)),
+        }
+      })()
+      : (() => {
+        const target = episodes.find(episode => episode.id === removeConfirm.id)
+        if (target === undefined) return undefined
+        const impact = episodeRemovalImpact(target)
+        return {
+          title: t('removeEpisodeConfirmTitle').replace('{name}', target.title),
+          body: t('removeEpisodeConfirmBody')
+            .replace('{segments}', String(impact.segments))
+            .replace('{shots}', String(impact.shots))
+            .replace('{refs}', String(impact.refs)),
+        }
+      })()
+  const dupeGroups = duplicateSeriesGroups(projects)
+
+  // ---- 导演2 派生：本集角色卡的连续性检查提示（无参考图 / 角色过多只提示不阻断）----
+  const continuityIssues = continuityRoleCards.flatMap(card => checkRoleConsistency(card))
+  const continuityNoRef = continuityIssues
+    .filter(issue => issue.code === 'no-reference')
+    .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
   return (
     <div
@@ -4267,6 +4658,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             )}
+          {/* P2：同名剧集合并去重入口——只在确有重名时出现，避免平时占地方 */}
+          {dupeGroups.length === 0 ? null : (
+            <button
+              type="button"
+              className="iv-btn iv-btn--sm iv-dupe-merge-btn"
+              data-dupe-merge-open="true"
+              title={t('dupeSeriesHint')}
+              onClick={() => setDupeOpen(true)}
+            >
+              {t('dupeSeriesMerge')}
+              <span className="iv-dupe-badge">{t('dupeSeriesBadge')
+                .replace('{groups}', String(dupeGroups.length))
+                .replace('{n}', String(dupeGroups.reduce((sum, group) => sum + group.projects.length, 0)))}</span>
+            </button>
+          )}
           {activeProject === undefined || renaming ? null : (
             <button
               type="button"
@@ -4282,14 +4688,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <>
               <button
                 type="button"
-                className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeProject.id ? ' iv-btn--danger' : ' iv-btn--ghost'}`}
+                className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeProject.id ? ' iv-btn--danger' : ' iv-btn--danger-quiet'}`}
                 aria-label={confirming === activeProject.id ? t('confirmRemove') : t('remove')}
                 title={confirming === activeProject.id ? t('confirmRemove') : t('remove')}
                 disabled={busy}
                 onClick={() => {
-                  if (confirming !== activeProject.id) { setConfirming(activeProject.id); return }
+                  if (confirming !== activeProject.id) {
+                    setConfirming(activeProject.id)
+                    setRemoveConfirm({ kind: 'project', id: activeProject.id }) // P2：同时亮出带数量的确认条
+                    return
+                  }
                   void run(async () => {
                     await apiRef.current.removeProject(activeProject.id)
+                    setRemoveConfirm(undefined)
                     await loadProjects()
                   })
                 }}
@@ -4322,6 +4733,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button
               type="button"
               className={`iv-btn iv-btn--sm${name.trim().length > 0 ? ' iv-btn--acc' : ''}`}
+              title={name.trim().length === 0 ? t('createNeedsName') : undefined}
               disabled={busy || name.trim().length === 0}
               onClick={() => {
                 void run(async () => {
@@ -4407,13 +4819,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 <>
                   <button
                     type="button"
-                    className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeEpisode.id ? ' iv-btn--danger' : ' iv-btn--ghost'}`}
+                    className={`iv-btn iv-btn--icon iv-btn--sm${confirming === activeEpisode.id ? ' iv-btn--danger' : ' iv-btn--danger-quiet'}`}
                     data-episode-remove="true"
                     aria-label={confirming === activeEpisode.id ? t('confirmRemove') : t('episodeRemove')}
                     title={confirming === activeEpisode.id ? t('confirmRemove') : t('episodeRemove')}
                     disabled={busy}
                     onClick={() => {
-                      if (confirming !== activeEpisode.id) { setConfirming(activeEpisode.id); setForceTarget(undefined); return }
+                      if (confirming !== activeEpisode.id) {
+                        setConfirming(activeEpisode.id)
+                        setForceTarget(undefined)
+                        setRemoveConfirm({ kind: 'episode', id: activeEpisode.id }) // P2：带数量的确认条
+                        return
+                      }
                       removeActiveEpisode(forceTarget === activeEpisode.id)
                     }}
                   >
@@ -4468,6 +4885,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <i className="iv-dot" aria-hidden="true" />
               {t(saveState === 'dirty' ? 'saveDirty' : saveState === 'saving' ? 'saveSaving' : saveState === 'failed' ? 'saveFailed' : 'saveSaved')}
             </span>
+            {/* P3：输出目录常驻状态——点开看当前路径与「去哪设置」说明（运行时改不了，须改宿主配置并重启） */}
+            <button
+              type="button"
+              className={`iv-chip${guideOutputsDir.trim() === '' ? ' iv-chip--err' : ''}`}
+              data-output-dir-chip="true"
+              title={guideOutputsDir.trim() === '' ? t('outputDirUnsetWarn') : `${t('outputDirChipSet')}：${guideOutputsDir}`}
+              onClick={() => { setOutputDirOpen(true) }}
+            >
+              <i className="iv-dot" aria-hidden="true" />
+              {guideOutputsDir.trim() === '' ? t('outputDirChipUnset') : t('outputDirChipSet')}
+            </button>
             {/* 健康状态只在异常 / 检测中时提示：正常的版本号收进帮助浮层（2026-11-20） */}
             {health.status === 'ok' ? null : (
               <span
@@ -4719,6 +5147,51 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         )
         : null}
 
+      {/* ============ P2 删除二次确认条：写明连带数量 + 不可恢复 ============ */}
+      {removeConfirm !== undefined && removeImpact !== undefined
+        ? (
+          <div className="iv-remove-confirm" data-remove-confirm={removeConfirm.kind} role="alertdialog">
+            <div className="iv-remove-confirm-text">
+              <strong>{removeImpact.title}</strong>
+              <span>{removeImpact.body}</span>
+              <span className="iv-remove-confirm-irrev">{t('removeIrreversible')}</span>
+            </div>
+            <div className="iv-remove-confirm-actions">
+              <button
+                type="button"
+                className="iv-btn iv-btn--danger iv-btn--sm"
+                data-remove-confirm-yes="true"
+                disabled={busy}
+                onClick={() => {
+                  if (removeConfirm.kind === 'project') {
+                    const target = projects.find(project => project.id === removeConfirm.id)
+                    if (target === undefined) return
+                    void run(async () => {
+                      await apiRef.current.removeProject(target.id)
+                      setConfirming(undefined)
+                      setRemoveConfirm(undefined)
+                      await loadProjects()
+                    })
+                  } else {
+                    removeActiveEpisode(forceTarget === removeConfirm.id)
+                  }
+                }}
+              >
+                {t('removeConfirmYes')}
+              </button>
+              <button
+                type="button"
+                className="iv-btn iv-btn--ghost iv-btn--sm"
+                data-remove-confirm-no="true"
+                onClick={() => { setConfirming(undefined); setForceTarget(undefined); setRemoveConfirm(undefined) }}
+              >
+                {t('removeConfirmNo')}
+              </button>
+            </div>
+          </div>
+        )
+        : null}
+
       {/* ============ 默认值摘要条 + 弹层 ============ */}
       {defaultRows.length === 0 && scriptModels.length === 0
         ? null
@@ -4901,11 +5374,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           if (Object.keys(patch).length > 0) await apiRef.current.saveDefaults(patch)
                           setDefaultsDraft(undefined)
                           const facts = await apiRef.current.health()
-                          setHealth({
-                            status: 'ok', version: facts.version, provider: facts.provider,
-                            ...facts.defaults === undefined ? {} : { defaults: facts.defaults },
-                            ...facts.defaultsSources === undefined ? {} : { defaultsSources: facts.defaultsSources },
-                          })
+                          setHealth(healthStateFromFacts(facts))
                           setNotice({ text: t('defaultsSaved'), tone: 'info' })
                         })
                       }}
@@ -5041,8 +5510,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               className="iv-btn iv-btn--ghost iv-btn--sm"
                               data-generate-prompt-save-library="true"
                               title={t('generatePromptAddLibrary')}
-                              disabled={generating !== undefined || generatePrompt.trim() === '' || activeId === undefined}
-                              onClick={() => { addPromptToLibrary(generatePrompt) }}
+                              disabled={imageJob !== undefined || generateImagePrompt.trim() === '' || activeId === undefined}
+                              onClick={() => { addPromptToLibrary(generateImagePrompt) }}
                             >
                               {t('generatePromptAddLibrary')}
                             </button>
@@ -5052,33 +5521,37 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           id="iv-quick-prompt"
                           className="iv-input iv-textarea"
                           rows={4}
-                          value={generatePrompt}
+                          value={generateImagePrompt}
                           placeholder={t('generatePromptPlaceholder')}
                           data-generate-prompt="true"
-                          disabled={generating !== undefined}
-                          onChange={event => setGeneratePrompt(event.target.value)}
+                          disabled={imageJob !== undefined}
+                          onChange={event => setGenerateImagePrompt(event.target.value)}
                           onKeyDown={event => {
                             if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
                             event.preventDefault()
-                            if (generating === undefined && activeId !== undefined) void runGenerate('image')
+                            if (imageJob === undefined && activeId !== undefined) void runGenerate('image')
                           }}
                         />
                       </div>
-                      {/* 导演技能：提交前先让文本模型按技能正文改写提示词 */}
+                      {/* 提示词技能：提交前先让文本模型按技能正文改写提示词 */}
                       <div className="iv-qc-field iv-qc-field--skill">
                         <div className="iv-qc-field-head">
                           <label className="iv-qc-field-label" htmlFor="iv-quick-skill-image">{t('quickSkillLabel')}</label>
-                          <span className="iv-qc-field-hint">{t('quickSkillHint')}</span>
                         </div>
                         <select
                           id="iv-quick-skill-image"
                           className="iv-select"
                           data-generate-skill="image"
                           value={generateImageSkillId}
-                          disabled={generating !== undefined || rewritingPrompt}
+                          disabled={imageJob !== undefined || rewritingPrompt}
                           onChange={event => setGenerateImageSkillId(event.target.value)}
                         >
-                          <option value="">{t('quickSkillNone')}</option>
+                          <option value="">{t('quickSkillDefault')}</option>
+                          {promptSkills.filter(skill => skill.mediaMode === 'image').map(skill => (
+                            <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
+                              {skill.name}
+                            </option>
+                          ))}
                           {directorSkills.map(skill => (
                             <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
                           ))}
@@ -5157,7 +5630,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 >
                                   <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}`} alt="" />
                                 </button>
-                                {index === 0 ? <span className="iv-ref-base-badge">{t('quickRefsBase')}</span> : null}
+                                <span className="iv-ref-base-badge">{t('referenceImageTag').replace('{n}', String(referenceImageNumber(index)))}</span>
                                 <button
                                   type="button"
                                   className="iv-ref-remove"
@@ -5193,7 +5666,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             ? <span className="iv-ref-empty-hint">{t('quickRefsEmptyHint')}</span>
                             : null}
                         </div>
-                        <span className="iv-qc-field-hint">{t('generateRefsHint')}</span>
                       </div>
                       {/* 高级参数：默认折叠；当前值在标题栏回显。T1 候选下拉来自宿主 health.options，空值 = 跟随默认 */}
                       <details className="iv-advanced" data-image-advanced="true">
@@ -5216,7 +5688,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 aria-label={t('defaultImageSize')}
                                 data-generate-size="true"
                                 value={generateSize}
-                                disabled={generating !== undefined}
+                                disabled={imageJob !== undefined}
                                 onChange={event => setGenerateSize(event.target.value)}
                               >
                                 {generateParameterOptions('imageSize').map(option => (
@@ -5229,7 +5701,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               <ModelPicker
                                 api={apiRef.current} t={t} mediaMode="image"
                                 value={generateImageModel} onChange={setGenerateImageModel}
-                                disabled={generating !== undefined}
+                                disabled={imageJob !== undefined}
                               />
                             </div>
                           </div>
@@ -5240,16 +5712,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <div className="iv-gen-separator" aria-hidden="true" />
                         <button
                           type="button"
-                          className={`iv-btn iv-btn--lg iv-gen-btn${generating === 'image' ? ' iv-btn--danger' : ' iv-btn--acc'}`}
-                          aria-busy={generating === 'image' ? true : undefined}
+                          className={`iv-btn iv-btn--lg iv-gen-btn${imageJob !== undefined ? ' iv-btn--danger' : ' iv-btn--acc'}`}
+                          aria-busy={imageJob !== undefined ? true : undefined}
                           data-generate-image="true"
-                          disabled={rewritingPrompt || generating === 'video' || activeId === undefined || (generating === 'image' && cancelling) || (generating !== 'image' && generatePrompt.trim() === '')}
+                          disabled={rewritingPrompt || activeId === undefined || (imageJob !== undefined && imageJob.cancelling) || (imageJob === undefined && generateImagePrompt.trim() === '')}
                           onClick={() => {
-                            if (generating === 'image') { cancelGenerate(); return }
+                            if (imageJob !== undefined) { cancelGenerate('image'); return }
                             void runGenerate('image')
                           }}
                         >
-                          {generating === 'image' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateImage')}
+                          {imageJob !== undefined ? (imageJob.cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateImage')}
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
@@ -5269,33 +5741,37 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           id="iv-quick-prompt-video"
                           className="iv-input iv-textarea"
                           rows={4}
-                          value={generatePrompt}
+                          value={generateVideoPrompt}
                           placeholder={t('generatePromptPlaceholder')}
                           data-generate-prompt-video="true"
-                          disabled={generating !== undefined}
-                          onChange={event => setGeneratePrompt(event.target.value)}
+                          disabled={videoJob !== undefined}
+                          onChange={event => setGenerateVideoPrompt(event.target.value)}
                           onKeyDown={event => {
                             if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
                             event.preventDefault()
-                            if (generating === undefined && activeId !== undefined) void runGenerate('video')
+                            if (videoJob === undefined && activeId !== undefined) void runGenerate('video')
                           }}
                         />
                       </div>
-                      {/* 导演技能：与生图各自独立，提交前先改写提示词 */}
+                      {/* 提示词技能：与生图各自独立，提交前先改写提示词 */}
                       <div className="iv-qc-field iv-qc-field--skill">
                         <div className="iv-qc-field-head">
                           <label className="iv-qc-field-label" htmlFor="iv-quick-skill-video">{t('quickSkillLabel')}</label>
-                          <span className="iv-qc-field-hint">{t('quickSkillHint')}</span>
                         </div>
                         <select
                           id="iv-quick-skill-video"
                           className="iv-select"
                           data-generate-skill="video"
                           value={generateVideoSkillId}
-                          disabled={generating !== undefined || rewritingPrompt}
+                          disabled={videoJob !== undefined || rewritingPrompt}
                           onChange={event => setGenerateVideoSkillId(event.target.value)}
                         >
-                          <option value="">{t('quickSkillNone')}</option>
+                          <option value="">{t('quickVideoSkillDefault')}</option>
+                          {promptSkills.filter(skill => skill.mediaMode === 'video').map(skill => (
+                            <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
+                              {skill.name}
+                            </option>
+                          ))}
                           {directorSkills.map(skill => (
                             <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
                           ))}
@@ -5316,24 +5792,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           onDrop={event => { setSlotDrag(undefined); onReferenceDrop(event, 'image', setFirstFrame) }}
                         >
                           <span className="iv-meta">{t('videoFirstFrame')}：</span>
-                          {generateImages[0] === undefined
+                          {generateVideoFirstFrame === undefined
                             ? <span className="iv-meta">{t('generateReferenceNone')}</span>
                             : (
                               <>
                                 <button
                                   type="button"
                                   className="iv-ref-open iv-chip"
-                                  data-video-first-frame-preview={generateImages[0]}
-                                  title={`${t('generateRefsPreviewHint')} · ${baseName(generateImages[0])}`}
-                                  onClick={() => { previewAsset(generateImages[0] as string, 'image') }}
+                                  data-video-first-frame-preview={generateVideoFirstFrame}
+                                  title={`${t('generateRefsPreviewHint')} · ${baseName(generateVideoFirstFrame)}`}
+                                  onClick={() => { previewAsset(generateVideoFirstFrame, 'image') }}
                                 >
-                                  <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(generateImages[0]))}`} alt="" />
-                                  <span className="iv-ellipsis">{baseName(generateImages[0])}</span>
+                                  <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(generateVideoFirstFrame))}`} alt="" />
+                                  <span className="iv-ellipsis">{baseName(generateVideoFirstFrame)}</span>
                                 </button>
                                 <button
                                   type="button"
                                   className="iv-btn iv-btn--ghost iv-btn--sm"
-                                  onClick={() => { setGenerateImages(generateImages.slice(1)) }}
+                                  onClick={() => { setGenerateVideoFirstFrame(undefined) }}
                                 >
                                   {t('resourceClear')}
                                 </button>
@@ -5346,9 +5822,128 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             assets={imageAssets}
                             resources={resources}
                             kind="image"
-                            picked={path => generateImages[0] === path}
+                            picked={path => generateVideoFirstFrame === path}
                             onPick={setFirstFrame}
                           />
+                        </div>
+                        {/* 视频参考图（多张，统一标号）；与首帧/尾帧/参考视频独立，用于替换人物、锁定身份或风格 */}
+                        <div className="iv-qc-field" data-video-reference-images="true">
+                          <div className="iv-qc-field-head">
+                            <label className="iv-qc-field-label">
+                              {t('quickRefsLabel')} ({generateVideoReferenceImages.length}/{MAX_REFERENCE_IMAGES})
+                            </label>
+                            <div className="iv-qc-field-actions">
+                              {generateVideoReferenceImages.length === 0
+                                ? null
+                                : (
+                                  <button
+                                    type="button"
+                                    className="iv-btn iv-btn--ghost iv-btn--sm"
+                                    onClick={() => {
+                                      setGenerateVideoReferenceImages([])
+                                      setVideoRefDragFrom(undefined)
+                                      setVideoRefDropAt(undefined)
+                                    }}
+                                  >
+                                    {t('generateClearReference')}
+                                  </button>
+                                )}
+                              {generateVideoReferenceImages.length >= MAX_REFERENCE_IMAGES
+                                ? <span className="iv-meta">{t('generateRefsFull')}</span>
+                                : null}
+                            </div>
+                          </div>
+                          <div
+                            className="iv-refs iv-ref-zone"
+                            data-video-refs="true"
+                            data-ref-dropzone={videoRefDragOver ? 'true' : undefined}
+                            onDragOver={event => {
+                              if (!event.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return
+                              event.preventDefault()
+                              event.dataTransfer.dropEffect = 'copy'
+                              setVideoRefDragOver(true)
+                            }}
+                            onDragLeave={() => { setVideoRefDragOver(false) }}
+                            onDrop={event => { setVideoRefDragOver(false); onReferenceDrop(event, 'image', addVideoReferenceImage) }}
+                          >
+                            <div className="iv-ref-grid">
+                              {generateVideoReferenceImages.map((path, index) => (
+                                <div
+                                  key={path}
+                                  className="iv-ref-cell"
+                                  data-video-ref={path}
+                                  data-video-ref-index={String(index)}
+                                  data-ref-drop={videoRefDropAt === index && videoRefDragFrom !== index ? 'true' : undefined}
+                                  draggable
+                                  onDragStart={event => {
+                                    event.dataTransfer.setData('text/plain', path)
+                                    event.dataTransfer.effectAllowed = 'move'
+                                    setVideoRefDragFrom(index)
+                                  }}
+                                  onDragOver={event => {
+                                    if (videoRefDragFrom === undefined) return
+                                    event.preventDefault()
+                                    setVideoRefDropAt(index)
+                                  }}
+                                  onDrop={event => {
+                                    event.preventDefault()
+                                    const from = videoRefDragFrom
+                                    setVideoRefDragFrom(undefined)
+                                    setVideoRefDropAt(undefined)
+                                    if (from !== undefined) moveVideoReferenceImage(from, index)
+                                  }}
+                                  onDragEnd={() => { setVideoRefDragFrom(undefined); setVideoRefDropAt(undefined) }}
+                                >
+                                  <button
+                                    type="button"
+                                    className="iv-ref-thumb-wrap"
+                                    data-video-ref-preview={path}
+                                    title={t('generateRefsPreviewHint')}
+                                    aria-label={`${t('generateRefsPreviewHint')} ${baseName(path)}`}
+                                    onClick={() => { previewAsset(path, 'image') }}
+                                  >
+                                    <img className="iv-ref-thumb" src={`/outputs/${encodeURIComponent(baseName(path))}`} alt="" />
+                                  </button>
+                                  <span className="iv-ref-base-badge">
+                                    {t('referenceImageTag').replace('{n}', String(referenceImageNumber(index)))}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="iv-ref-remove"
+                                    data-video-ref-remove={path}
+                                    aria-label={`${t('remove')} ${baseName(path)}`}
+                                    title={t('remove')}
+                                    onClick={() => {
+                                      setGenerateVideoReferenceImages(generateVideoReferenceImages.filter(candidate => candidate !== path))
+                                    }}
+                                  >
+                                    <Icon name="x" size={10} />
+                                  </button>
+                                </div>
+                              ))}
+                              {generateVideoReferenceImages.length < MAX_REFERENCE_IMAGES
+                                ? (
+                                  <div className="iv-ref-add-cell">
+                                    <RefPickField
+                                      id="videoRefs"
+                                      label={t('quickRefsAdd')}
+                                      t={t}
+                                      assets={imageAssets}
+                                      resources={resources}
+                                      kind="image"
+                                      keepOpen
+                                      picked={path => generateVideoReferenceImages.includes(path)}
+                                      onPick={addVideoReferenceImage}
+                                      triggerData={{ 'data-video-refs-pick': 'true' }}
+                                    />
+                                  </div>
+                                )
+                                : null}
+                            </div>
+                            {generateVideoReferenceImages.length === 0
+                              ? <span className="iv-ref-empty-hint">{t('quickRefsEmptyHint')}</span>
+                              : null}
+                          </div>
                         </div>
                         <div
                           className="iv-slot-row"
@@ -5391,6 +5986,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-last-frame-use="true"
                             disabled={currentAsset?.kind !== 'image'}
+                            title={currentAsset?.kind === 'image' ? t('generateUseSelected') : t('generateUseSelectedImageHint')}
                             onClick={() => { setGenerateLastFrame(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
@@ -5447,6 +6043,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             className="iv-btn iv-btn--ghost iv-btn--sm"
                             data-video-reference-use="true"
                             disabled={currentAsset?.kind !== 'video'}
+                            title={currentAsset?.kind === 'video' ? t('generateUseSelected') : t('generateUseSelectedVideoHint')}
                             onClick={() => { setGenerateRefVideo(currentAsset?.path) }}
                           >
                             {t('generateUseSelected')}
@@ -5480,7 +6077,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span>{t('videoContinuation')}</span>
                           </label>
                         </div>
-                        <span className="iv-meta">{t('videoEditHint')}</span>
                         {generateLastFrame === undefined && generateRefVideo === undefined
                           ? null
                           : <span className="iv-meta" data-video-edit-pending="true">{t('videoEditPending')}</span>}
@@ -5506,7 +6102,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 aria-label={t('defaultVideoAspectRatio')}
                                 data-generate-aspect="true"
                                 value={generateAspect}
-                                disabled={generating !== undefined}
+                                disabled={videoJob !== undefined}
                                 onChange={event => setGenerateAspect(event.target.value)}
                               >
                                 {generateParameterOptions('videoAspectRatio').map(option => (
@@ -5521,7 +6117,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 aria-label={t('defaultVideoDuration')}
                                 data-generate-duration="true"
                                 value={generateDuration}
-                                disabled={generating !== undefined}
+                                disabled={videoJob !== undefined}
                                 onChange={event => setGenerateDuration(event.target.value)}
                               >
                                 {generateParameterOptions('videoDuration').map(option => (
@@ -5538,7 +6134,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     aria-label={t('generateVideoResolution')}
                                     data-generate-resolution="true"
                                     value={generateVideoResolution}
-                                    disabled={generating !== undefined}
+                                    disabled={videoJob !== undefined}
                                     onChange={event => setGenerateVideoResolution(event.target.value)}
                                   >
                                     {generateParameterOptions('videoResolution').map(option => (
@@ -5552,26 +6148,38 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               <ModelPicker
                                 api={apiRef.current} t={t} mediaMode="video"
                                 value={generateVideoModel} onChange={setGenerateVideoModel}
-                                disabled={generating !== undefined}
+                                disabled={videoJob !== undefined}
                               />
                             </div>
                           </div>
                         </div>
                       </details>
+                      {/* 导演2：连续性检查提示（建议态，非阻断）——把跨镜一致性核对成本前移到生成前 */}
+                      {continuityNoRef.length === 0
+                        ? null
+                        : (
+                          <div className="iv-continuity-hint" data-continuity-hint="true" role="status">
+                            <span className="iv-continuity-head">{t('continuityHint')}</span>
+                            {continuityNoRef.map((message, index) => (
+                              <span className="iv-continuity-issue" key={`${index}-${message}`}>{message}</span>
+                            ))}
+                            <span className="iv-continuity-remind">{t('continuityRemind')}</span>
+                          </div>
+                        )}
                       <div className="iv-gen-actions" data-generate-actions="true">
                         <div className="iv-gen-separator" aria-hidden="true" />
                         <button
                           type="button"
-                          className={`iv-btn iv-btn--lg iv-gen-btn${generating === 'video' ? ' iv-btn--danger' : ' iv-btn--acc'}`}
-                          aria-busy={generating === 'video' ? true : undefined}
+                          className={`iv-btn iv-btn--lg iv-gen-btn${videoJob !== undefined ? ' iv-btn--danger' : ' iv-btn--acc'}`}
+                          aria-busy={videoJob !== undefined ? true : undefined}
                           data-generate-video="true"
-                          disabled={rewritingPrompt || generating === 'image' || activeId === undefined || (generating === 'video' && cancelling) || (generating !== 'video' && generatePrompt.trim() === '')}
+                          disabled={rewritingPrompt || activeId === undefined || (videoJob !== undefined && videoJob.cancelling) || (videoJob === undefined && generateVideoPrompt.trim() === '')}
                           onClick={() => {
-                            if (generating === 'video') { cancelGenerate(); return }
+                            if (videoJob !== undefined) { cancelGenerate('video'); return }
                             void runGenerate('video')
                           }}
                         >
-                          {generating === 'video' ? (cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateVideo')}
+                          {videoJob !== undefined ? (videoJob.cancelling ? t('generateCancelling') : t('generateCancel')) : rewritingPrompt ? t('generateRewriting') : t('generateVideo')}
                         </button>
                         <span className="iv-gen-shortcut" aria-hidden="true">{t('quickGenShortcut')}</span>
                       </div>
@@ -5580,10 +6188,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       )}
                       {/* `T3` 本次结果就地展示 + `T4` 自动定位锚点 */}
                       <div ref={generateOutcomeRef} data-generate-outcome="true">
-                      {lastResult === undefined
+                      {activeLastResult === undefined
                         ? null
                         : (
-                          <div className="iv-last-result" data-generate-result={lastResult.path}>
+                          <div className="iv-last-result" data-generate-result={activeLastResult.path}>
                             <span className="iv-meta iv-last-result-label">{t('generateResultTitle')}</span>
                             {/* `#6` 来源展示：实际提交的服务商/模型取宿主回执，缺省显示「未知」，
                                 绝不拿激活服务商或选中的模型顶替（路由回退时两者不是同一个）。
@@ -5591,11 +6199,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span
                               className="iv-chip"
                               data-result-source={
-                                [lastResult.provider, lastResult.model].filter(part => typeof part === 'string' && part.trim() !== '').join(' · ') || 'unknown'
+                                [activeLastResult.provider, activeLastResult.model].filter(part => typeof part === 'string' && part.trim() !== '').join(' · ') || 'unknown'
                               }
                             >
                               {(() => {
-                                const parts = [lastResult.provider, lastResult.model].filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+                                const parts = [activeLastResult.provider, activeLastResult.model].filter((part): part is string => typeof part === 'string' && part.trim() !== '')
                                 return parts.length === 0
                                   ? t('generateResultSourceUnknown')
                                   : t('generateResultSource').replace('{value}', parts.join(' · '))
@@ -5605,14 +6213,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               type="button"
                               className="iv-last-result-thumb"
                               data-generate-result-play="true"
-                              aria-label={`${t('previewPlay')} · ${baseName(lastResult.path)}`}
-                              title={`${t('previewPlay')} · ${baseName(lastResult.path)}`}
-                              onClick={() => { previewAsset(lastResult.path, lastResult.kind, true) }}
+                              aria-label={`${t('previewPlay')} · ${baseName(activeLastResult.path)}`}
+                              title={`${t('previewPlay')} · ${baseName(activeLastResult.path)}`}
+                              onClick={() => { previewAsset(activeLastResult.path, activeLastResult.kind, true) }}
                             >
                               {lastResultKind === 'image'
-                                ? <img className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}`} alt="" data-generate-result-media="image" />
+                                ? <img className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(activeLastResult.path))}`} alt="" data-generate-result-media="image" />
                                 : lastResultKind === 'video'
-                                  ? <video className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(lastResult.path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden data-generate-result-media="video" />
+                                  ? <video className="iv-last-result-media" src={`/outputs/${encodeURIComponent(baseName(activeLastResult.path))}#t=0.1`} muted preload="metadata" playsInline aria-hidden data-generate-result-media="video" />
                                   : <span className="iv-last-result-media iv-last-result-audio"><Icon name="music" size={20} /></span>}
                               {lastResultKind === 'image'
                                 ? null
@@ -5623,7 +6231,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 type="button"
                                 className="iv-btn iv-btn--ghost iv-btn--sm"
                                 data-generate-result-view="true"
-                                onClick={() => { previewAsset(lastResult.path, lastResult.kind, true) }}
+                                onClick={() => { previewAsset(activeLastResult.path, activeLastResult.kind, true) }}
                               >
                                 {t('generateResultView')}
                               </button>
@@ -5634,7 +6242,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     type="button"
                                     className="iv-btn iv-btn--ghost iv-btn--sm"
                                     data-generate-result-as-ref="true"
-                                    onClick={() => { addReferenceImage(lastResult.path) }}
+                                    onClick={() => { addReferenceImage(activeLastResult.path) }}
                                   >
                                     {t('generateResultAsReference')}
                                   </button>
@@ -5644,7 +6252,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 className="iv-btn iv-btn--icon iv-btn--sm"
                                 aria-label={t('generateResultDismiss')}
                                 title={t('generateResultDismiss')}
-                                onClick={() => { setLastResult(undefined) }}
+                                onClick={dismissActiveLastResult}
                               >
                                 <Icon name="x" size={11} />
                               </button>
@@ -5653,16 +6261,16 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         )}
                       {/* `T4` 失败下一步：把"怎么办"做成可点动作，而不是只留一行红字 */}
                       </div>
-                      {/* `F3` 生成进度：服务商不给百分比，就显示已用时 + 不定进度条 */}
-                      {generating === undefined
+                      {/* `F3` 生成进度：服务商不给百分比，就显示已用时 + 不定进度条；只显示当前页签自己的任务 */}
+                      {activeGenerateJob === undefined
                         ? null
                         : (
                           <div className="iv-genprog" data-generate-progress="true">
                             <span className="iv-chip iv-chip--run">
                               <i className="iv-dot" aria-hidden="true" />
-                              {elapsedSeconds === undefined
+                              {activeElapsedSeconds === undefined
                                 ? t('generating')
-                                : t('generateElapsed').replace('{sec}', String(elapsedSeconds))}
+                                : t('generateElapsed').replace('{sec}', String(activeElapsedSeconds))}
                             </span>
                             <span
                               className="iv-progress iv-progress--run"
@@ -5681,26 +6289,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   </div>
                     </>)
                     : null}
-                  {/* 提取提示词页常驻挂载：切换页签只隐藏，引用与草稿不会因卸载而丢失 */}
+                  {/* 提取提示词页常驻挂载：切换页签只隐藏，已选的引用不会因卸载而丢失 */}
                   <div className="iv-studio-slot" hidden={quickTab !== 'prompt'}>
                     <PromptStudioPanel
                       api={apiRef.current}
                       t={t}
-                      projectId={activeProject?.id ?? ''}
                       episode={activeEpisode}
                       assets={assets}
                       outputs={outputs}
                       onPreviewAsset={previewAsset}
                       onNotice={(text, tone) => { setNotice({ text, tone }) }}
                       onNeedAuth={needTextModel}
-                      onApplyPrompt={(text) => {
-                        applyPrompt(text)
-                        // 带入后切回内容生产页的生图页签：提示词落在生图表单里，
-                        // 而不是停在生视频页签上让用户以为没生效。
-                        setQuickTab('produce')
-                        setCreateTab('image')
-                      }}
-                      onAddToLibrary={addPromptToLibrary}
                     />
                   </div>
                   </PaneBoundary>
@@ -6332,28 +6931,81 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span className="iv-t-kind">{t(trackKindKey(track.kind))}</span>
                             {track.kind === 'audio'
                               ? (
-                                <div className="iv-t-fade">
-                                  <span className="micro">{t('trackFade')}</span>
-                                  <span className="iv-t-fade-row">
-                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
-                                      aria-label={`${t('trackFade')} -50ms`} title={`${t('trackFade')} -50ms`}
-                                      onClick={() => patchTrack(track.id, current => ({
-                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) - 50)),
-                                      }))}>−</button>
-                                    <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
-                                      value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
+                                <>
+                                  <div className="iv-t-fade">
+                                    <span className="micro">{t('trackFade')}</span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
+                                        aria-label={`${t('trackFade')} -50ms`} title={`${t('trackFade')} -50ms`}
+                                        onClick={() => patchTrack(track.id, current => ({
+                                          ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) - 50)),
+                                        }))}>−</button>
+                                      <input type="number" className="iv-input" min={0} max={MAX_TRACK_FADE_MS} step={50}
+                                        value={track.fadeMs ?? 0} aria-label={t('trackFade')} title={t('trackFade')} data-timeline-track-fade={track.fadeMs ?? 0}
+                                        onChange={event => {
+                                          const fadeMs = Number(event.target.value)
+                                          patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
+                                        }} />
+                                      <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="up"
+                                        aria-label={`${t('trackFade')} +50ms`} title={`${t('trackFade')} +50ms`}
+                                        onClick={() => patchTrack(track.id, current => ({
+                                          ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) + 50)),
+                                        }))}>+</button>
+                                    </span>
+                                    <span className="micro">ms</span>
+                                  </div>
+                                  {/* `P1` BGM 情绪切点：播放头处打一个点，拖手柄时自动吸附，卡点不靠手抖 */}
+                                  <div className="iv-t-cuts">
+                                    <span className="micro" data-timeline-cut-point-count={track.cutPoints?.length ?? 0}>
+                                      {t('trackCutPoints')} {track.cutPoints?.length ?? 0}
+                                    </span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-cut-btn" data-timeline-cut-point-add="true"
+                                        aria-label={t('cutPointAdd')} title={t('cutPointAdd')}
+                                        onClick={() => { addCutPointAtPlayhead(track) }}>{t('cutPointAdd')}</button>
+                                      <button type="button" className="iv-cut-btn" data-timeline-cut-point-clear="true"
+                                        aria-label={t('cutPointClear')} title={t('cutPointClear')}
+                                        disabled={(track.cutPoints?.length ?? 0) === 0}
+                                        onClick={() => { clearCutPoints(track) }}>{t('cutPointClear')}</button>
+                                    </span>
+                                  </div>
+                                  {/* `P1` 节拍网格：一键从 BGM 解出 BPM/相位，拍点画在泳道上并参与吸附 */}
+                                  <div className="iv-t-cuts">
+                                    <span className="micro" data-timeline-beat-bpm={track.beatGrid?.bpm ?? 0}>
+                                      {t('trackBeatGrid')} {track.beatGrid === undefined ? t('beatGridNone') : `${track.beatGrid.bpm.toFixed(1)} BPM`}
+                                    </span>
+                                    <span className="iv-t-fade-row">
+                                      <button type="button" className="iv-cut-btn" data-timeline-beat-detect="true"
+                                        aria-label={t('beatDetect')} title={t('beatGridHint')}
+                                        disabled={beatBusyTrackId === track.id || track.clips.length === 0}
+                                        onClick={() => { detectBeatGrid(track) }}>
+                                        {beatBusyTrackId === track.id ? t('beatDetecting') : t('beatDetect')}
+                                      </button>
+                                      <button type="button" className="iv-cut-btn" data-timeline-beat-clear="true"
+                                        aria-label={t('beatGridClear')} title={t('beatGridClear')}
+                                        disabled={track.beatGrid === undefined}
+                                        onClick={() => { clearBeatGrid(track) }}>{t('beatGridClear')}</button>
+                                    </span>
+                                  </div>
+                                  {/* `P2` 人声增强：旁白/对白轨三档（关/轻/强），导出时插入固定滤镜链 */}
+                                  <div className="iv-t-voice">
+                                    <span className="micro">{t('voiceEnhance')}</span>
+                                    <select className="iv-select" data-timeline-track-voice-enhance={track.voiceEnhance ?? 'off'}
+                                      aria-label={t('voiceEnhance')} title={t('voiceEnhanceHint')}
+                                      value={track.voiceEnhance ?? 'off'}
                                       onChange={event => {
-                                        const fadeMs = Number(event.target.value)
-                                        patchTrack(track.id, current => ({ ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, fadeMs)) }))
-                                      }} />
-                                    <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="up"
-                                      aria-label={`${t('trackFade')} +50ms`} title={`${t('trackFade')} +50ms`}
-                                      onClick={() => patchTrack(track.id, current => ({
-                                        ...current, fadeMs: Math.max(0, Math.min(MAX_TRACK_FADE_MS, (current.fadeMs ?? 0) + 50)),
-                                      }))}>+</button>
-                                  </span>
-                                  <span className="micro">ms</span>
-                                </div>
+                                        const value = event.target.value
+                                        patchTrack(track.id, current => ({
+                                          ...current,
+                                          voiceEnhance: value === 'clean' || value === 'strong' ? value : undefined,
+                                        }))
+                                      }}>
+                                      <option value="off">{t('voiceEnhanceOff')}</option>
+                                      <option value="clean">{t('voiceEnhanceClean')}</option>
+                                      <option value="strong">{t('voiceEnhanceStrong')}</option>
+                                    </select>
+                                  </div>
+                                </>
                               )
                               : null}
                           </div>
@@ -6602,6 +7254,31 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   </button>
                                 </div>
                               )}
+                            {/* `P1` 情绪切点 / 节拍网格刻度：按时间比例压在泳道上；不接鼠标事件，吸附只在手柄上发生 */}
+                            {track.kind !== 'audio'
+                              ? null
+                              : (
+                                <>
+                                  {(track.cutPoints ?? []).map(point => (
+                                    <span
+                                      key={point}
+                                      className="iv-cut-point"
+                                      data-timeline-cut-point={Math.round(point)}
+                                      title={`${t('trackCutPoints')} ${formatTimecode(point)}`}
+                                      style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${point / Math.max(1, timelineTotal)})` }}
+                                    />
+                                  ))}
+                                  {(track.beatGrid === undefined ? [] : beatTimes(track.beatGrid, timelineTotal)).map((at, index) => (
+                                    <span
+                                      key={`beat-${at}`}
+                                      className={`iv-beat-line${index % 4 === 0 ? ' iv-beat-line--strong' : ''}`}
+                                      data-timeline-beat-line={at}
+                                      title={`${t('trackBeatGrid')} ${formatTimecode(at)}`}
+                                      style={{ left: `calc(${LANE_PADDING_PX}px + (100% - ${LANE_PADDING_PX * 2}px) * ${at / Math.max(1, timelineTotal)})` }}
+                                    />
+                                  ))}
+                                </>
+                              )}
                           </div>
                         </div>
                       ))}
@@ -6757,6 +7434,33 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       patchClip(inspTrack.id, inspClip.id, item => ({ ...item, speed }))
                                     }} />
                                 </label>
+                                {/* `P2` 速度曲线：只给视频片段——音频的 atempo 不支持动态倍率 */}
+                                {inspTrack.kind === 'video'
+                                  ? (
+                                    <label className="iv-clip-ins-field">
+                                      <span>{t('clipSpeedCurve')}</span>
+                                      <select className="iv-select iv-select--sm" data-timeline-insp-field="speedCurve"
+                                        value={inspClip.speedCurve ?? ''}
+                                        aria-label={`${t('clipSpeedCurve')} ${inspClip.id}`} title={t('speedCurveHint')}
+                                        onChange={event => {
+                                          const value = event.target.value
+                                          claim()
+                                          patchClip(inspTrack.id, inspClip.id, item => {
+                                            if (value !== 'in' && value !== 'out' && value !== 'in-out') {
+                                              const { speedCurve: _omitted, ...rest } = item
+                                              return rest
+                                            }
+                                            return { ...item, speedCurve: value }
+                                          })
+                                        }}>
+                                        <option value=''>{t('speedCurveLinear')}</option>
+                                        <option value="in">{t('speedCurveIn')}</option>
+                                        <option value="out">{t('speedCurveOut')}</option>
+                                        <option value="in-out">{t('speedCurveInOut')}</option>
+                                      </select>
+                                    </label>
+                                  )
+                                  : null}
                                 <label className="iv-clip-ins-field">
                                   <span>{t('clipFade')}</span>
                                   <input type="number" className="iv-input" min={0} max={MAX_CLIP_FADE_MS} step={50}
@@ -6899,17 +7603,56 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     />
                                     {inspTrack.kind === 'video'
                                       ? (
-                                        <ClipColorEditor
-                                          color={inspClip.color}
-                                          t={t}
-                                          onChange={next => {
-                                            claim()
-                                            patchClip(inspTrack.id, inspClip.id, item => ({
-                                              ...item,
-                                              ...next === undefined ? { color: undefined } : { color: next },
-                                            }))
-                                          }}
-                                        />
+                                        <>
+                                          <ClipColorEditor
+                                            color={inspClip.color}
+                                            t={t}
+                                            onChange={next => {
+                                              claim()
+                                              patchClip(inspTrack.id, inspClip.id, item => ({
+                                                ...item,
+                                                ...next === undefined ? { color: undefined } : { color: next },
+                                              }))
+                                            }}
+                                          />
+                                          {/* `F-65` 整集套用：把这一档写到本集所有视频片段，或整集清除。
+                                              会覆盖别人的手调时先确认，不静默抹掉。 */}
+                                          <div className="iv-add-row" data-timeline-color-episode="true">
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-apply-episode="true"
+                                              disabled={inspClip.color === undefined}
+                                              title={t('colorApplyEpisodeHint')}
+                                              onClick={() => { requestColorApply(inspClip.color) }}>
+                                              <Icon name="layers" size={11} />{t('colorApplyEpisode')}
+                                            </button>
+                                            <button type="button" className="iv-btn iv-btn--sm"
+                                              data-timeline-color-clear-episode="true"
+                                              title={t('colorClearEpisodeHint')}
+                                              onClick={() => { requestColorApply(undefined) }}>
+                                              <Icon name="trash" size={11} />{t('colorClearEpisode')}
+                                            </button>
+                                          </div>
+                                          {pendingColorApply === undefined
+                                            ? null
+                                            : (
+                                              <div className="iv-add-row" data-timeline-color-confirm="true">
+                                                <span className="iv-hint" data-timeline-color-confirm-text="true">
+                                                  {(pendingColorApply.grade === undefined ? t('colorClearConfirm') : t('colorApplyConfirm'))
+                                                    .replace('{n}', String(pendingColorApply.overwritten))}
+                                                </span>
+                                                <button type="button" className="iv-btn iv-btn--sm"
+                                                  data-timeline-color-confirm-apply="true"
+                                                  onClick={() => { commitColorApply(pendingColorApply.grade) }}>
+                                                  {t('colorApplyConfirmGo')}
+                                                </button>
+                                                <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                                                  data-timeline-color-confirm-cancel="true"
+                                                  onClick={() => { setPendingColorApply(undefined) }}>
+                                                  {t('cancel')}
+                                                </button>
+                                              </div>
+                                            )}
+                                        </>
                                       )
                                       : null}
                                   </div>
@@ -6956,7 +7699,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     aria-label={`${t('stylePosition')} ${inspClip.id}`}
                                     onChange={event => {
                                       claim()
-                                      const position = event.target.value as 'top' | 'middle' | 'bottom'
+                                      const position = event.target.value as NonNullable<SubtitleStyle['position']>
                                       patchTrack(inspTrack.id, current => ({
                                         ...current,
                                         clips: current.clips.map(item => (item.id === inspClip.id ? { ...item, style: { ...item.style, position } } : item)),
@@ -6965,6 +7708,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     <option value="top">top</option>
                                     <option value="middle">middle</option>
                                     <option value="bottom">bottom</option>
+                                    <option value="bottom-safe">{t('stylePositionBottomSafe')}</option>
                                   </select>
                                 </label>
                                 <SubtitleStylePresets
@@ -6991,6 +7735,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         {t('subtitlePresetApplyAll')
                                           .replace('{preset}', t(`subtitlePreset_${subtitlePresetOf(inspClip.style)}` as WorkbenchLocaleKey))
                                           .replace('{count}', String(subtitleClipTotal))}
+                                      </button>
+                                    </div>
+                                  )
+                                  : null}
+                                {/* 说话人分色：说话人取自片段字段或「名字：」前缀，同一人同色，
+                                    旁白保持白色；只改字色，不动字号/位置/描边。 */}
+                                {subtitleClipTotal > 0
+                                  ? (
+                                    <div className="iv-preset-row" data-timeline-subtitle-speaker-colors-row="true">
+                                      <button type="button" className="iv-btn iv-btn--sm"
+                                        data-timeline-subtitle-speaker-colors="true"
+                                        title={t('subtitleSpeakerColorsHint')}
+                                        onClick={() => {
+                                          claim()
+                                          applySpeakerColorsToAll()
+                                        }}>
+                                        <Icon name="user" size={11} />
+                                        {t('subtitleSpeakerColors')}
                                       </button>
                                     </div>
                                   )
@@ -7196,6 +7958,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </span>
                       )}
 
+                    {/* `F-64` 导出前检查：结构问题 + 素材质检（黑屏/静音/削波）。
+                        质检要解码素材，所以是显式动作，不是每次改动自动跑。 */}
+                    <button type="button" className="iv-btn iv-btn--sm" data-timeline-preflight="true"
+                      disabled={renderRunning || preflightBusy || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
+                      title={t('preflightHint')}
+                      onClick={() => { void runPreflight() }}>
+                      <Icon name="check" size={11} />{preflightBusy ? t('preflightRunning') : t('preflightRun')}
+                    </button>
                     <button type="button" className={`iv-btn iv-btn--acc iv-btn--lg iv-btn--cta${renderRunning ? ' iv-btn--busy' : ''}`} data-timeline-export="true"
                       aria-busy={renderRunning ? 'true' : undefined}
                       disabled={renderRunning || timeline.tracks.find(track => track.kind === 'video')?.clips.length === 0}
@@ -7359,6 +8129,49 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       onClick={() => { void exportAllTimelines() }}>
                       <Icon name="layers" size={11} />{bulkExporting ? t('exportAllRunning') : t('exportAll')}
                     </button>
+                    {/* `F-64` 检查结果留在条上：结构问题（要改）+ 质检问题（建议）。
+                        带时间轴的质检问题可点，直接把播放头送过去。 */}
+                    {preflight === undefined
+                      ? null
+                      : (
+                        <div className="iv-preflight" data-timeline-preflight-result={preflight.ok ? 'ok' : 'issues'}>
+                          <p className="iv-hint" data-timeline-preflight-summary="true">{preflight.summaryLine}</p>
+                          {preflight.issues.length === 0
+                            ? null
+                            : (
+                              <ul className="iv-preflight-list" data-timeline-preflight-issues="true">
+                                {preflight.issues.map(issue => (
+                                  <li key={`${issue.code}:${issue.clipId ?? ''}:${issue.message}`}>{issue.message}</li>
+                                ))}
+                              </ul>
+                            )}
+                          {preflight.qc === undefined
+                            ? null
+                            : preflight.qc.length === 0
+                              ? <p className="iv-hint" data-timeline-preflight-qc="none">{t('preflightQcNone')}</p>
+                              : (
+                                <ul className="iv-preflight-list" data-timeline-preflight-qc="issues">
+                                  {preflight.qc.map((issue, index) => (
+                                    <li key={`${issue.kind}:${issue.assetPath}:${issue.startMs ?? index}`}>
+                                      {issue.startMs === undefined
+                                        ? issue.message
+                                        : (
+                                          <button type="button" className="iv-preflight-jump"
+                                            data-timeline-preflight-jump={issue.startMs}
+                                            title={t('preflightJump')}
+                                            onClick={() => { setPreviewMs(issue.startMs ?? 0) }}>
+                                            {issue.message}
+                                          </button>
+                                        )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                          {(preflight.qcNotes ?? []).map(note => (
+                            <p className="iv-hint" key={note} data-timeline-preflight-note="true">{note}</p>
+                          ))}
+                        </div>
+                      )}
                     {/* 发出去的链接：本机留一份记录，重开界面还能再发一次。
                         旧链接照样列在最前一条——评审人可能还在看它。 */}
                     {latestReviewShare === undefined
@@ -7512,6 +8325,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             })
                             setSelectedClipId(clip.id)
                             setClipUndo(undefined)
+                          }}>
+                          {t('timelineUndo')}
+                        </button>
+                      </p>
+                    )}
+                  {colorUndo === undefined
+                    ? null
+                    : (
+                      <p className="iv-notice" role="status" data-timeline-color-undo="true">
+                        {t('colorUndoHint')}
+                        <button type="button" className="iv-btn iv-btn--sm" data-timeline-color-undo-button="true"
+                          onClick={() => {
+                            const snapshot = colorUndo
+                            setTimeline(current => current === undefined ? current : { ...current, tracks: snapshot })
+                            setTimelineState('dirty')
+                            setColorUndo(undefined)
                           }}>
                           {t('timelineUndo')}
                         </button>
@@ -8722,7 +9551,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     className="iv-row-main iv-ellipsis iv-ref-name"
                                     data-episode-preview-resource={ref.resourceId}
                                     disabled={path === undefined}
-                                    title={label}
+                                    title={path === undefined ? `${label} · ${t('episodeResourceNoPreview')}` : label}
                                     onClick={() => { if (path !== undefined) openMediaPreview(path, kind) }}
                                   >{label}</button>
                                   <select
@@ -8976,6 +9805,74 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         {notice?.text ?? ''}
       </div>
 
+      {/* ============ P2 同名剧集合并去重弹层 ============ */}
+      {dupeOpen
+        ? (
+          <div
+            className="iv-details-mask"
+            data-dupe-merge-mask="true"
+            onClick={event => { if (event.target === event.currentTarget) setDupeOpen(false) }}
+          >
+            <div className="iv-details" role="dialog" aria-modal="true" aria-label={t('dupeSeriesMerge')} data-dupe-merge="true">
+              <div className="iv-details-head">
+                <span className="iv-details-title"><Icon name="layers" size={14} />{t('dupeSeriesMerge')}</span>
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--sm"
+                  data-dupe-merge-close="true"
+                  onClick={() => setDupeOpen(false)}
+                >
+                  {t('helpClose')}
+                </button>
+              </div>
+              <div className="iv-details-body">
+                {dupeGroups.map(group => {
+                  const keepId = dupeKeep[group.name] ?? group.projects[0]!.id
+                  return (
+                    <div className="iv-dupe-group" key={group.name} data-dupe-group={group.name}>
+                      <div className="iv-dupe-group-name">{t('dupeSeriesMergeTitle').replace('{name}', group.name)}</div>
+                      <p className="iv-meta">{t('dupeSeriesMergeBody').replace('{n}', String(group.projects.length - 1))}</p>
+                      {group.projects.map(project => {
+                        const impact = projectRemovalImpact(project.id, episodes, assets)
+                        const isKeep = keepId === project.id
+                        return (
+                          <div className="iv-dupe-group-row" key={project.id} data-dupe-series={project.id}>
+                            <span className="iv-mono" title={project.id}>
+                              {project.name} · {project.id}
+                            </span>
+                            <span className="iv-meta">{impact.episodes} 集 / {impact.shots} 镜</span>
+                            <button
+                              type="button"
+                              className={`iv-btn iv-btn--sm${isKeep ? ' iv-btn--acc' : ' iv-btn--ghost'}`}
+                              data-dupe-keep={project.id}
+                              aria-pressed={isKeep}
+                              onClick={() => setDupeKeep(current => ({ ...current, [group.name]: project.id }))}
+                            >
+                              {isKeep ? `✓ ${t('dupeSeriesKeep')}` : t('dupeSeriesKeep')}
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="iv-details-foot">
+                <button
+                  type="button"
+                  className="iv-btn iv-btn--danger iv-btn--sm"
+                  data-dupe-merge-confirm="true"
+                  disabled={busy}
+                  onClick={mergeDuplicateSeries}
+                >
+                  {t('dupeSeriesMerge')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+        : null}
+
       {/* ============ 首次使用引导（独立安装后的三步检查表）============ */}
       {guideOpen && !guideDismissed
         ? (
@@ -9036,6 +9933,30 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               </div>
               <div className="iv-details-body" data-model-details-body="true">
                 <ModelCardsPanel api={apiRef.current} t={t} />
+              </div>
+            </div>
+          </div>
+        )
+        : null}
+
+      {/* ============ 输出目录说明（点顶栏 chip 打开）============
+          输出目录是宿主启动配置（插件 outputsDir，默认 ./outputs），运行时没有改它的接口；
+          这里显示当前值并说明去哪改，绝不伪装成一个能即时生效的设置框。 */}
+      {outputDirOpen
+        ? (
+          <div className="iv-help-mask" data-output-dir-dialog="true" onClick={event => { if (event.target === event.currentTarget) closeOutputDir() }}>
+            <div className="iv-help" ref={outputDirPanelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('outputDirDialogTitle')}>
+              <h4>{t('outputDirDialogTitle')}</h4>
+              <p className="iv-help-body">
+                {guideOutputsDir.trim() === ''
+                  ? t('outputDirUnsetWarn')
+                  : `${t('outputDirChipSet')}：${guideOutputsDir}`}
+              </p>
+              <p className="iv-help-body">{t('outputDirDialogHint')}</p>
+              <div className="iv-help-actions" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="iv-btn iv-btn--sm" data-output-dir-dialog-close="true" onClick={closeOutputDir}>
+                  {t('helpClose')}
+                </button>
               </div>
             </div>
           </div>

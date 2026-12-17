@@ -113,6 +113,11 @@ export const GUIDE_STYLE = `
 .ivg-row .ivg-grow{flex:1;min-width:0}
 .ivg-note{font-size:10.5px;line-height:1.5;color:var(--ivg-tx-3);margin-top:6px}
 .ivg-note[data-tone="warn"]{color:var(--ivg-warn)}
+/* P3：输出目录未设置的后果提示块 + 二次确认按钮 */
+.ivg-note[data-guide-outputs-warn]{display:flex;flex-direction:column;gap:8px;
+  padding:8px 10px;border:1px solid var(--ivg-warn);border-radius:var(--ivg-r-sm);
+  background:color-mix(in srgb,var(--ivg-warn) 8%,transparent)}
+.ivg-outputs-warn-actions{margin-top:2px}
 .ivg-mono{font-family:var(--ivg-mono);font-size:10.5px;color:var(--ivg-tx-2);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ivg-label{font-size:10.5px;color:var(--ivg-tx-3);white-space:nowrap}

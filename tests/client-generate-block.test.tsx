@@ -44,7 +44,7 @@ describe('generate button block reason (F9)', () => {
     await waitFor(() => { expect(blockReason(view)).toBeNull() })
   })
 
-  it('视频在跑时切到生图页，如实说互斥；而正在跑的那个按钮不被解释', async () => {
+  it('视频在跑时切到生图页不被串：按钮按生图页自己的提示词作答，且不显示视频进度', async () => {
     const { host, view } = renderQuick()
     const generateSpy = vi.fn(async () => ({ mediaMode: 'video' as const, pending: true, taskId: 'tsk-gen-1' }))
     ;(host.api as unknown as { generateMedia: typeof generateSpy }).generateMedia = generateSpy
@@ -58,9 +58,16 @@ describe('generate button block reason (F9)', () => {
     // 生成中的按钮已经是「取消生成」，不该再挂一句"为什么不能点"
     await waitFor(() => { expect(blockReason(view)).toBeNull() })
 
-    // 切到生图页：生图被视频挡住，说清楚是互斥而不是坏掉
+    // 切到生图页：生图页提示词仍为空，只按自己的前提解释；两个页签互不阻塞
     await openCreateTab(view, 'image')
-    await waitFor(() => { expect(blockReason(view)).toBe('busy-other') })
-    expect(view.container.querySelector('[data-generate-block]')?.textContent).toContain(en.generateBlockBusyOther)
+    await waitFor(() => { expect(blockReason(view)).toBe('no-prompt') })
+    expect(view.container.querySelector('[data-generate-block]')?.textContent).toContain(en.generateBlockNoPrompt)
+    expect(view.container.querySelector('[data-generate-progress]')).toBeNull()
+    expect((screen.getByRole('button', { name: en.generateImage }) as HTMLButtonElement).disabled).toBe(true)
+    // 生图页写自己的提示词后即可独立开跑
+    const imageBox = await screen.findByPlaceholderText(en.generatePromptPlaceholder)
+    fireEvent.change(imageBox, { target: { value: '雨夜霓虹' } })
+    await waitFor(() => { expect(blockReason(view)).toBeNull() })
+    expect((screen.getByRole('button', { name: en.generateImage }) as HTMLButtonElement).disabled).toBe(false)
   })
 })

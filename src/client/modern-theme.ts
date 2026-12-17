@@ -105,6 +105,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--ghost:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-tx)}
 .iv .iv-btn--danger{background:transparent;border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);color:var(--iv-danger)}
 .iv .iv-btn--danger:hover:not(:disabled){background:var(--iv-danger-soft);border-color:var(--iv-danger)}
+/* P2 视觉区分：删除入口平时就带弱化红色，与改名(ghost)一眼可分；不会被顶栏 icon 弱化规则吞掉 */
+.iv .iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85;background:transparent}
+.iv .iv-proj>.iv-btn--danger-quiet,.iv .iv-episode>.iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85}
+.iv .iv-btn--danger-quiet:hover:not(:disabled){opacity:1;color:var(--iv-danger);background:var(--iv-danger-soft)}
 .iv .iv-input,.iv .iv-select{height:36px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:10px;background:var(--iv-panel);color:var(--iv-tx);font-size:13px;line-height:1.5}
 .iv .iv-input::placeholder{color:var(--iv-tx3);opacity:1}
 .iv .iv-input:hover,.iv .iv-select:hover{border-color:color-mix(in srgb,var(--iv-tx) 30%,transparent)}
@@ -384,6 +388,9 @@ font-size:13px;line-height:1.55;
 .iv .iv-kf-row>span{flex:1 1 0;min-width:0;font-size:var(--iv-fs-micro);color:var(--iv-tx3);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .iv .iv-kf-row .iv-input{flex:1 1 0;min-width:0;width:100%;height:24px;padding:0 4px;font-size:var(--iv-fs-micro)}
+/* P2：缓动下拉在关键帧行里占固定一列，与表头对齐 */
+.iv .iv-kf-row .iv-select{flex:0 0 52px;width:52px;min-width:0;height:24px;padding:0 14px 0 3px;font-size:var(--iv-fs-micro)}
+.iv .iv-kf-row--head .iv-kf-ease-col{flex:0 0 52px;text-align:center}
 .iv .iv-kf-row .iv-btn{flex:none;width:24px;height:24px;padding:0;justify-content:center}
 .iv .iv-kf-row--head .iv-btn{visibility:hidden}
 .iv .iv-kf-hint{margin:0}

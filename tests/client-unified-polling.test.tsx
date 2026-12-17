@@ -65,14 +65,22 @@ describe('B1 unified polling', () => {
     const host = fakeApi({ tasks: [running] })
     render(<Workbench {...clientProps({ api: host.api })} />)
     await vi.advanceTimersByTimeAsync(0)
+    // React 的状态更新要等下一拍定时器推进才落地（挂载流程的 tasks 状态可能晚于
+    // 首个 schedule）。先小步推进到「活跃节奏下真的跳了一次」，再从这个已知跳点
+    // 量下一跳的间隔——否则起算点落在旧的 5s 空闲排表上，用例会看随机时序抖动。
+    for (let elapsed = 0; elapsed < 9000; elapsed += 100) {
+      const before = pollCount(host)
+      await vi.advanceTimersByTimeAsync(100)
+      if (pollCount(host) > before) break
+    }
     const baseline = pollCount(host)
 
-    // 活跃跳抖动下界 1.6s 之前不动
-    await vi.advanceTimersByTimeAsync(1500)
+    // 活跃跳抖动下界 1.6s 之前不动（探测粒度最多晚 100ms，留 1400ms 仍在下界内）
+    await vi.advanceTimersByTimeAsync(1400)
     expect(pollCount(host)).toBe(baseline)
 
-    // 越过上界 2.4s 必动
-    await vi.advanceTimersByTimeAsync(1000)
+    // 越过上界 2.4s 必动（1400 + 1100 = 2500 > 2400）
+    await vi.advanceTimersByTimeAsync(1100)
     expect(pollCount(host)).toBeGreaterThan(baseline)
   })
 

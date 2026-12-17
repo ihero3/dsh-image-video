@@ -114,6 +114,19 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     })
   })
 
+  it('folds the outline and the episode card into one disclosure', async () => {
+    const { view } = await renderWorkspace({ card: { logline: '一句话梗概' } })
+    // 只有一个「分集表」折叠块：建集工具与本集编剧卡共用它，卡片区降为块内分隔。
+    expect(view.container.querySelectorAll('[data-episode-outline-block]')).toHaveLength(1)
+    expect(view.container.querySelector('.iv-sc-card')).toBeNull()
+    const cardSection = view.container.querySelector('[data-episode-card-block="true"]') as HTMLElement
+    expect(cardSection).toBeTruthy()
+    expect(cardSection.querySelector('[data-episode-card="logline"]')).toBeTruthy()
+    // 分隔区仍留在建集块内部，不另起一个 <details>。
+    expect(cardSection.closest('[data-episode-outline-block]')).toBeTruthy()
+    expect(cardSection.closest('details')?.querySelectorAll('[data-episode-outline-generate]')).toHaveLength(1)
+  })
+
   it('shows the episode card and saves an edited field on blur', async () => {
     const { host, view } = await renderWorkspace({ card: { logline: '一句话梗概', hook: '他会不会回头' } })
     const logline = view.container.querySelector('[data-episode-card="logline"]') as HTMLInputElement
@@ -145,19 +158,26 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     })
   })
 
-  it('generates an outline draft and expands a row into the episode', async () => {
+  it('generates an outline and creates the episodes right away (title + card, dropdown refreshes)', async () => {
     const { host, view } = await renderWorkspace({ script: '第1集 雨夜\n林夏撑伞。' })
+    const before = host.episodes.length
     fireEvent.click(view.container.querySelector('[data-episode-outline-generate="true"]') as HTMLButtonElement)
+    // 生成即建集：outline 的每一行都落成独立集，卡片随之写入，零额外模型调用。
     await waitFor(() => {
-      expect(view.container.querySelectorAll('[data-episode-outline-row]')).toHaveLength(3)
+      expect(host.episodes.length).toBe(before + 3)
     })
-    // 分集表草稿只是界面状态：展开前不写进任何集
-    expect(host.episodes[0]?.card).toBeUndefined()
-    fireEvent.click(view.container.querySelector('[data-episode-outline-expand="0"]') as HTMLButtonElement)
+    const created = host.episodes.slice(before)
+    expect(created.map(episode => episode.title)).toEqual(['第1集要点', '第2集要点', '第3集要点'])
+    expect(created.every(episode => episode.card?.logline !== undefined)).toBe(true)
+    // 顶部集下拉框刷新并切到第一集新建的集
+    const picker = view.container.querySelector('[data-module-episode-select="true"]') as HTMLSelectElement
     await waitFor(() => {
-      expect(host.episodes[0]?.card).toEqual({ logline: '第1集一句话梗概' })
+      expect(picker.options.length).toBe(before + 3)
+      expect(picker.value).toBe(created[0]!.id)
     })
-    expect(view.container.querySelector('[data-episode-outline-expand="0"]')?.hasAttribute('disabled')).toBe(true)
+    // 不再有草稿手改 / 逐行展开入口
+    expect(view.container.querySelector('[data-episode-outline-expand="0"]')).toBeNull()
+    expect(view.container.querySelector('[data-episode-outline-target-sec="true"]')).toBeNull()
   })
 
   it('edits the scene heading and characters on the segment', async () => {
@@ -203,8 +223,36 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       .toEqual(['30s', '60s', '180s'])
   })
 
-  it('keeps the episode total equal to the sum of all segment durations, including new segments', async () => {
-    const { host, view } = await renderWorkspace()
+  it('段级主按钮禁用时给出原因 title，可用时移除', async () => {
+    const { view } = await renderWorkspace()
+    // 默认夹具：段有提示词、无分镜 →「生成分镜脚本」可用无 title，
+    //「一键生成图片」禁用且解释原因
+    const plan = view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLButtonElement
+    const genImages = view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    expect(plan.disabled).toBe(false)
+    expect(plan.getAttribute('title')).toBeNull()
+    expect(genImages.disabled).toBe(true)
+    expect(genImages.getAttribute('title')).toBeTruthy()
+    view.unmount()
+
+    // 造出分镜后「一键生成图片」可用，title 撤掉
+    const withShots = await renderWorkspace({ storyboards: [storyboard('seg-1', [shot('shot-1', 1)])] })
+    const genEnabled = withShots.view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    await waitFor(() => { expect(genEnabled.disabled).toBe(false) })
+    expect(genEnabled.getAttribute('title')).toBeNull()
+    withShots.view.unmount()
+
+    // 提示词为空的段：「生成分镜脚本」禁用且解释原因
+    const noPrompt = await renderWorkspace({ segments: [segment('seg-empty', 1, { promptText: '' })] })
+    const planDisabled = noPrompt.view.container.querySelector('[data-segment-plan="seg-empty"]') as HTMLButtonElement
+    expect(planDisabled.disabled).toBe(true)
+    expect(planDisabled.getAttribute('title')).toBeTruthy()
+  })
+
+  it('总时长只累加有镜头的段，新增的空段不计入', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
     const total = () => Number((view.container.querySelector('[data-episode-duration]') as HTMLElement)
       .getAttribute('data-episode-total-seconds'))
     expect(total()).toBe(5)
@@ -212,10 +260,11 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.click(view.container.querySelector('[data-segment-duration="60"]') as HTMLElement)
     await waitFor(() => { expect(total()).toBe(60) })
 
+    // 新段是空段（0 镜），不该把它的 30s 算进总时长，否则又和成片 / 时间轴对不上
     fireEvent.click(view.container.querySelector('[data-segment-add]') as HTMLElement)
     await waitFor(() => {
-      const durations = host.episodes[0]?.segments.map(candidate => candidate.durationSec) ?? []
-      expect(total()).toBe(durations.reduce((sum, value) => sum + value, 0))
+      expect(host.episodes[0]?.segments).toHaveLength(2)
+      expect(total()).toBe(60)
     })
   })
 
@@ -450,21 +499,42 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking).toBe('双人相对，左高右低')
     })
     // 预设短语追加在后面，不覆盖已填内容
-    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
+    const foregroundChip = view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement
+    expect(foregroundChip.classList.contains('on')).toBe(false)
+    fireEvent.click(foregroundChip)
     await waitFor(() => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
         .toBe('双人相对，左高右低；前后景：主角近景在前，对手虚化在后')
     })
-    // 同一句再点一次不会重复
+    // 命中字段的短语持久高亮；可叠多个而非互斥单选
+    const litChip = view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement
+    expect(litChip.classList.contains('on')).toBe(true)
+    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="surround:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      const chips = view.container.querySelectorAll('[data-shot-blocking-preset$=":shot-1"]')
+      expect([...chips].filter(chip => chip.classList.contains('on'))).toHaveLength(2)
+    })
+    // 再点一次已选中的短语 = 取消选中：只移除这一句并取消高亮，其余保留
     fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
     await waitFor(() => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
-        .toBe('双人相对，左高右低；前后景：主角近景在前，对手虚化在后')
+        .toBe('双人相对，左高右低；合围：三人呈三角围住主角，主角居中')
+      const chips = view.container.querySelectorAll('[data-shot-blocking-preset$=":shot-1"]')
+      expect([...chips].filter(chip => chip.classList.contains('on'))).toHaveLength(1)
     })
-    // 镜头语言短语插进「运镜」，同样只动文本
-    fireEvent.click(view.container.querySelector('[data-shot-lens-preset="aperture-wide:shot-1"]') as HTMLElement)
+    // 取消后再点重新叠加，不重复插
+    fireEvent.click(view.container.querySelector('[data-shot-blocking-preset="foreground:shot-1"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.episodes[0]?.storyboards[0]?.shots[0]?.blocking)
+        .toBe('双人相对，左高右低；合围：三人呈三角围住主角，主角居中；前后景：主角近景在前，对手虚化在后')
+    })
+    // 镜头语言短语插进「运镜」，同样只动文本并高亮
+    const lensChip = view.container.querySelector('[data-shot-lens-preset="aperture-wide:shot-1"]') as HTMLElement
+    expect(lensChip.classList.contains('on')).toBe(false)
+    fireEvent.click(lensChip)
     await waitFor(() => {
       expect(host.episodes[0]?.storyboards[0]?.shots[0]?.camera).toBe('f/1.8 大光圈，焦点落在眼睛')
+      expect((view.container.querySelector('[data-shot-lens-preset="aperture-wide:shot-1"]') as HTMLElement).classList.contains('on')).toBe(true)
     })
   })
 

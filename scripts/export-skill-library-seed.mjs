@@ -1,7 +1,7 @@
 /**
  * 生成云端技能库 B2 的官方种子数据。
  *
- * 真源是本仓的 `src/workbench/skills.ts`（5 条内置技能，云端协议已收录 director / reverse / production）
+ * 真源是本仓的 `src/workbench/skills.ts`（云端协议已收录 director / reverse / production，共 8 条）
  * 与 `src/workbench/workflow.ts`（内置工作流模板）。用 Node 22 的
  * `--experimental-strip-types` 直接导入 TypeScript，避免手抄正文导致漂移：
  * 逐字一致性由 `tests/skill-seed-parity.test.ts` 再钉一道门禁。
@@ -41,8 +41,8 @@ const CLOUD_SKILL_KINDS = ['director', 'reverse', 'production']
 const builtins = allBuiltins.filter(record => CLOUD_SKILL_KINDS.includes(record.kind))
 const localOnly = allBuiltins.filter(record => !CLOUD_SKILL_KINDS.includes(record.kind))
 
-if (builtins.length !== 5) {
-  throw new Error(`云端种子应为 5 条内置技能（director / reverse / production），实际 ${builtins.length} 条；请先核对 skills.ts`)
+if (builtins.length !== 8) {
+  throw new Error(`云端种子应为 8 条内置技能（director 2 / reverse 5 / production 1），实际 ${builtins.length} 条；请先核对 skills.ts`)
 }
 if (localOnly.length > 0) {
   console.log(`跳过 ${localOnly.length} 条云端协议未收录的技能：${localOnly.map(record => record.id).join('、')}`)
@@ -138,7 +138,7 @@ const seed = {
     {
       slug: 'official-starter',
       name: '官方入门包',
-      description: '本地内置的 5 条技能、2 条提示词与 8 个工作流模板，开箱即用。',
+      description: `本地内置的 ${definitions.length} 条技能、${presets.length} 条提示词与 ${workflows.length} 个工作流模板，开箱即用。`,
       version: VERSION,
       visibility: OFFICIAL,
       origin: BUILTIN,

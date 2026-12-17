@@ -55,6 +55,11 @@ export interface NodeKindSpec {
   readonly labelKey: string
   /** 节点库分组（展示维度；planner 与宿主不读它）。 */
   readonly group: NodeGroup
+  /**
+   * 不在节点库（含快速添加）里列出，只作为历史工作流兼容入口保留。
+   * 目录项、执行器、端口与校验规则不动，已有工作流和模板仍可加载、运行。
+   */
+  readonly libraryHidden?: boolean
   readonly availability: NodeAvailability
   /** `planned` 的不可运行原因（locale key）。 */
   readonly reasonKey?: string
@@ -204,7 +209,7 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     params: [{ id: 'brief', labelKey: 'paramBrief', type: 'textarea', default: '', required: true }],
   },
   {
-    kind: 'script', labelKey: 'nodeScript', availability: 'runnable', group: 'input', input: 'text', output: 'text',
+    kind: 'script', labelKey: 'nodeScript', availability: 'runnable', group: 'input', libraryHidden: true, input: 'text', output: 'text',
     params: [{ id: 'text', labelKey: 'paramScript', type: 'textarea', default: '', required: true }],
   },
   {
@@ -216,22 +221,28 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
   {
     // 引用节点 = 「选中即完成」的媒体入口：选中素材/资源里的图或视频后，节点自身产出该文件，
     // 供下游生成节点当 image/media 用。assetId 是素材库 id，执行器据此解析出真实路径。
+    // `assetName` 是给提示词用的可读名字：图片送模型时模型看不到文件名，
+    // 没有它模型写不出「以参考图1中的人物为主体」这种能对应上的描述。
     kind: 'asset-reference', labelKey: 'nodeAssetReference', availability: 'runnable', group: 'story', input: 'media', output: 'asset',
     params: [
       { id: 'assetId', labelKey: 'paramAsset', type: 'text', default: '', required: true },
       { id: 'path', labelKey: 'paramPath', type: 'text', default: '' },
+      { id: 'assetName', labelKey: 'paramAssetName', type: 'text', default: '' },
     ],
   },
   {
     // 同上，但引用资源库（角色/场景/道具等）；resourceId 解析成资源的 assetPath 供下游使用。
-    kind: 'resource-reference', labelKey: 'nodeResourceReference', availability: 'runnable', group: 'story', input: 'any', output: 'asset',
+    // `resourceName` / `resourceDescription` 同样只为提示词服务：把角色设定、场景描述带给模型。
+    kind: 'resource-reference', labelKey: 'nodeResourceReference', availability: 'runnable', group: 'story', libraryHidden: true, input: 'any', output: 'asset',
     params: [
       { id: 'resourceId', labelKey: 'paramResource', type: 'text', default: '', required: true },
       { id: 'path', labelKey: 'paramPath', type: 'text', default: '' },
+      { id: 'resourceName', labelKey: 'paramResourceName', type: 'text', default: '' },
+      { id: 'resourceDescription', labelKey: 'paramResourceDescription', type: 'textarea', default: '' },
     ],
   },
   {
-    kind: 'motion-track', labelKey: 'nodeMotionTrack', availability: 'runnable', group: 'story', input: 'media', output: 'media',
+    kind: 'motion-track', labelKey: 'nodeMotionTrack', availability: 'runnable', group: 'story', libraryHidden: true, input: 'media', output: 'media',
     params: [
       { id: 'trackId', labelKey: 'paramTrack', type: 'text', default: '' },
       { id: 'note', labelKey: 'paramNote', type: 'text', default: '' },
@@ -244,6 +255,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
       // 只有 `prompt` 一个提示词框：最终提示词由上游分镜节点合成后拼在前面，这里是用户额外补的词。
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
+      // 提示词辅助 skill：留空默认加载 prompt-expand；也可显式选内置/云端/技能库中的 skill
+      { id: 'promptSkill', labelKey: 'paramPromptSkill', type: 'text', default: '' },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '3:4', options: RATIO_OPTIONS },
       ...SHOT_FIELD_PARAMS,
     ],
@@ -253,6 +266,8 @@ export const NODE_CATALOG: readonly NodeKindSpec[] = [
     params: [
       { id: 'model', labelKey: 'paramModel', type: 'text', default: '' },
       { id: 'prompt', labelKey: 'paramPrompt', type: 'textarea', default: '', required: true },
+      // 视频提示词辅助 skill：留空默认加载 video-prompt-assist；也可显式选内置/云端/技能库中的 skill
+      { id: 'promptSkill', labelKey: 'paramPromptSkill', type: 'text', default: '' },
       { id: 'ratio', labelKey: 'paramRatio', type: 'select', default: '16:9', options: VIDEO_RATIO_OPTIONS },
       { id: 'duration', labelKey: 'paramDuration', type: 'number', default: 5 },
       { id: 'resolution', labelKey: 'paramResolution', type: 'select', default: '', options: VIDEO_RESOLUTION_OPTIONS },
@@ -599,12 +614,17 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
 /** 端口兼容表：目标输入能接受哪些来源输出。`any` 全收；`asset` 可当 `media`/`image` 用。 */
 const PORT_ACCEPTS: Record<PortKind, readonly PortKind[]> = {
   any: ['any', 'text', 'image', 'media', 'resource', 'asset'],
-  text: ['any', 'text'],
+  // 文本入口：script / voice-synthesize 收文本；storyboard 另外收图片与素材（见下方注释），
+  // 但**不收 media**——视频产物接不进文本节点，B1 的跨镜回连护栏就守在这里。
+  text: ['any', 'text', 'image', 'asset'],
   // 生图：文本 + 上游图片 + 素材引用；**不收 media**（视频产物），守住 B1 跨镜回连护栏
   image: ['any', 'text', 'image', 'asset'],
-  media: ['any', 'image', 'media', 'asset'],
+  // 视频：文本（创作输入 / 剧本当提示词上游）+ 图片（首帧）+ 视频（首尾帧串链）+ 素材。
+  // 早先不收 text，画布上「创作输入 / 剧本 → 视频生成」根本拖不上线，而 runner 的
+  // `composeUpstreamPrompt` 其实早就会把这两类节点的文字拼进提示词——端口表落后于执行口径。
+  media: ['any', 'text', 'image', 'media', 'asset'],
   resource: ['any', 'resource'],
-  asset: ['any', 'asset', 'image', 'media'],
+  asset: ['any', 'asset', 'image', 'media', 'text'],
 }
 
 /**

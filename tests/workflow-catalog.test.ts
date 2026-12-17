@@ -99,8 +99,15 @@ describe('node catalog', () => {
     // 图片 → 视频 / 预览：媒体端口能接
     expect(portsCompatible('image-generate', 'video-generate')).toBe(true)
     expect(portsCompatible('image-generate', 'preview')).toBe(true)
-    // 图 → 文案：接不上（ComfyUI 也是拖线当刻就拒绝）
-    expect(portsCompatible('image-generate', 'script')).toBe(false)
+    // 视频节点收文本上游（owner 口径 2026-12-16）：创作输入 / 剧本当提示词上游拖得上线
+    expect(portsCompatible('creative-input', 'video-generate')).toBe(true)
+    expect(portsCompatible('script', 'video-generate')).toBe(true)
+    // 分镜收文本 + 图片 + 素材（同上口径）
+    expect(portsCompatible('image-generate', 'storyboard')).toBe(true)
+    expect(portsCompatible('asset-reference', 'storyboard')).toBe(true)
+    // 但视频产物不能接进文本/生图节点：B1 的跨镜回连护栏仍然守在这里
+    expect(portsCompatible('video-generate', 'storyboard')).toBe(false)
+    expect(portsCompatible('video-generate', 'script')).toBe(false)
     // 素材能当媒体用（asset 可喂 video 的 media 输入）
     expect(portsCompatible('asset-reference', 'video-generate')).toBe(true)
     // any 端口全收
@@ -157,14 +164,15 @@ describe('graph validation (T4-3)', () => {
     expect(renamed.issues[0]?.nodeLabel).toBe('111')
   })
 
-  it('flags port mismatches (resource into text)', () => {
+  it('flags port mismatches (video into text)', () => {
+    // 视频产物能当首帧/串链上游，但不能当文本提示词：接进剧本节点就是 B1 拦的那种回连
     const result = validateWorkflow(
-      [node('a', 'resource-reference', { resourceId: 'res-1' }), node('b', 'script', { text: 'x' })],
+      [node('a', 'video-generate', { prompt: '动' }), node('b', 'script', { text: 'x' })],
       [edge('a', 'b')],
     )
     const mismatch = result.issues.find(issue => issue.code === 'port-mismatch')
     expect(mismatch).toBeTruthy()
-    expect(mismatch?.sourceKind).toBe('resource-reference')
+    expect(mismatch?.sourceKind).toBe('video-generate')
     expect(mismatch?.targetKind).toBe('script')
   })
 

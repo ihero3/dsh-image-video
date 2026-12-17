@@ -12,7 +12,8 @@ import {
 
 const labels: FinalPromptLabels = {
   shotSize: '景别', lighting: '光照氛围', dialogue: '对白/旁白', sound: '音效',
-  camera: '运镜', imagePrompt: '画面提示词', videoPrompt: '视频提示词',
+  camera: '运镜', blocking: '角色站位', trajectory: '角色轨迹',
+  imagePrompt: '画面提示词', videoPrompt: '视频提示词',
 }
 
 const baseShot = {
@@ -41,6 +42,13 @@ describe('分镜结构化字段', () => {
     expect(shot?.finalPrompt).toBe('合成结果')
   })
 
+  it('机位角度落库不被规范化丢弃（短语点选后刷新还在）', () => {
+    const [shot] = normalizeShots([{ ...baseShot, angle: '  俯拍，机位略高于角色，压出弱势  ' }])
+    expect(shot?.angle).toBe('俯拍，机位略高于角色，压出弱势')
+    const [withoutAngle] = normalizeShots([baseShot])
+    expect(withoutAngle?.angle).toBeUndefined()
+  })
+
   it('单项超过 500 字直接拒绝，不静默截断', () => {
     expect(() => normalizeShots([{ ...baseShot, shotSize: 'x'.repeat(501) }])).toThrow(/景别最多/)
     expect(() => normalizeShots([{ ...baseShot, lighting: 42 }])).toThrow(/光照氛围必须是字符串/)
@@ -64,7 +72,7 @@ describe('分镜结构化字段', () => {
     expect(shot?.blocking).toBe('双人对峙，相距一步')
     expect(composeFinalPrompt(shot!, labels)).toBe([
       '运镜：跟拍',
-      '站位：双人对峙，相距一步',
+      '角色站位：双人对峙，相距一步',
       '画面提示词：雨夜街头，主角回头',
       '视频提示词：缓慢推镜',
     ].join('\n'))

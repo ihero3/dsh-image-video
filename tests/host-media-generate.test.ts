@@ -310,3 +310,27 @@ describe('media/generate non-blocking mode (A147)', () => {
     if (!result.ok) expect(result.error.message).toContain('必须传 projectId')
   })
 })
+
+describe('media/generate prompt skill', () => {
+  it('forwards the explicit promptSkill to the image tool; omitting it keeps the host default', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const { ok, outputsDir, project } = await harness({
+      image: { async execute(args) { calls.push(args as Record<string, unknown>); return { localPath: join(outputsDir, 'skill.png'), bytes: 1 } } },
+    })
+    await ok('media/generate', { mediaMode: 'image', prompt: '一只猫', promptSkill: 'prompt-optimize', projectId: project.id })
+    expect(calls[0]).toMatchObject({ prompt: '一只猫', promptSkill: 'prompt-optimize' })
+    await ok('media/generate', { mediaMode: 'image', prompt: '一只狗', projectId: project.id })
+    expect(calls[1]?.promptSkill).toBeUndefined()
+    // 省略 promptSkill 时由工具按媒体类型加载默认 skill
+    expect(calls[1]).toMatchObject({ prompt: '一只狗' })
+  })
+
+  it('forwards promptSkill to the video tool as well', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const { ok, outputsDir, project } = await harness({
+      video: { async execute(args) { calls.push(args as Record<string, unknown>); return { videoPath: join(outputsDir, 'skill.mp4'), bytes: 1 } } },
+    })
+    await ok('media/generate', { mediaMode: 'video', prompt: '镜头推进', promptSkill: 'prompt-visualize', projectId: project.id })
+    expect(calls[0]).toMatchObject({ prompt: '镜头推进', promptSkill: 'prompt-visualize' })
+  })
+})

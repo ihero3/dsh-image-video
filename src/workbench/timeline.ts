@@ -8,6 +8,7 @@
 import {
   normalizeColorGrade, normalizeFontFile, normalizeKeyframes, type ClipColorGrade, type ClipKeyframe,
 } from './clip-effects.ts'
+import { BEAT_BPM_RANGE, type BeatGrid } from './beat-grid.ts'
 
 /** 轨道种类。 */
 export type TrackKind = 'video' | 'audio' | 'subtitle'
@@ -16,7 +17,11 @@ export type TrackKind = 'video' | 'audio' | 'subtitle'
 export interface SubtitleStyle {
   readonly fontSize?: number
   readonly color?: string
-  readonly position?: 'top' | 'middle' | 'bottom'
+  /**
+   * 字幕位置：`bottom-safe` 是竖屏安全区（9:16 底部留出平台 UI 遮挡区，`P2`），
+   * 只有显式选它才改变 y 坐标，旧的 top/middle/bottom 渲染位置逐字节不变。
+   */
+  readonly position?: 'top' | 'middle' | 'bottom' | 'bottom-safe'
   /** 描边宽度（像素，0–20；`P1-3`）。导出用 drawtext 的 `borderw`。 */
   readonly outlineWidth?: number
   /** 描边颜色（`#rrggbb`；只在有描边宽度时生效）。 */
@@ -53,6 +58,15 @@ export const DEFAULT_CLIP_TRANSITION_MS = 400
 
 /** 变速的允许范围。 */
 export const CLIP_SPEED_RANGE = { min: 0.25, max: 4 } as const
+
+/**
+ * 速度曲线（`P2`）：片段在**总时长不变**的前提下做二次变速。
+ * 缺省不写 = 匀速；`in` 先慢后快、`out` 先快后慢、`in-out` 两端慢中间快。
+ * 只对视频片段生效——音频链的 `atempo` 不支持动态倍率，不假装能变。
+ */
+export type SpeedCurve = 'in' | 'out' | 'in-out'
+/** 允许的速度曲线（白名单）。 */
+export const SPEED_CURVES: readonly SpeedCurve[] = ['in', 'out', 'in-out']
 /** 淡入淡出时长上限（毫秒）。 */
 export const MAX_CLIP_FADE_MS = 2000
 /** 音频轨淡入淡出时长上限（毫秒，`A20`）。 */
@@ -65,6 +79,17 @@ export const TRACK_LANGUAGE_RANGE = { min: 1, max: 16 } as const
 export const DUCKING_DB_RANGE = { min: -30, max: 0 } as const
 /** 侧链压低缺省值（分贝，`A33`）。 */
 export const DEFAULT_DUCKING_DB = -12
+/**
+ * 人声增强预设（`P2`）：旁白 / 对白轨的一键处理。
+ *
+ * 参数全部内置、确定性（高通 + 降噪 + 齿音 + EQ + 压缩），不给任意参数——
+ * 短剧台词「听得清」靠的是固定一套靠谱的链，而不是把半成品调音台丢给用户。
+ */
+export type VoiceEnhancePreset = 'clean' | 'strong'
+/** 允许的人声增强预设（白名单）。 */
+export const VOICE_ENHANCE_PRESETS: readonly VoiceEnhancePreset[] = ['clean', 'strong']
+/** 一条轨道最多多少个情绪切点（挡住畸形载荷，也挡住"每帧打一个点"）。 */
+export const MAX_TRACK_CUT_POINTS = 200
 
 /** 时间轴上的一个片段。 */
 export interface TimelineClip {
@@ -85,6 +110,12 @@ export interface TimelineClip {
   readonly missingAsset?: true
   /** 字幕文本（字幕轨必填）。 */
   readonly text?: string
+  /**
+   * 说话人（字幕轨，加法字段）：与分镜的 `speaker` 同一套口径（`P1` 对白结构化）。
+   * 旧时间轴没有，读取时按「无」处理；有它时「按说话人分色」优先用它，其次才认
+   * 字幕文本里的「名字：」前缀。
+   */
+  readonly speaker?: string
   /** 时间轴上的起点（毫秒）。 */
   readonly startMs: number
   /** 持续时长（毫秒）。 */
@@ -96,6 +127,11 @@ export interface TimelineClip {
    * 所有占位计算（时长/播放头/导出排布）都按**折算后**时长算，见 {@link effectiveDurationMs}。
    */
   readonly speed?: number
+  /**
+   * 速度曲线（`P2`，加法字段）：总时长不变，只改变片段时间轴上的疏密节奏；
+   * `speed` 仍是**平均**倍率。缺省不写 = 匀速，旧文档输出逐字节不变。
+   */
+  readonly speedCurve?: SpeedCurve
   /** 淡入淡出时长（毫秒，0–2000；缺省无效果）。导出用 ffmpeg `fade` 实现（`A13`）。 */
   readonly fade?: number
   /** 画面裁剪（像素，相对源；导出时在缩放前应用）。 */
@@ -150,6 +186,23 @@ export interface TimelineTrack {
   readonly duckUnderTrackId?: string
   /** 侧链压低的分贝数（-30..0，缺省 -12；仅在 `duckUnderTrackId` 存在时生效）。 */
   readonly duckingDb?: number
+  /**
+   * 情绪切点（毫秒，升序去重；`P1` BGM 打点）：BGM 段落 / 情绪转折的时间点，
+   * 拖音频片段手柄时被吸到这些点上，卡点不必靠手抖对齐。
+   * 只在音频轨用；旧文档没有这个字段，读取按「无」处理（字段缺省不写）。
+   */
+  readonly cutPoints?: readonly number[]
+  /**
+   * 人声增强预设（`P2`，仅音频轨）：旁白 / 对白轨的一键处理，导出时插入
+   * 高通 + 降噪 + 齿音 + EQ + 压缩；缺省不写 = 完全不做处理，旧文档逐字节不变。
+   */
+  readonly voiceEnhance?: VoiceEnhancePreset
+  /**
+   * 节拍网格（`P1`，仅音频轨）：检测出的 BPM 与第一拍相位；拍点由
+   * `beat-grid.ts` 的 `beatTimes` 随时算出，**不**落库几百个点。
+   * 缺省不写 = 没检测过（旧文档逐字节不变），网格与手打 `cutPoints` 互不覆盖。
+   */
+  readonly beatGrid?: BeatGrid
 }
 
 /**
@@ -164,6 +217,26 @@ export function effectiveDurationMs(clip: TimelineClip): number {
 
 /** 轨道音量上限（`R-TML-4`：允许增益到 2 倍，超了就是削波，交给用户自己负责）。 */
 export const MAX_TRACK_VOLUME = 2
+
+/**
+ * 把一个情绪切点加进轨道（取整、升序、去重、上限）。
+ *
+ * 在播放头附近反复点「打点」不该堆出一排差 1ms 的点：它们吸附时等价，却会让
+ * 文档越写越大。同一毫秒只留一个；已满 {@link MAX_TRACK_CUT_POINTS} 或取值
+ * 不在合法区间时原样返回（调用方比对长度就知道「没加上」）。
+ * @param points - 现有切点；缺省按空处理。
+ * @param ms - 新切点（毫秒）。
+ * @returns 新的切点数组（升序）。
+ */
+export function addCutPoint(points: readonly number[] | undefined, ms: number): readonly number[] {
+  const base = points ?? []
+  if (!Number.isFinite(ms)) return base
+  const rounded = Math.round(ms)
+  if (rounded < 0 || rounded > MAX_CLIP_DURATION_MS) return base
+  if (base.includes(rounded)) return base
+  if (base.length >= MAX_TRACK_CUT_POINTS) return base
+  return [...base, rounded].sort((left, right) => left - right)
+}
 
 /** 时间轴文档。 */
 /** 导出规格（`R-TML-5` / 总任务书 §7.3）：分辨率、帧率、码率。 */
@@ -258,6 +331,8 @@ export const MAX_TIMELINE_CLIPS = 400
 export const MAX_CLIP_DURATION_MS = 30 * 60 * 1000
 /** 单条字幕文本上限。 */
 export const MAX_SUBTITLE_LENGTH = 2000
+/** 字幕说话人长度上限（与 `dub-lines` 的「名字：」前缀识别上限一致，防止整句台词被当人名）。 */
+export const MAX_SUBTITLE_SPEAKER_LENGTH = 12
 /** 素材引用路径上限（超过这个长度基本就是把字节塞进来了）。 */
 const MAX_ASSET_PATH_LENGTH = 1024
 
@@ -324,6 +399,15 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       const speed = clip.speed === undefined
         ? undefined
         : numberField(clip.speed, `clip ${id} speed`, { min: CLIP_SPEED_RANGE.min, max: CLIP_SPEED_RANGE.max, integer: false })
+      // 速度曲线（P2）：白名单 + 只允许视频片段（音频 atempo 不支持动态倍率）
+      let speedCurve: SpeedCurve | undefined
+      if (clip.speedCurve !== undefined) {
+        if (typeof clip.speedCurve !== 'string' || !SPEED_CURVES.includes(clip.speedCurve as SpeedCurve)) {
+          throw new Error(`clip ${id} speedCurve must be one of ${SPEED_CURVES.join('/')}`)
+        }
+        if (kind !== 'video') throw new Error(`clip ${id} speedCurve is only allowed on video clips`)
+        speedCurve = clip.speedCurve as SpeedCurve
+      }
       const fade = clip.fade === undefined
         ? undefined
         : numberField(clip.fade, `clip ${id} fade`, { min: 0, max: MAX_CLIP_FADE_MS })
@@ -374,6 +458,7 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         ...transition === undefined ? {} : { transition },
         ...transitionDurationMs === undefined ? {} : { transitionDurationMs },
         ...speed === undefined ? {} : { speed },
+        ...speedCurve === undefined ? {} : { speedCurve },
         ...fade === undefined ? {} : { fade },
         ...crop === undefined ? {} : { crop },
         ...keyframes.length === 0 ? {} : { keyframes },
@@ -385,9 +470,23 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
         if (text.trim() === '') throw new Error(`subtitle clip ${id} needs text`)
         if (text.length > MAX_SUBTITLE_LENGTH) throw new Error(`subtitle clip ${id} text is too long`)
         const style = normalizeSubtitleStyle(clip.style, id)
+        // 说话人（加法字段）：只收非空字符串，长度与 `dub-lines` 的前缀识别同口径；
+        // 空串视同没写（不写字段），与旧文档零差异。
+        let speaker: string | undefined
+        if (clip.speaker !== undefined) {
+          if (typeof clip.speaker !== 'string') throw new Error(`subtitle clip ${id} speaker must be a string`)
+          const trimmed = clip.speaker.trim()
+          if (trimmed !== '') {
+            if (trimmed.length > MAX_SUBTITLE_SPEAKER_LENGTH) {
+              throw new Error(`subtitle clip ${id} speaker must be at most ${MAX_SUBTITLE_SPEAKER_LENGTH} characters`)
+            }
+            speaker = trimmed
+          }
+        }
         return {
           id, text, startMs, durationMs,
           ...inMs === undefined ? {} : { inMs },
+          ...speaker === undefined ? {} : { speaker },
           ...extras,
           ...Object.keys(style).length === 0 ? {} : { style },
         }
@@ -450,6 +549,44 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
     if (track.duckingDb !== undefined) {
       duckingDb = numberField(track.duckingDb, `track ${trackIndex} duckingDb`, { min: DUCKING_DB_RANGE.min, max: DUCKING_DB_RANGE.max, integer: false })
     }
+    // 情绪切点（P1）：越界/畸形一律拒，不静默截断；排序去重后回写，空数组视同没写。
+    let cutPoints: number[] | undefined
+    if (track.cutPoints !== undefined) {
+      if (!Array.isArray(track.cutPoints)) throw new Error(`track ${trackIndex} cutPoints must be an array`)
+      if (track.cutPoints.length > MAX_TRACK_CUT_POINTS) {
+        throw new Error(`track ${trackIndex} cutPoints must have at most ${MAX_TRACK_CUT_POINTS} entries`)
+      }
+      const points = track.cutPoints.map((point, pointIndex) =>
+        numberField(point, `track ${trackIndex} cutPoints[${pointIndex}]`, { min: 0, max: MAX_CLIP_DURATION_MS }))
+      const deduped = [...new Set(points)].sort((left, right) => left - right)
+      if (deduped.length > 0) cutPoints = deduped
+    }
+    // 人声增强（P2）：只认白名单预设，且只在音频轨上有意义；写错一律拒。
+    let voiceEnhance: VoiceEnhancePreset | undefined
+    if (track.voiceEnhance !== undefined) {
+      if (typeof track.voiceEnhance !== 'string'
+        || !VOICE_ENHANCE_PRESETS.includes(track.voiceEnhance as VoiceEnhancePreset)) {
+        throw new Error(`track ${trackIndex} voiceEnhance must be one of ${VOICE_ENHANCE_PRESETS.join('/')}`)
+      }
+      if (kind !== 'audio') throw new Error(`track ${trackIndex} voiceEnhance is only allowed on audio tracks`)
+      voiceEnhance = track.voiceEnhance as VoiceEnhancePreset
+    }
+    // 节拍网格（P1）：BPM 夹在 40–240、相位必须是非负毫秒；只认音频轨。
+    let beatGrid: BeatGrid | undefined
+    if (track.beatGrid !== undefined) {
+      if (typeof track.beatGrid !== 'object' || track.beatGrid === null) {
+        throw new Error(`track ${trackIndex} beatGrid must be an object`)
+      }
+      const raw = track.beatGrid as Record<string, unknown>
+      const bpm = numberField(raw.bpm, `track ${trackIndex} beatGrid.bpm`, {
+        min: BEAT_BPM_RANGE.min, max: BEAT_BPM_RANGE.max, integer: false,
+      })
+      const offsetMs = Math.round(numberField(raw.offsetMs ?? 0, `track ${trackIndex} beatGrid.offsetMs`, {
+        min: 0, max: MAX_CLIP_DURATION_MS,
+      }))
+      if (kind !== 'audio') throw new Error(`track ${trackIndex} beatGrid is only allowed on audio tracks`)
+      beatGrid = { bpm, offsetMs }
+    }
     return {
       id: typeof track.id === 'string' && track.id !== '' ? track.id : `track-${trackIndex + 1}`,
       kind: kind as TrackKind,
@@ -461,6 +598,9 @@ export function normalizeTimelineTracks(raw: unknown): TimelineTrack[] {
       ...language === undefined ? {} : { language },
       ...duckUnderTrackId === undefined ? {} : { duckUnderTrackId },
       ...duckingDb === undefined ? {} : { duckingDb },
+      ...cutPoints === undefined ? {} : { cutPoints },
+      ...voiceEnhance === undefined ? {} : { voiceEnhance },
+      ...beatGrid === undefined ? {} : { beatGrid },
     }
   })
   return tracks
@@ -471,7 +611,7 @@ export const SUBTITLE_FONT_SIZE_RANGE = { min: 8, max: 200 } as const
 /** 字幕描边/色块内边距范围（`P1-3`）。 */
 export const SUBTITLE_OUTLINE_RANGE = { min: 0, max: 20 } as const
 export const SUBTITLE_BOX_PADDING_RANGE = { min: 0, max: 40 } as const
-const SUBTITLE_POSITIONS: readonly NonNullable<SubtitleStyle['position']>[] = ['top', 'middle', 'bottom']
+const SUBTITLE_POSITIONS: readonly NonNullable<SubtitleStyle['position']>[] = ['top', 'middle', 'bottom', 'bottom-safe']
 
 /**
  * 校验并归一化字幕样式。
@@ -512,7 +652,7 @@ export function normalizeSubtitleStyle(raw: unknown, clipId: string): SubtitleSt
   }
   if (style.position !== undefined) {
     if (typeof style.position !== 'string' || !SUBTITLE_POSITIONS.includes(style.position as NonNullable<SubtitleStyle['position']>)) {
-      throw new Error(`subtitle clip ${clipId} position must be one of top/middle/bottom`)
+      throw new Error(`subtitle clip ${clipId} position must be one of ${SUBTITLE_POSITIONS.join('/')}`)
     }
     normalized.position = style.position as SubtitleStyle['position']
   }

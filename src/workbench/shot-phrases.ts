@@ -31,6 +31,16 @@ export const BLOCKING_PRESETS: readonly PhrasePreset[] = [
   { id: 'back-to-back', text: '背对背，同一水平线，各自朝外' },
 ] as const
 
+/** 机位角度短语：平视 / 俯拍 / 仰拍 / 过肩等，插进 `angle`（机位角度）字段。 */
+export const ANGLE_PRESETS: readonly PhrasePreset[] = [
+  { id: 'eye-level', text: '平视，视线与角色等高' },
+  { id: 'high-angle', text: '俯拍，机位略高于角色，压出弱势' },
+  { id: 'low-angle', text: '仰拍，机位低于角色，强化气场' },
+  { id: 'over-shoulder', text: '过肩机位，前景是角色肩背' },
+  { id: 'bird-eye', text: '鸟瞰俯视，交代空间关系' },
+  { id: 'dutch-angle', text: '轻微倾斜构图，制造不安' },
+] as const
+
 /** 镜头语言短语：焦段 / 光圈 / 质感，插进 `camera`（运镜）字段。 */
 export const LENS_LANGUAGE_PRESETS: readonly PhrasePreset[] = [
   { id: '35mm-shallow', text: '35mm 焦段，浅景深，背景柔和虚化' },
@@ -58,6 +68,43 @@ export function appendPhrase(current: string, text: string): string {
   if (addition === '') return base
   if (base === '' || base.includes(addition)) return base === '' ? addition : base
   return `${base}；${addition}`
+}
+
+/**
+ * 从字段文本里移除一条短语（chip 再点一次取消选中）。
+ *
+ * 先在「；」分隔的片段里精确移除；若短语被用户手动编辑过、嵌在长句里，
+ * 退化为子串删除并收掉残留的分号。找不到时原样返回。
+ * @param current - 当前字段文本。
+ * @param text - 要移除的短语。
+ * @returns 移除后的文本。
+ */
+export function removePhrase(current: string, text: string): string {
+  const base = current.trim()
+  const target = text.trim()
+  if (base === '' || target === '') return base
+  const parts = base.split('；').map(part => part.trim()).filter(part => part !== '')
+  const kept = parts.filter(part => part !== target)
+  if (kept.length !== parts.length) return kept.join('；')
+  if (!base.includes(target)) return base
+  return base
+    .replace(target, '')
+    .replace(/；{2,}/g, '；')
+    .replace(/^；+|；+$/g, '')
+    .trim()
+}
+
+/**
+ * 点选短语的开关：已含该短语则移除，否则追加（支持多选，彼此不互斥）。
+ * @param current - 当前字段文本。
+ * @param text - 被点击的短语。
+ * @returns 切换后的文本。
+ */
+export function togglePhrase(current: string, text: string): string {
+  const base = current.trim()
+  const target = text.trim()
+  if (target !== '' && base.includes(target)) return removePhrase(base, target)
+  return appendPhrase(base, target)
 }
 
 /**

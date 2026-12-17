@@ -90,6 +90,48 @@ export interface TimelineExportOptions {
   publish?: PublishExportOptions
 }
 
+/** 导出前质检的一条问题（`F-64`，`timelines/preflight` 的 `qc`）。 */
+export interface TimelinePreflightQcIssue {
+  readonly kind: 'black' | 'silence' | 'loud'
+  readonly message: string
+  /** 相对 outputs 的素材路径（问题出在哪段素材）。 */
+  readonly assetPath: string
+  /** 映射回时间轴的位置（毫秒）：能落到具体片段才有，界面点了可跳播放头。 */
+  readonly startMs?: number
+  readonly trackId?: string
+  readonly clipId?: string
+}
+
+/**
+ * `timelines/preflight` 的返回（`A84` 体检 + `F-64` 质检）。
+ *
+ * `ok` 只表示**结构**上能不能导；质检问题是建议（黑屏/静音/削波），不阻断导出。
+ */
+export interface TimelinePreflightView {
+  readonly ok: boolean
+  readonly issues: readonly {
+    readonly code: string
+    readonly message: string
+    readonly trackId?: string
+    readonly clipId?: string
+  }[]
+  readonly estimate: {
+    readonly durationMs: number
+    readonly width: number
+    readonly height: number
+    readonly frameRate: number
+    readonly estimatedBytes: number
+    readonly humanBytes: string
+    readonly aspect: string
+  }
+  readonly usage: { readonly total: number; readonly unused: number; readonly unusedBytes: number }
+  readonly summaryLine: string
+  /** 传 `qc: true` 才有；没跑质检时字段不存在。 */
+  readonly qc?: readonly TimelinePreflightQcIssue[]
+  /** 质检没跑全时的如实说明（ffmpeg 不可用、素材太多、解码失败…）。 */
+  readonly qcNotes?: readonly string[]
+}
+
 /** 诊断快照（`A9`）：出问题不用翻日志。结构与宿主 `diagnostics` 端点对齐。 */
 export interface WorkbenchDiagnostics {
   readonly plugin: { readonly name: string; readonly version: string }
@@ -1025,6 +1067,15 @@ export interface CloudSkillReviewView {
   }
 }
 
+/** 宿主下发的提示词辅助 skill 选项。 */
+export interface PromptSkillOption {
+  readonly name: string
+  readonly description: string
+  /** 该 skill 服务的媒体类型（图片 / 视频）。 */
+  readonly mediaMode: 'image' | 'video'
+  readonly default: boolean
+}
+
 export interface WorkbenchApi {
   /** Host facts (version, provider, output directory). */
   health: () => Promise<WorkbenchHealth>
@@ -1262,6 +1313,8 @@ export interface WorkbenchApi {
   removeStoryboard: (id: string) => Promise<StoryboardRecord>
   /** 技能库列表；`kind` 缺省列出两库。 */
   listSkills: (kind?: SkillKind, enabledOnly?: boolean) => Promise<SkillRecord[]>
+  /** 提示词辅助 skill 列表（三个内置 skill + DSH skills 服务可用时由宿主下发）。 */
+  listPromptSkills: () => Promise<readonly PromptSkillOption[]>
   /** 单条技能。 */
   getSkill: (id: string) => Promise<SkillRecord>
   /** 新建 / 修改一条用户技能（内置只读）。 */
@@ -1362,6 +1415,8 @@ export interface WorkbenchApi {
     readonly aspectRatio?: string
     readonly resolution?: string
     readonly wait?: boolean
+    /** 提示词辅助 skill：显式选择优先，缺省由宿主默认加载 prompt-expand。 */
+    readonly promptSkill?: string
     /** 显式续写（`B-4`）：紧接参考视频往后拍；缺参考视频时宿主响亮报错。 */
     readonly continuation?: boolean
     /** 集归属（集重构 M2）：就地生成时把任务挂到集 / 分段 / 镜头。 */
@@ -1613,6 +1668,16 @@ export interface WorkbenchApi {
   }) => Promise<TimelineRecord>
   /** Remove one timeline document. */
   removeTimeline: (id: string) => Promise<boolean>
+  /**
+   * 导出前体检（`A84` + `F-64`）：结构问题、体积/耗时预估、素材浪费；
+   * 传 `qc: true` 再扫一遍素材内容（黑屏 / 长静音 / 削波）。质检只是建议，不阻断导出。
+   */
+  preflightTimeline: (timelineId: string, options?: { qc?: boolean }) => Promise<TimelinePreflightView>
+  /**
+   * 检测一段音频的节拍（`P1` BGM 卡点）：宿主用 ffmpeg 解码后回 BPM 与第一拍相位，
+   * 不落库——拍点由界面写回轨道（`beatGrid`）。
+   */
+  detectBeats: (input: { assetPath: string }) => Promise<{ bpm: number; offsetMs: number; confidence: number }>
   /** One project's workflow documents, newest first. */
   listWorkflows: (projectId: string) => Promise<WorkflowRecord[]>
   /** Create or update a workflow document. */
@@ -1956,6 +2021,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       return (await call<{ storyboard: StoryboardRecord }>('storyboards/save', { ...input, shots })).storyboard
     },
     removeStoryboard: async id => (await call<{ removed: StoryboardRecord }>('storyboards/remove', { id })).removed,
+    listPromptSkills: async () => (await call<{ skills: PromptSkillOption[] }>('prompt-skills/list', {})).skills,
     listSkills: async (kind, enabledOnly) => (await call<{ skills: SkillRecord[] }>('skills/list', {
       ...kind === undefined ? {} : { kind },
       ...enabledOnly === true ? { enabled: true } : {},
@@ -2034,6 +2100,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ timelines: TimelineRecord[] }>('timelines/list', { projectId })).timelines,
     saveTimeline: async input => (await call<{ timeline: TimelineRecord }>('timelines/save', input)).timeline,
     removeTimeline: async id => (await call<{ removed: boolean }>('timelines/remove', { id })).removed,
+    preflightTimeline: async (timelineId, options) => call<TimelinePreflightView>(
+      'timelines/preflight',
+      { timelineId, ...options?.qc === true ? { qc: true } : {} },
+    ),
+    detectBeats: async input => call<{
+      bpm: number; offsetMs: number; confidence: number
+    }>('timelines/detect-beats', input),
     listWorkflows: async projectId =>
       (await call<{ workflows: WorkflowRecord[] }>('workflows/list', { projectId })).workflows,
     saveWorkflow: async input => (await call<{ workflow: WorkflowRecord }>('workflows/save', input)).workflow,

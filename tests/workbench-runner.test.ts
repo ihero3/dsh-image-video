@@ -114,6 +114,40 @@ describe('WorkflowRunner', () => {
     expect(nodeRuns.find(item => item.nodeId === 's')?.error).toMatch(/no executor/)
   })
 
+  it('passes a promptSkill selection from an image-generate node to the image tool', async () => {
+    const imageCalls: Array<{ args: Record<string, unknown> }> = []
+    const { store, latest } = fakeStore()
+    const runner = new WorkflowRunner({
+      store,
+      newRunId: () => 'run-prompt-skill',
+      generateImage: tool({ localPath: '/tmp/out/skill-shot.png', bytes: 1024 }, imageCalls),
+      generateVideo: tool({ videoPath: '/tmp/out/clip.mp4', bytes: 1024 }, []),
+    })
+    await runner.begin(workflow([
+      node('i', 'image-generate', { prompt: '一只猫', promptSkill: 'prompt-optimize' }),
+    ]))
+    await vi.waitFor(() => { expect(latest().status).toBe('succeeded') })
+    expect(imageCalls[0]?.args).toMatchObject({ promptSkill: 'prompt-optimize' })
+    expect(String(imageCalls[0]?.args.prompt)).toContain('一只猫')
+  })
+
+  it('passes a promptSkill selection from a video-generate node to the video tool', async () => {
+    const videoCalls: Array<{ args: Record<string, unknown> }> = []
+    const { store, latest } = fakeStore()
+    const runner = new WorkflowRunner({
+      store,
+      newRunId: () => 'run-video-prompt-skill',
+      generateImage: tool({ localPath: '/tmp/out/skill-shot.png', bytes: 1024 }, []),
+      generateVideo: tool({ videoPath: '/tmp/out/skill-clip.mp4', bytes: 1024 }, videoCalls),
+    })
+    await runner.begin(workflow([
+      node('v', 'video-generate', { prompt: '让猫动起来', promptSkill: 'video-prompt-assist' }),
+    ]))
+    await vi.waitFor(() => { expect(latest().status).toBe('succeeded') })
+    expect(videoCalls[0]?.args).toMatchObject({ promptSkill: 'video-prompt-assist' })
+    expect(String(videoCalls[0]?.args.prompt)).toContain('让猫动起来')
+  })
+
   it('registers canvas outputs as project assets, and a failing registration never fails the run', async () => {
     const attached: Array<{ projectId: string; path: string; kind: string }> = []
     const { store, latest } = fakeStore()
@@ -292,9 +326,9 @@ describe('WorkflowRunner', () => {
     // 关键：只跑图片节点，视频节点一次都不许调（那就是白烧模型 token）
     expect(imageCalls).toHaveLength(1)
     expect(videoCalls).toHaveLength(0)
-    expect(latest().nodeRuns.find(item => item.nodeId === 'v')).toMatchObject({
-      status: 'skipped', error: 'not part of this run',
-    })
+    // 没参与的节点不建运行记录：界面上「1/1」而不是「1/2」，不会让人以为整张图都要跑
+    expect(latest().nodeRuns.find(item => item.nodeId === 'v')).toBeUndefined()
+    expect(latest().nodeRuns).toHaveLength(1)
   })
 
   it('retries only the failed node and its downstream, never re-calling the succeeded upstream', async () => {

@@ -96,7 +96,9 @@ describe('一集一画布', () => {
     })
     await waitFor(() => { expect(canvas().getAttribute('data-workflow-id')).toBe('wfl-ep-ep-1') })
     // 加一个节点后立刻切集（在 800ms 去抖自动保存触发前），验证切集路径主动落库
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} script` }))
+    // 节点库精简后 `script` 已隐藏（libraryHidden），改用节点库里仍在的 `image-generate`；
+    // 这两条测的是「加节点 → 自动落库」而不是某一节点种类。
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-save]')?.getAttribute('data-workflow-save')).toBe('dirty')
     })

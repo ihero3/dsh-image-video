@@ -54,6 +54,8 @@ import { probeModelRegistry } from './media/model-health.ts'
 import { DiagnosticsCollector } from './host/diagnostics.ts'
 import { registerWorkbenchStatusRoute } from './host/status-route.ts'
 import { resolveWorkbenchDirectory, WorkbenchStore } from './workbench/store.ts'
+import { SkillLibrary } from './workbench/skills.ts'
+import { PromptSkillService } from './prompt-skills.ts'
 import { withTaskLedger } from './workbench/ledger.ts'
 import { GenerationRegistry } from './workbench/cancel.ts'
 import { WorkflowRunner, type GenerationTool } from './workbench/runner.ts'
@@ -124,6 +126,15 @@ export {
 export type { MediaMode, PersistedDefaultsView, RuntimeDefaults, RuntimeDefaultsPatch, RuntimeDefaultsSources, RuntimeDefaultsSource, RuntimeDefaultsStore, RuntimeDefaultsView } from './runtime-defaults.ts'
 export { registerMediaModeInjection, renderMediaModeInstruction } from './media-mode-injection.ts'
 export type { MediaModeInjectionOptions } from './media-mode-injection.ts'
+export {
+  DEFAULT_PROMPT_SKILL, DEFAULT_VIDEO_PROMPT_SKILL, BUNDLED_PROMPT_SKILLS, PromptSkillService, registerPromptSkills, detectExplicitSkillInSession, PROMPT_SKILL_PROVIDER,
+} from './prompt-skills.ts'
+export type {
+  PromptSkillApplyResult, PromptSkillLibraryLike, PromptSkillPipeline, PromptSkillSummary, ResolvedPromptSkill,
+} from './prompt-skills.ts'
+export {
+  REFERENCE_IMAGE_LABEL_PREFIX, referenceImageLabel, referenceImageNumber, referenceImagePromptLabelList, referenceImagePromptLabels,
+} from './workbench/reference-images.ts'
 
 /** Cordis 插件名，用于 loader 诊断。 */
 export const name = 'image-video'
@@ -162,6 +173,12 @@ export function apply(ctx: Context, rawConfig: Config): void {
   // 诊断收集器（`A9`）：只留最近 50 条错误，不落盘、不含提示词
   const diagnostics = new DiagnosticsCollector()
   const workbenchStore = new WorkbenchStore({ directory: resolveWorkbenchDirectory(outputsDir) })
+  // 工作台技能库（本地 + 云端同步导入）与提示词辅助 skill 管道共用同一实例。
+  const skillLibrary = new SkillLibrary({ directory: workbenchStore.directory })
+  const promptSkills = new PromptSkillService(ctx, { library: skillLibrary })
+  // 把三个内置提示词辅助 skill 注册到 DSH 的 skills 服务；
+  // ctx.get('skills') 缺失或注册失败时内部静默跳过，不影响原有生图。
+  promptSkills.registerBundled()
 
   // `A100`：诊断事件同时落盘（脱敏口径沿用 Collector；按 1MB × 3 份轮转）
   const diagnosticLogPath = join(workbenchStore.directory, 'diagnostics.log')
@@ -294,7 +311,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     if (!attachments) return
     // 传入插件根 ctx 供 generate_image 在 execute 内解析 llm 服务以判定图片能力门。
     const imageTool = withTaskLedger(
-      createGenerateImageTool({ config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey }),
+      createGenerateImageTool({ config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, promptSkills }),
       { store: workbenchStore, registry: generationRegistry, kind: 'image', log: logEntry },
     )
     imageCtx.tools.register(imageTool)
@@ -317,7 +334,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
 
   // generate_video：不依赖 attachments，始终注册。
   const videoTool = withTaskLedger(
-    createGenerateVideoTool({ config, taskManager, runtimeDefaults, outputsDir, resolveApiKey }),
+    createGenerateVideoTool({ config, taskManager, runtimeDefaults, outputsDir, resolveApiKey, promptSkills }),
     { store: workbenchStore, registry: generationRegistry, kind: 'video', log: logEntry },
   )
   ctx.tools.register(videoTool)
@@ -439,6 +456,9 @@ export function apply(ctx: Context, rawConfig: Config): void {
     diagnostics,
       provider: config.provider, outputsDir, store: workbenchStore, registry: generationRegistry,
       runner: workflowRunner, renders: renderRegistry,
+      // 工作台技能库与提示词辅助 skill 管道（含云端/本地 production 技能）
+      skills: skillLibrary,
+      promptSkills,
       // `A145`：工作台内直接生成复用同一对工具（参数语义/计费/账本一致）
       generate: { image: proxyTool('image'), video: proxyTool('video') },
       // 提示词提取：文本模型 + 附件服务（未装配时端点如实报错）

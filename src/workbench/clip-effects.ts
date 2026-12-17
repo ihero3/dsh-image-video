@@ -27,6 +27,11 @@ export interface ClipKeyframe {
   readonly y?: number
   /** 音量倍数（0–2，音频片段）。 */
   readonly volume?: number
+  /**
+   * 缓动（加法字段，`P2`）：作用于**本帧到下一帧**这一段，缺省 = 线性。
+   * 同一行定义的多个属性共用这一个缓动；旧文档没有该字段，插值与导出表达式逐字节不变。
+   */
+  readonly ease?: KeyframeEase
 }
 
 /** 关键帧数量与取值上限。 */
@@ -41,6 +46,14 @@ export const KEYFRAME_LIMITS = {
 
 /** 关键帧属性名。 */
 export type KeyframeProp = 'opacity' | 'scale' | 'x' | 'y' | 'volume'
+
+/**
+ * 关键帧缓动（`P2`）：二次曲线，够用且能在 ffmpeg 表达式里精确复刻。
+ * 缺省不写 = 线性；`in` 先慢后快、`out` 先快后慢、`in-out` 两端慢中间快。
+ */
+export type KeyframeEase = 'in' | 'out' | 'in-out'
+/** 允许的缓动取值（白名单）。 */
+export const KEYFRAME_EASES: readonly KeyframeEase[] = ['in', 'out', 'in-out']
 
 /** 参与表达式生成的属性（与画面/音量分别对应）。 */
 export const KEYFRAME_PROPS: readonly KeyframeProp[] = ['opacity', 'scale', 'x', 'y', 'volume']
@@ -79,7 +92,15 @@ function normalizeKeyframe(raw: unknown, clipId: string, index: number): ClipKey
     defined += 1
   }
   if (defined === 0) throw new Error(`clip ${clipId} keyframe ${index} needs at least one property`)
-  return normalized
+  // 缓动（P2）：只认白名单；不写就是线性，不落库。
+  let ease: KeyframeEase | undefined
+  if (value.ease !== undefined) {
+    if (typeof value.ease !== 'string' || !KEYFRAME_EASES.includes(value.ease as KeyframeEase)) {
+      throw new Error(`clip ${clipId} keyframe ${index} ease must be one of ${KEYFRAME_EASES.join('/')}`)
+    }
+    ease = value.ease as KeyframeEase
+  }
+  return ease === undefined ? normalized : { ...normalized, ease }
 }
 
 /**
@@ -141,14 +162,17 @@ export function fitKeyframesToClip(keyframes: readonly ClipKeyframe[] | undefine
   return merged
 }
 
-/** 某个属性上有取值的采样点（时间升序）。 */
-function pointsFor(keyframes: readonly ClipKeyframe[] | undefined, prop: KeyframeProp): { atMs: number; value: number }[] {
+/** 某个属性上有取值的采样点（时间升序）；`ease` 是该点之后那一段的缓动。 */
+function pointsFor(
+  keyframes: readonly ClipKeyframe[] | undefined,
+  prop: KeyframeProp,
+): { atMs: number; value: number; ease?: KeyframeEase }[] {
   if (keyframes === undefined) return []
-  const points: { atMs: number; value: number }[] = []
+  const points: { atMs: number; value: number; ease?: KeyframeEase }[] = []
   for (const keyframe of keyframes) {
     const value = keyframe[prop]
     if (value === undefined) continue
-    points.push({ atMs: keyframe.atMs, value })
+    points.push({ atMs: keyframe.atMs, value, ...keyframe.ease === undefined ? {} : { ease: keyframe.ease } })
   }
   return points
 }
@@ -159,7 +183,26 @@ export function hasKeyframes(keyframes: readonly ClipKeyframe[] | undefined, pro
 }
 
 /**
- * 线性插值取某个时间点的值（超出两端就保持端点值，与剪辑软件的「保持」一致）。
+ * 把 0–1 的线性进度按缓动曲线换算（`P2`）。
+ *
+ * 二次曲线不是随手挑的：它能在 ffmpeg 表达式里用四则运算精确复刻，
+ * 所以预览插值与导出画面走的是同一条曲线，不会「预览顺滑、成片突变」。
+ * @param ratio - 线性进度（会被夹到 0–1）。
+ * @param ease - 缓动；缺省线性。
+ * @returns 缓动后的进度。
+ */
+export function easeRatio(ratio: number, ease: KeyframeEase | undefined): number {
+  const value = Math.min(1, Math.max(0, ratio))
+  if (ease === 'in') return value * value
+  if (ease === 'out') return 1 - (1 - value) * (1 - value)
+  if (ease === 'in-out') {
+    return value < 0.5 ? 2 * value * value : 1 - 2 * (1 - value) * (1 - value)
+  }
+  return value
+}
+
+/**
+ * 按左侧关键帧的缓动取某个时间点的值（超出两端就保持端点值，与剪辑软件的「保持」一致）。
  * @param keyframes - 关键帧。
  * @param prop - 属性。
  * @param atMs - 相对片段起点的时间。
@@ -183,7 +226,7 @@ export function interpolateKeyframes(
     const span = right.atMs - left.atMs
     if (span <= 0) return right.value
     const ratio = (atMs - left.atMs) / span
-    return left.value + (right.value - left.value) * ratio
+    return left.value + (right.value - left.value) * easeRatio(ratio, left.ease)
   }
   return last.value
 }
@@ -199,7 +242,8 @@ function num(value: number): string {
  * 把关键帧编成 ffmpeg 时间表达式（变量 = 秒，片段起点为 0）。
  *
  * 形状是一串嵌套 `if(lt(t,T1), ramp1, if(lt(t,T2), ramp2, ... 末值))`：
- * 每段内部线性插值，与 {@link interpolateKeyframes} 完全同一条曲线（有单测锁住）。
+ * 每段按左侧关键帧的 `ease` 做二次缓动（缺省线性），与 {@link interpolateKeyframes}
+ * 完全同一条曲线（有单测锁住；真机 ffmpeg 也跑过含嵌套 `if` 的表达式）。
  *
  * 时间变量名要按滤镜区分：`scale`/`crop`/`volume` 用 `t`，而 `blend` 的表达式里
  * 小写 `t` **未定义**（它的时间戳变量是大写 `T`）——写成小写会报
@@ -224,8 +268,16 @@ export function keyframeExpression(
     const left = points[index - 1]!
     const span = Math.max(1, right.atMs - left.atMs) / 1000
     const start = left.atMs / 1000
-    // 本段：left + (right-left) * (t-start)/span
-    const ramp = `${num(left.value)}+${num(right.value - left.value)}*(${timeVar}-${num(start)})/${num(span)}`
+    // 本段：left + (right-left) * eased((t-start)/span)；缓动与 `easeRatio` 同一条曲线
+    const ratio = `(${timeVar}-${num(start)})/${num(span)}`
+    const eased = left.ease === 'in'
+      ? `(${ratio})*(${ratio})`
+      : left.ease === 'out'
+        ? `1-(1-${ratio})*(1-${ratio})`
+        : left.ease === 'in-out'
+          ? `if(lt(${ratio},0.5),2*(${ratio})*(${ratio}),1-2*(1-${ratio})*(1-${ratio}))`
+          : ratio
+    const ramp = `${num(left.value)}+${num(right.value - left.value)}*${eased}`
     expression = `if(lt(${timeVar},${num(right.atMs / 1000)}),${ramp},${expression})`
   }
   // 起点之前保持首值（第一段从 t=0 就开始插值，这里补上首值兜底）
@@ -417,30 +469,49 @@ export function normalizeFontFile(raw: unknown, clipId: string): string | undefi
 /* -------------------------------------------------------------- 字幕预设 */
 
 /** 字幕预设 id。 */
-export type SubtitlePresetId = 'plain' | 'outline' | 'box'
+export type SubtitlePresetId = 'plain' | 'outline' | 'box' | 'flower' | 'vertical'
 
 /** 一套字幕预设（点一下就整组套用，避免用户逐项调）。 */
 export interface SubtitlePreset {
   readonly id: SubtitlePresetId
   readonly style: SubtitleStyle
+  /**
+   * 版式（字号 / 位置）：只有**版式模板**才带，套用时覆盖片段自己的字号与位置。
+   * 普通样式预设不写它，「套用不改版式」的承诺对它们仍然成立。
+   */
+  readonly layout?: {
+    readonly fontSize?: number
+    readonly position?: SubtitleStyle['position']
+  }
 }
 
 /**
- * 三套字幕预设：纯白 / 描边 / 底色块。
+ * 五套字幕预设：纯白 / 描边 / 底色块 / 花字 / 竖屏安全区。
  *
- * 只覆盖**样式字段**，字号与位置沿用片段已有的值（套预设不该把用户排好的版式打乱）。
+ * 样式预设只覆盖**样式字段**，字号与位置沿用片段已有的值（套预设不该把用户排好的版式打乱）。
+ * 花字（`flower`）走「高饱和字色 + 粗深色描边」；竖屏安全区（`vertical`）是唯一的版式模板：
+ * 字号 48 + `bottom-safe`（导出时字幕落在画面 78% 处，给平台底部 UI 留出遮挡区）。
  */
 export const SUBTITLE_PRESETS: readonly SubtitlePreset[] = [
   { id: 'plain', style: { color: '#ffffff' } },
   { id: 'outline', style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 4 } },
   { id: 'box', style: { color: '#ffffff', backgroundColor: '#000000', backgroundOpacity: 0.6, boxPadding: 8 } },
+  { id: 'flower', style: { color: '#ffe14d', outlineColor: '#2b1400', outlineWidth: 8 } },
+  {
+    id: 'vertical',
+    style: { color: '#ffffff', outlineColor: '#000000', outlineWidth: 6 },
+    layout: { fontSize: 48, position: 'bottom-safe' },
+  },
 ]
 
 /**
  * 把预设套到现有样式上：去掉预设不带的字段（否则描边套回纯白会残留黑边）。
+ *
+ * 字号 / 位置 / 字体默认沿用片段已有的值；带 `layout` 的版式模板（竖屏安全区）
+ * 会覆盖字号与位置——这是它和其它预设唯一的差别。
  * @param current - 现有样式。
  * @param presetId - 预设 id。
- * @returns 新样式（字号/位置保留）。
+ * @returns 新样式。
  */
 export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId: SubtitlePresetId): SubtitleStyle {
   const preset = SUBTITLE_PRESETS.find(item => item.id === presetId)
@@ -450,17 +521,23 @@ export function applySubtitlePreset(current: SubtitleStyle | undefined, presetId
     // 字体是独立于预设的选择（换描边/底色不该把用户选的字体清掉）
     ...current?.fontFile === undefined ? {} : { fontFile: current.fontFile },
   }
-  return { ...base, ...preset?.style }
+  return { ...base, ...preset?.layout, ...preset?.style }
 }
 
 /**
- * 反查一套样式当前属于哪套预设：有描边宽度即描边，其次有底色即色块，否则纯白。
+ * 反查一套样式当前属于哪套预设。
  *
- * 单条预设按钮的高亮（`SubtitleStylePresets`）与「套用到全部」按钮的文案都用这一份判定，
- * 避免两处各写一套、以后改预设就分叉。这是**启发式**（用户可能只手动设了描边色），
- * 结论只用于展示与批量套用，不影响导出。
+ * 先逐套精确比对（`applySubtitlePreset` 的产物与当前样式逐键相同即算命中），花字与描边
+ * 都带描边宽度、只靠「有没有描边」分不开；都没命中时回落到旧启发式——有描边宽度即描边，
+ * 其次有底色即色块，否则纯白。这是**启发式**（用户可能只手动设了描边色），结论只用于
+ * 展示与批量套用，不影响导出。
  */
 export function subtitlePresetOf(style: SubtitleStyle | undefined): SubtitlePresetId {
+  if (style !== undefined) {
+    for (const preset of SUBTITLE_PRESETS) {
+      if (sameSubtitleStyle(style, applySubtitlePreset(style, preset.id))) return preset.id
+    }
+  }
   if (style?.outlineWidth !== undefined) return 'outline'
   return style?.backgroundColor === undefined ? 'plain' : 'box'
 }
@@ -487,7 +564,8 @@ function sameSubtitleStyle(left: SubtitleStyle | undefined, right: SubtitleStyle
  *
  * 口径与单条 {@link applySubtitlePreset} **完全一致**：只覆盖样式字段，字号 / 位置 / 字体
  * 沿用每条自己的值——批量套用不会把用户逐条排好的位置与字号抹平，这是它和「把这条的样式
- * 复制给全部」的关键差别（后者会把位置一起刷平）。
+ * 复制给全部」的关键差别（后者会把位置一起刷平）。唯一例外是带 `layout` 的版式模板
+ * （竖屏安全区）：它会按模板统一字号与位置。
  *
  * 已经是该样式的片段原样返回（同一个对象引用），`changed` 只数真正改了的条数；
  * `changed === 0` 时连数组都原样返回，界面据此如实说「本来就是这套，无需套用」。
