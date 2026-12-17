@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-16.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-17.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -923,8 +923,10 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-clip .iv-color{width:22px;height:18px}
 .iv-clip .iv-btn{height:18px;width:18px;padding:0;border-color:transparent;background:transparent;color:var(--iv-tx3);margin-left:auto}
 .iv-clip .iv-btn:hover:not(:disabled){color:var(--iv-danger);background:var(--iv-danger-soft)}
-.iv-playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--iv-warn);z-index:var(--iv-z-playhead);pointer-events:none}
-.iv-playhead::before{content:"";position:absolute;top:0;left:-4px;border:5px solid transparent;border-top:6px solid var(--iv-warn)}
+/* 播放头用红（NLE 惯例，Premiere/达芬奇同款）：与琥珀字幕轨、蓝色情绪切点三色分离。
+   描边用面板色，保证它压在深色视频缩略图或浅色字幕块上都清晰。 */
+.iv-playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--iv-danger);box-shadow:0 0 0 1px var(--iv-panel);z-index:var(--iv-z-playhead);pointer-events:none}
+.iv-playhead::before{content:"";position:absolute;top:0;left:-4px;border:5px solid transparent;border-top:6px solid var(--iv-danger)}
 /* P1：情绪切点刻度——压在手柄层下面、不吃鼠标（拖手柄时靠吸附对齐，不靠点它） */
 .iv-cut-point{position:absolute;top:2px;bottom:2px;width:1px;background:var(--iv-acc);opacity:.8;pointer-events:none;z-index:var(--iv-z-sticky)}
 .iv-cut-point::before{content:"";position:absolute;top:-1px;left:-2px;width:5px;height:5px;border-radius:50%;background:var(--iv-acc)}

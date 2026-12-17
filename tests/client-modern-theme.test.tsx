@@ -76,7 +76,7 @@ describe('modern theme coverage', () => {
   it('covers fonts, tabs, buttons, inputs and the guide layer', () => {
     for (const selector of [
       '--iv-fs-root:13px',
-      '--iv-acc:var(--iv-solid)',
+      '--iv-acc:var(--dsw-alias-button-info-fill,#4176e6)',
       '.iv .iv-modes{',
       '.iv .iv-tabs',
       '.iv .iv-quick-tabs .iv-btn--acc',
@@ -90,6 +90,15 @@ describe('modern theme coverage', () => {
     ]) {
       expect(MODERN_THEME_STYLE, `缺少覆盖规则 ${selector}`).toContain(selector)
     }
+  })
+
+  it('强调色两层语义：交互用品牌蓝，提交按钮保持近黑（2026-12-17）', () => {
+    // --iv-acc 走 Harness info 蓝令牌，品牌色不再只存在于 22px 的 logo 里。
+    expect(MODERN_THEME_STYLE).toContain('--iv-acc:var(--dsw-alias-button-info-fill,#4176e6)')
+    // 生成/导出这类提交动作仍用近黑，与蓝色交互形成视觉重量分层。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--acc,.iv .iv-btn--acc:hover:not(:disabled){background:var(--iv-solid)')
+    // acc-soft 铺在面板图标底/空态图标底，必须保持中性灰，染蓝会把整页染花。
+    expect(MODERN_THEME_STYLE).toContain('--iv-acc-soft:color-mix(in srgb,var(--iv-tx) 6%,transparent)')
   })
 
   it('分镜提示词区：模型行紧贴输入框，下一组提示词留间隔，字段不被 flex-basis 撑高', () => {

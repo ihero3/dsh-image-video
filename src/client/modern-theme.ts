@@ -16,6 +16,11 @@
  * - CSS 字符串内不放注释与多余空白（这是被打进客户端 chunk 的体积），说明写在 TS 注释里。
  * - 模板字符串内不能出现反引号。
  *
+ * 强调色分层（2026-12-17）：`--iv-acc` 恢复为 Harness info 蓝（浅 #4176E6 / 深经令牌提亮），
+ * 用于导航选中/焦点/播放头/交互色；`.iv-btn--acc` 主按钮仍用 `--iv-solid` 近黑，专用于生成/导出这类提交动作。
+ * `--iv-acc-soft` 刻意保持中性灰：它铺在面板图标底、空态图标底、hover 背景上，若染蓝会把整页染花。
+ * 字重只用 400/500/600 三档，去掉非标准的 650（跨平台会回退到 600/700 导致不一致）。
+ *
  * @module dsh-image-video/client/modern-theme
  */
 import { useEffect } from 'react'
@@ -24,7 +29,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-14.1'
+export const MODERN_THEME_VERSION = '2026-12-17.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -33,7 +38,7 @@ export const MODERN_THEME_STYLE = `
 --iv-fs-metric:20px;--iv-fs-meta:12px;--iv-fs-micro:11px;--iv-fs-tick:10px;
 --iv-r:10px;--iv-r-xs:6px;--iv-r-sm:8px;--iv-r-lg:14px;--iv-r-xl:18px;
 --iv-sp-1:3px;--iv-sp-2:6px;--iv-sp-3:8px;--iv-sp-4:10px;--iv-sp-5:14px;--iv-sp-6:18px;
---iv-acc:var(--iv-solid);--iv-acc-deep:var(--iv-solid-hover);--iv-on-acc:var(--iv-on-solid);
+--iv-acc:var(--dsw-alias-button-info-fill,#4176e6);--iv-acc-deep:var(--dsw-alias-button-info-hover,#3f57d6);--iv-on-acc:var(--dsw-alias-label-primary-foreground,#ffffff);
 --iv-acc-soft:color-mix(in srgb,var(--iv-tx) 6%,transparent);
 --iv-info:var(--dsw-alias-button-info-fill,#4176e6);
 --iv-shadow-2:0 8px 24px color-mix(in srgb,#0b0d12 14%,transparent);
@@ -42,7 +47,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 }
 .iv .iv-top{padding:8px 14px 0;gap:4px 10px;align-items:center}
 .iv .iv-brand{gap:9px}
-.iv .iv-brand-name{font-size:14px;font-weight:650;letter-spacing:0}
+.iv .iv-brand-name{font-size:14px;font-weight:600;letter-spacing:0}
 .iv .iv-brand-sub{font-size:10px;letter-spacing:.06em;color:var(--iv-tx3)}
 .iv .iv-top-sep{height:16px}
 .iv .iv-top-sep--stacked{display:none}
@@ -64,7 +69,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-modes{flex:1 0 100%;justify-content:flex-start;gap:2px;margin-top:4px;padding:0;border-radius:0;border-top:1px solid var(--iv-line);background:transparent}
 .iv .iv-modes-btn{position:relative;height:32px;padding:0 12px;gap:6px;border-radius:8px 8px 0 0;font-size:13px;font-weight:500;color:var(--iv-tx3);background:transparent}
 .iv .iv-modes-btn:hover{color:var(--iv-tx);background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}
-.iv .iv-modes-btn.on{background:color-mix(in srgb,var(--iv-tx) 5%,transparent);color:var(--iv-tx);font-weight:650;box-shadow:none}
+.iv .iv-modes-btn.on{background:color-mix(in srgb,var(--iv-tx) 5%,transparent);color:var(--iv-tx);font-weight:600;box-shadow:none}
 .iv .iv-modes-btn.on .iv-ico{color:var(--iv-acc)}
 .iv .iv-modes-btn.on::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--iv-acc)}
 @container iv-panel (max-width:1400px){.iv .iv-brand-sub{display:none}}
@@ -82,12 +87,12 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-quick-tabs .iv-btn,.iv .iv-skill-tabs .iv-btn{height:32px;border:0;border-radius:8px;background:transparent;color:var(--iv-tx2);font-size:12.5px;font-weight:600;box-shadow:none}
 .iv .iv-quick-tabs .iv-btn:hover:not(:disabled),.iv .iv-skill-tabs .iv-btn:hover:not(:disabled){border-color:transparent;background:transparent;color:var(--iv-tx)}
 .iv .iv-quick-tabs .iv-btn--acc,.iv .iv-quick-tabs .iv-btn--acc:hover:not(:disabled),.iv .iv-skill-tabs .iv-btn--acc,.iv .iv-skill-tabs .iv-btn--acc:hover:not(:disabled){height:32px;background:var(--iv-panel);border:0;color:var(--iv-tx);font-size:12.5px;font-weight:600;box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 12%,transparent)}
-.iv .iv-btn{height:32px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:10px;background:var(--iv-panel);color:var(--iv-tx2);font-size:12.5px;font-weight:500;line-height:1.4}
+.iv .iv-btn{height:32px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:8px;background:var(--iv-panel);color:var(--iv-tx2);font-size:12.5px;font-weight:500;line-height:1.4}
 .iv .iv-btn:hover:not(:disabled){border-color:color-mix(in srgb,var(--iv-tx) 28%,transparent);background:var(--iv-panel-2);color:var(--iv-tx)}
 .iv .iv-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--iv-solid) 35%,transparent);outline-offset:1px}
 .iv .iv-btn:disabled{opacity:.55}
 .iv .iv-btn--sm{height:26px;padding:0 9px;font-size:11.5px;border-radius:8px}
-.iv .iv-btn--lg{height:42px;padding:0 18px;font-size:14px;border-radius:10px}
+.iv .iv-btn--lg{height:42px;padding:0 18px;font-size:14px;border-radius:8px}
 .iv .iv-btn--icon{width:32px;padding:0}
 .iv .iv-btn--sm.iv-btn--icon{width:26px}
 .iv .iv-btn--lg.iv-btn--icon{width:42px}
@@ -96,7 +101,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 /* 三页主按钮统一尺寸（2026-11-29）：剧本生成 / 时间轴导出 / 画布运行 都走 34px。
    --sm/--lg 继续服务普通按钮的层级差，不再充当主按钮的尺寸来源。
    放在这里是为了盖过上面的 .iv .iv-btn--lg(42px) 与 .iv .iv-btn--sm(26px)。 */
-.iv .iv-btn--cta{height:34px;padding:0 14px;font-size:13px;font-weight:600;border-radius:10px}
+.iv .iv-btn--cta{height:34px;padding:0 14px;font-size:13px;font-weight:600;border-radius:8px}
 .iv .iv-btn--cta.iv-btn--icon{width:34px;padding:0}
 .iv .iv-btn--acc:active:not(:disabled){transform:translateY(1px)}
 .iv .iv-btn--acc:disabled{background:var(--iv-panel-3);color:var(--iv-tx3);box-shadow:none}
@@ -109,13 +114,13 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85;background:transparent}
 .iv .iv-proj>.iv-btn--danger-quiet,.iv .iv-episode>.iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85}
 .iv .iv-btn--danger-quiet:hover:not(:disabled){opacity:1;color:var(--iv-danger);background:var(--iv-danger-soft)}
-.iv .iv-input,.iv .iv-select{height:36px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:10px;background:var(--iv-panel);color:var(--iv-tx);font-size:13px;line-height:1.5}
+.iv .iv-input,.iv .iv-select{height:36px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:8px;background:var(--iv-panel);color:var(--iv-tx);font-size:13px;line-height:1.5}
 .iv .iv-input::placeholder{color:var(--iv-tx3);opacity:1}
 .iv .iv-input:hover,.iv .iv-select:hover{border-color:color-mix(in srgb,var(--iv-tx) 30%,transparent)}
 .iv .iv-input:focus,.iv .iv-select:focus{outline:2px solid color-mix(in srgb,var(--iv-solid) 22%,transparent);border-color:color-mix(in srgb,var(--iv-solid) 55%,transparent)}
 .iv .iv-select{background-position:right 12px center}
 .iv .iv-select--sm{height:28px;padding:0 28px 0 10px;font-size:12px;border-radius:8px}
-.iv .iv-textarea,.iv textarea.iv-input{height:auto;min-height:84px;padding:10px 12px;line-height:1.55;font-size:13px;border-radius:10px}
+.iv .iv-textarea,.iv textarea.iv-input{height:auto;min-height:84px;padding:10px 12px;line-height:1.55;font-size:13px;border-radius:8px}
 .iv .iv-episode-script{display:flex;flex-direction:column;gap:8px}
 .iv .iv-episode-script-head{display:flex;align-items:center;gap:8px;justify-content:flex-end}
 .iv .iv-episode-script-editor{display:block;width:100%;min-height:180px;line-height:1.7;font-size:13px}
@@ -160,7 +165,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-shot-tool-row .iv-input{flex:0 1 150px;width:auto}
 .iv .iv-shot-prompt-row .iv-ref-pop{margin-left:0;align-self:start}
 .iv .iv-sb-segment-head{margin-top:var(--iv-sp-6)}
-.iv .iv-btn--action{height:34px;padding:0 14px;border-radius:10px;font-size:12.5px;font-weight:600;box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 10%,transparent);transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease}
+.iv .iv-btn--action{height:34px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:600;box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 10%,transparent);transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease}
 .iv .iv-btn--action--primary{background:var(--iv-solid);border-color:transparent;color:var(--iv-on-solid)}
 .iv .iv-btn--action--soft{background:var(--iv-panel-2);border-color:var(--iv-line-2);color:var(--iv-tx)}
 /* 生图 / 生视频主操作：悬停要有明确反馈（提亮 + 微抬 + 加深阴影），按下回落 */
@@ -181,10 +186,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-ref-thumb-button .iv-ref-picker-thumb{width:34px;height:24px;border-radius:0}
 .iv .iv-ref-thumb-button:hover{border-color:var(--iv-acc);box-shadow:0 0 0 2px var(--iv-acc-soft)}
 .iv .iv-ref-picker-preview:hover{border-color:var(--iv-line-2)}
-.iv textarea[style*="border-radius"],.iv input[style*="border-radius"]{border-radius:10px!important}
+.iv textarea[style*="border-radius"],.iv input[style*="border-radius"]{border-radius:8px!important}
 .iv .iv-check input{accent-color:var(--iv-solid);width:14px;height:14px}
 .iv .iv-field-label,.iv .iv-label{font-size:12px;font-weight:600;color:var(--iv-tx2)}
-.iv .iv-pane{gap:14px;padding:18px;border:1px solid var(--iv-line);border-radius:16px;background:var(--iv-panel);box-shadow:0 2px 10px color-mix(in srgb,#0b0d12 5%,transparent)}
+.iv .iv-pane{gap:14px;padding:18px;border:1px solid var(--iv-line);border-radius:14px;background:var(--iv-panel);box-shadow:0 2px 10px color-mix(in srgb,#0b0d12 5%,transparent)}
 .iv .iv-pane--quiet{background:var(--iv-surface);box-shadow:none}
 .iv .iv-pane-head{gap:10px}
 .iv .iv-pane-title{font-size:15px;font-weight:600;letter-spacing:0}
@@ -192,13 +197,13 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-sub,.iv .iv-fusion,.iv .iv-prompt-studio,.iv .iv-storyboard,.iv .iv-compose-params,.iv .iv-pipeline-pick,.iv .iv-card{gap:10px;padding:14px;border:1px solid var(--iv-line);border-radius:12px;background:var(--iv-surface)}
 .iv .iv-sub-title{font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--iv-tx3)}
 .iv .iv-card-head strong{font-size:13px;font-weight:600}
-.iv .iv-row{gap:10px;padding:8px 10px;border-radius:10px;font-size:13px}
+.iv .iv-row{gap:10px;padding:8px 10px;border-radius:8px;font-size:13px}
 /* 本集已选：整行不折行（否则删除按钮掉到第二行）；名称吃掉剩余宽度，分类框固定宽 */
 .iv .iv-episode-refs .iv-row{flex-wrap:nowrap;padding-block:11px}
 .iv .iv-episode-refs .iv-row .iv-row-main{flex:1 1 auto;min-width:0}
 .iv .iv-episode-refs .iv-row .iv-select{flex:none;width:76px;min-width:76px}
 .iv .iv-episode-refs .iv-row .iv-row-actions{flex:none}
-.iv .iv-create-title{font-size:17px;font-weight:650;letter-spacing:0}
+.iv .iv-create-title{font-size:17px;font-weight:600;letter-spacing:0}
 .iv .iv-empty{gap:10px;padding:24px 12px}
 .iv .iv-empty strong{font-size:16px;font-weight:600;color:var(--iv-tx)}
 .iv .iv-empty-tile{width:40px;height:40px;background:var(--iv-acc-soft);border:1px solid var(--iv-line)}
@@ -206,7 +211,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 /* 建议引用 chip 在窄列里必须能折行，否则中文逐字竖排溢出 */
 .iv .iv-ref-suggest .iv-chip{white-space:normal;height:auto;min-width:0;max-width:100%;padding:2px 8px;line-height:1.4;text-align:left;border-radius:8px}
 .iv .iv-badge{height:22px;padding:0 9px;font-size:11px;border-radius:999px}
-.iv .iv-notice{padding:10px 12px;border-radius:10px;gap:10px;font-size:12.5px}
+.iv .iv-notice{padding:10px 12px;border-radius:8px;gap:10px;font-size:12.5px}
 .iv .iv-flow,.iv .iv-node{border-radius:12px}
 .iv .iv-node{box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 6%,transparent)}
 /* 运行中的节点：主题层的基础阴影会盖掉画布的呼吸描边（本表后注入），这里按同一口径补一层 */
@@ -214,7 +219,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-node-head{border-radius:12px 12px 0 0}
 .iv .iv-node-head .iv-ico{color:var(--iv-tx2)}
 .iv .iv-dock-col{border-radius:18px}
-.iv .iv-pane img,.iv .iv-pane video,.iv .iv-pane .iv-asset-thumb{border-radius:10px}
+.iv .iv-pane img,.iv .iv-pane video,.iv .iv-pane .iv-asset-thumb{border-radius:8px}
 .iv .iv-progress{height:4px;border-radius:999px}
 .iv .iv-pane--compact{gap:var(--iv-sp-5);padding:var(--iv-sp-6)}
 .iv .iv-quick-tabs--minor{display:flex;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);border-radius:999px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent);align-self:flex-start}
@@ -282,7 +287,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-advanced .iv-compose-params{padding:0;border:0;border-radius:0;background:transparent;gap:var(--iv-sp-3)}
 .iv .iv-gen-actions{position:relative;display:flex;align-items:center;padding-top:var(--iv-sp-5)}
 .iv .iv-gen-separator{position:absolute;top:0;left:0;right:0;height:1px;background:var(--iv-line)}
-.iv .iv-gen-actions .iv-gen-btn{width:100%;flex:1 1 auto;padding-right:calc(var(--iv-sp-6) * 4)}
+.iv .iv-gen-actions .iv-gen-btn{width:100%;max-width:280px;flex:0 1 auto;margin-left:auto;padding-right:calc(var(--iv-sp-6) * 4)}
 .iv .iv-gen-shortcut{position:absolute;right:var(--iv-sp-5);top:calc(50% + var(--iv-sp-3));transform:translateY(-50%);font-size:var(--iv-fs-tick);font-weight:var(--iv-fw-regular);letter-spacing:.02em;color:var(--iv-tx3);pointer-events:none}
 .iv .iv-gen-actions .iv-gen-btn.iv-btn--acc+.iv-gen-shortcut{color:color-mix(in srgb,var(--iv-on-acc) 72%,transparent)}
 /* 结果展示按素材自身比例走：固定方形 + cover 会把横图/竖图裁掉一截 */
@@ -314,16 +319,16 @@ font-size:var(--iv-fs-root);line-height:1.55;
 font-size:13px;line-height:1.55;
 }
 .ivg-mask .ivg-modal{border-radius:18px;box-shadow:0 24px 60px color-mix(in srgb,#0b0d12 22%,transparent),0 2px 6px color-mix(in srgb,#0b0d12 8%,transparent)}
-.ivg-mask .ivg-title{font-size:17px;font-weight:650;letter-spacing:0}
+.ivg-mask .ivg-title{font-size:17px;font-weight:600;letter-spacing:0}
 .ivg-mask .ivg-sub{font-size:12.5px;line-height:1.6}
 .ivg-mask .ivg-label,.ivg-mask .ivg-field>span{font-size:12px;font-weight:600;color:var(--ivg-tx-2)}
-.ivg-mask .ivg-btn{height:38px;padding:0 14px;border:1px solid var(--ivg-line-2);border-radius:10px;background:var(--ivg-bg);color:var(--ivg-tx);font-size:13px;font-weight:600;box-shadow:none}
+.ivg-mask .ivg-btn{height:38px;padding:0 14px;border:1px solid var(--ivg-line-2);border-radius:8px;background:var(--ivg-bg);color:var(--ivg-tx);font-size:13px;font-weight:600;box-shadow:none}
 .ivg-mask .ivg-btn:hover{background:var(--ivg-bg-2);color:var(--ivg-tx);filter:none}
 .ivg-mask .ivg-btn--acc,.ivg-mask .ivg-btn--acc:hover{background:var(--ivg-acc);border-color:transparent;color:var(--ivg-on-acc);filter:none}
 .ivg-mask .ivg-btn--sm{height:28px;padding:0 10px;font-size:11.5px;border-radius:8px}
 .ivg-mask .ivg-btn--ghost{background:transparent;border-color:transparent;color:var(--ivg-tx-3)}
 .ivg-mask .ivg-chip{height:24px;padding:0 10px;font-size:12px;border-radius:999px}
-.ivg-mask .ivg-select,.ivg-mask .ivg-field input{height:36px;padding:0 12px;border:1px solid var(--ivg-line-2);border-radius:10px;background:var(--ivg-bg);font-size:13px}
+.ivg-mask .ivg-select,.ivg-mask .ivg-field input{height:36px;padding:0 12px;border:1px solid var(--ivg-line-2);border-radius:8px;background:var(--ivg-bg);font-size:13px}
 .ivg-mask .ivg-n{width:28px;height:28px;font-size:12px}
 .ivg-mask .ivg-step-t{font-size:13.5px;font-weight:600}
 .ivg-mask .ivg-step-d,.ivg-mask .ivg-note{font-size:12px;line-height:1.6}
@@ -468,7 +473,7 @@ font-size:13px;line-height:1.55;
 .iv .iv-tl-spec{display:inline-flex;align-items:baseline;gap:6px;padding:3px 9px;flex:none;
   border:1px solid var(--iv-line);border-radius:var(--iv-r-pill);background:var(--iv-panel-3);
   color:var(--iv-tx2);font-size:var(--iv-fs-micro);font-variant-numeric:tabular-nums;white-space:nowrap}
-.iv .iv-tl-spec b{font-weight:650;color:var(--iv-tx)}
+.iv .iv-tl-spec b{font-weight:600;color:var(--iv-tx)}
 .iv .iv-tl-spec i{font-style:normal;opacity:.8}
 /* 辅助工具：逐段预览 / 配音 / 多比例，默认收起；展开不改主区高度预算 */
 .iv .iv-tl-aux{border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-surface);overflow:hidden}

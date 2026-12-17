@@ -512,6 +512,18 @@ describe('视觉层级契约（R7）', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-clip-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover')
   })
 
+  it('播放头与字幕轨不同色，避免扫视时播放头淹没在字幕块里（2026-12-17）', () => {
+    // 起因：两者曾共用 --iv-warn，播放头扫过琥珀色字幕块时几乎消失。
+    // 播放头按 NLE 惯例用红并带面板色描边；字幕轨保留琥珀；情绪切点用蓝色，三色分离。
+    const playhead = WORKBENCH_STYLE.match(/\.iv-playhead\{[^}]*\}/)?.[0] ?? ''
+    expect(playhead).toContain('background:var(--iv-danger)')
+    expect(playhead).toContain('box-shadow:0 0 0 1px var(--iv-panel)')
+    const tip = WORKBENCH_STYLE.match(/\.iv-playhead::before\{[^}]*\}/)?.[0] ?? ''
+    expect(tip).toContain('border-top:6px solid var(--iv-danger)')
+    const subtitle = WORKBENCH_STYLE.match(/\.iv-clip--subtitle::before\{[^}]*\}/)?.[0] ?? ''
+    expect(subtitle).toContain('var(--iv-warn)')
+  })
+
   it('胶囊 tab 的文字不折行，剧本页四个 tab 按内容宽度排（2026-11-27 截图缺陷）', () => {
     // 起因：`.iv-tab` 没写 white-space，脚本页四个 tab 又用 inline `flex:1` 均分宽度，
     // 窄栏里「剧本分镜 / 素材提取」被压成两行，固定 32px 高度装不下、图标与文字错位。
