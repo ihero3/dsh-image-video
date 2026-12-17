@@ -35,9 +35,15 @@ describe('PipelineCard · 手动挑料已移出', () => {
   })
 
   it('生成剧本不下发 resourceIds', async () => {
-    const generateEpisodes = vi.fn(async () => ({ episodes: [{ id: 'ep-1' }] }))
+    const startGenerationJob = vi.fn(async () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const, slices: [], items: [],
+    }))
     const api = {
-      generateEpisodes,
+      startGenerationJob,
+      outlineEpisodes: vi.fn(async () => ({
+        episodes: [{ title: '第一集' }, { title: '第二集' }], warnings: [], source: 'rules' as const,
+      })),
+      getGenerationJob: vi.fn(async () => undefined),
       listTextModels: vi.fn(async () => ({ models: [] })),
       listSkills: vi.fn(async () => []),
     } as unknown as Parameters<typeof PipelineCard>[0]['api']
@@ -46,7 +52,8 @@ describe('PipelineCard · 手动挑料已移出', () => {
       target: { value: '雨夜街头。林夏抬头。' },
     })
     fireEvent.click(container.querySelector('[data-pipeline-script-generate]') as HTMLButtonElement)
-    await waitFor(() => { expect(generateEpisodes).toHaveBeenCalledTimes(1) })
-    expect(generateEpisodes.mock.calls[0]?.[0]).not.toHaveProperty('resourceIds')
+    await waitFor(() => { expect(startGenerationJob).toHaveBeenCalledTimes(1) })
+    const payload = (startGenerationJob.mock.calls[0] as unknown as Array<Record<string, unknown>>)[0]!
+    expect(payload).not.toHaveProperty('resourceIds')
   })
 })

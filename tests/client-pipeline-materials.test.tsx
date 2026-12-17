@@ -20,11 +20,17 @@ describe('PipelineCard · 物料匹配已移出', () => {
   it('填了剧本也只有生成剧本入口，没有编排结果与缺料登记', async () => {
     const composePipeline = vi.fn()
     const createResource = vi.fn()
+    const startGenerationJob = vi.fn(async () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const, slices: [], items: [],
+    }))
     const api = {
-      composePipeline, createResource,
+      composePipeline, createResource, startGenerationJob,
+      outlineEpisodes: vi.fn(async () => ({
+        episodes: [{ title: '第一集' }, { title: '第二集' }], warnings: [], source: 'rules' as const,
+      })),
+      getGenerationJob: vi.fn(async () => undefined),
       listTextModels: vi.fn(async () => ({ models: [] })),
       listSkills: vi.fn(async () => []),
-      generateEpisodes: vi.fn(async () => ({ episodes: [{ id: 'ep-1' }] })),
     } as unknown as WorkbenchApi
     const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
     fireEvent.change(container.querySelector('[data-pipeline-script]') as HTMLTextAreaElement, {
@@ -41,7 +47,7 @@ describe('PipelineCard · 物料匹配已移出', () => {
     expect(container.querySelector('[data-pipeline-script-generate]')).not.toBeNull()
 
     fireEvent.click(container.querySelector('[data-pipeline-script-generate]') as HTMLButtonElement)
-    await waitFor(() => { expect(api.generateEpisodes).toHaveBeenCalledTimes(1) })
+    await waitFor(() => { expect(startGenerationJob).toHaveBeenCalledTimes(1) })
     expect(composePipeline).not.toHaveBeenCalled()
     expect(createResource).not.toHaveBeenCalled()
   })
