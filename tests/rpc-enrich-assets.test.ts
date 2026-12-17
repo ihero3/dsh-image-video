@@ -20,10 +20,11 @@ import { RenderService } from '../src/media/render.ts'
 import type { ResourceRecord } from '../src/workbench/records.ts'
 
 /** 提取分区 → 模型该返回的候选；按 `buildExtractPrompt` 里的分区口径文案分支。 */
+// marker 取当前 CATEGORY_BRIEF 里各分区独有的短语；提示词改口径时这里要跟着改。
 const CATEGORY_REPLIES: ReadonlyArray<{ readonly marker: string; readonly items: Array<{ name: string; note: string }> }> = [
-  { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }, { name: '老周', note: '修伞匠' }] },
+  { marker: '会说话或行动的角色', items: [{ name: '林夏', note: '红围巾' }, { name: '老周', note: '修伞匠' }] },
   { marker: '场景与地点', items: [{ name: '天台', note: '雨夜霓虹' }] },
-  { marker: '服装与服饰', items: [{ name: '红围巾', note: '羊毛粗织' }] },
+  { marker: '服装与服饰装扮', items: [{ name: '红围巾', note: '羊毛粗织' }] },
   { marker: '道具与器物', items: [{ name: '油纸伞', note: '竹骨' }] },
 ]
 
@@ -205,7 +206,7 @@ describe('episodes/enrich-assets', () => {
   })
 
   it('单类提取失败只进 warnings，其余三类照常建资源并补引用', async () => {
-    const fake = fakeLlm('所有角色')
+    const fake = fakeLlm('会说话或行动的角色')
     const { ok, store, project } = await harness({ llm: fake.llm })
     const episodeId = await seedEpisode(store, project.id)
 

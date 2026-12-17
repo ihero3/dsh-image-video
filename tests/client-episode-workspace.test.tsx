@@ -474,6 +474,9 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     })
     // 替身里固定有一个叫「主角」的资源；提示词含其名称 → 出建议（只建议，不自动绑定）
     await waitFor(() => { expect(view.container.querySelector('[data-shot-ref-suggest="true"]')).toBeTruthy() })
+    // 有建议但无引用时也必须走带引用列布局，否则窄 auto 列会把建议 chip 挤成竖排
+    expect((view.container.querySelector('.iv-shot-prompt-row') as HTMLElement)
+      .classList.contains('iv-shot-prompt-row--with-refs')).toBe(true)
     expect(host.episodes[0]?.storyboards[0]?.shots[0]?.refs).toEqual([])
     const chip = view.container.querySelector('[data-shot-ref-suggest-id="res-1"]') as HTMLElement
     expect(chip).toBeTruthy()

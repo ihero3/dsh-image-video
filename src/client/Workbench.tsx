@@ -5800,7 +5800,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     episodeId={activeEpisodeId}
                     onNeedAuth={needTextModel}
                     // `B-22`：生成剧本会新建 / 更新集记录，刷新后选中第一集，用户接着逐级增删
-                    onEpisodesGenerated={async created => {
+                    onEpisodesGenerated={async (created, options) => {
                       if (activeId !== undefined) {
                         await loadEpisodes(activeId)
                         // 生成剧本时宿主会先自动富化建角色/场景/服装/道具资源；
@@ -5809,11 +5809,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         // 角色卡由 ScriptExtractPanel 的 effect 从已有角色资源建卡；
                         // 这里只刷新资源列表，不重复建卡（api 实例不稳定时会写进无效状态桶）。
                       }
+                      // 逐集中途刷新只更新列表：不切集、不跳视口，保住用户正在审的那一集。
+                      if (options?.selectFirst === false) return
                       const first = created[0]
                       if (first !== undefined) setActiveEpisodeId(first.id)
                       // 生成完视口还停在按钮上，看不到下面新集的「开始分段」：
                       // 等这一帧渲染完直接把视口带到下一步（异步，避免和 setState 同帧冲突）
-                      if (typeof requestAnimationFrame === 'function') {
+                      if (options?.jump !== false && typeof requestAnimationFrame === 'function') {
                         requestAnimationFrame(() => { jumpToScriptStep('script-step-segments') })
                       }
                     }}

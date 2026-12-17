@@ -1457,7 +1457,8 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-role-views .iv-input{min-width:0;width:100%}
 .iv-role-consistency{color:var(--iv-tx2);line-height:1.4}
 .iv-ref-suggest{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-1)}
-.iv-ref-suggest .iv-chip{white-space:nowrap}
+/* 建议 chip 允许折行：窄列下 nowrap 会把中文挤成竖排，这里改为自然换行 */
+.iv-ref-suggest .iv-chip{white-space:normal;min-width:0;max-width:100%;height:auto;line-height:1.4;text-align:left}
 .iv-seg-peek{font-size:var(--iv-fs-meta);color:var(--iv-tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 100%}
 .iv-dur-row{display:flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-dur-row .iv-input{width:56px;flex:0 0 56px}

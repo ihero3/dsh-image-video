@@ -37,15 +37,15 @@ const PLAN = planOf(1)
 /**
  * 文本模型替身：按请求文案分支。
  * - 结构草案请求含「编剧兼分镜师」；
- * - 提取请求含「所有角色 / 场景与地点」等分区 marker；
+ * - 提取请求含各分区独有 marker（会说话或行动的角色 / 场景与地点 / …）；
  * - 提示词请求以「主体：」开头。
  */
 function fakeLlm(plan?: (requested: number) => string): { llm: unknown; prompts: string[] } {
   const prompts: string[] = []
   const categories: ReadonlyArray<{ marker: string; items: Array<{ name: string; note: string }> }> = [
-    { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }] },
+    { marker: '会说话或行动的角色', items: [{ name: '林夏', note: '红围巾' }] },
     { marker: '场景与地点', items: [{ name: '天台', note: '雨夜霓虹' }] },
-    { marker: '服装与服饰', items: [{ name: '风衣', note: '深色' }] },
+    { marker: '服装与服饰装扮', items: [{ name: '风衣', note: '深色' }] },
     { marker: '道具与器物', items: [{ name: '雨伞', note: '黑伞' }] },
   ]
   return {
@@ -136,7 +136,7 @@ describe('episodes/generate · 先富化再落分镜', () => {
 
     // 请求顺序：结构草案 → 四类提取 → 每条实体写提示词；富化全在落分镜之前
     expect(fake.prompts[0]).toContain('编剧兼分镜师')
-    expect(fake.prompts.some(prompt => prompt.includes('所有角色'))).toBe(true)
+    expect(fake.prompts.some(prompt => prompt.includes('会说话或行动的角色'))).toBe(true)
     expect(fake.prompts.some(prompt => prompt.includes('主体：林夏'))).toBe(true)
 
     // 资源已建好，提示词写进 note

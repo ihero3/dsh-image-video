@@ -6,7 +6,7 @@
  */
 import type { SegmentRef, ShotFrame, ShotRecord, StoryboardRecord } from './episodes.ts'
 import type { ResourceKind, ResourceRecord } from './records.ts'
-import { autoLinkResourceRefs } from './auto-link.ts'
+import { autoLinkResourceRefs, type SegmentEntityHints } from './auto-link.ts'
 import { fallbackFramePrompts } from './frame-prompt.ts'
 import { composeFinalPrompt, GENERATED_FINAL_PROMPT_LABELS } from './episodes.ts'
 
@@ -47,8 +47,9 @@ export function prepareShotDefaults(
   resources: readonly ResourceRecord[],
   durationSec: number,
   structured?: Pick<ShotRecord, 'shotSize' | 'lighting' | 'camera' | 'dialogue' | 'sound'>,
+  hints?: SegmentEntityHints,
 ): { refs: SegmentRef[]; frames: ShotFrame[] } {
-  const refs = autoLinkResourceRefs(text, resources)
+  const refs = autoLinkResourceRefs(text, resources, [], hints)
   const rule = fallbackFramePrompts({
     durationSec,
     imagePrompt: text,
@@ -65,9 +66,13 @@ export function prepareShotDefaults(
  * 给已有镜头补默认值：追加无歧义引用、补齐缺失的逐秒帧。
  * 用于客户端三条新建分镜路径（生成分镜脚本 / 规则分段 / 手动加镜头）。
  */
-export function fillShotDefaults(shot: ShotRecord, resources: readonly ResourceRecord[]): ShotRecord {
+export function fillShotDefaults(
+  shot: ShotRecord,
+  resources: readonly ResourceRecord[],
+  hints?: SegmentEntityHints,
+): ShotRecord {
   const text = shotDefaultText(shot)
-  const addedRefs = autoLinkResourceRefs(text, resources, shot.refs)
+  const addedRefs = autoLinkResourceRefs(text, resources, shot.refs, hints)
   const refs = addedRefs.length === 0 ? shot.refs : [...shot.refs, ...addedRefs]
   const defaults = prepareShotDefaults(text, resources, shot.durationSec, shot)
   const needFrames = (shot.frames === undefined || shot.frames.length === 0) && defaults.frames.length > 0

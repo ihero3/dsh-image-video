@@ -105,21 +105,87 @@ export function suggestResourceLinks(
 }
 
 /**
+ * 段落级显式实体名：生成分镜时模型已经结构化给出的出场角色与地点。
+ *
+ * 这些名字和富化建出来的资源同名同源（都来自剧本原文），按名称精确匹配比在
+ * 提示词文本里找字符串可靠得多。场景/道具/服装往往是描述词（「内景」「刀柄」），
+ * 名字不会原样进 imagePrompt，只能靠这条显式通道挂上引用。
+ */
+export interface SegmentEntityHints {
+  /** 本段出场角色名（SegmentRecord.charactersPresent）。 */
+  readonly characters?: readonly string[]
+  /** 本段地点名（SegmentRecord.sceneHeading.location）。 */
+  readonly location?: string
+}
+
+/**
+ * 从服装资源备注里读穿着者：`穿着者=白玉堂` 或 `穿着者：白玉堂`。
+ * 只认这两个引导词，避免把普通描述里的名字当作穿着者。
+ */
+function wearerOf(note: string | undefined): string | undefined {
+  if (note === undefined || note === '') return undefined
+  const match = /穿着者\s*[=：:]\s*([^\r\n,，、；;]+)/.exec(note)
+  const name = match?.[1]?.trim() ?? ''
+  return name === '' ? undefined : name
+}
+
+/**
+ * 按显式实体名匹配资源 id：角色名/地点名与资源名完全一致，或命中资源备注里的别名。
+ * 同名冲突一律跳过（与文本匹配口径一致，不替用户挑）。返回去重后的资源 id。
+ */
+function matchEntityIds(
+  resources: readonly ResourceRecord[],
+  names: readonly string[],
+  kinds: readonly ResourceKind[],
+): string[] {
+  const wanted = [...new Set(names.map(name => name.trim()).filter(name => name !== ''))]
+  if (wanted.length === 0) return []
+  const hits: string[] = []
+  for (const name of wanted) {
+    const matched = resources.filter(resource =>
+      kinds.includes(resource.kind) && (resource.name.trim() === name || aliasesOf(resource.note).includes(name)))
+    // 一个名字命中多个资源：交给用户手选，这里不自动挑
+    if (matched.length === 1) hits.push(matched[0]!.id)
+  }
+  return [...new Set(hits)]
+}
+
+/**
  * 生成剧本 / 分镜时预填引用槽：只取无歧义建议，同名冲突一律跳过留给用户手选。
  *
  * 与 `suggestResourceLinks` 的建议态不同，这里直接产出 `SegmentRef`，用于新建分镜落库。
  * 只预填资源引用（不碰素材），order 从 1 连续编号；`used` 里的引用不重复写入。
+ *
+ * `hints` 给定时，先用段落显式实体名（出场角色、地点）按名称精确匹配，
+ * 再由服装备注的「穿着者」补挂对应服装，最后用原来的文本匹配兜底补漏。
  */
 export function autoLinkResourceRefs(
   text: string,
   resources: readonly ResourceRecord[],
   used: readonly SegmentRef[] = [],
+  hints?: SegmentEntityHints,
 ): SegmentRef[] {
-  return suggestResourceLinks(text, resources, used)
-    .filter(suggestion => !suggestion.ambiguous)
-    .map((suggestion, index) => ({
-      kind: 'resource' as const,
-      id: suggestion.id,
-      order: used.length + index + 1,
-    }))
+  const usedIds = new Set(used.filter(ref => ref.kind === 'resource').map(ref => ref.id))
+  const ids: string[] = []
+
+  if (hints !== undefined) {
+    // 显式角色（整段所有镜头都挂）+ 显式地点
+    ids.push(...matchEntityIds(resources, hints.characters ?? [], ['role']))
+    if (hints.location !== undefined && hints.location.trim() !== '') {
+      ids.push(...matchEntityIds(resources, [hints.location], ['scene']))
+    }
+    // 服装按穿着者带出：命中角色的服装自动进引用，不受名字是否出现在提示词里影响
+    const characterNames = (hints.characters ?? []).map(name => name.trim()).filter(name => name !== '')
+    ids.push(...resources
+      .filter(resource => resource.kind === 'costume' && characterNames.includes(wearerOf(resource.note) ?? ''))
+      .map(resource => resource.id))
+  }
+
+  // 文本匹配兜底：钩子/道具/风格等没进显式清单的资源照旧按名字命中
+  ids.push(...suggestResourceLinks(text, resources, used)
+    .filter(suggestion => !suggestion.ambiguous && !ids.includes(suggestion.id))
+    .map(suggestion => suggestion.id))
+
+  const unique = [...new Set(ids)].filter(id => !usedIds.has(id))
+  return unique.map((id, index) => ({ kind: 'resource' as const, id, order: used.length + index + 1 }))
 }

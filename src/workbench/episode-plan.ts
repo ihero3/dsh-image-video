@@ -16,7 +16,7 @@
 import {
   MAX_EPISODE_CARD_FIELD, MAX_EPISODE_TITLE_LENGTH, MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH, withGeneratedFinalPrompt,
   normalizeCharactersPresent, normalizeSceneHeading,
-  type EpisodePlanCard, type SceneHeading,
+  type EpisodePlanCard, type SceneHeading, type StageLayout,
 } from './episodes.ts'
 import { planStoryboard, type PlanResource } from './storyboard.ts'
 import { sliceScriptByEpisodes } from './episode-slice.ts'
@@ -93,6 +93,25 @@ export interface EpisodePlanBeat {
   readonly sec: number
 }
 
+/**
+ * 把结构化站位拼成两段文本：站位（blocking）与走位（trajectory）。
+ * 固定模板、缺项即空，同一份数据每次拼出的句子逐字节一致。
+ * @param stage - 模型给的结构化站位；undefined 时返回空串，老数据逐字节不变。
+ * @returns `{blocking, trajectory}`，两者都可能为空字符串。
+ */
+export function composeStageText(stage: StageLayout | undefined): { readonly blocking: string; readonly trajectory: string } {
+  if (stage === undefined) return { blocking: '', trajectory: '' }
+  const part = (value: string | undefined): string => value?.trim() ?? ''
+  const where = [part(stage.anchor), part(stage.side)].filter(text => text !== '').join('的')
+  const posture = part(stage.posture)
+  const facing = part(stage.facing)
+  const blocking = [
+    where === '' ? '' : posture === '' ? `位于${where}` : `${posture}在${where}`,
+    facing === '' ? '' : facing,
+  ].filter(text => text !== '').join('，')
+  return { blocking, trajectory: part(stage.move) }
+}
+
 /** 一镜草案。 */
 export interface EpisodePlanShot {
   readonly shot: string
@@ -109,8 +128,12 @@ export interface EpisodePlanShot {
   readonly dialogue?: string
   readonly sound?: string
   readonly camera?: string
-  /** 站位：角色位置 / 朝向 / 关系。 */
+  /** 站位：角色位置 / 朝向 / 关系；模型给了 stage 时由程序拼出。 */
   readonly blocking?: string
+  /** 走位：镜内移动路径；由 stage.move 拼出，用户手改优先。 */
+  readonly trajectory?: string
+  /** 结构化站位源数据：落库后保留，供用户再编辑时参考；老数据没有该字段。 */
+  readonly stage?: StageLayout
   readonly finalPrompt?: string
   /** 转场：切/淡入淡出/叠化等。 */
   readonly transition?: string
@@ -327,12 +350,14 @@ export function buildEpisodePlanPrompt(
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
     '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',
     durationRule,
-    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
+    '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
     '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
+    '事实链（不可越界）：本集正文必须逐字保留输入剧本原文，分段与分镜只是给它分层，不改写、不压缩、不补写；角色与场景只能沿用输入中出现的名字，不凭记忆新增。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -414,12 +439,14 @@ export function buildEpisodeExpandPrompt(
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
     '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（服饰、发色、体态等固定短语），一字不改，不许省略或用代词代替。',
     durationRule,
-    '每个分镜尽量同时给出 beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；没有的字段留空数组或空字符串，不要编造。',
+    '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
+    '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
     '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
+    '事实链（不可越界）：本集正文必须逐字保留输入剧本原文，分段与分镜只是给它分层，不改写、不压缩、不补写；角色与场景只能沿用输入中出现的名字，不凭记忆新增。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '输出一个 episodes 数组，里面只有一个对象；该对象同时给顶层 hook / conflict / payoff 与 card，两者值保持一致，card.logline 沿用分集表的一句话梗概。集标题取剧情要点（不要写「第几集」前缀），集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -505,6 +532,21 @@ function readText(value: unknown): string {
 /** 读一个对象数组；非数组按空数组处理。 */
 function readArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
+}
+
+/**
+ * 读结构化站位：只接受对象的五个已知字符串字段，空串跳过。
+ * 模型给了非法类型（字符串/数组）时当作没给，不废掉整镜。
+ */
+function readStage(value: unknown): StageLayout | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const stage: Record<string, string> = {}
+  for (const key of ['anchor', 'side', 'posture', 'facing', 'move'] as const) {
+    const text = readText(record[key])
+    if (text !== '') stage[key] = text
+  }
+  return Object.keys(stage).length === 0 ? undefined : stage as StageLayout
 }
 
 /** 一组可选字符串字段：只收录模型真给了的，空串跳过。 */
@@ -681,6 +723,12 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
                 'shotSize', 'lighting', 'speaker', 'dialogue', 'sound', 'camera', 'blocking', 'finalPrompt',
                 'transition', 'setting', 'time',
               ])
+              // 结构化站位：模型直接给的 blocking 优先（兼容旧口径），否则由 stage 程序拼句。
+              const stage = readStage((draft as Record<string, unknown>).stage)
+              const composed = composeStageText(stage)
+              const blocking = optional.blocking ?? composed.blocking
+              if (blocking !== '') optional.blocking = blocking
+              if (composed.trajectory !== '') optional.trajectory = composed.trajectory
               const timing = reconcileShotTiming(
                 readShotDuration(draft.durationSec, fallbackSec),
                 readBeats(draft.beats),
@@ -698,6 +746,7 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
                 videoPrompt: videoPrompt === '' ? imagePrompt : videoPrompt,
                 durationSec: timing.sec,
                 ...timing.beats === undefined ? {} : { beats: timing.beats },
+                ...stage === undefined ? {} : { stage },
                 ...optional,
                 finalPrompt: optional.finalPrompt ?? '',
               })
@@ -891,6 +940,28 @@ export function splitScriptIntoSegments(
       durationSec: Math.min(60, Math.max(1, estimatedShots * sec)),
     }
   })
+}
+
+/**
+ * 无「第 N 集」标记的剧本：按确认后的分集数把原文切成每集切片。
+ * 用 {@link splitScriptIntoSegments} 的句块均分口径——原文逐字保留，只在句边界切分。
+ * @param script - 完整剧本文本。
+ * @param count - 确认后的集数。
+ * @param titles - 每集标题（来自 AI 分集表，缺省时用「第 N 集」）。
+ * @returns 每集切片，含序号、标题、正文；引号重点留空（无标记剧本没有现成重点行）。
+ */
+export function sliceScriptByOutline(
+  script: string,
+  count: number,
+  titles: readonly string[] = [],
+): readonly { readonly no: number; readonly title: string; readonly script: string; readonly highlights: readonly string[] }[] {
+  const pieces = splitScriptIntoSegments(script, DEFAULT_PLAN_SHOT_SEC, count)
+  return pieces.map((piece, index) => ({
+    no: index + 1,
+    title: titles[index]?.trim() === '' || titles[index] === undefined ? `第 ${index + 1} 集` : titles[index]!.trim(),
+    script: piece.promptText,
+    highlights: [],
+  }))
 }
 
 /**

@@ -5,6 +5,7 @@
  * 同样只存引用，不复制本体。本文件只有纯数据与校验，不碰文件系统。
  */
 import { newWorkbenchId, WORKBENCH_SCHEMA_VERSION, type ResourceKind } from './records.ts'
+import { inferSound, inferSpeaker, inferTrajectory } from './shot-infer.ts'
 
 /** 集内引用的分类：剧集资源库的固定分类 + 未分组。 */
 export type EpisodeRefCategory = ResourceKind | 'ungrouped'
@@ -175,6 +176,23 @@ export interface ShotFrame {
   readonly manualEdited?: boolean
 }
 
+/**
+ * 站位布局：场景相对方位（不是画面左右——机位一换左右就翻）。
+ * 全部可选，剧本没写就留空，程序不编造。
+ */
+export interface StageLayout {
+  /** 站在哪件剧本里出现的物件旁（如「长桌」「门口」）。 */
+  readonly anchor?: string
+  /** 那件东西的哪一侧（如「靠门一侧」「北侧」）。 */
+  readonly side?: string
+  /** 姿态：坐 / 站 / 靠 / 跪。 */
+  readonly posture?: string
+  /** 面朝谁或哪（如「面朝林夏」「朝向门口」）。 */
+  readonly facing?: string
+  /** 镜内走位（如「从桌边起身走向门口」）。 */
+  readonly move?: string
+}
+
 /** 一个分镜镜头。 */
 export interface ShotRecord {
   readonly id: string
@@ -197,6 +215,8 @@ export interface ShotRecord {
   readonly blocking?: string
   /** 角色轨迹：本镜内角色的移动路径（随时间的走位）。 */
   readonly trajectory?: string
+  /** 结构化站位源数据：由它程序拼出 blocking / trajectory，用户手改文本优先；老数据没有该字段。 */
+  readonly stage?: StageLayout
   /** 站位（P2）：角色位置 / 朝向 / 多角色关系，短文本，进最终提示词；旧数据没有该字段。 */
   /** 合成后的最终提示词：由结构化字段 + 逐秒帧 + 两段提示词拼出，界面不再露出，供下游视频节点用。 */
   readonly finalPrompt?: string
@@ -730,6 +750,15 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const camera = normalizeShotMeta(entry.camera, '运镜')
     const blocking = normalizeShotMeta(entry.blocking, '角色站位')
     const trajectory = normalizeShotMeta(entry.trajectory, '角色轨迹')
+    // 结构化站位源数据：只收对象里的五个已知字符串字段，非法类型当作没有。
+    const rawStage = entry.stage
+    const stage: StageLayout | undefined = rawStage !== null && typeof rawStage === 'object' && !Array.isArray(rawStage)
+      ? Object.fromEntries(
+        ['anchor', 'side', 'posture', 'facing', 'move']
+          .map(key => [key, normalizeShotMeta((rawStage as Record<string, unknown>)[key], key)])
+          .filter(([, text]) => (text as string) !== ''),
+      ) as StageLayout
+      : undefined
     const finalPrompt = normalizePromptText(entry.finalPrompt)
     const durationSec = normalizeSegmentDuration(entry.durationSec)
     const frames = normalizeShotFrames(entry.frames, durationSec)
@@ -756,6 +785,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...camera === '' ? {} : { camera },
       ...blocking === '' ? {} : { blocking },
       ...trajectory === '' ? {} : { trajectory },
+      ...stage === undefined || Object.keys(stage).length === 0 ? {} : { stage },
       ...finalPrompt === '' ? {} : { finalPrompt },
       ...frames.length === 0 ? {} : { frames },
       ...framesSource === undefined ? {} : { framesSource },
@@ -863,9 +893,8 @@ export function composeFinalPrompt(shot: FinalPromptSource, labels: FinalPromptL
   append(labels.dialogue, dialogue === '' ? undefined : speaker === '' ? dialogue : `${speaker}：${dialogue}`)
   append(labels.sound, shot.sound)
   append(labels.camera, shot.camera)
-  append(labels.blocking, shot.blocking)
-  append(labels.trajectory, shot.trajectory)
   append(labels.blocking ?? '站位', shot.blocking)
+  append(labels.trajectory ?? '角色轨迹', shot.trajectory)
   append(labels.imagePrompt, shot.imagePrompt)
   append(labels.videoPrompt, shot.videoPrompt)
   if (shot.frames !== undefined && shot.frames.length > 0) {
@@ -902,15 +931,25 @@ export function withGeneratedFinalPrompt<T extends FinalPromptSource>(shot: T): 
 /**
  * 生成路径的字段兜底：模型/旧宿主没给的结构化字段，用确定性规则值补上，再补最终提示词。
  *
- * 只补 `shotSize` / `lighting` / `camera` 三项能安全给的默认值；对白与音效无法凭空编造，
- * 保持空着由用户填。用户或模型已经给的值一律不覆盖；没有变化时返回原对象（幂等）。
- * 客户端在读集与生成结果上做这层兜底，避免旧版宿主返回的对象让属性框全空。
+ * 补法分两类：
+ * - 恒可补的默认口径：shotSize / lighting / camera（中景 / 光影统一 / 镜头运动克制）；
+ * - 有明确文本信号才补：speaker（对白里的「名字：」前缀）、sound（提示词里的雨/夜/火等环境词）、
+ *   trajectory（提示词里的「走向/转身」等动作词）。没有信号就保持空，交给用户填，绝不凭空编造。
+ * 用户或模型已经给的值一律不覆盖；没有变化时返回原对象（幂等）。
  */
 export function withShotFieldFallback<T extends FinalPromptSource>(shot: T): T {
   const hasText = (value: unknown): value is string =>
     typeof value === 'string' && value.trim() !== ''
   const hasFinal = typeof shot.finalPrompt === 'string' && shot.finalPrompt.trim() !== ''
-  if (hasText(shot.shotSize) && hasText(shot.lighting) && hasText(shot.camera) && hasFinal) {
+  const dialogue = typeof shot.dialogue === 'string' ? shot.dialogue : ''
+  const hintText = `${typeof shot.imagePrompt === 'string' ? shot.imagePrompt : ''} ${typeof shot.videoPrompt === 'string' ? shot.videoPrompt : ''}`
+  const inferredSpeaker = inferSpeaker(dialogue)
+  const inferredSound = inferSound(hintText)
+  const inferredTrajectory = inferTrajectory(hintText)
+  if (hasText(shot.shotSize) && hasText(shot.lighting) && hasText(shot.camera) && hasFinal
+    && (hasText(shot.speaker) || inferredSpeaker === undefined)
+    && (hasText(shot.sound) || inferredSound === undefined)
+    && (hasText(shot.trajectory) || inferredTrajectory === undefined)) {
     return shot
   }
   const filled: FinalPromptSource = {
@@ -918,6 +957,9 @@ export function withShotFieldFallback<T extends FinalPromptSource>(shot: T): T {
     shotSize: hasText(shot.shotSize) ? shot.shotSize : '中景',
     lighting: hasText(shot.lighting) ? shot.lighting : '光影统一',
     camera: hasText(shot.camera) ? shot.camera : '镜头运动克制，画面连贯',
+    ...!hasText(shot.speaker) && inferredSpeaker !== undefined ? { speaker: inferredSpeaker } : {},
+    ...!hasText(shot.sound) && inferredSound !== undefined ? { sound: inferredSound } : {},
+    ...!hasText(shot.trajectory) && inferredTrajectory !== undefined ? { trajectory: inferredTrajectory } : {},
   }
   return withGeneratedFinalPrompt(filled) as T
 }

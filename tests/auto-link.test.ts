@@ -90,3 +90,51 @@ describe('生成分镜时预填无歧义引用', () => {
     ])
   })
 })
+
+describe('段落显式实体名挂引用（场景/服装不漏）', () => {
+  const projectResources = () => [
+    resource('r-role', '白玉堂'),
+    resource('r-scene', '陷空岛石屋', { kind: 'scene' }),
+    resource('r-costume', '白玉堂·锦毛鼠夜行装', { kind: 'costume', note: '穿着者=白玉堂；夜行装' }),
+    resource('r-prop', '巨阙剑', { kind: 'prop' }),
+  ]
+
+  it('出场角色与地点按名称精确挂上，即使提示词里只写了描述词', () => {
+    const refs = autoLinkResourceRefs(
+      '内景，日，中近景，怒目圆瞪，抬手指前方', projectResources(), [],
+      { characters: ['白玉堂'], location: '陷空岛石屋' },
+    )
+    expect(refs.map(ref => ref.id)).toEqual(['r-role', 'r-scene', 'r-costume'])
+    expect(refs.map(ref => ref.order)).toEqual([1, 2, 3])
+  })
+
+  it('服装按穿着者带出：命中角色就挂他的衣服，不串到别人', () => {
+    const resources = [
+      ...projectResources(),
+      resource('r-costume2', '展昭·御前官袍', { kind: 'costume', note: '穿着者=展昭；官袍' }),
+    ]
+    const refs = autoLinkResourceRefs('白玉堂出场', resources, [], { characters: ['白玉堂'] })
+    const ids = refs.map(ref => ref.id)
+    expect(ids).toContain('r-costume')
+    expect(ids).not.toContain('r-costume2')
+  })
+
+  it('同名冲突的名字不自动挑，避免挂错角色', () => {
+    const resources = [
+      resource('r1', '白玉堂'),
+      resource('r2', '白玉堂', { note: '第一版定妆' }),
+    ]
+    const refs = autoLinkResourceRefs('出场', resources, [], { characters: ['白玉堂'] })
+    expect(refs).toEqual([])
+  })
+
+  it('没给 hints 时行为与旧版完全一致，老镜头不受影响', () => {
+    expect(autoLinkResourceRefs('林夏走进雨夜街道', [
+      resource('r1', '林夏'),
+      resource('r2', '雨夜街道', { kind: 'scene' }),
+    ])).toEqual([
+      { kind: 'resource', id: 'r1', order: 1 },
+      { kind: 'resource', id: 'r2', order: 2 },
+    ])
+  })
+})

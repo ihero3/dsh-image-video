@@ -756,6 +756,9 @@ export interface GenerationJobView {
   readonly projectId: string
   readonly scriptHash: string
   readonly status: 'preparing' | 'running' | 'reviewing' | 'completed' | 'cancelled'
+  /** 建任务时锁定的文本模型：逐集生成与断点续跑都用它。 */
+  readonly provider?: string
+  readonly model?: string
   readonly slices: readonly { readonly no: number; readonly title: string }[]
   readonly items: readonly {
     readonly no: number
@@ -765,6 +768,8 @@ export interface GenerationJobView {
     readonly attempts: number
   }[]
   readonly review?: readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[]
+  /** 建任务时全局富化的非致命警告，前端如实显示但不阻断逐集生成。 */
+  readonly warnings?: readonly string[]
 }
 
 /** 批量任务输入：剧本由界面整本传入，宿主按标记切片。 */
@@ -774,6 +779,10 @@ export interface GenerationJobInput {
   readonly provider?: string
   readonly model?: string
   readonly skillId?: string
+  /** 当前选中的集：宿主只在它是空壳时才把第一集填进去，避免留下无用的「第0集」。 */
+  readonly episodeId?: string
+  /** 已确认的分集表（无「第 N 集」标记时由 AI 分集得到）；宿主按它切正文，不再依赖标记。 */
+  readonly outlines?: readonly { readonly title: string }[]
 }
 
 /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数。 */
@@ -1219,7 +1228,7 @@ export interface WorkbenchApi {
   splitEpisode: (input: SplitEpisodeInput) => Promise<SplitEpisodeResult>
   /** 生成剧本结构：剧本/创意 → 集 → 分段 → 分镜（追加落库，不覆盖已有内容）。 */
   generateEpisodes: (input: GenerateEpisodesInput, signal?: AbortSignal) => Promise<GenerateEpisodesResult>
-  /** 两阶段批量生成：建任务（切片，不调模型）。 */
+  /** 两阶段批量生成：建任务（切片 + 限时富化）。signal 用于取消超时前的富化等待。 */
   startGenerationJob: (input: GenerationJobInput) => Promise<GenerationJobView>
   /** 跑一集，完成立即落库；前端逐集调用直到没有 pending/failed。 */
   runGenerationJobStep: (input: { readonly jobId: string; readonly provider?: string; readonly model?: string; readonly retryNo?: number }, signal?: AbortSignal) => Promise<GenerationJobView['items'][number]>

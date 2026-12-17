@@ -134,7 +134,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-role-card-fields>.iv-sb-field{min-width:0}
 .iv .iv-blocking-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .iv .iv-seg-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
-.iv .iv-seg-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,28%,300px)}
+.iv .iv-seg-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,32%,420px)}
 .iv .iv-seg-ref-side{display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:0}
 .iv .iv-seg-prompt-row .iv-ref-pop{margin-left:0;align-self:start}
 .iv .iv-seg-refs-block{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -143,7 +143,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-seg-ref-side .iv-seg-refs-block{width:100%}
 .iv .iv-seg-ref-side .iv-ref-list{margin-top:0;max-height:200px}
 .iv .iv-shot-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
-.iv .iv-shot-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,28%,300px)}
+.iv .iv-shot-prompt-row--with-refs{grid-template-columns:minmax(0,1fr) clamp(180px,32%,420px)}
 .iv .iv-shot-prompt-main{display:flex;flex-direction:column;gap:4px;min-width:0}
 /* 提示词 label 不能被 .iv-sb-field 的 flex:1 1 150px 在高度轴上撑开：输入框与模型行之间会留一大片空白 */
 .iv .iv-shot-prompt-main>.iv-sb-field{flex:0 0 auto}
@@ -199,6 +199,8 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-empty strong{font-size:16px;font-weight:600;color:var(--iv-tx)}
 .iv .iv-empty-tile{width:40px;height:40px;background:var(--iv-acc-soft);border:1px solid var(--iv-line)}
 .iv .iv-chip{height:24px;padding:0 10px;font-size:12px;border-radius:999px}
+/* 建议引用 chip 在窄列里必须能折行，否则中文逐字竖排溢出 */
+.iv .iv-ref-suggest .iv-chip{white-space:normal;height:auto;min-width:0;max-width:100%;padding:2px 8px;line-height:1.4;text-align:left;border-radius:8px}
 .iv .iv-badge{height:22px;padding:0 9px;font-size:11px;border-radius:999px}
 .iv .iv-notice{padding:10px 12px;border-radius:10px;gap:10px;font-size:12.5px}
 .iv .iv-flow,.iv .iv-node{border-radius:12px}

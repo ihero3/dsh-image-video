@@ -12,6 +12,7 @@ import { Icon } from '../icons.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import { SkillTokenSelect, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import { ShotRefSuggestions } from './ShotRefSuggestions.tsx'
+import { suggestResourceLinks } from '../../workbench/auto-link.ts'
 import { bytesToBase64 } from '../script-import-shared.ts'
 import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
@@ -2224,7 +2225,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                       </button>
                     </span>
                   </div>
-                    <div className={`iv-shot-prompt-row${shot.refs.length > 0 ? ' iv-shot-prompt-row--with-refs' : ''}`}>
+                    <div className={`iv-shot-prompt-row${shot.refs.length > 0 || suggestResourceLinks(`${shot.imagePrompt} ${shot.videoPrompt} ${shot.finalPrompt ?? ''}`, resources, shot.refs).length > 0 ? ' iv-shot-prompt-row--with-refs' : ''}`}>
                       <div className="iv-shot-prompt-main">
                       {shotCollapsed
                         ? <div className="iv-seg-peek" data-shot-preview={shot.id}>{shot.imagePrompt || shot.videoPrompt || t('segmentPromptPlaceholder')}</div>

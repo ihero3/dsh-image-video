@@ -139,7 +139,7 @@ import {
   type EpisodePlanRequest, type EpisodePlanShot, MAX_PLAN_EPISODES,
   autoCountsForScript, buildEpisodeExpandPrompt, buildOutlinePrompt,
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
-  type EpisodeOutlineItem,
+  sliceScriptByOutline, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
 import { highlightsRule, isHighlightClaimed, missingParagraphs, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import {
@@ -1200,7 +1200,10 @@ async function draftEpisodePlan(
   const llm = deps.llm
   // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
   if (choice === undefined || llm === undefined) {
-    throw new Error('请先配置文本模型，再生成剧本')
+    // 区分两种原因：载荷没带模型（前端/任务没传）与宿主没装配文本模型服务。
+    throw new Error(choice === undefined
+      ? '请先配置文本模型，再生成剧本（生成请求未携带模型）'
+      : '请先配置文本模型，再生成剧本（宿主未提供文本模型服务）')
   }
   // 制作技能正文注入生成剧本提示词；同一条链路只在入口解析一次，避免跳过原因重复上报。
   const base = skillStack ?? await resolveProductionSkillStack(deps, payload, warnings ?? [])
@@ -1232,7 +1235,18 @@ async function draftEpisodePlan(
       .join('')
   }
   try {
-    const slices = sliceScriptByEpisodes(request.script)
+    // 逐集队列的单集锁：payload 带了 lockedEpisode 时，本集边界已由建任务阶段定死，
+    // 只构造一个切片走「有标记」路径。绝不能交给下面的无标记分支让模型重新分集。
+    const lockedNoRaw = (payload as Record<string, unknown>).lockedEpisode
+    const lockedNo = typeof lockedNoRaw === 'number' && Number.isFinite(lockedNoRaw) && lockedNoRaw >= 1 ? lockedNoRaw : undefined
+    const lockedTitle = optionalText(payload, 'lockedTitle') ?? ''
+    const lockedSlice = lockedNo === undefined ? undefined : [{
+      no: lockedNo,
+      title: lockedTitle,
+      script: request.script,
+      highlights: [...new Set([...request.script.matchAll(/[“「"]([^”」"]{2,60})[”」"]/gu)].map(m => (m[1] ?? '').trim()).filter(t => t !== ''))],
+    }]
+    const slices = lockedSlice ?? sliceScriptByEpisodes(request.script)
     if (slices !== undefined) {
       // 有「第 N 集」标记：代码已确定分集，逐集各发一次小调用。
       // 模型只处理本集切片，输出量小；重点清单随提示词下发，要求逐条认领。
@@ -1286,10 +1300,9 @@ async function draftEpisodePlan(
           if (missing.length > 0) {
             warnings?.push(`第 ${slice.no} 集模型正文漏了 ${missing.length} 段，已用原文覆盖补齐`)
           }
-          return claimHighlights(withOriginal, slice.highlights, warnings, slice.no)
           // 重点认领校验：原文引号内容若在解析结果里整体缺席，追加到本集正文并留痕，
           // 保证「留诗」这类关键句不会被模型改写时顺手丢掉。允许改写措辞，按关键词覆盖判定。
-          const claimed = claimHighlights(episode, slice.highlights, warnings, slice.no)
+          const claimed = claimHighlights(withOriginal, slice.highlights, warnings, slice.no)
           warnTargetDeviation(claimed, targetSec, warnings, `第 ${slice.no} 集`)
           return claimed
         } catch (error) {
@@ -1394,15 +1407,39 @@ function scriptFingerprint(script: string): string {
 async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Promise<GenerationJob> {
   const projectId = text(payload, 'projectId')
   const script = text(payload, 'script')
-  const slices = sliceScriptByEpisodes(script)
+  // 有「第 N 集」标记走代码切片；无标记时用 AI 确认过的分集表按句边界切原文。
+  const marked = sliceScriptByEpisodes(script)
+  const outlines = field(payload, 'outlines')
+  const slices = marked !== undefined && marked.length >= 2
+    ? marked
+    : Array.isArray(outlines) && outlines.length >= 2
+      ? sliceScriptByOutline(script, outlines.length, outlines.map(item =>
+        typeof item === 'object' && item !== null && typeof (item as { title?: unknown }).title === 'string'
+          ? (item as { title: string }).title : ''))
+      : undefined
   if (slices === undefined || slices.length < 2) {
-    throw new Error('批量生成需要至少两个「第 N 集」标记')
+    throw new Error('批量生成需要至少两个「第 N 集」标记，或一份确认过的分集表')
   }
-  const fingerprint = scriptFingerprint(script)
+  const fingerprint = scriptFingerprint(`${script}|${slices.map(slice => slice.no + slice.title).join(',')}`)
   const existing = await deps.store.findActiveGenerationJob(projectId, fingerprint)
   if (existing !== undefined) return existing
   const stamp = new Date().toISOString()
   const chosenSkill = optionalText(payload, 'skillId')
+  const chosenProvider = optionalText(payload, 'provider')
+  const chosenModel = optionalText(payload, 'model')
+  // 复用当前选中的空集：只有它确实空（无正文、无分段）才让第一集填进去，
+  // 避免项目里一直挂着一个没用的「第 0 集」。非空集绝不复用，防止覆盖用户已填内容。
+  const selectedEpisodeId = optionalText(payload, 'episodeId')
+  let reusableEpisodeId: string | undefined
+  if (selectedEpisodeId !== undefined && selectedEpisodeId !== '') {
+    const selected = await deps.store.getEpisode(selectedEpisodeId)
+    if (selected !== undefined && selected.projectId === projectId
+      && selected.script.text.trim() === '' && selected.segments.length === 0) {
+      reusableEpisodeId = selected.id
+    }
+  }
+  // 资产富化不放在建任务里——它要打多次模型，同步等会拖垮 jobs/start（前端 Failed to fetch）。
+  // 改由前端在队列全部完成后单独调 episodes/enrich-assets，那时集已落库、资源照样能建齐。
   const job: GenerationJob = {
     schemaVersion: WORKBENCH_SCHEMA_VERSION,
     id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -1412,6 +1449,9 @@ async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Pro
     scriptHash: fingerprint,
     status: 'running',
     ...chosenSkill === undefined || chosenSkill === '' ? {} : { skillId: chosenSkill },
+    ...chosenProvider === undefined || chosenProvider === '' ? {} : { provider: chosenProvider },
+    ...chosenModel === undefined || chosenModel === '' ? {} : { model: chosenModel },
+    ...reusableEpisodeId === undefined ? {} : { targetEpisodeId: reusableEpisodeId },
     slices: slices.map(slice => ({
       no: slice.no, title: slice.title, script: slice.script, highlights: slice.highlights,
     })),
@@ -1450,10 +1490,29 @@ async function runGenerationJobStep(
 
   await mark({ status: 'running', attempts: next.attempts + 1 })
   try {
+    // 文本模型必须从 job 里取：step 的 payload 只有 jobId/retryNo，不带模型，
+    // 之前这里漏传导致每集都报「请先配置文本模型」。step 显式传的模型优先兜底。
+    const rawPayload = payload as Record<string, unknown>
+    const stepProvider = optionalText(rawPayload, 'provider') ?? job.provider
+    const stepModel = optionalText(rawPayload, 'model') ?? job.model
     const singlePayload = {
-      ...(payload as Record<string, unknown>),
+      ...rawPayload,
+      // projectId 必须从 job 补：前端 step 只传 jobId/retryNo，
+      // 少了它 draft/落库的 payload 校验会报「projectId must be a non-empty string」。
+      projectId: job.projectId,
+      ...stepProvider === undefined ? {} : { provider: stepProvider },
+      ...stepModel === undefined ? {} : { model: stepModel },
       script: slice.script,
-      ...next.episodeId === undefined ? {} : { episodeId: next.episodeId },
+      // 逐集生成锁：告诉 draft 这就是确定的第 N 集（标题来自原文标记），
+      // 不许再让模型自由分集、改标题——否则 5 集会被模型重拆成别的内容。
+      lockedEpisode: slice.no,
+      lockedTitle: slice.title,
+      ...job.skillId === undefined ? {} : { skillId: job.skillId },
+      // 第一集复用建任务时选中的空集（就地填成第一集，不给「第0集」留位置）；
+      // 重试时以该集已记的 episodeId 为准；其余集照旧新建。
+      ...next.episodeId !== undefined ? { episodeId: next.episodeId }
+        : job.targetEpisodeId !== undefined && next.no === job.slices[0]?.no
+          ? { episodeId: job.targetEpisodeId } : {},
     }
     const warnings: string[] = []
     const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
@@ -1791,6 +1850,10 @@ async function materializeEpisodePlan(
 ): Promise<EpisodeRecord[]> {
   const projectId = text(payload, 'projectId')
   let targetId = optionalText(payload, 'episodeId')
+  // 逐集队列：本集来自原文的集号（1 起），标题编号用它而不是本次 plan 的下标，
+  // 否则每次只落一集时 index 恒为 0，所有集都会被写成「第一集」。
+  const lockedRaw = (payload as Record<string, unknown>).lockedEpisode
+  const lockedNo = typeof lockedRaw === 'number' && Number.isFinite(lockedRaw) && lockedRaw >= 1 ? lockedRaw : undefined
   const imageModel = optionalText(payload, 'imageModel')
   const videoModel = optionalText(payload, 'videoModel')
   const skillIds = skillStack?.skills.map(skill => skill.id) ?? []
@@ -1836,7 +1899,7 @@ async function materializeEpisodePlan(
             paywall: entry.card.paywall,
           })
         episode = await deps.store.updateEpisode(episode.id, {
-          title: titleWithEpisodeNumber(entry.title, index),
+          title: titleWithEpisodeNumber(entry.title, lockedNo === undefined ? index : lockedNo - 1),
           ...skeletonParts.length === 0 ? {} : { remark: skeletonParts.join('\n') },
           ...card === undefined ? {} : { card },
         })
@@ -1857,7 +1920,16 @@ async function materializeEpisodePlan(
             segmentId: saved.id,
             ...skillFields,
             shots: segment.shots.map((shot, index) => {
-              const defaults = prepareShotDefaults(`${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot)
+              // 段落显式实体名（出场角色 / 地点）按名称精确挂引用：这些名字和富化资源同源，
+              // 比在提示词文本里找字符串可靠，场景/服装这类描述词才不会漏。
+              const hints = {
+                ...segment.charactersPresent === undefined ? {} : { characters: segment.charactersPresent },
+                ...segment.sceneHeading?.location === undefined || segment.sceneHeading.location.trim() === ''
+                  ? {} : { location: segment.sceneHeading.location },
+              }
+              const defaults = prepareShotDefaults(
+                `${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot, hints,
+              )
               const speech = splitGeneratedDialogue(shot.speaker, shot.dialogue)
               // 生成落库即补齐兜底字段与最终提示词：否则客户端收尾补全会对每张分镜表各发一次
               // storyboards/save，几百张并发回写把宿主堆吃满（见 store.save 注释）。
@@ -1876,6 +1948,8 @@ async function materializeEpisodePlan(
                 ...shot.sound === undefined ? {} : { sound: shot.sound },
                 ...shot.camera === undefined ? {} : { camera: shot.camera },
                 ...shot.blocking === undefined ? {} : { blocking: shot.blocking },
+                ...shot.trajectory === undefined ? {} : { trajectory: shot.trajectory },
+                ...shot.stage === undefined ? {} : { stage: shot.stage },
                 ...shot.finalPrompt === undefined ? {} : { finalPrompt: shot.finalPrompt },
               })
             }),
@@ -1908,8 +1982,8 @@ function readExtractCategory(payload: unknown): ExtractCategory {
 /** 生成剧本后可自动富化的资产分区：角色 / 场景 / 服装 / 道具。 */
 const ENRICH_CATEGORIES: readonly ExtractCategory[] = ['role', 'scene', 'costume', 'prop']
 
-/** 富化时同时发起的模型调用上限：既压缩总耗时，又不至于打爆服务商限流。 */
-const ENRICH_CONCURRENCY = 4
+/** 富化时同时发起的模型调用上限：降到 2，避免并发打爆服务商限流返回空（曾导致角色/道具提取失败）。 */
+const ENRICH_CONCURRENCY = 2
 
 /** 提取分区 → 资源种类（服装归 costume，其余同名）。 */
 function enrichResourceKind(category: ExtractCategory): ResourceKind {
@@ -2014,7 +2088,15 @@ async function createEpisodeAssetsFromScript(
       else warnings.push(`「${entry.item.name}」提示词生成失败：${messageOf(result.error)}`)
       // 二次定妆提示词失败或为空时，用第一次提取已拿到的说明兜底——零 token，
       // 且保证资源不因二次生成失败而丢掉描述（角色卡默认值/提示词就取自这个 note）。
-      const note = prompt.trim() === '' ? entry.item.note : prompt
+      let note = prompt.trim() === '' ? entry.item.note : prompt
+      // 服装的穿着者标记必须保留：generatePromptText 把 note 当"剧本线索"重写，
+      // 不保证保留「穿着者=X」，而 auto-link 正是靠这个标记按角色自动挂引用。
+      if (entry.kind === 'costume') {
+        const wearer = /穿着者\s*[=：:]\s*([^\r\n,，、；;]+)/.exec(entry.item.note)?.[1]?.trim() ?? ''
+        if (wearer !== '' && !note.includes(`穿着者=${wearer}`)) {
+          note = `穿着者=${wearer}；${note}`
+        }
+      }
       const resource = await deps.store.createResource({
         projectId,
         kind: entry.kind,
@@ -2078,9 +2160,17 @@ async function enrichEpisodeAssets(
   await deps.store.batch(async () => {
     for (const episode of episodes) {
       for (const storyboard of episode.storyboards) {
+        // 从分镜表所属段落取显式实体名，和首次落库同一口径：出场角色/地点按名称挂，
+        // 服装按穿着者带出。队列完成后才富化的资源照样能靠这条通道补上引用。
+        const segment = episode.segments.find(item => item.id === storyboard.segmentId)
+        const hints = segment === undefined ? undefined : {
+          ...segment.charactersPresent === undefined ? {} : { characters: segment.charactersPresent },
+          ...segment.sceneHeading?.location === undefined || segment.sceneHeading.location.trim() === ''
+            ? {} : { location: segment.sceneHeading.location },
+        }
         let changed = false
         const shots = storyboard.shots.map(shot => {
-          const added = autoLinkResourceRefs(shotDefaultText(shot), all, shot.refs)
+          const added = autoLinkResourceRefs(shotDefaultText(shot), all, shot.refs, hints)
           if (added.length === 0) return shot
           changed = true
           linkedShots += 1
@@ -2139,25 +2229,74 @@ async function extractEntities(
   const extra = [optionalText(payload, 'instructions'), skill.prompt]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join('\n')
-  const prepared = await llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: ENTITY_EXTRACT_MAX_TOKENS },
+  // 并发富化时模型端偶发返回空 / 非 JSON（限流最常见），一次失败就丢一类资产太可惜。
+  // 重试 1 次；仍失败才把错误交回调用方记 warning，并且错误带上模型返回片段便于定位。
+  const prompt = buildExtractPrompt(script, category, extra)
+  const raw = await callTextWithRetry(
+    deps, choice, prompt,
+    { maxTokens: ENTITY_EXTRACT_MAX_TOKENS, system: undefined },
     signal,
   )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({
-      content: [{ type: 'text', text: buildExtractPrompt(script, category, extra) }],
-      source: { kind: 'user' },
-    })],
-    ...signal === undefined ? {} : { signal },
+  return { items: parseExtractItems(raw, category), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
+}
+
+/** 给耗时任务加总时限：超时就 reject，绝不让一个 RPC 请求无限挂着。 */
+export function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label}超时（${Math.round(ms / 1000)} 秒），已跳过`)), ms)
+    task.then(
+      value => { clearTimeout(timer); resolve(value) },
+      error => { clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
+/**
+ * 文本模型调用 + 一次重试。失败信息带上模型返回的前 120 字，
+ * 让「模型返回的结构里没有条目」这类错误能看出是限流空返回还是格式跑偏。
+ */
+async function callTextWithRetry(
+  deps: WorkbenchRpcDeps,
+  choice: { provider: string; model: string },
+  prompt: string,
+  opts: { maxTokens: number; system?: string },
+  signal?: AbortSignal,
+): Promise<string> {
+  let lastError = ''
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted === true) throw new DOMException('Aborted', 'AbortError')
+    try {
+      const prepared = await deps.llm!.prepareCall(
+        { provider: choice.provider, model: choice.model, maxTokens: opts.maxTokens },
+        signal,
+      )
+      const options: GenerateOptions = {
+        ...prepared.config,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: prompt }],
+          source: { kind: 'user' },
+        })],
+        ...opts.system === undefined ? {} : { system: opts.system },
+        ...signal === undefined ? {} : { signal },
+      }
+      const assembler = new BlockAssembler()
+      for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+      const text = assembler.blocks()
+        .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+        .map(block => block.text)
+        .join('\n')
+        .trim()
+      if (text !== '') return text
+      lastError = '模型返回空内容'
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    }
+    // 退避一小段再重试；被取消就不再等
+    if (attempt === 0 && (signal === undefined || !signal.aborted)) {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
   }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const raw = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('\n')
-  return { items: parseExtractItems(raw), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
+  throw new Error(`${lastError}（重试 1 次仍失败；请稍后重试或换文本模型）`)
 }
 
 /** 提示词生成的输出上限：一段定妆描述远低于该预算。 */
@@ -2206,27 +2345,11 @@ async function generatePromptText(
     instructions === '' ? '' : `额外要求：${instructions}`,
     skill.prompt ?? '',
   ].filter(part => part.trim() !== '').join('\n')
-  const prepared = await llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: PROMPT_WRITE_MAX_TOKENS },
+  const text = await callTextWithRetry(
+    deps, choice, brief,
+    { maxTokens: PROMPT_WRITE_MAX_TOKENS, system: PROMPT_WRITE_SYSTEM },
     signal,
   )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({
-      content: [{ type: 'text', text: brief }],
-      source: { kind: 'user' },
-    })],
-    system: PROMPT_WRITE_SYSTEM,
-    ...signal === undefined ? {} : { signal },
-  }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const text = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('')
-    .trim()
-  if (text === '') throw new Error('模型没有返回提示词结果')
   return { text, ...stack === undefined || stack.warnings.length === 0 ? {} : { warnings: stack.warnings } }
 }
 

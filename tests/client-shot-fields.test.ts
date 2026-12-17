@@ -92,6 +92,9 @@ describe('客户端分镜字段兜底', () => {
         shot.lighting = '暖光'
         shot.camera = '固定机位'
         shot.finalPrompt = '已生成'
+        // 新兜底会从提示词推断 sound/trajectory；显式给值才算真正齐全，不该写回
+        shot.sound = '环境音'
+        shot.trajectory = '无'
         return { ok: true, value: { episodes: [episode] } }
       }
       return undefined

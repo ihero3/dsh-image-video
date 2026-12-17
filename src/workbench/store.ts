@@ -1323,12 +1323,17 @@ export class WorkbenchStore {
     return document.generationJobs.find(job => job.id === jobId)
   }
 
-  /** 按剧本哈希找未完成的任务，用于幂等判定。 */
+  /**
+   * 按剧本哈希找可续跑的任务，用于幂等判定。
+   * 全部集失败的任务不算「可续跑」：它只会让下次点生成时拿回一堆旧错误，
+   * 而新一次生成应建新任务。有 pending / running 或成功集的任务才复用。
+   */
   async findActiveGenerationJob(projectId: string, scriptHash: string): Promise<GenerationJob | undefined> {
     const document = await this.load()
     return document.generationJobs.find(job => job.projectId === projectId
       && job.scriptHash === scriptHash
-      && job.status !== 'cancelled')
+      && job.status !== 'cancelled'
+      && job.items.some(item => item.status !== 'failed'))
   }
 
   /** 新建或整体替换一条任务（状态更新走这个，简单可靠）。 */

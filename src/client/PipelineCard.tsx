@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GenerationJobView, TextModelOption, WorkbenchApi } from './api.ts'
 import type { EpisodeRecord } from '../workbench/episodes.ts'
 import {
-  MAX_EPISODE_TARGET_SEC, MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS, autoCountsForScript,
+  MAX_EPISODE_TARGET_SEC, MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS ,
 } from '../workbench/episode-plan.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
@@ -38,8 +38,15 @@ export interface PipelineCardProps {
    * 外层按「下一步」传 `primary`，其余传 `soft`。缺省 `primary`（单独渲染时保持原样）。
    */
   readonly emphasis?: 'primary' | 'soft'
-  /** 生成后把受影响的集交回外层：刷新集列表并选中最先新建的一集。 */
-  readonly onEpisodesGenerated?: (episodes: readonly EpisodeRecord[]) => void | Promise<void>
+  /**
+   * 生成后把集交回外层刷新列表。
+   * - 逐集落库的中途刷新传 `selectFirst:false`：只更新列表，不把用户正在审核的集切走。
+   * - 全部完成时传新生成的集（不带选项）：外层选中第一集并跳到下一步。
+   */
+  readonly onEpisodesGenerated?: (
+    episodes: readonly EpisodeRecord[],
+    options?: { readonly selectFirst?: boolean; readonly jump?: boolean },
+  ) => void | Promise<void>
   /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
   readonly onNeedAuth?: () => boolean
 }
@@ -69,18 +76,10 @@ export function PipelineCard(props: PipelineCardProps) {
   const [generatingScript, setGeneratingScript] = useState(false)
   /** 取消生成：宿主 RPC 已透传 AbortSignal，这里只负责把信号递下去。 */
   const generateAbort = useRef<AbortController | undefined>(undefined)
-  const [generateElapsedSec, setGenerateElapsedSec] = useState(0)
   /** 批量生成：任务进度（一集完成即更新），失败集可单独重放。 */
   const [batchJob, setBatchJob] = useState<GenerationJobView | undefined>(undefined)
   const [batchRunning, setBatchRunning] = useState(false)
   const [batchReview, setBatchReview] = useState<readonly { no: number; passed: boolean; issues: readonly string[] }[]>([])
-  useEffect(() => {
-    if (!generatingScript) return
-    const started = Date.now()
-    setGenerateElapsedSec(0)
-    const timer = setInterval(() => { setGenerateElapsedSec(Math.floor((Date.now() - started) / 1000)) }, 1000)
-    return () => { clearInterval(timer) }
-  }, [generatingScript])
   /** 制作技能：1 主 + ≤2 增强；旧 `pipelineSkillId` 保留为单技能回落。 */
   const [skillId, setSkillId] = useWorkbenchField(api, 'pipelineSkillId')
   const [rawSkillIds, setSkillIds] = useWorkbenchField(api, 'pipelineSkillIds')
@@ -118,20 +117,14 @@ export function PipelineCard(props: PipelineCardProps) {
         const rows = await api.listSkills('production', true)
         if (stale) return
         setSkills(rows)
-        // 默认选中内置制作技能；用户可在下拉里改成别的技能。
-        if (skillIds.length === 0 && skillId === '') {
-          const builtin = rows.find(row => row.id === 'builtin-production-short-drama')
-          if (builtin !== undefined) {
-            setSkillIds([builtin.id])
-            setSkillId(builtin.id)
-          }
-        }
+        // 默认不选制作技能：宿主会按环节自动注入拆分好的 stage 技能（规划师/调度师等）。
+        // 用户在这里选的技能是「额外叠加」，选了就以用户为准，宿主不再自动注入。
       } catch {
-        // 技能库拿不到时剧本照常生成，只是没有技能增强
+        // 技能库拿不到时剧本照常生成，宿主仍会按环节注入内置 stage 技能
       }
     })()
     return () => { stale = true }
-  }, [api, skillId, skillIds.length, setSkillId, setSkillIds])
+  }, [api])
   /** 一次性操作反馈（生成）。 */
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -161,103 +154,54 @@ export function PipelineCard(props: PipelineCardProps) {
     return Number.isFinite(value) && value >= 1 ? Math.min(max, Math.round(value)) : 'auto'
   }
 
-  /**
-   * 三级数量解析：手填字段照用；「自动」字段按剧本文字长度推算，选了文本模型则让模型推荐。
-   *
-   * 关键：没有文本模型（默认「只用规则」）时不再固定回落 1 集——按字数算出足够的集数，
-   * 这样 29 万字的整本剧本也能拆成多集生成，而不是因「一集正文超限」整批失败。
-   * 模型推荐失败同样回落到按字数推算；模型给的值也会和字数安全线取较大值，防止小集数装不下。
-   */
-  const resolveCounts = async (): Promise<{ episodes: number, segments: number, shots: number }> => {
-    // 字数推算结果：所有「自动」项的可靠基线（无模型 / 模型失败时的回落）。
-    const byLength = autoCountsForScript(cleanScript)
-    const manual = {
-      episodes: planEpisodes === 'auto' ? byLength.episodes : planEpisodes,
-      segments: planSegments === 'auto' ? byLength.segments : planSegments,
-      shots: planShots === 'auto' ? byLength.shots : planShots,
-    }
-    if (planEpisodes !== 'auto' && planSegments !== 'auto' && planShots !== 'auto') return manual
-    if (selectedModel === undefined) return manual
-    try {
-      const suggested = await api.suggestEpisodeCounts({
-        script: cleanScript,
-        brief: cleanScript,
-        provider: selectedModel.provider,
-        model: selectedModel.model,
-      })
-      return {
-        // 模型可以给更多集，但不能少于字数安全线，否则长剧本依旧装不下
-        episodes: planEpisodes === 'auto'
-          ? Math.max(byLength.episodes, Math.min(MAX_PLAN_EPISODES, suggested.episodes)) : manual.episodes,
-        segments: planSegments === 'auto'
-          ? Math.max(1, Math.min(MAX_PLAN_SEGMENTS, suggested.segments)) : manual.segments,
-        shots: planShots === 'auto'
-          ? Math.max(1, Math.min(MAX_PLAN_SHOTS, suggested.shots)) : manual.shots,
-      }
-    } catch {
-      // 推荐失败不阻塞生成：自动项按字数推算，手填项照旧
-      return manual
-    }
-  }
 
   /**
    * 把剧本写成集 → 分段 → 分镜并落库。
    * 剧本框是唯一入口：写整段剧本，或只写一句话创意（选了文本模型时由模型补全）。
    */
   const generateScript = async (): Promise<void> => {
-    // 已移除「无模型走规则」：没有可用文本模型就弹出登录框。
+    // 无模型弹登录；无项目/无正文直接报错。
     if (textModels.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '') { setError(t('pipelineGenerateNeedsSource')); return }
-    const controller = new AbortController()
-    generateAbort.current = controller
-    setGeneratingScript(true); setError(undefined); setNotice(undefined)
-    try {
-      const counts = await resolveCounts()
-      // 自动模式：只把字数安全线作为集数下限交给模型，段数/镜数/每镜时长由生成剧本的模型按剧情决定。
-      // 手动模式：照用户填的数字传，模型不得覆盖。
-      // 单集目标时长单独传：它约束的是「这一集多长」，不锁集 / 段数量，镜数由宿主按时长反推。
-      const allAuto = planEpisodes === 'auto' && planSegments === 'auto' && planShots === 'auto'
-      const targetSec = planTargetSec === 'auto' ? undefined : planTargetSec
-      const planPayload = allAuto
-        ? {
-          minEpisodes: counts.episodes,
-          ...targetSec === undefined ? {} : { episodeTargetSec: targetSec },
-        }
-        : {
-          ...planEpisodes === 'auto' ? {} : { episodes: planEpisodes },
-          ...planSegments === 'auto' ? {} : { segments: planSegments },
-          ...planShots === 'auto' ? {} : { shots: planShots },
-          ...targetSec === undefined ? {} : { episodeTargetSec: targetSec },
-        }
-      const result = await api.generateEpisodes({
-        projectId,
-        ...props.episodeId === undefined || props.episodeId === '' ? {} : { episodeId: props.episodeId },
-        script: cleanScript,
-        ...selectedModel === undefined ? {} : { provider: selectedModel.provider, model: selectedModel.model },
-        ...planPayload,
-        ...skillIds.length > 0 ? { skillId: skillIds[0]!, skillIds } : skillId === '' ? {} : { skillId },
-      }, controller.signal)
-      await props.onEpisodesGenerated?.(result.episodes)
-      // 先报成功集数，让"生成了几集"一眼可见（此前用户看到 Failed to fetch 以为整批失败，
-      // 其实 5 集已落库，只是收尾补全报错）。再附上 warnings，都是提示不阻断。
-      const summary = `已生成 ${result.episodes.length} 集`
-      const extra = result.warnings ?? []
-      setNotice([summary, ...extra].join('；'))
-    } catch (cause) {
-      if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
-      else setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      generateAbort.current = undefined
+    setError(undefined); setNotice(undefined)
+    // 单一按钮统一走队列：有「第 N 集」标记直接按标记建任务；无标记先让 AI 分集，
+    // 把分集表交给宿主按句边界切原文（不要求用户输入标记）。
+    const hasMarkers = cleanScript.split(/\r?\n/u).some(line =>
+      /^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?\d+\s*集\s*[：: 　\-—]?[^\n]*$/u.test(line))
+    let outlines: readonly { readonly title: string }[] | undefined
+    if (!hasMarkers) {
+      setGeneratingScript(true)
+      try {
+        const result = await api.outlineEpisodes({
+          projectId,
+          script: cleanScript,
+          ...selectedModel === undefined ? {} : { provider: selectedModel.provider, model: selectedModel.model },
+          ...skillId === '' ? {} : { skillId },
+        })
+        if (result.episodes.length < 2) throw new Error(t('pipelineGenerateNeedsSource'))
+        outlines = result.episodes.map(item => ({ title: item.title }))
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        setGeneratingScript(false)
+        return
+      }
+      // outline 完成，交棒给队列；队列自己管 batchRunning，这里先释放 generatingScript，
+      // 否则按钮的禁用条件里 generatingScript 永远为真，队列跑完也点不了下一次。
       setGeneratingScript(false)
     }
+    await runBatchScript(undefined, undefined, outlines)
   }
 
   /**
    * 两阶段批量生成：先建任务（切片），再逐集调用 step——每集完成宿主立即落库，
    * 界面轮询任务状态即时显示进度。全部完成后调 stage-review 做机械校验。
    */
-  const runBatchScript = async (resumeJobId?: string, retryNo?: number): Promise<void> => {
+  const runBatchScript = async (
+    resumeJobId?: string,
+    retryNo?: number,
+    outlines?: readonly { readonly title: string }[],
+  ): Promise<void> => {
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '' && resumeJobId === undefined) { setError(t('pipelineGenerateNeedsSource')); return }
     const controller = new AbortController()
@@ -275,6 +219,9 @@ export function PipelineCard(props: PipelineCardProps) {
               : {}
           })(),
           ...skillId === '' ? {} : { skillId },
+          ...outlines === undefined ? {} : { outlines },
+          // 当前选中的集：宿主只在它确实是空壳时才把第一集填进去，避免留下无用的「第0集」。
+          ...props.episodeId === undefined || props.episodeId === '' ? {} : { episodeId: props.episodeId },
         })
         : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error('任务不存在') })()
       setBatchJob(job)
@@ -288,12 +235,35 @@ export function PipelineCard(props: PipelineCardProps) {
           ? fresh.items.find(item => item.status === 'pending')
           : fresh.items.find(item => item.no === retryNo && item.status === 'failed')
         if (todo === undefined) break
+        const modelSeparator = textModelKey.indexOf('::')
         await api.runGenerationJobStep(
-          { jobId: fresh.id, ...retryNo === undefined ? {} : { retryNo } },
+          {
+            jobId: fresh.id,
+            ...retryNo === undefined ? {} : { retryNo },
+            // 显式带上当前模型：旧任务（job 里没存模型）重试时也不会报「请先配置文本模型」
+            ...modelSeparator > 0
+              ? { provider: textModelKey.slice(0, modelSeparator), model: textModelKey.slice(modelSeparator + 2) }
+              : {},
+          },
           controller.signal,
         )
+        // 边产边审：这一集刚落库就立刻刷新集列表，用户可以先审这一集，
+        // 队列继续跑后面的。只刷新列表——不切集、不跳视口，避免把正在审的集换掉；
+        // 刷新失败不影响队列本身。
+        try {
+          await props.onEpisodesGenerated?.(await api.listEpisodes(projectId), {
+            selectFirst: false, jump: false,
+          })
+        } catch {
+          // 单集刷新失败不阻断队列，完成时还会再刷一次
+        }
         // 指定集重放只跑这一集，不做全队列
         if (retryNo !== undefined) break
+      }
+      // 用户中途取消：别再汇总成「批量完成」，否则取消提示被覆盖。
+      if (controller.signal.aborted) {
+        setNotice(t('pipelineGenerateCancelled'))
+        return
       }
       const settled = await api.getGenerationJob(job.id)
       if (settled === undefined) return
@@ -303,8 +273,42 @@ export function PipelineCard(props: PipelineCardProps) {
       if (done > 0) {
         const review = await api.reviewGenerationJob(job.id)
         setBatchReview(review)
+        // 完成时交给外层选中「本次新生成的第一集」。只传本次生成的集——
+        // 若传整份列表，父组件取 created[0] 会拿到旧的空「第 0 集」（用户截图的问题）。
+        try {
+          const all = await api.listEpisodes(projectId)
+          const generatedIds = new Set(settled.items
+            .filter(item => item.status === 'succeeded' && item.episodeId !== undefined)
+            .map(item => item.episodeId!))
+          const generated = all.filter(episode => generatedIds.has(episode.id))
+          await props.onEpisodesGenerated?.(generated.length > 0 ? generated : all)
+        } catch {
+          // 刷新失败不影响「成功 N 集」的反馈，用户手动切项目也能看到已落库的数据
+        }
       }
-      setNotice(`批量完成：成功 ${done} 集，失败 ${failed} 集`)
+      // 资产富化放在队列完成后单独调：它要打多次模型，放在建任务里会拖垮 RPC。
+      // 此时集已落库，enrich-assets 能建角色/场景/服装资源并给分镜补引用；失败只记提示。
+      const enrichWarnings: string[] = [...(settled.warnings ?? [])]
+      if (done > 0 && job.provider !== undefined && job.model !== undefined) {
+        const ids = settled.items
+          .filter(item => item.status === 'succeeded' && item.episodeId !== undefined)
+          .map(item => item.episodeId!)
+        if (ids.length > 0) {
+          try {
+            const enriched = await api.enrichEpisodeAssets({
+              projectId, episodeIds: ids, provider: job.provider, model: job.model,
+              ...skillId === '' ? {} : { skillId },
+            }, controller.signal)
+            enrichWarnings.push(...enriched.warnings)
+            // 富化建了资源，再刷一次让素材面板立刻可见
+            await props.onEpisodesGenerated?.(await api.listEpisodes(projectId), { selectFirst: false, jump: false })
+          } catch (cause) {
+            if (controller.signal.aborted) throw cause
+            enrichWarnings.push(`资产自动富化失败：${cause instanceof Error ? cause.message : String(cause)}`)
+          }
+        }
+      }
+      setNotice([`批量完成：成功 ${done} 集，失败 ${failed} 集`, ...enrichWarnings].join('；'))
     } catch (cause) {
       if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))
@@ -427,7 +431,7 @@ export function PipelineCard(props: PipelineCardProps) {
                   value={skillIds[slot] ?? ''}
                   onChange={event => { update(slot, event.target.value) }}
                 >
-                  <option value="">{t('skillInsert')}</option>
+                  <option value="">{t('quickSkillNone')}</option>
                   {skills.map(skill => (
                     <option
                       key={skill.id}
@@ -448,45 +452,16 @@ export function PipelineCard(props: PipelineCardProps) {
             type="button"
             className={`iv-btn iv-btn--action iv-btn--action--${emphasis} iv-sc-generate iv-btn--cta`}
             data-pipeline-script-generate="true"
-            disabled={!canGenerate}
+            disabled={!canGenerate || batchRunning || generatingScript}
             onClick={() => { void generateScript() }}
           >
             <Icon name="sparkles" size={13} />
-            {generatingScript ? t('pipelineGeneratingScript') : t('pipelineGenerate')}
+            {batchRunning || generatingScript ? t('pipelineGeneratingScript') : t('pipelineGenerate')}
           </button>
-          {generatingScript
-            ? <>
-              <span
-                className="iv-meta"
-                data-pipeline-generate-progress="true"
-                role="progressbar"
-                aria-valuetext={t('pipelineGenerateElapsed').replace('{sec}', String(generateElapsedSec))}
-              >
-                {t('pipelineGenerateElapsed').replace('{sec}', String(generateElapsedSec))}
-              </span>
-              <button
-                type="button"
-                className="iv-btn iv-btn--ghost iv-btn--sm"
-                data-pipeline-script-cancel="true"
-                onClick={() => { generateAbort.current?.abort() }}
-              >
-                {t('pipelineGenerateCancel')}
-              </button>
-            </>
+          {/* 按钮禁用时说明原因：没选项目就没法落库，静态提示优于让用户点了没反应。 */}
+          {projectId === undefined || projectId === ''
+            ? <span className="iv-meta" data-pipeline-no-project="true">{t('pipelineNeedsProject')}</span>
             : null}
-        </div>
-        {/* 两阶段批量生成：先全局实体，再逐集队列；每集完成即落库并显示进度 */}
-        <div className="iv-plan-row" data-pipeline-batch="true">
-          <button
-            type="button"
-            className="iv-btn iv-btn--ghost iv-btn--sm"
-            data-pipeline-batch-generate="true"
-            disabled={!canGenerate || batchRunning || generatingScript}
-            onClick={() => { void runBatchScript() }}
-          >
-            <Icon name="sparkles" size={13} />
-            {t('pipelineBatchGenerate')}
-          </button>
           {batchJob === undefined ? null : (
             <>
               <span className="iv-meta" data-pipeline-batch-progress="true" role="progressbar">
@@ -496,27 +471,27 @@ export function PipelineCard(props: PipelineCardProps) {
                   .replace('{failed}', String(batchJob.items.filter(item => item.status === 'failed').length))}
               </span>
               {batchRunning ? (
-                <button
-                  type="button"
-                  className="iv-btn iv-btn--ghost iv-btn--sm"
-                  data-pipeline-batch-cancel="true"
-                  onClick={() => { generateAbort.current?.abort() }}
-                >
+                <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" data-pipeline-batch-cancel="true"
+                  onClick={() => { generateAbort.current?.abort() }}>
                   {t('pipelineGenerateCancel')}
                 </button>
               ) : null}
               {batchJob.items.some(item => item.status === 'failed') ? (
-                <button
-                  type="button"
-                  className="iv-btn iv-btn--ghost iv-btn--sm"
-                  data-pipeline-batch-resume="true"
-                  onClick={() => {
-                    const failed = batchJob.items.find(item => item.status === 'failed')
-                    if (failed !== undefined) void runBatchScript(batchJob.id, failed.no)
-                  }}
-                >
-                  {t('pipelinePlanRetry')}
-                </button>
+                <>
+                  <span className="iv-meta" data-pipeline-batch-failure="true"
+                    title={batchJob.items.find(item => item.status === 'failed')?.error}>
+                    {t('pipelineBatchFailure')
+                      .replace('{no}', String(batchJob.items.find(item => item.status === 'failed')?.no ?? ''))
+                      .replace('{error}', batchJob.items.find(item => item.status === 'failed')?.error ?? '')}
+                  </span>
+                  <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" data-pipeline-batch-resume="true"
+                    onClick={() => {
+                      const failed = batchJob.items.find(item => item.status === 'failed')
+                      if (failed !== undefined) void runBatchScript(batchJob.id, failed.no)
+                    }}>
+                    {t('pipelinePlanRetry')}
+                  </button>
+                </>
               ) : null}
               {batchReview.length > 0 ? (
                 <span className="iv-meta" data-pipeline-batch-review="true">
@@ -525,9 +500,6 @@ export function PipelineCard(props: PipelineCardProps) {
               ) : null}
             </>
           )}
-          {projectId === undefined || projectId === ''
-            ? <span className="iv-meta">{t('pipelineNeedsProject')}</span>
-            : null}
         </div>
         {error === undefined ? null : <p className="iv-err" data-pipeline-error="true">{error}</p>}
         {notice === undefined ? null : <p className="iv-meta" data-pipeline-notice="true">{notice}</p>}

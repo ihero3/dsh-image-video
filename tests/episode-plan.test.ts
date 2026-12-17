@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodeExpandPrompt, buildEpisodePlanPrompt,
-  normalizeEpisodeTargetSec, parseEpisodePlan, planEpisodesByRules, shotsForEpisodeTarget,
+  composeStageText, normalizeEpisodeTargetSec, parseEpisodePlan, planEpisodesByRules, shotsForEpisodeTarget,
   splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
 import { MAX_SCRIPT_LENGTH, normalizeScriptText } from '../src/workbench/episodes.ts'
@@ -36,9 +36,11 @@ describe('episode plan', () => {
 
   it('asks for the structured shot fields and carries them into generated shots', () => {
     const prompt = buildEpisodePlanPrompt(request)
-    for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'finalPrompt']) {
+    for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'stage', 'finalPrompt']) {
       expect(prompt).toContain(field)
     }
+    // 事实链：正文逐字保留，分集分镜只分层，不改写
+    expect(prompt).toContain('逐字保留输入剧本原文')
     const raw = JSON.stringify({
       episodes: [{
         title: '雨夜', script: '正文', segments: [{
@@ -46,6 +48,7 @@ describe('episode plan', () => {
           shots: [{
             shot: '撑伞', imagePrompt: '雨夜街口', videoPrompt: '撑伞走来',
             shotSize: '中景', lighting: '冷蓝月光', dialogue: '', sound: '雨声', camera: '缓慢推近',
+            blocking: '小雨画面左侧前景，面向右',
           }],
         }],
       }],
@@ -53,13 +56,64 @@ describe('episode plan', () => {
     const shot = parseEpisodePlan(raw, request)[0]!.segments[0]!.shots[0]!
     expect(shot.shotSize).toBe('中景')
     expect(shot.sound).toBe('雨声')
+    expect(shot.blocking).toBe('小雨画面左侧前景，面向右')
     expect(shot.finalPrompt).toContain('光照氛围：冷蓝月光')
     expect(shot.finalPrompt).toContain('运镜：缓慢推近')
+    expect(shot.finalPrompt).toContain('角色站位：小雨画面左侧前景，面向右')
 
     const byRules = planEpisodesByRules({ ...request, script: '雨夜街头。小雨撑伞走来。' })[0]!
       .segments[0]!.shots[0]!
     expect(byRules.shotSize).toBe('中景')
     expect(byRules.finalPrompt).toContain('分镜提示词：')
+  })
+
+  it('结构化站位由程序按固定模板拼句，场景相对方位不写画面左右', () => {
+    expect(composeStageText({
+      anchor: '长桌', side: '靠门一侧', posture: '站', facing: '面朝假女婿', move: '从门口走向长桌',
+    })).toEqual({ blocking: '站在长桌的靠门一侧，面朝假女婿', trajectory: '从门口走向长桌' })
+    // 缺姿态时退化为「位于」，缺朝向不留空档；只给 move 时只生成轨迹
+    expect(composeStageText({ anchor: '门边', facing: '朝向门口', move: '转身' }))
+      .toEqual({ blocking: '位于门边，朝向门口', trajectory: '转身' })
+    expect(composeStageText({ move: '退到墙边' })).toEqual({ blocking: '', trajectory: '退到墙边' })
+    // 老数据没有 stage：两段都空，逐字节不变
+    expect(composeStageText(undefined)).toEqual({ blocking: '', trajectory: '' })
+  })
+
+  it('模型给 stage 时解析成结构化字段并拼出站位/轨迹，直接给的 blocking 优先', () => {
+    const prompt = buildEpisodePlanPrompt(request)
+    expect(prompt).toContain('"stage"')
+    expect(prompt).toContain('不写画面左/右')
+    const raw = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '正文', segments: [{
+          promptText: '雨夜街头',
+          shots: [{
+            shot: '撑伞', imagePrompt: '雨夜街口', videoPrompt: '撑伞走来',
+            stage: { anchor: '长桌', side: '靠门一侧', posture: '坐', facing: '面朝假女婿', move: '起身走向门口' },
+          }],
+        }],
+      }],
+    })
+    const shot = parseEpisodePlan(raw, request)[0]!.segments[0]!.shots[0]!
+    expect(shot.stage?.anchor).toBe('长桌')
+    expect(shot.blocking).toBe('坐在长桌的靠门一侧，面朝假女婿')
+    expect(shot.trajectory).toBe('起身走向门口')
+    expect(shot.finalPrompt).toContain('角色站位：坐在长桌的靠门一侧')
+
+    // 模型同时直给 blocking 时以直给为准（兼容旧口径）
+    const withDirect = JSON.stringify({
+      episodes: [{
+        title: '雨夜', script: '正文', segments: [{
+          promptText: '雨夜街头',
+          shots: [{
+            shot: '撑伞', imagePrompt: '雨夜街口', videoPrompt: '撑伞走来',
+            blocking: '模型直接给的站位',
+            stage: { anchor: '长桌', move: '走开' },
+          }],
+        }],
+      }],
+    })
+    expect(parseEpisodePlan(withDirect, request)[0]!.segments[0]!.shots[0]!.blocking).toBe('模型直接给的站位')
   })
 
   it('uses the one-line idea when the script is empty', () => {

@@ -9,14 +9,14 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createWorkbenchHandler } from '../src/host/rpc.ts'
+import { createWorkbenchHandler, withTimeout } from '../src/host/rpc.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { GenerationRegistry } from '../src/workbench/cancel.ts'
 import { WorkflowRunner } from '../src/workbench/runner.ts'
 import { RenderRegistry } from '../src/media/render-registry.ts'
 import { RenderService } from '../src/media/render.ts'
 
-async function harness() {
+async function harness(llm?: unknown) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-jobs-'))
   const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-jobs-out-'))
   const store = new WorkbenchStore({ directory: dataDir })
@@ -31,6 +31,7 @@ async function harness() {
   })
   const handler = createWorkbenchHandler({
     provider: 'threevideo', outputsDir, store, registry, runner, renders,
+    ...llm === undefined ? {} : { llm: llm as never },
     defaults: () => ({
       mediaMode: 'image', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
       videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
@@ -66,6 +67,22 @@ describe('批量生成任务端点', () => {
     expect(second.job.id).toBe(first.job.id)
   })
 
+  it('全部集失败的任务不再复用，再点生成建新任务', async () => {
+    const { call, project, store } = await harness()
+    const first = await call<{ job: { id: string; items: readonly { no: number }[] } }>(
+      'jobs/start', { projectId: project.id, script: SCRIPT },
+    )
+    // 把这一任务改成「每集都失败」，模拟队列全灭的旧任务
+    const failed = await store.getGenerationJob(first.job.id)
+    if (failed === undefined) throw new Error('任务不存在')
+    await store.saveGenerationJob({
+      ...failed,
+      items: failed.items.map(item => ({ ...item, status: 'failed' as const, error: '旧错误' })),
+    })
+    const second = await call<{ job: { id: string } }>('jobs/start', { projectId: project.id, script: SCRIPT })
+    expect(second.job.id).not.toBe(first.job.id)
+  })
+
   it('status 读回进度，stop 后状态变为 cancelled', async () => {
     const { call, project } = await harness()
     const started = await call<{ job: { id: string } }>('jobs/start', { projectId: project.id, script: SCRIPT })
@@ -82,5 +99,127 @@ describe('批量生成任务端点', () => {
     await expect(call('jobs/start', {
       projectId: project.id, script: '**第 1 集：只有一集**\n正文。',
     })).rejects.toThrow(/至少两个/)
+  })
+
+  it('建任务时锁定文本模型，逐集 step 不再报「请先配置文本模型」', async () => {
+    // 假模型返回不可解析的文本：step 会因解析失败而 failed，
+    // 但错误绝不能再是「请先配置文本模型」——那说明模型没传进 step。
+    const seen: string[] = []
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          seen.push('called')
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    expect(started.job.id).toBeTruthy()
+    const saved = await store.getGenerationJob(started.job.id)
+    expect(saved?.provider).toBe('threerouter')
+    expect(saved?.model).toBe('deepseek-v4-pro')
+
+    const step = await call<{ item: { status: string; error?: string } }>('jobs/step', { jobId: started.job.id })
+    expect(seen.length).toBeGreaterThan(0)
+    // 模型、projectId 都从 job 补齐后，即使模型返回不可解析文本，
+    // 也会被规则兜底接住并成功落库——不再因缺参数失败。
+    expect(step.item.status).toBe('succeeded')
+    expect(step.item.episodeId).toBeTruthy()
+    expect(step.item.error).toBeUndefined()
+  })
+
+  it('逐集生成不重新分集：标题沿用原文标记、正文逐字保留、序号跟着集号走', async () => {
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    // 逐集跑完三集
+    for (let i = 0; i < 3; i += 1) {
+      const step = await call<{ item: { status: string } }>('jobs/step', { jobId: started.job.id })
+      expect(step.item.status).toBe('succeeded')
+    }
+    const done = await store.getGenerationJob(started.job.id)
+    expect(done?.items.filter(item => item.status === 'succeeded').length).toBe(3)
+    // 每集标题用原文标记行（起/承/转）+ 正确中文序号，绝不是三次「第一集」
+    const titles = await Promise.all((done?.items ?? []).map(async item => {
+      const episode = await store.getEpisode(item.episodeId!)
+      return episode?.title ?? ''
+    }))
+    expect(titles[0]).toContain('第一集')
+    expect(titles[0]).toContain('起')
+    expect(titles[1]).toContain('第二集')
+    expect(titles[1]).toContain('承')
+    expect(titles[2]).toContain('第三集')
+    expect(titles[2]).toContain('转')
+    expect(new Set(titles).size).toBe(3)
+    // 正文逐字保留原文片段，没有被模型改写掉
+    const first = await store.getEpisode(done!.items[0]!.episodeId!)
+    expect(first?.script?.text).toContain('第一段正文')
+  })
+
+  it('第一集填进选中的空集（不留第0集），非空集不复用', async () => {
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    // 项目自带的空集（首集 no=0）
+    const empty = await store.createEpisode(project.id)
+    expect(empty.script.text.trim()).toBe('')
+
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, episodeId: empty.id,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    const savedJob = await store.getGenerationJob(started.job.id)
+    expect(savedJob?.targetEpisodeId).toBe(empty.id)
+
+    const step = await call<{ item: { status: string; episodeId?: string } }>('jobs/step', { jobId: started.job.id })
+    expect(step.item.status).toBe('succeeded')
+    // 第一集复用空集 id，标题填成第一集
+    expect(step.item.episodeId).toBe(empty.id)
+    const filled = await store.getEpisode(empty.id)
+    expect(filled?.title).toContain('第一集')
+    expect(filled?.title).toContain('起')
+
+    // 非空集不复用：另起一个任务传一个已写了正文的集，targetEpisodeId 不记录
+    const written = await store.createEpisode(project.id)
+    await store.updateEpisode(written.id, { script: { text: '用户已写的正文', updatedAt: new Date().toISOString() } })
+    // 换一份剧本避免被第一个任务的幂等逻辑复用
+    const script2 = SCRIPT.replace('起', '起二').replace('承', '承二')
+    const start2 = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: script2, episodeId: written.id,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    const job2 = await store.getGenerationJob(start2.job.id)
+    expect(job2?.targetEpisodeId).toBeUndefined()
+  })
+
+  it('耗时任务超时后 reject，正常任务不受影响（防止富化拖垮 jobs/start）', async () => {
+    const slow = new Promise<string>(() => { /* 永不 resolve，模拟富化卡住 */ })
+    await expect(withTimeout(slow, 30, '资产自动富化')).rejects.toThrow('资产自动富化超时')
+    await expect(withTimeout(Promise.resolve('ok'), 1000, '资产自动富化')).resolves.toBe('ok')
   })
 })

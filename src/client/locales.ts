@@ -1293,6 +1293,7 @@ export type WorkbenchLocaleKey =
   | 'pipelineGenerate'
   | 'pipelineBatchGenerate'
   | 'pipelineBatchProgress'
+  | 'pipelineBatchFailure'
   | 'pipelineBatchReview'
   | 'pipelineGeneratingScript'
   | 'pipelineGenerateNeedsSource'
@@ -1749,6 +1750,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineGenerate: 'Generate script',
   pipelineBatchGenerate: 'Batch generate (episode queue)',
   pipelineBatchProgress: 'Episode {done}/{total} (failed {failed})',
+  pipelineBatchFailure: 'Episode {no} failed: {error}',
   pipelineBatchReview: 'Review: {failed} episodes need attention',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
@@ -3601,6 +3603,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineGenerate: '生成剧本',
   pipelineBatchGenerate: '批量生成（逐集队列）',
   pipelineBatchProgress: '第 {done}/{total} 集（失败 {failed}）',
+  pipelineBatchFailure: '第 {no} 集失败：{error}',
   pipelineBatchReview: '校验：{failed} 集需人工复核',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',

@@ -456,12 +456,19 @@ export interface GenerationJob {
   readonly status: 'preparing' | 'running' | 'reviewing' | 'completed' | 'cancelled'
   /** 该任务用到的 skillId（用户选的，或内置默认）。 */
   readonly skillId?: string
+  /** 该任务锁定的文本模型：逐集 step 与断点续跑都用它，不能依赖前端当前选择。 */
+  readonly provider?: string
+  readonly model?: string
+  /** 建任务时选中的空集 id：第一集落库复用它（就地填成第一集），避免留下空「第0集」。 */
+  readonly targetEpisodeId?: string
   /** 原文切片快照：阶段 A 定死分集边界，续跑时不再重切。 */
   readonly slices: readonly GenerationJobSlice[]
   /** 每集一条处理结果；失败集保留错误信息供重放。 */
   readonly items: readonly GenerationJobItem[]
   /** 全部完成后 stage-review 的校验结果（按集号）。 */
   readonly review?: readonly GenerationJobReview[]
+  /** 建任务时全局富化的非致命警告（角色/场景/服装/道具提取失败等），前端如实显示但不阻断。 */
+  readonly warnings?: readonly string[]
 }
 
 /** 任务里的一集切片：只存必要字段，不重复存整本剧本。 */

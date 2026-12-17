@@ -6,6 +6,7 @@
  * `tests/client-shot-fields.test.ts` 用对拍用例钉住两边不漂移。
  */
 import type { FinalPromptSource } from '../workbench/episodes.ts'
+import { inferSound, inferSpeaker, inferTrajectory } from '../workbench/shot-infer.ts'
 
 const FALLBACKS = {
   shotSize: '中景',
@@ -29,7 +30,14 @@ const hasText = (value: unknown): value is string =>
 /** 缺字段补默认值并合成最终提示词；已有值一律保留，完全齐全时返回原对象。 */
 export function withShotFieldFallback<T extends FinalPromptSource>(shot: T): T {
   const hasFinal = hasText(shot.finalPrompt)
-  if (hasText(shot.shotSize) && hasText(shot.lighting) && hasText(shot.camera) && hasFinal) {
+  const hintText = `${shot.imagePrompt ?? ''} ${shot.videoPrompt ?? ''}`
+  const inferredSpeaker = inferSpeaker(shot.dialogue ?? '')
+  const inferredSound = inferSound(hintText)
+  const inferredTrajectory = inferTrajectory(hintText)
+  if (hasText(shot.shotSize) && hasText(shot.lighting) && hasText(shot.camera) && hasFinal
+    && (hasText(shot.speaker) || inferredSpeaker === undefined)
+    && (hasText(shot.sound) || inferredSound === undefined)
+    && (hasText(shot.trajectory) || inferredTrajectory === undefined)) {
     return shot
   }
   const filled: FinalPromptSource = {
@@ -37,6 +45,9 @@ export function withShotFieldFallback<T extends FinalPromptSource>(shot: T): T {
     shotSize: hasText(shot.shotSize) ? shot.shotSize : FALLBACKS.shotSize,
     lighting: hasText(shot.lighting) ? shot.lighting : FALLBACKS.lighting,
     camera: hasText(shot.camera) ? shot.camera : FALLBACKS.camera,
+    ...!hasText(shot.speaker) && inferredSpeaker !== undefined ? { speaker: inferredSpeaker } : {},
+    ...!hasText(shot.sound) && inferredSound !== undefined ? { sound: inferredSound } : {},
+    ...!hasText(shot.trajectory) && inferredTrajectory !== undefined ? { trajectory: inferredTrajectory } : {},
   }
   const lines: string[] = []
   const append = (label: string, value: string | undefined): void => {

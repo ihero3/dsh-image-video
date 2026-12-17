@@ -97,7 +97,8 @@ describe('分镜结构化字段', () => {
     expect(filled.lighting).toBe('光影统一')
     expect(filled.camera).toBe('镜头运动克制，画面连贯')
     expect(filled.dialogue).toBeUndefined()
-    expect(filled.sound).toBeUndefined()
+    // 提示词含「雨」→ 音效兜底为雨声（有明确文本信号才补，不凭空编造）
+    expect(filled.sound).toBe('雨声')
     expect(filled.finalPrompt).toContain('景别：中景')
 
     const custom = withShotFieldFallback({ ...baseShot, shotSize: '特写', lighting: '暖光', camera: '拉远', finalPrompt: '手改版' })
@@ -107,8 +108,28 @@ describe('分镜结构化字段', () => {
     expect(custom.finalPrompt).toBe('手改版')
   })
 
+  it('有明确文本信号时补说话人/音效/走位，模型已给的值不覆盖', () => {
+    const shot = {
+      ...baseShot,
+      dialogue: '林夏：你终于来了',
+      imagePrompt: '雨夜街头，林夏转身走向门口',
+      videoPrompt: '缓慢推镜',
+    }
+    const filled = withShotFieldFallback(shot)
+    expect(filled.speaker).toBe('林夏')
+    expect(filled.sound).toBe('雨声')
+    expect(filled.trajectory).toBe('镜头内走向') // moves 列表按序取首个命中
+    // 模型/用户已给的值优先
+    const declared = withShotFieldFallback({
+      ...shot, speaker: '包拯', sound: '鼓声', trajectory: '用户手填轨迹',
+    })
+    expect(declared.speaker).toBe('包拯')
+    expect(declared.sound).toBe('鼓声')
+    expect(declared.trajectory).toBe('用户手填轨迹')
+  })
+
   it('字段齐全时不产生新对象（幂等）', () => {
-    const shot = { ...baseShot, shotSize: '中景', lighting: '光影统一', camera: '跟拍', finalPrompt: '完成' }
+    const shot = { ...baseShot, shotSize: '中景', lighting: '光影统一', camera: '跟拍', finalPrompt: '完成', sound: '雨声', trajectory: '无' }
     expect(withShotFieldFallback(shot)).toBe(shot)
   })
 })
