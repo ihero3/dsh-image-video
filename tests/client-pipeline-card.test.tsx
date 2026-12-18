@@ -73,6 +73,12 @@ function queueApi(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
       if (idx >= 0) statuses[idx] = 'succeeded'
       return { no: idx + 1, status: 'succeeded' as const, attempts: 1 }
     }),
+    // 主流程现在走宿主后台 worker：mock 它一次性把各集标成 succeeded（模拟后台跑完），
+    // 前端轮询 getGenerationJob 就能拿到完成状态。
+    runGenerationWorkerJob: vi.fn(async input => {
+      statuses = statuses.map(() => 'succeeded')
+      return { started: true, jobId: input.jobId }
+    }),
     reviewGenerationJob: vi.fn(async () => []),
     // 队列完成后前端会单独调富化端点建资源；默认返回空警告，不干扰生成断言
     enrichEpisodeAssets: vi.fn(async () => ({ resources: [], prompts: 0, linkedShots: 0, warnings: [] })),
@@ -218,8 +224,9 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(enrichInput.provider).toBe('threerouter')
     expect(enrichInput.model).toBe('deepseek-v4-pro')
     expect(enrichInput.episodeIds).toEqual(['ep-9', 'ep-10'])
-    // 边产边审：每集落库后刷新、队列完成刷新、富化后再刷新（2 集 → 4 次）
-    await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledTimes(4) })
+    // 后台 worker 模式：轮询看到有集落库时刷新、队列完成刷新、富化后再刷新。
+    // mock 的 worker 一次性跑完 2 集，轮询只看到一次状态变化 → 共 3 次。
+    await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledTimes(3) })
     expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成：成功 2 集')
   })
 
@@ -227,22 +234,19 @@ describe('PipelineCard · 只生成剧本', () => {
     const oldEmpty = { id: 'ep-0', no: 0 }
     const fresh1 = { id: 'ep-new-1', no: 1 }
     const fresh2 = { id: 'ep-new-2', no: 2 }
-    let step = 0
+    // 本测试只验证「完成回执只含本次集」，不需要模拟逐集推进：worker 一次跑完，
+    // 轮询第一次就拿到全 succeeded（省去 2 秒轮询间隔导致 waitFor 超时）。
     const getGenerationJob = vi.fn(async () => ({
       id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const, provider: 'threerouter', model: 'deepseek-v4-pro',
       slices: [{ no: 1, title: '第一集' }, { no: 2, title: '第二集' }],
       items: [
-        { no: 1, status: step >= 1 ? 'succeeded' as const : 'pending' as const, attempts: 1, episodeId: 'ep-new-1' },
-        { no: 2, status: step >= 2 ? 'succeeded' as const : 'pending' as const, attempts: 1, episodeId: 'ep-new-2' },
+        { no: 1, status: 'succeeded' as const, attempts: 1, episodeId: 'ep-new-1' },
+        { no: 2, status: 'succeeded' as const, attempts: 1, episodeId: 'ep-new-2' },
       ],
     }))
     const onEpisodesGenerated = vi.fn()
     const api = queueApi({
-      getGenerationJob: (async () => { step += 1; return getGenerationJob() }) as never,
-      runGenerationJobStep: vi.fn(async () => {
-        step += 1
-        return { no: step, status: 'succeeded' as const, attempts: 1 }
-      }) as never,
+      getGenerationJob: getGenerationJob as never,
       listEpisodes: vi.fn(async () => [oldEmpty, fresh1, fresh2] as never),
     })
     const { container } = render(
@@ -406,8 +410,8 @@ describe('PipelineCard · 只生成剧本', () => {
       expect(container.querySelector('[data-pipeline-notice]')?.textContent)
         .toContain('模型额度不足')
     })
-    // 逐集落库成功照旧回调，富化警告只是附加提示
-    expect(onEpisodesGenerated).toHaveBeenCalledTimes(1)
+    // 后台 worker 模式：轮询看到落库刷新 + 完成回调 = 2 次；富化警告只是附加提示
+    expect(onEpisodesGenerated).toHaveBeenCalledTimes(2)
     expect(container.querySelector('[data-pipeline-error]')).toBeNull()
   })
 
@@ -504,11 +508,18 @@ describe('PipelineCard · 只生成剧本', () => {
   })
 
   it('逐集生成中显示进度并可取消，取消后不报错', async () => {
-    // 分集立即完成；step 卡在 abort 上——模拟真实逐集生成中途取消
-    const runGenerationJobStep = vi.fn((_input: unknown, signal?: AbortSignal) => new Promise<never>((_resolve, reject) => {
-      signal?.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')) })
-    }))
-    const api = queueApi({ runGenerationJobStep: runGenerationJobStep as never })
+    // 后台 worker 模式：任务一直停在 pending（轮询模拟生成中），取消让轮询退出并显示取消提示。
+    const pendingJob = () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }],
+      items: [{ no: 1, status: 'pending' as const, attempts: 0 }],
+    })
+    const api = queueApi({
+      getGenerationJob: vi.fn(async () => pendingJob()) as never,
+      // worker 不推进状态（模拟还在后台跑），取消由前端 abort 轮询生效
+      runGenerationWorkerJob: vi.fn(async input => ({ started: true, jobId: input.jobId })) as never,
+    })
     const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
     fireEvent.change(scriptInput(container), { target: { value: '一句话创意：雨夜重逢' } })
     fireEvent.click(generateButton(container))
@@ -524,5 +535,76 @@ describe('PipelineCard · 只生成剧本', () => {
       expect(container.querySelector('[data-pipeline-notice]')?.textContent).toBe(en.pipelineGenerateCancelled)
     })
     expect(container.querySelector('[data-pipeline-error]')).toBeNull()
+  })
+
+  it('切换到新剧集后清掉上一次的生成回执与进度（不 abort 任务）', async () => {
+    const api = queueApi()
+    const view = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(view.container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(view.container))
+    // 等生成完成，确认旧项目有进度和批量完成提示
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+    })
+    expect(view.container.querySelector('[data-pipeline-batch-progress]')).not.toBeNull()
+    // 切到新项目：进度条与完成回执都应清空
+    view.rerender(<PipelineCard api={api} t={t} projectId="prj-2" />)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-pipeline-batch-progress]')).toBeNull()
+      expect(view.container.querySelector('[data-pipeline-notice]')?.textContent ?? '').toBe('')
+    })
+  })
+
+  it('完成提示如实报出引用已补镜数', async () => {
+    const api = queueApi({
+      enrichEpisodeAssets: vi.fn(async () => ({
+        resources: [], prompts: 0, linkedShots: 5, warnings: [],
+      })) as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(container))
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('引用已补 5 镜')
+    })
+  })
+
+  it('富化失败时如实提示引用未自动补，不假装完成', async () => {
+    const api = queueApi({
+      enrichEpisodeAssets: vi.fn(async () => { throw new Error('模型额度不足') }) as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(container))
+    await waitFor(() => {
+      const notice = container.querySelector('[data-pipeline-notice]')?.textContent ?? ''
+      expect(notice).toContain('引用未自动补')
+      expect(notice).toContain('模型额度不足')
+    })
+  })
+
+  it('进度轮询单次失败（RPC 瞬断）能容忍，不把已成功的生成误报成 Failed to fetch', async () => {
+    let pollCount = 0
+    const doneJob = () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }],
+      items: [{ no: 1, status: 'succeeded' as const, attempts: 1, episodeId: 'ep-1' }],
+    })
+    const api = queueApi({
+      getGenerationJob: vi.fn(async () => {
+        pollCount += 1
+        if (pollCount === 1) throw new Error('Failed to fetch')
+        return doneJob()
+      }) as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
+    fireEvent.click(generateButton(container))
+    // 第一次轮询失败被吞掉，第二次成功 → 正常显示批量完成，不报 Failed to fetch
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+    }, { timeout: 5000 })
+    expect(container.querySelector('[data-pipeline-error]')?.textContent ?? '').not.toContain('Failed to fetch')
   })
 })

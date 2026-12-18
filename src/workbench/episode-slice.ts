@@ -57,10 +57,12 @@ interface EpisodeHead {
  * 但会被正则命中、造成集号重复或跳号，把整篇判成切不动。
  *
  * 剔除策略（保守，宁可少切也不错切）：
- * 1. 连续递增的标记序列才算有效分集；一旦出现重复 / 倒退，从断点分成多段；
- * 2. 只保留**最长的一段**（并列取最早）；真分集标题必然是一段长递增序列，
- *    而说明块里的伪标记是零星几行、集号跳跃，会被当成短段丢掉。
- * 这样既兼容"混入说明行"，又不误伤规整的多集剧本。
+ * 1. 集号严格递增的序列算一段；一旦重复 / 倒退，从断点分成多段；
+ * 2. 只保留**最像真分集的一段**（打分：从 1 起 + 连续相邻 + 段长），
+ *    说明块里的伪标记是零星几行、集号跳跃，得分低被丢掉。
+ *
+ * 注意：分段用"递增"而非"恰好 +1"——作者可能只写关键集（第1集 / 第3集 / 第5集），
+ * 那也是合法分集，不能当伪标记丢。跳号与伪标记的区分靠打分，不靠断段。
  */
 function collectEpisodeHeads(lines: readonly string[]): { kept: EpisodeHead[]; dropped: number } {
   const found: EpisodeHead[] = []
@@ -77,35 +79,31 @@ function collectEpisodeHeads(lines: readonly string[]): { kept: EpisodeHead[]; d
       .replace(/\*\*$/u, '').replace(/\*\*/gu, '').trim()
     found.push({ no, title, line: index })
   })
-  // 按严格递增切成若干段，选"最像真分集"的一段：
-  // 真分集标题必然从 1 起、集号连续（步长 1）；说明块里的伪标记是零星几行、集号跳跃。
-  // 打分 = 连续段长度（步长1的子链）为主，段总长为辅；同分取最早。
+  // 按严格递增切成若干段，选"最像真分集"的一段。
+  // 打分：从 1 起 + 有连续相邻（步长1）+ 段长。真分集标题多为从 1 起的长递增序列；
+  // 说明块里的伪标记零星、集号跳跃，得分低被丢。跳号（1/3/5）仍是合法的一段。
   let best: EpisodeHead[] = []
   let bestScore = -1
   let current: EpisodeHead[] = []
   const scoreOf = (segment: readonly EpisodeHead[]): number => {
     if (segment.length === 0) return -1
-    // 最长连续子链长度（步长恰好 1）
-    let run = 1
-    let longestRun = 1
+    // 相邻步长 1 的对数：连续分集越多，越像真标题
+    let adjacent = 0
     for (let i = 1; i < segment.length; i += 1) {
-      if (segment[i]!.no === segment[i - 1]!.no + 1) run += 1
-      else run = 1
-      longestRun = Math.max(longestRun, run)
+      if (segment[i]!.no === segment[i - 1]!.no + 1) adjacent += 1
     }
-    // 从 1 起是强信号；连续子链长度优先，段长兜底
     const startsAtOne = segment[0]!.no === 1 ? 1 : 0
-    return longestRun * 10 + startsAtOne * 5 + Math.min(segment.length, 3)
+    return adjacent * 10 + startsAtOne * 5 + Math.min(segment.length, 3)
   }
   const consider = (segment: EpisodeHead[]): void => {
     if (segment.length === 0) return
     const score = scoreOf(segment)
+    // 同分时取更早的一段（不替换），避免后面的说明块挤掉正文里的真分集
     if (score > bestScore) { bestScore = score; best = segment }
   }
   for (const head of found) {
-    // 只在"集号恰好 +1"时接进当前段；跳号（3→5）或重号（5→5）都断开。
-    // 真分集标题连续，跳号的多半是说明块伪标记，这样能把它单独切成短段丢掉。
-    if (current.length === 0 || head.no === current[current.length - 1]!.no + 1) {
+    // 严格递增才接进当前段；重号 / 倒退就断开（跳号 1→3 仍递增，留在同一段）。
+    if (current.length === 0 || head.no > current[current.length - 1]!.no) {
       current.push(head)
     } else {
       consider(current)
@@ -113,7 +111,18 @@ function collectEpisodeHeads(lines: readonly string[]): { kept: EpisodeHead[]; d
     }
   }
   consider(current)
-  return { kept: best, dropped: found.length - best.length }
+  // 尾巴修剪：若段内有连续相邻（真分集主体），末尾那截"跳号孤点"多半是说明块伪标记
+  // （如 1,2,3,5 里的 5），丢掉；若整段都是跳号（1,3,5，作者只写关键集）则全保留。
+  let trimAt = best.length
+  if (best.length >= 2) {
+    let lastAdjacentIndex = -1
+    for (let i = 1; i < best.length; i += 1) {
+      if (best[i]!.no === best[i - 1]!.no + 1) lastAdjacentIndex = i
+    }
+    if (lastAdjacentIndex >= 0) trimAt = lastAdjacentIndex + 1
+  }
+  const kept = best.slice(0, trimAt)
+  return { kept, dropped: found.length - kept.length }
 }
 
 /** 判定结果：能否按标记切片，以及给人看的说明（重号/跳号/标记不足）。 */
@@ -122,8 +131,6 @@ export interface EpisodeMarkerInspection {
   readonly count: number
   /** 非致命问题，供 UI/调用方提示；不阻断走 AI 分集。 */
   readonly warning?: string
-  /** 有效标记的起始行下标（0 起），用于剔除前置说明块。 */
-  readonly firstMarkLine: number
 }
 
 /**
@@ -136,21 +143,18 @@ export interface EpisodeMarkerInspection {
 export function inspectEpisodeMarkers(script: string): EpisodeMarkerInspection {
   const lines = script.split(/\r?\n/u)
   const { kept, dropped } = collectEpisodeHeads(lines)
-  const firstMarkLine = kept[0]?.line ?? -1
   const droppedNote = dropped > 0 ? `，忽略 ${dropped} 处不规整标记` : ''
   if (kept.length < 2) {
     return {
       valid: false,
       count: kept.length,
       ...kept.length === 0 ? {} : { warning: `只识别到 ${kept.length} 个连续分集标记${droppedNote}，已按 AI 分集处理` },
-      firstMarkLine,
     }
   }
   return {
     valid: true,
     count: kept.length,
     ...dropped === 0 ? {} : { warning: `按 ${kept.length} 个连续分集标记切片${droppedNote}` },
-    firstMarkLine,
   }
 }
 

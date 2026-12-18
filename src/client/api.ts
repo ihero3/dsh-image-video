@@ -1301,6 +1301,8 @@ export interface WorkbenchApi {
   startGenerationJob: (input: GenerationJobInput) => Promise<GenerationJobView>
   /** 跑一集，完成立即落库；前端逐集调用直到没有 pending/failed。 */
   runGenerationJobStep: (input: { readonly jobId: string; readonly provider?: string; readonly model?: string; readonly retryNo?: number }, signal?: AbortSignal) => Promise<GenerationJobView['items'][number]>
+  /** 后台跑完整个任务：宿主秒回 ack，异步循环逐集生成；前端轮询 status 看进度。 */
+  runGenerationWorkerJob: (input: { readonly jobId: string; readonly provider?: string; readonly model?: string }) => Promise<{ readonly started: boolean; readonly jobId: string }>
   /** 读任务进度（断点续跑用）。 */
   getGenerationJob: (jobId: string) => Promise<GenerationJobView | undefined>
   /** 列出项目任务。 */
@@ -2025,6 +2027,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       const result = await call<{ item: GenerationJobView['items'][number] }>('jobs/step', { ...input }, signal)
       return result.item
     },
+    runGenerationWorkerJob: async input =>
+      call<{ started: boolean; jobId: string }>('jobs/run-worker', { ...input }),
     getGenerationJob: async jobId => (await call<{ job: GenerationJobView | undefined }>('jobs/status', { jobId })).job,
     listGenerationJobs: async projectId => (await call<{ jobs: readonly GenerationJobView[] }>('jobs/list', { projectId })).jobs,
     stopGenerationJob: async jobId => (await call<{ job: GenerationJobView }>('jobs/stop', { jobId })).job,

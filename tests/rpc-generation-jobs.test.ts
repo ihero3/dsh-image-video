@@ -222,4 +222,70 @@ describe('批量生成任务端点', () => {
     await expect(withTimeout(slow, 30, '资产自动富化')).rejects.toThrow('资产自动富化超时')
     await expect(withTimeout(Promise.resolve('ok'), 1000, '资产自动富化')).resolves.toBe('ok')
   })
+
+  it('run-worker 两集并发：同时只有 2 集在跑，状态不互相覆盖（CAS claim）', async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          inFlight += 1
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          // 让先启动的那集慢一点，制造"后完成的先写"的竞态窗口
+          await new Promise<void>(resolve => { setTimeout(resolve, 20) })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          inFlight -= 1
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    await call('jobs/run-worker', { jobId: started.job.id })
+    // 轮询等全部完成
+    for (let i = 0; i < 200; i += 1) {
+      const job = await store.getGenerationJob(started.job.id)
+      if (job !== undefined && !job.items.some(item => item.status === 'pending' || item.status === 'running')) break
+      await new Promise<void>(resolve => { setTimeout(resolve, 20) })
+    }
+    const done = await store.getGenerationJob(started.job.id)
+    // 关键断言：三集都成功（没有互相覆盖回 pending），且并发度恰好 2
+    expect(done?.items.filter(item => item.status === 'succeeded').length).toBe(3)
+    expect(maxInFlight).toBe(2)
+  })
+
+  it('run-worker 秒回 ack，宿主后台跑完所有集，重复调用不启动第二个 worker', async () => {
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    // 秒回 ack：run-worker 不 await 任何一集的生成
+    const ack = await call<{ started: boolean; jobId: string }>('jobs/run-worker', { jobId: started.job.id })
+    expect(ack).toEqual({ started: true, jobId: started.job.id })
+    // 紧接第二次调用：同一 job 已有 worker，不重复启动
+    const second = await call<{ started: boolean }>('jobs/run-worker', { jobId: started.job.id })
+    expect(second.started).toBe(false)
+    // 后台异步跑完三集：轮询 store 直到没有 pending（worker 内部不占 RPC）
+    for (let i = 0; i < 100; i += 1) {
+      const job = await store.getGenerationJob(started.job.id)
+      if (job !== undefined && !job.items.some(item => item.status === 'pending' || item.status === 'running')) break
+      await new Promise<void>(resolve => { setTimeout(resolve, 20) })
+    }
+    const done = await store.getGenerationJob(started.job.id)
+    expect(done?.items.filter(item => item.status === 'succeeded').length).toBe(3)
+  })
 })

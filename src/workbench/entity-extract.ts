@@ -50,7 +50,7 @@ export function buildExtractPrompt(
     ...custom === '' ? [] : [`用户补充的提取要求（与上面的默认口径冲突时以这里为准）：\n${custom}`],
     '只输出 JSON 数组，不要解释、不要 Markdown 代码块；每条形如 {"name":"名称","note":"一句话说明"}。',
     category === 'costume'
-      ? `最多 ${MAX_EXTRACT_ITEMS} 条；允许按剧情推断穿着（原文没明写也要给合理建议），但不要凭空发明与背景矛盾的角色或场景。`
+      ? `最多 ${MAX_EXTRACT_ITEMS} 条；允许按剧情推断穿着（原文没明写也要给合理建议），但不要凭空发明与背景矛盾的角色或场景。数组里每一项必须是具体一套服装（如「展昭·御前官袍」），严禁输出「主要人物表」「时间与地点节奏」这类分组标题或格式说明——那些不是服装，会导致提取失败。`
       : `最多 ${MAX_EXTRACT_ITEMS} 条；剧本里没有的不要编。`,
     '',
     '剧本：',
@@ -101,6 +101,9 @@ function belongsToCategory(item: ExtractItem, category: ExtractCategory | undefi
   if (category === 'prop' && /(?:石屋|岛屿|府$|厅$|街$|大道$)/u.test(name)) return false
   // 场景类用白名单：名称必须带明确地点特征才收，避免人名/道具混进来
   if (category === 'scene' && !/(?:屋|岛|府|厅|街|殿|院|楼|亭|桥|路|巷|山|门|营|店|寺|庙|城|村|镇|场|阁|台|园|苑|居|室|房|关)/u.test(name)) return false
+  // 服装类：模型偶尔把「主要人物表」「时间与地点节奏」这类分组标题当服装返回，
+  // 这些不是具体一套衣服，过滤掉（配合提取重试有机会拿到真正的服装清单）。
+  if (category === 'costume' && /(?:表$|清单$|节奏$|说明$|规划$|设定$|一览$|列表$)/u.test(name)) return false
   return true
 }
 

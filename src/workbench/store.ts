@@ -20,7 +20,7 @@ import {
 } from './records.ts'
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
-import type { ExportPresetRecord, GenerationJob, ResourceUsageRecord } from './records.ts'
+import type { ExportPresetRecord, GenerationJob, GenerationJobItem, ResourceUsageRecord } from './records.ts'
 import { appendReviewShare } from './review-package.ts'
 import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
@@ -188,6 +188,8 @@ export class WorkbenchStore {
   private cache: WorkbenchDocument | undefined
   /** Shared first read: concurrent mutations must land on one document, not one copy each. */
   private loading: Promise<WorkbenchDocument> | undefined
+  /** 串行化 generationJob item 的 CAS 更新：并发 worker claim 同一集时前一个先落定。 */
+  private jobItemPatchChain: Promise<unknown> = Promise.resolve()
   /** Distinguishes temporary files written by queued saves within this process. */
   private writeSequence = 0
   /** 真实落盘次数（压测与诊断用；`A8`/`A9`）。 */
@@ -1346,6 +1348,41 @@ export class WorkbenchStore {
     else document.generationJobs.push(job)
     await this.save(document)
     return job
+  }
+
+  /**
+   * 原子更新任务里的单个 item（并发 worker 专用）。
+   *
+   * 与 saveGenerationJob 的"整体替换"不同：这里每次都从最新 cache 里找到 job 和 item，
+   * 只替换那一个 item，避免两个并发各持旧 items 快照、后写覆盖先写。
+   * `expectedStatus` 提供 CAS 语义：只有 item 当前状态匹配才改（抢同一集时只有一个成功），
+   * 不匹配返回 undefined，调用方据此跳过。
+   */
+  async patchGenerationJobItem(
+    jobId: string,
+    no: number,
+    patch: Partial<GenerationJobItem>,
+    expectedStatus?: GenerationJobItem['status'],
+  ): Promise<GenerationJobItem | undefined> {
+    // 串到链尾：load → CAS 判断 → 改 → save 全程不与其他 patch 交错，
+    // 两个并发同时 claim 第 N 集时只有一个能通过 expectedStatus 检查。
+    const run = async (): Promise<GenerationJobItem | undefined> => {
+      const document = await this.load()
+      const job = document.generationJobs.find(candidate => candidate.id === jobId)
+      if (job === undefined) return undefined
+      const index = job.items.findIndex(item => item.no === no)
+      if (index < 0) return undefined
+      const current = job.items[index]!
+      if (expectedStatus !== undefined && current.status !== expectedStatus) return undefined
+      const next = { ...current, ...patch } as GenerationJobItem
+      const updatedJob = { ...job, items: job.items.map((item, i) => i === index ? next : item) }
+      document.generationJobs = document.generationJobs.map(candidate => candidate.id === jobId ? updatedJob : candidate)
+      await this.save(document)
+      return next
+    }
+    const result = this.jobItemPatchChain.then(run, run)
+    this.jobItemPatchChain = result.catch(() => undefined)
+    return result
   }
 
   async listEpisodes(projectId: string): Promise<EpisodeRecord[]> {

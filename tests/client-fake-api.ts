@@ -1047,6 +1047,7 @@ export function fakeApi(options: {
       slices: [], items: [],
     }),
     runGenerationJobStep: async () => ({ no: 1, status: 'succeeded' as const, attempts: 1 }),
+    runGenerationWorkerJob: async input => ({ started: true, jobId: input.jobId }),
     getGenerationJob: async () => undefined,
     listGenerationJobs: async () => [],
     stopGenerationJob: async jobId => ({

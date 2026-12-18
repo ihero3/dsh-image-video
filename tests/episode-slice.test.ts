@@ -153,4 +153,16 @@ describe('标记强判定与说明块剔除（分流不报错）', () => {
     expect(hasValidEpisodeMarkers(script)).toBe(false)
     expect(inspectEpisodeMarkers(script).warning).toBeUndefined()
   })
+
+  it('作者只写关键集（跳号 1/3/5）仍按标记切，不当伪标记丢', () => {
+    const script = ['第 1 集：开端', '甲', '第 3 集：转折', '乙', '第 5 集：结尾', '丙'].join('\n')
+    expect(hasValidEpisodeMarkers(script)).toBe(true)
+    expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([1, 3, 5])
+    expect(inspectEpisodeMarkers(script).warning).toBeUndefined()
+  })
+
+  it('集号全部跳号但含重号时，只保留最长递增段', () => {
+    const script = ['第 2 集', '甲', '第 4 集', '乙', '第 6 集', '丙', '第 5 集', '丁'].join('\n')
+    expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([2, 4, 6])
+  })
 })

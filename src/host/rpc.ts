@@ -124,7 +124,7 @@ import type { RenderRegistry } from '../media/render-registry.ts'
 import {
   normalizeMediaKind, normalizeProjectName, normalizeResourceKind,
   normalizeResourceName, WORKBENCH_SCHEMA_VERSION, type GenerationJob,
-  type GenerationJobItem, type GenerationJobReview, describeRoleCards,
+  type GenerationJobItem, type GenerationJobReview, type GenerationJobSlice, describeRoleCards,
   type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
 import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
@@ -1042,6 +1042,15 @@ const EPISODE_PLAN_MAX_TOKENS = 16_384
 /** 逐集生成时的并发上限：再高容易撞文本模型限流，2 集同时足够快。 */
 const EPISODE_PLAN_CONCURRENCY = 2
 
+/** 后台 worker 的并发集数：同时 claim 两集，状态更新走 CAS 不互相覆盖。 */
+const WORKER_CONCURRENCY = 2
+
+/**
+ * 后台生成任务的在跑集合：同一个 job 只允许一个 worker 循环，防止重复点击 / 切 tab 重连
+ * 导致同一集被并发跑两次。worker 结束（跑完 / 取消 / 异常）时移除。
+ */
+const runningGenerationWorkers = new Set<string>()
+
 /**
  * 组装生成请求：三级数量缺省用产品默认值。
  * @param payload - RPC 载荷。
@@ -1539,6 +1548,114 @@ async function runGenerationJobStep(
     const message = error instanceof Error ? error.message : String(error)
     return mark({ status: 'failed', error: message })
   }
+}
+
+/**
+ * 后台 worker 专用：生成一集，状态更新走 store.patchGenerationJobItem（原子 CAS），
+ * 不整体替换 job——否则并发的两集各持旧 items 快照，后写的会覆盖先写的 state。
+ * 生成逻辑与 runGenerationJobStep 保持一致（同一套 draft + materialize + 逐集锁）。
+ */
+async function generateClaimedEpisode(
+  deps: WorkbenchRpcDeps,
+  job: GenerationJob,
+  slice: GenerationJobSlice,
+  item: GenerationJobItem,
+  payload: unknown,
+): Promise<void> {
+  const rawPayload = payload as Record<string, unknown>
+  const stepProvider = optionalText(rawPayload, 'provider') ?? job.provider
+  const stepModel = optionalText(rawPayload, 'model') ?? job.model
+  const singlePayload = {
+    ...rawPayload,
+    projectId: job.projectId,
+    ...stepProvider === undefined ? {} : { provider: stepProvider },
+    ...stepModel === undefined ? {} : { model: stepModel },
+    script: slice.script,
+    lockedEpisode: slice.no,
+    lockedTitle: slice.title,
+    ...job.skillId === undefined ? {} : { skillId: job.skillId },
+    ...item.episodeId !== undefined ? { episodeId: item.episodeId }
+      : job.targetEpisodeId !== undefined && item.no === job.slices[0]?.no
+        ? { episodeId: job.targetEpisodeId } : {},
+  }
+  try {
+    const warnings: string[] = []
+    const plan = await draftEpisodePlan(deps, singlePayload, undefined, warnings)
+    if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!])
+    const episodeId = records[0]?.id
+    if (episodeId === undefined) throw new Error('本集落库失败')
+    await deps.store.patchGenerationJobItem(job.id, item.no, {
+      status: 'succeeded', episodeId, error: undefined,
+    }, 'running')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    await deps.store.patchGenerationJobItem(job.id, item.no, {
+      status: 'failed', error: message,
+    }, 'running')
+  }
+}
+
+/**
+ * 后台跑完一个生成任务的所有集：每批 claim 最多两个 pending 集并发跑，跑完再 claim 下一批。
+ *
+ * 并发安全：claim 走 store.patchGenerationJobItem 的 CAS（pending→running），
+ * 只有抢到的集才生成；状态更新同样走 CAS，各集互不覆盖（store 内部串行化 patch）。
+ * 与前端逐集 await 的区别：宿主侧长任务不占 RPC 连接，不撞连接超时 Failed to fetch；
+ * 状态存 store，切 tab / 关页面都不中断。取消由每批前的 job.status 检查生效。
+ *
+ * @returns 是否真的启动了一个 worker（false 表示这个 job 已有 worker 在跑，避免重复）。
+ */
+export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, payload: unknown): boolean {
+  if (runningGenerationWorkers.has(jobId)) return false
+  runningGenerationWorkers.add(jobId)
+  void (async () => {
+    try {
+      // 每批 claim 最多 WORKER_CONCURRENCY 个 pending 集并发跑；失败集是死信，不自动重试。
+      for (let guard = 0; guard < 1000; guard += 1) {
+        const job = await deps.store.getGenerationJob(jobId)
+        if (job === undefined || job.status !== 'running') break
+        const pending = job.items.filter(item => item.status === 'pending')
+        if (pending.length === 0) break
+        // CAS claim：pending → running。并发 worker 只有一个能抢到同一集（patch 内部串行化）。
+        const claimed: Array<{ slice: GenerationJobSlice; item: GenerationJobItem }> = []
+        for (const item of pending.slice(0, WORKER_CONCURRENCY)) {
+          const got = await deps.store.patchGenerationJobItem(
+            jobId, item.no, { status: 'running', attempts: item.attempts + 1 }, 'pending',
+          )
+          if (got === undefined) continue // 被别的 worker 抢走或状态变了
+          const slice = job.slices.find(candidate => candidate.no === item.no)
+          if (slice !== undefined) claimed.push({ slice, item: got })
+        }
+        if (claimed.length === 0) continue
+        // 这批并发跑，全部结束再 claim 下一批。
+        await Promise.all(claimed.map(({ slice, item }) =>
+          generateClaimedEpisode(deps, job, slice, item, payload)))
+      }
+      // 全部结束：把 running 收敛成 completed（失败集保留，界面照实显示）。
+      const final = await deps.store.getGenerationJob(jobId)
+      if (final !== undefined && final.status === 'running') {
+        await deps.store.saveGenerationJob({
+          ...final, status: 'completed', updatedAt: new Date().toISOString(),
+        })
+      }
+    } catch (error) {
+      // 后台任务的异常只落账本，不冒泡到 RPC（调用方早已拿到 ack）。
+      const job = await deps.store.getGenerationJob(jobId).catch(() => undefined)
+      if (job !== undefined && job.status === 'running') {
+        // job 状态没有 'failed'：整体收敛为 completed，具体失败留在 items 里照实显示。
+        const failedItems = job.items.map(item => item.status === 'running'
+          ? { ...item, status: 'failed' as const, error: error instanceof Error ? error.message : String(error) }
+          : item)
+        await deps.store.saveGenerationJob({
+          ...job, items: failedItems, status: 'completed', updatedAt: new Date().toISOString(),
+        }).catch(() => undefined)
+      }
+    } finally {
+      runningGenerationWorkers.delete(jobId)
+    }
+  })()
+  return true
 }
 
 /** 全部完成后用 stage-review 的规则做机械校验（不调模型）。 */
@@ -2248,7 +2365,11 @@ async function extractEntities(
   const prompt = buildExtractPrompt(script, category, extra)
   const raw = await callTextWithRetry(
     deps, choice, prompt,
-    { maxTokens: ENTITY_EXTRACT_MAX_TOKENS, system: undefined },
+    {
+      maxTokens: ENTITY_EXTRACT_MAX_TOKENS, system: undefined,
+      // 解析也纳入重试：模型偶发返回分组标题/说明而非条目数组时，重试一次再决定失败。
+      validate: text => { parseExtractItems(text, category) },
+    },
     signal,
   )
   return { items: parseExtractItems(raw, category), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
@@ -2273,7 +2394,7 @@ async function callTextWithRetry(
   deps: WorkbenchRpcDeps,
   choice: { provider: string; model: string },
   prompt: string,
-  opts: { maxTokens: number; system?: string },
+  opts: { maxTokens: number; system?: string; validate?: (text: string) => void },
   signal?: AbortSignal,
 ): Promise<string> {
   let lastError = ''
@@ -2300,8 +2421,17 @@ async function callTextWithRetry(
         .map(block => block.text)
         .join('\n')
         .trim()
-      if (text !== '') return text
-      lastError = '模型返回空内容'
+      if (text === '') { lastError = '模型返回空内容' }
+      else if (opts.validate !== undefined) {
+        // 格式跑偏（如服装提取返回分组标题而非 JSON 数组）也算失败，触发重试；
+        // 否则一次跑偏就丢整类资产，调用方在外面解析失败时已经没有重试机会。
+        try {
+          opts.validate(text)
+          return text
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error)
+        }
+      } else return text
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
     }
@@ -3324,6 +3454,15 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       return { job: await startGenerationJob(deps, payload) }
     case 'jobs/step':
       return { item: await runGenerationJobStep(deps, payload, signal) }
+    // 后台跑完整个任务：秒回 ack，宿主异步循环逐集生成，前端轮询 status 看进度。
+    // 这样前端不再 await 长 RPC，不会撞连接超时；切 tab / 关页面也不中断。
+    case 'jobs/run-worker': {
+      const jobId = text(payload, 'jobId')
+      const job = await deps.store.getGenerationJob(jobId)
+      if (job === undefined) throw new Error('任务不存在')
+      const started = runGenerationWorker(deps, jobId, payload)
+      return { started, jobId }
+    }
     case 'jobs/status':
       return { job: await deps.store.getGenerationJob(text(payload, 'jobId')) }
     case 'jobs/list':

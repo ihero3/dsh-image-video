@@ -616,6 +616,42 @@ describe('entities/extract (B-23)', () => {
     expect(prompts[0]).toContain('老周在屋檐下等她')
   })
 
+  it('服装提取第一次返回分组标题（格式跑偏）时重试，第二次拿到真正的服装', async () => {
+    // 第一次模拟上次线上事故：模型返回「主要人物表/时间与地点节奏」这种分组标题，
+    // 解析会失败；验证被纳入重试后，第二次正常返回服装数组。
+    const bad = JSON.stringify([
+      { name: '主要人物表', note: '每个人物依次列出①本体锁定' },
+      { name: '时间与地点节奏', note: '逐场按时间跟随' },
+    ])
+    const good = JSON.stringify([
+      { name: '展昭·御前带刀护卫官袍', note: '穿着者=展昭；绯红圆领官袍' },
+      { name: '白玉堂·锦毛鼠夜行装', note: '穿着者=白玉堂；玄黑紧袖夜行衣' },
+    ])
+    let callCount = 0
+    const llm = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          callCount += 1
+          const raw = callCount === 1 ? bad : good
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: raw }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: raw } }
+        },
+      }),
+    }
+    const { ok } = await harness({ llm })
+    const result = await ok<{ items: Array<{ name: string; note: string }> }>('entities/extract', {
+      category: 'costume',
+      script: '展昭封御前带刀护卫，白玉堂怒闯东京。',
+      provider: 'deepseek', model: 'deepseek-chat',
+    })
+    expect(callCount).toBe(2)
+    expect(result.items.map(item => item.name)).toEqual([
+      '展昭·御前带刀护卫官袍', '白玉堂·锦毛鼠夜行装',
+    ])
+  })
+
   it('prompts/generate 给单个主体写提示词，缺主体或缺模型都如实拒绝', async () => {
     const { handler } = await harness()
     const noSubject = await handler('prompts/generate', {

@@ -77,6 +77,8 @@ export function PipelineCard(props: PipelineCardProps) {
   const [generatingScript, setGeneratingScript] = useState(false)
   /** 取消生成：宿主 RPC 已透传 AbortSignal，这里只负责把信号递下去。 */
   const generateAbort = useRef<AbortController | undefined>(undefined)
+  /** 发起生成时的项目：切项目后轮询仍继续（不 abort 任务），但不再把旧进度写回界面。 */
+  const batchOwnerProject = useRef<string | undefined>(undefined)
   /** 批量生成：任务进度（一集完成即更新），失败集可单独重放。 */
   const [batchJob, setBatchJob] = useState<GenerationJobView | undefined>(undefined)
   const [batchRunning, setBatchRunning] = useState(false)
@@ -89,6 +91,13 @@ export function PipelineCard(props: PipelineCardProps) {
   // 切换剧集：表单按项目保存/恢复；导入文件与剧本一起走，文件名和原文都不丢
   useEffect(() => {
     switchPipelineProject(api, projectId ?? '')
+    // 切项目只清界面上的上一次生成回执/进度，不 abort 任务：
+    // 后台 worker 照常跑完；回到原项目时列表刷新仍能看到已落库的集。
+    batchOwnerProject.current = undefined
+    setBatchJob(undefined)
+    setBatchReview([])
+    setNotice(undefined)
+    setError(undefined)
   }, [api, projectId])
   /** 生成用的文本模型（`provider::model`）；空串 = 只用规则拆解。 */
   const [textModelKey, setTextModelKey] = useWorkbenchField(api, 'pipelineTextModel')
@@ -196,8 +205,48 @@ export function PipelineCard(props: PipelineCardProps) {
   }
 
   /**
-   * 两阶段批量生成：先建任务（切片），再逐集调用 step——每集完成宿主立即落库，
-   * 界面轮询任务状态即时显示进度。全部完成后调 stage-review 做机械校验。
+   * 后台任务进度轮询：只查状态、不跑生成。宿主侧 worker 逐集生成并落库，这里每 2 秒
+   * 拉一次快照更新界面，直到没有 pending/running 或用户显式取消。
+   * 轮询本身不 abort 任何东西——切 tab / 关页面时任务照跑，回来再查还是同一份状态。
+   */
+  const waitForWorker = async (
+    jobId: string,
+    onProgress: (job: GenerationJobView) => void,
+    isCancelled: () => boolean,
+  ): Promise<GenerationJobView | undefined> => {
+    // 每 2 秒查一次；无超时上限——几十分钟的长任务也要能跑完（用户要效果）。
+    // 单次轮询失败（RPC 连接瞬断）必须容忍：跳过这次继续查，绝不能因此中断整个轮询。
+    // 后端 worker 不受前端连接影响，会继续跑完；中断轮询只会让界面误报 Failed to fetch
+    // 并停在半路（数据里 job 其实 completed）。
+    let consecutiveFailures = 0
+    let lastKnown: GenerationJobView | undefined
+    for (;;) {
+      if (isCancelled()) return undefined
+      let fresh: GenerationJobView | undefined
+      try {
+        fresh = await api.getGenerationJob(jobId)
+        consecutiveFailures = 0
+      } catch {
+        consecutiveFailures += 1
+        // 连续失败太多次才放弃（真断了），返回最后一个已知快照兜底，不让界面空着
+        if (consecutiveFailures >= 10) return lastKnown
+        await new Promise<void>(resolve => { setTimeout(resolve, 2000) })
+        continue
+      }
+      if (fresh === undefined) return lastKnown
+      lastKnown = fresh
+      onProgress(fresh)
+      const busy = fresh.status === 'running'
+        && fresh.items.some(item => item.status === 'pending' || item.status === 'running')
+      if (!busy) return fresh
+      await new Promise<void>(resolve => { setTimeout(resolve, 2000) })
+    }
+  }
+
+  /**
+   * 两阶段批量生成：先建任务（切片），再让宿主后台 worker 逐集生成；
+   * 前端只轮询状态显示进度，不再 await 长 RPC（避免连接超时 Failed to fetch）。
+   * 全部完成后调 stage-review 做机械校验。
    */
   const runBatchScript = async (
     resumeJobId?: string,
@@ -208,6 +257,7 @@ export function PipelineCard(props: PipelineCardProps) {
     if (script.trim() === '' && resumeJobId === undefined) { setError(t('pipelineGenerateNeedsSource')); return }
     const controller = new AbortController()
     generateAbort.current = controller
+    batchOwnerProject.current = projectId
     setBatchRunning(true); setError(undefined); setNotice(undefined); setBatchReview([])
     try {
       const job = resumeJobId === undefined
@@ -227,54 +277,55 @@ export function PipelineCard(props: PipelineCardProps) {
         })
         : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error('任务不存在') })()
       setBatchJob(job)
-      // 逐集处理：每次只跑一集，完成即刷新任务快照；失败集保留在 items 里供重放。
-      for (let guard = 0; guard < job.slices.length + 10; guard += 1) {
-        if (controller.signal.aborted) break
-        const fresh = await api.getGenerationJob(job.id)
-        if (fresh === undefined) break
-        setBatchJob(fresh)
-        const todo = retryNo === undefined
-          ? fresh.items.find(item => item.status === 'pending')
-          : fresh.items.find(item => item.no === retryNo && item.status === 'failed')
-        if (todo === undefined) break
-        const modelSeparator = textModelKey.indexOf('::')
-        await api.runGenerationJobStep(
-          {
-            jobId: fresh.id,
-            ...retryNo === undefined ? {} : { retryNo },
-            // 显式带上当前模型：旧任务（job 里没存模型）重试时也不会报「请先配置文本模型」
-            ...modelSeparator > 0
-              ? { provider: textModelKey.slice(0, modelSeparator), model: textModelKey.slice(modelSeparator + 2) }
-              : {},
+      // 模型配置：宿主 worker 会从 job 里取，这里显式带上兼容旧任务（没存模型的）。
+      const modelSeparator = textModelKey.indexOf('::')
+      const modelHint = modelSeparator > 0
+        ? { provider: textModelKey.slice(0, modelSeparator), model: textModelKey.slice(modelSeparator + 2) }
+        : {}
+      let settled: GenerationJobView | undefined
+      if (retryNo === undefined) {
+        // 正常批量：交给宿主后台 worker 逐集跑。前端只轮询状态，不 await 长 RPC。
+        // 这样切 tab / 关页面都不中断，也不会撞连接超时 Failed to fetch。
+        await api.runGenerationWorkerJob({ jobId: job.id, ...modelHint })
+        settled = await waitForWorker(
+          job.id,
+          fresh => {
+            // 切项目后不再把旧任务的进度写回界面（任务照跑，不 abort）
+            if (batchOwnerProject.current !== projectId) return
+            setBatchJob(fresh)
+            // 边产边刷集列表：宿主每集落库后这里能看到，用户可以先审已完成的集。
+            if (fresh.items.some(item => item.status === 'succeeded')) {
+              void api.listEpisodes(projectId).then(episodes =>
+                props.onEpisodesGenerated?.(episodes, { selectFirst: false, jump: false }),
+              ).catch(() => undefined)
+            }
           },
-          controller.signal,
+          () => controller.signal.aborted,
         )
-        // 边产边审：这一集刚落库就立刻刷新集列表，用户可以先审这一集，
-        // 队列继续跑后面的。只刷新列表——不切集、不跳视口，避免把正在审的集换掉；
-        // 刷新失败不影响队列本身。
-        try {
-          await props.onEpisodesGenerated?.(await api.listEpisodes(projectId), {
-            selectFirst: false, jump: false,
-          })
-        } catch {
-          // 单集刷新失败不阻断队列，完成时还会再刷一次
+      } else {
+        // 单集重放：只跑一集，短请求，保留原 step 路径（worker 的死信语义由用户显式触发）。
+        const fresh = await api.getGenerationJob(job.id)
+        if (fresh === undefined) return
+        const todo = fresh.items.find(item => item.no === retryNo && item.status === 'failed')
+        if (todo !== undefined) {
+          await api.runGenerationJobStep({ jobId: fresh.id, retryNo, ...modelHint }, controller.signal)
         }
-        // 指定集重放只跑这一集，不做全队列
-        if (retryNo !== undefined) break
+        settled = await api.getGenerationJob(job.id)
       }
       // 用户中途取消：别再汇总成「批量完成」，否则取消提示被覆盖。
       if (controller.signal.aborted) {
         setNotice(t('pipelineGenerateCancelled'))
         return
       }
-      const settled = await api.getGenerationJob(job.id)
       if (settled === undefined) return
-      setBatchJob(settled)
+      // 切项目后仍要把富化/落库跑完（数据完整），但界面更新只给发起时的项目。
+      const stillOwner = batchOwnerProject.current === projectId
+      if (stillOwner) setBatchJob(settled)
       const failed = settled.items.filter(item => item.status === 'failed').length
       const done = settled.items.filter(item => item.status === 'succeeded').length
       if (done > 0) {
         const review = await api.reviewGenerationJob(job.id)
-        setBatchReview(review)
+        if (stillOwner) setBatchReview(review)
         // 完成时交给外层选中「本次新生成的第一集」。只传本次生成的集——
         // 若传整份列表，父组件取 created[0] 会拿到旧的空「第 0 集」（用户截图的问题）。
         try {
@@ -291,6 +342,8 @@ export function PipelineCard(props: PipelineCardProps) {
       // 资产富化放在队列完成后单独调：它要打多次模型，放在建任务里会拖垮 RPC。
       // 此时集已落库，enrich-assets 能建角色/场景/服装资源并给分镜补引用；失败只记提示。
       const enrichWarnings: string[] = [...(settled.warnings ?? [])]
+      let linkedShots = 0
+      let enrichFailed = false
       if (done > 0 && job.provider !== undefined && job.model !== undefined) {
         const ids = settled.items
           .filter(item => item.status === 'succeeded' && item.episodeId !== undefined)
@@ -302,17 +355,31 @@ export function PipelineCard(props: PipelineCardProps) {
               ...skillId === '' ? {} : { skillId },
             }, controller.signal)
             enrichWarnings.push(...enriched.warnings)
-            // 富化建了资源，再刷一次让素材面板立刻可见
-            await props.onEpisodesGenerated?.(await api.listEpisodes(projectId), { selectFirst: false, jump: false })
+            linkedShots = enriched.linkedShots
           } catch (cause) {
             if (controller.signal.aborted) throw cause
-            enrichWarnings.push(`资产自动富化失败：${cause instanceof Error ? cause.message : String(cause)}`)
+            enrichFailed = true
+            enrichWarnings.push(`资产自动富化失败：${cause instanceof Error ? cause.message : String(cause)}；引用未自动补，可在镜头里手动选`)
+          }
+          // 关键：最终列表刷新要在「完成」前进行，让镜头卡片带上引用。
+          // 但刷新失败不能当成生成失败——数据已落库，只是界面没刷到；
+          // 否则这里抛出的 Failed to fetch 会冒泡到外层 catch，把已成功的生成误报成失败。
+          try {
+            const refreshed = await api.listEpisodes(projectId)
+            await props.onEpisodesGenerated?.(refreshed, { selectFirst: false, jump: false })
+          } catch {
+            enrichWarnings.push('界面刷新失败（数据已保存，切项目或重开可见）')
           }
         }
       }
-      setNotice([`批量完成：成功 ${done} 集，失败 ${failed} 集`, ...enrichWarnings].join('；'))
+      const summary = `批量完成：成功 ${done} 集，失败 ${failed} 集`
+      // 如实报数：引用补了几镜一眼可见；富化失败不假装完成。
+      const refsNote = enrichFailed
+        ? '引用未自动补（可手动选）'
+        : linkedShots > 0 ? `引用已补 ${linkedShots} 镜` : '引用无需补'
+      if (stillOwner) setNotice([summary, refsNote, ...enrichWarnings].join('；'))
     } catch (cause) {
-      if (controller.signal.aborted) setNotice(t('pipelineGenerateCancelled'))
+      if (controller.signal.aborted && batchOwnerProject.current === projectId) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       generateAbort.current = undefined
@@ -474,7 +541,11 @@ export function PipelineCard(props: PipelineCardProps) {
               </span>
               {batchRunning ? (
                 <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm" data-pipeline-batch-cancel="true"
-                  onClick={() => { generateAbort.current?.abort() }}>
+                  onClick={() => {
+                    // 显式取消才停任务：abort 前端轮询 + 通知宿主 worker 停（它每步前查 job.status）。
+                    generateAbort.current?.abort()
+                    if (batchJob !== undefined) void api.stopGenerationJob(batchJob.id).catch(() => undefined)
+                  }}>
                   {t('pipelineGenerateCancel')}
                 </button>
               ) : null}

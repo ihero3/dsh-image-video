@@ -99,24 +99,18 @@ describe('段落显式实体名挂引用（场景/服装不漏）', () => {
     resource('r-prop', '巨阙剑', { kind: 'prop' }),
   ]
 
-  it('出场角色与地点按名称精确挂上，即使提示词里只写了描述词', () => {
+  it('出场角色与地点按名称精确挂上，即使提示词里只写了描述词；服装不自动带出', () => {
     const refs = autoLinkResourceRefs(
       '内景，日，中近景，怒目圆瞪，抬手指前方', projectResources(), [],
       { characters: ['白玉堂'], location: '陷空岛石屋' },
     )
-    expect(refs.map(ref => ref.id)).toEqual(['r-role', 'r-scene', 'r-costume'])
-    expect(refs.map(ref => ref.order)).toEqual([1, 2, 3])
+    expect(refs.map(ref => ref.id)).toEqual(['r-role', 'r-scene'])
+    expect(refs.map(ref => ref.order)).toEqual([1, 2])
   })
 
-  it('服装按穿着者带出：命中角色就挂他的衣服，不串到别人', () => {
-    const resources = [
-      ...projectResources(),
-      resource('r-costume2', '展昭·御前官袍', { kind: 'costume', note: '穿着者=展昭；官袍' }),
-    ]
-    const refs = autoLinkResourceRefs('白玉堂出场', resources, [], { characters: ['白玉堂'] })
-    const ids = refs.map(ref => ref.id)
-    expect(ids).toContain('r-costume')
-    expect(ids).not.toContain('r-costume2')
+  it('命中角色不会把该角色所有服装自动带出（服装由用户在引用选择器里自己挑）', () => {
+    const refs = autoLinkResourceRefs('白玉堂出场', projectResources(), [], { characters: ['白玉堂'] })
+    expect(refs.map(ref => ref.id)).toEqual(['r-role'])
   })
 
   it('同名冲突的名字不自动挑，避免挂错角色', () => {
@@ -136,5 +130,75 @@ describe('段落显式实体名挂引用（场景/服装不漏）', () => {
       { kind: 'resource', id: 'r1', order: 1 },
       { kind: 'resource', id: 'r2', order: 2 },
     ])
+  })
+})
+
+describe('通用别名识别（换剧本/换命名方式都能工作）', () => {
+  it('名字括号里的别名能被识别（各种引导词：又名/又称/别名/alias 或无引导词）', () => {
+    const cases = [
+      '孙悟空（又名悟空、弼马温、齐天大圣）',
+      '孙悟空（又称悟空/弼马温）',
+      '孙悟空（别名：悟空、弼马温）',
+      '孙悟空（悟空、弼马温）',
+      '孙悟空(alias 悟空, 弼马温)',
+    ]
+    for (const name of cases) {
+      const refs = autoLinkResourceRefs('猴子（悟空：体型精瘦）站在山巅', [resource('r1', name)])
+      expect(refs.map(ref => ref.id), name).toContain('r1')
+    }
+  })
+
+  it('备注里的别名照旧识别（别名= / 别名：）', () => {
+    for (const note of ['别名=悟空/弼马温', '别名：悟空、弼马温']) {
+      const refs = autoLinkResourceRefs('悟空出场', [resource('r1', '孙悟空', { note })])
+      expect(refs.map(ref => ref.id), note).toContain('r1')
+    }
+  })
+
+  it('引号里的别名也能识别', () => {
+    const refs = autoLinkResourceRefs('悟空出场', [
+      resource('r1', '孙悟空', { note: '本体「悟空」为猴王' }),
+    ])
+    expect(refs.map(ref => ref.id)).toContain('r1')
+  })
+
+  it('单字泛称不入词表：文本只有"猴"不会挂上任何角色', () => {
+    const resources = [
+      resource('r1', '孙悟空（又名悟空）'),
+      resource('r2', '老猴'),
+      resource('r3', '六耳猕猴'),
+    ]
+    expect(autoLinkResourceRefs('一只猴跳出来', resources)).toEqual([])
+  })
+
+  it('最长匹配优先：老猴/六耳猕猴镜头不会误挂孙悟空', () => {
+    const resources = [
+      resource('r1', '孙悟空（又名悟空、弼马温）'),
+      resource('r2', '老猴'),
+      resource('r3', '六耳猕猴（又名六耳）'),
+    ]
+    const laohou = autoLinkResourceRefs('老猴跳下，跪在地上', resources)
+    expect(laohou.map(ref => ref.id)).toEqual(['r2'])
+    const liuer = autoLinkResourceRefs('六耳猕猴站在对面', resources)
+    expect(liuer.map(ref => ref.id)).toEqual(['r3'])
+  })
+
+  it('不同别名各命中各的：悟空和老猴都出场就都挂上', () => {
+    const resources = [
+      resource('r1', '孙悟空（又名悟空）'),
+      resource('r2', '老猴'),
+    ]
+    const refs = autoLinkResourceRefs('悟空背对老猴站着', resources)
+    expect(refs.map(ref => ref.id)).toEqual(['r1', 'r2'])
+  })
+
+  it('同一个别名命中多个资源时标歧义，不自动挑', () => {
+    const resources = [
+      resource('r1', '悟空'),
+      resource('r2', '悟空（另一版定妆）'),
+    ]
+    const suggestions = suggestResourceLinks('悟空出场', resources)
+    expect(suggestions).toHaveLength(2)
+    expect(suggestions.every(s => s.ambiguous)).toBe(true)
   })
 })

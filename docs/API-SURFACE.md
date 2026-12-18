@@ -254,6 +254,7 @@
 | `episodes/reorder` | `{projectId,order}` | `{episodes}`（集号重编为 0..n-1） |
 | `jobs/start` | `{projectId,script,provider?,model?,skillId?}` | `{job}`（按集标记切片建任务，不调模型；同剧本重复调用返回同一任务） |
 | `jobs/step` | `{jobId,retryNo?,provider?,model?}` | `{item}`（一次只跑一集：出分段分镜→立即落库→写回状态；默认只跑 pending，`retryNo` 才重放失败集） |
+| `jobs/run-worker` | `{jobId,provider?,model?}` | `{started,jobId}`（后台跑完整个任务：秒回 ack，宿主异步循环逐集生成并落库；前端改用 `jobs/status` 轮询进度，不再 await 长 RPC，避免连接超时；已取消的任务不会启动；`started:false` 表示已有 worker 在跑） |
 | `jobs/status` | `{jobId}` | `{job?}`（读进度：每集状态、episodeId、失败原因、校验结果） |
 | `jobs/list` | `{projectId}` | `{jobs}`（列出项目任务，供断点续跑） |
 | `jobs/stop` | `{jobId}` | `{job}`（取消任务） |

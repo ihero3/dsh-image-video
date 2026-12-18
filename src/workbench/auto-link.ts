@@ -26,21 +26,71 @@ export interface LinkSuggestion {
   readonly ambiguous: boolean
 }
 
-/** 别名最短长度：单字名（如「夏」）误匹配率太高，一律不匹配。 */
+/** 别名最短长度：单字名（如「夏」「猴」）误匹配率太高，一律不匹配。 */
 const MIN_TERM_LENGTH = 2
 
 /**
- * 从资源备注里解析别名：`别名=林夏/小林` 或 `别名：林夏、阿夏`。
- * 只认这两个引导词，避免把普通备注里的词当别名。
+ * 名称归一：全角转半角、去首尾空白与常见标点。用于把资源名/别名和文本对齐。
+ * 只做保守归一，不做同义词猜测。
  */
-function aliasesOf(note: string | undefined): string[] {
-  if (note === undefined || note === '') return []
-  const match = /别名\s*[=：:]\s*([^\r\n]+)/.exec(note)
-  if (match === null) return []
-  return match[1]!
-    .split(/[\/、,，|]/)
-    .map(part => part.trim())
+function normalizeTerm(value: string): string {
+  return value.trim().normalize('NFKC')
+    .replace(/^[\s·•・\-—_（）()【】\[\]「」『』：:,，。.；;、/|「」"'"']+/gu, '')
+    .replace(/[\s·•・\-—_（）()【】\[\]「」『』：:,，。.；;、/|"'"']+$/gu, '')
+    .trim()
+}
+
+/** 别名引导词：括号里「又名悟空」「alias 悟空」这类前缀，提取时去掉。 */
+const ALIAS_PREFIX = /^(?:又名|又称|别名|又唤|亦称|aka|alias)\s*[=：:]?\s*/ui
+
+/**
+ * 把一段文本切成别名候选：先去引导词，再按常见分隔符切分。
+ */
+function splitAliasText(text: string): string[] {
+  return text
+    .split(/[、,，/|｜;；]/u)
+    .map(part => normalizeTerm(part.replace(ALIAS_PREFIX, '')))
     .filter(part => part.length >= MIN_TERM_LENGTH)
+}
+
+/** 一个可匹配词条：值 + 来源（优先级 name > alias > folder）。 */
+interface AliasTerm {
+  readonly term: string
+  readonly via: LinkSuggestion['via']
+}
+
+/**
+ * 通用别名提取：不硬编码「又名」这一种格式，覆盖多种命名习惯。
+ * 来源：资源名主体（去括号）+ 名字里所有括号内容 + note 的「别名=」+ note 引号词 + folder。
+ * 每条归一后过滤单字，供最长优先匹配使用。
+ */
+function aliasTermsOf(resource: ResourceRecord): AliasTerm[] {
+  const out: AliasTerm[] = []
+  const add = (term: string, via: AliasTerm['via']): void => {
+    const normalized = normalizeTerm(term)
+    if (normalized.length >= MIN_TERM_LENGTH && !out.some(entry => entry.term === normalized)) {
+      out.push({ term: normalized, via })
+    }
+  }
+  const name = resource.name.trim()
+  // 名字主体：去掉所有括号后的部分（「孙悟空（又名悟空）」→「孙悟空」）
+  add(name.replace(/[（(【\[][^）)】\]]*[）)】\]]/gu, ''), 'name')
+  // 名字里所有括号内容（不限「又名」，()（）【】[] 都收），按分隔符切分
+  for (const bracket of name.matchAll(/[（(【\[]([^）)】\]]+)[）)】\]]/gu)) {
+    for (const part of splitAliasText(bracket[1]!)) add(part, 'alias')
+  }
+  const note = resource.note ?? ''
+  // note 的「别名=xxx」字段
+  for (const match of note.matchAll(/别名\s*[=：:]\s*([^\r\n]+)/gu)) {
+    for (const part of splitAliasText(match[1]!)) add(part, 'alias')
+  }
+  // note 里引号「」『』""''包住的词（如「本体『悟空』为猴王」）
+  for (const match of note.matchAll(/[「『"'“]([^」』"'”]+)[」』"'”]/gu)) {
+    add(match[1]!, 'alias')
+  }
+  // folder 名
+  if (resource.folder !== undefined) add(resource.folder, 'folder')
+  return out
 }
 
 /** 资源是否挂了参考图（assetPaths 优先，兼容旧的 assetPath）。 */
@@ -66,19 +116,20 @@ export function suggestResourceLinks(
   const usedIds = new Set(used.filter(ref => ref.kind === 'resource').map(ref => ref.id))
   const found: LinkSuggestion[] = []
 
+  // 文本归一后匹配（全角/标点对齐），每个资源的词条按长度降序——最长匹配优先，
+  // 避免短别名在完整名里误命中（「悟空」让位给「孙悟空」，「猴」这类单字已不入表）。
+  const normalizedText = text.normalize('NFKC')
+  const viaRank: Record<AliasTerm['via'], number> = { name: 0, alias: 1, folder: 2 }
   for (const resource of resources) {
     if (usedIds.has(resource.id)) continue
-    const terms: ReadonlyArray<{ readonly term: string; readonly via: LinkSuggestion['via'] }> = [
-      ...resource.name.trim().length >= MIN_TERM_LENGTH
-        ? [{ term: resource.name.trim(), via: 'name' as const }]
-        : [],
-      ...aliasesOf(resource.note).map(term => ({ term, via: 'alias' as const })),
-      ...resource.folder !== undefined && resource.folder.trim().length >= MIN_TERM_LENGTH
-        ? [{ term: resource.folder.trim(), via: 'folder' as const }]
-        : [],
-    ]
-    // 同一资源只保留一条，按 name → alias → folder 的优先级取第一个命中的
-    const hit = terms.find(candidate => text.includes(candidate.term))
+    // 先按来源优先级（正式名 > 别名 > folder），同级再按长度降序——
+    // 正式名优先于更长的别名（「林夏」胜过别名「林夏的朋友」），同级内最长匹配防误命中。
+    const terms = aliasTermsOf(resource).sort((left, right) =>
+      viaRank[left.via] - viaRank[right.via] || right.term.length - left.term.length)
+    let hit: AliasTerm | undefined
+    for (const candidate of terms) {
+      if (normalizedText.includes(candidate.term)) { hit = candidate; break }
+    }
     if (hit === undefined) continue
     found.push({
       kind: 'resource',
@@ -92,15 +143,15 @@ export function suggestResourceLinks(
     })
   }
 
-  // 同名不同资源：各自标 ambiguous，交用户判断，绝不自动挑一个。
-  const nameCounts = new Map<string, number>()
+  // 同一个命中词指向多个资源：各自标 ambiguous，交用户判断，绝不自动挑一个。
+  // 用「命中词」而不是资源名做键——括号别名（如两个资源都叫「悟空」）也必须标歧义。
+  const termCounts = new Map<string, number>()
   for (const suggestion of found) {
-    if (suggestion.via !== 'name') continue
-    nameCounts.set(suggestion.name, (nameCounts.get(suggestion.name) ?? 0) + 1)
+    termCounts.set(suggestion.term, (termCounts.get(suggestion.term) ?? 0) + 1)
   }
   return found.map(suggestion => ({
     ...suggestion,
-    ambiguous: suggestion.via === 'name' && (nameCounts.get(suggestion.name) ?? 0) > 1,
+    ambiguous: (termCounts.get(suggestion.term) ?? 0) > 1,
   }))
 }
 
@@ -119,17 +170,6 @@ export interface SegmentEntityHints {
 }
 
 /**
- * 从服装资源备注里读穿着者：`穿着者=白玉堂` 或 `穿着者：白玉堂`。
- * 只认这两个引导词，避免把普通描述里的名字当作穿着者。
- */
-function wearerOf(note: string | undefined): string | undefined {
-  if (note === undefined || note === '') return undefined
-  const match = /穿着者\s*[=：:]\s*([^\r\n,，、；;]+)/.exec(note)
-  const name = match?.[1]?.trim() ?? ''
-  return name === '' ? undefined : name
-}
-
-/**
  * 按显式实体名匹配资源 id：角色名/地点名与资源名完全一致，或命中资源备注里的别名。
  * 同名冲突一律跳过（与文本匹配口径一致，不替用户挑）。返回去重后的资源 id。
  */
@@ -142,8 +182,9 @@ function matchEntityIds(
   if (wanted.length === 0) return []
   const hits: string[] = []
   for (const name of wanted) {
+    if (name.length < MIN_TERM_LENGTH) continue // 单字实体名误匹配率太高，不自动挂
     const matched = resources.filter(resource =>
-      kinds.includes(resource.kind) && (resource.name.trim() === name || aliasesOf(resource.note).includes(name)))
+      kinds.includes(resource.kind) && aliasTermsOf(resource).some(entry => entry.term === name))
     // 一个名字命中多个资源：交给用户手选，这里不自动挑
     if (matched.length === 1) hits.push(matched[0]!.id)
   }
@@ -157,7 +198,8 @@ function matchEntityIds(
  * 只预填资源引用（不碰素材），order 从 1 连续编号；`used` 里的引用不重复写入。
  *
  * `hints` 给定时，先用段落显式实体名（出场角色、地点）按名称精确匹配，
- * 再由服装备注的「穿着者」补挂对应服装，最后用原来的文本匹配兜底补漏。
+ * 再用原来的文本匹配兜底补漏。服装不再按穿着者自动带出——镜头穿哪套由用户在引用选择器里自己挑，
+ * 命中角色就挂满该角色全部服装会造成「裸身镜头挂满战甲」的串戏。
  */
 export function autoLinkResourceRefs(
   text: string,
@@ -174,11 +216,6 @@ export function autoLinkResourceRefs(
     if (hints.location !== undefined && hints.location.trim() !== '') {
       ids.push(...matchEntityIds(resources, [hints.location], ['scene']))
     }
-    // 服装按穿着者带出：命中角色的服装自动进引用，不受名字是否出现在提示词里影响
-    const characterNames = (hints.characters ?? []).map(name => name.trim()).filter(name => name !== '')
-    ids.push(...resources
-      .filter(resource => resource.kind === 'costume' && characterNames.includes(wearerOf(resource.note) ?? ''))
-      .map(resource => resource.id))
   }
 
   // 文本匹配兜底：钩子/道具/风格等没进显式清单的资源照旧按名字命中
