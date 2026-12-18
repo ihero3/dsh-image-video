@@ -162,6 +162,10 @@ describe('项目云同步面板（L2-E）', () => {
     expect(state?.getAttribute('data-project-sync-state')).toBe('signed-out')
     const push = view.container.querySelector('[data-project-sync-push="true"]') as HTMLButtonElement
     expect(push.disabled).toBe(true)
+    // 2026-12-18 用户体检：禁用按钮必须给原因，不能只灰掉不解释。
+    // 相邻的「拉取」按钮早有 title，提交按钮不该例外。
+    expect(push.getAttribute('title')).toBeTruthy()
+    expect(push.getAttribute('title')).not.toBe('')
     // 本地功能不受影响：顶栏项目选择器还在。
     expect(view.container.querySelector('[data-project-select="true"]')).toBeTruthy()
   })

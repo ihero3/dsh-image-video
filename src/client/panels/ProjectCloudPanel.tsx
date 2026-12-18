@@ -99,10 +99,22 @@ function mediaErrorLine(t: (key: WorkbenchLocaleKey) => string, detail: string):
  * 同步类错误同理：服务端中文 message 只作兜底，标题用 `projectSyncError`，
  * 连接符走 `projectSyncErrorLine`（EN 半角冒号）。409 冲突与未登录在调用方分支，
  * 不会走到这里；本地 diff 解析失败没有 code，会自然回落到异常文本。
+ *
+ * `2026-12-18`：没有 code 的纯英文异常（典型 `fetch failed`，网络层直接抛的）
+ * 不能原样塞进中文界面——用户看到「同步失败:fetch failed」不知所云。这类统一换
+ * 本地化兜底文案；含 CJK 的（服务端 message / 本地中文异常）保留原文，有信息量。
  */
 function syncFailureText(t: (key: WorkbenchLocaleKey) => string, error: unknown): string {
-  const key = syncErrorKey(rpcErrorShape(error).code)
-  const detail = key === undefined ? errorText(error) : t(key)
+  const shape = rpcErrorShape(error)
+  const key = syncErrorKey(shape.code)
+  let detail: string
+  if (key !== undefined) {
+    detail = t(key)
+  } else {
+    const raw = errorText(error)
+    const hasCjk = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/u.test(raw)
+    detail = shape.code === undefined && !hasCjk ? t('projectSyncErrNetwork') : raw
+  }
   return t('projectSyncErrorLine')
     .replace('{title}', t('projectSyncError'))
     .replace('{detail}', detail)
@@ -531,6 +543,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           type="button"
           className="iv-btn iv-btn--acc iv-btn--sm"
           data-project-sync-push="true"
+          title={disabled || local === undefined ? t('projectSyncPushHint') : t('projectSyncPush')}
           disabled={disabled || local === undefined}
           onClick={() => { void push() }}
         >

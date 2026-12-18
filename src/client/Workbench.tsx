@@ -8994,7 +8994,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     {assets.length === 0
                       ? <strong>{t('noAssets')}</strong>
                       : <strong>{t('assetSearchEmpty')}</strong>}
-                    {assets.length === 0 && outputs.length === 0 ? <span>{t('noOutputs')}</span> : null}
+                    {/* `2026-12-18`：noOutputs 只读目录扫描，storageSize 读所有项目已登记素材，
+                        两者口径不同；同屏出现「本地产物 27 个文件」+「outputs 目录里还没有产物」会让人以为素材丢了。
+                        只有素材库登记数为 0 时才下这个结论，且用 storageSize 的口径。 */}
+                    {assets.length === 0 && storageSize?.count === 0 ? <span>{t('noOutputs')}</span> : null}
                   </div>
                 )
                 : (

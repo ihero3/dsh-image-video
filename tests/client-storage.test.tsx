@@ -35,6 +35,23 @@ describe('媒体素材 · 本地产物统计与打开目录', () => {
     expect(host.calls).toContain('assets/size-report')
   })
 
+  // 2026-12-18 用户体检：曾同屏出现「本地产物 27 个文件」与「outputs 目录里还没有产物」。
+  // 后者读的是磁盘 outputs 列表，前者读的是所有项目已登记素材数——两个口径必须统一，
+  // 目录扫不到文件但素材库里有时，不许再说「没有产物」，应指向素材库另有登记。
+  it('does not claim no outputs when assets exist but the directory scan is empty', async () => {
+    const { view } = await renderAssets({
+      sizeReport: { totalBytes: 59_900_000, topBytes: 0, topShare: 0, medianBytes: 0, count: 27, top: [] },
+      assets: [],
+      outputs: [],
+    })
+    const empty = await waitFor(() => {
+      const node = view.container.querySelector('[data-asset-empty]')
+      expect(node).toBeTruthy()
+      return node as HTMLElement
+    })
+    expect(empty.textContent).not.toContain(en.noOutputs)
+  })
+
   it('opens the outputs folder through the host and reports success quietly', async () => {
     const { host, view } = await renderAssets()
     fireEvent.click(view.container.querySelector('[data-asset-reveal]') as HTMLElement)

@@ -43,6 +43,17 @@ function nameFromText(text: string, fallback: string): string {
   return text.split('\n')[0]?.trim().slice(0, 24) || fallback
 }
 
+/**
+ * 一条提示词是否属于「当前集」：既要 episodeId 等于当前集，也要 projectId 属于当前剧。
+ * 别剧可能有同号集（都是 ep-1），只看 episodeId 会把别剧的也算进来；
+ * 计数与列表徽章共用这一个口径，杜绝「本集（0）」却挂着本集徽章。
+ */
+function belongsToCurrentEpisode(prompt: PromptRecord, episodeId: string | undefined, projectId: string | undefined): boolean {
+  if (episodeId === undefined || episodeId === '' || prompt.episodeId !== episodeId) return false
+  if (projectId === undefined || projectId === '') return true
+  return prompt.projectId === undefined || prompt.projectId === projectId
+}
+
 export interface PromptLibraryPanelProps {
   readonly api: WorkbenchApi
   readonly t: (key: WorkbenchLocaleKey) => string
@@ -93,20 +104,24 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
   useEffect(() => { void load() }, [api, revision])
 
   const hasEpisode = episodeId !== undefined && episodeId !== ''
-  const episodeCount = prompts.filter(prompt => hasEpisode && prompt.episodeId === episodeId).length
+  const hasProject = projectId !== undefined && projectId !== ''
+  // `2026-12-18`：本集计数与徽章口径必须一致——都要「当前集」且「当前剧」。
+  const episodeCount = prompts.filter(prompt => belongsToCurrentEpisode(prompt, episodeId, projectId)).length
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return prompts.filter(prompt => {
-      if (scope === 'episode' && (!hasEpisode || prompt.episodeId !== episodeId)) return false
-      if (scope === 'project' && prompt.episodeId !== undefined && prompt.episodeId !== '') return false
+      if (scope === 'episode' && !belongsToCurrentEpisode(prompt, episodeId, projectId)) return false
+      // 「本剧（未归集）」= 没有集归属 + 属于当前剧；无 projectId 的老全局提示词仍算本剧通用。
+      if (scope === 'project' && (prompt.episodeId !== undefined && prompt.episodeId !== '')) return false
+      if (scope === 'project' && hasProject && prompt.projectId !== undefined && prompt.projectId !== projectId) return false
       if (category !== 'all' && (prompt.category ?? 'general') !== category) return false
       if (needle === '') return true
       return prompt.text.toLowerCase().includes(needle)
         || prompt.name.toLowerCase().includes(needle)
         || t(categoryKey(prompt.category)).toLowerCase().includes(needle)
     })
-  }, [prompts, query, category, scope, episodeId, hasEpisode, t])
+  }, [prompts, query, category, scope, episodeId, projectId, hasProject, t])
 
   const openEditor = (prompt: PromptRecord | 'new'): void => {
     setDraftText(prompt === 'new' ? '' : prompt.text)
@@ -265,9 +280,9 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
                 <span className="iv-chip" data-prompt-library-category={prompt.id}>
                   {t(categoryKey(prompt.category))}
                 </span>
-                {prompt.episodeId === undefined || prompt.episodeId === ''
-                  ? null
-                  : <span className="iv-chip" data-prompt-library-episode={prompt.id}>{t('promptLibraryScopeEpisode')}</span>}
+                {belongsToCurrentEpisode(prompt, episodeId, projectId)
+                  ? <span className="iv-chip" data-prompt-library-episode={prompt.id}>{t('promptLibraryScopeEpisode')}</span>
+                  : null}
                 <span className="iv-row-actions">
                   <button
                     type="button"

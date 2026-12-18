@@ -145,6 +145,34 @@ describe('提示词库面板', () => {
     expect(view.container.querySelector(`[data-prompt-library-category="${id}"]`)?.textContent).toBe('Style')
   })
 
+  // 2026-12-18 用户体检：曾出现「本集提示词（0）」但列表里一条挂着「本集提示词」徽章——
+  // 徽章只看 episodeId 非空，计数却要求等于当前集；别集/别剧的提示词都被误标成本集。
+  it('本集徽章只标当前集，别集与别剧提示词不冒充本集', async () => {
+    const { view } = renderLibrary([
+      { id: 'prm-cur', name: 'current', text: 'current episode prompt', category: 'general', projectId: 'prj-1', episodeId: 'ep-1' },
+      { id: 'prm-other', name: 'other', text: 'other episode prompt', category: 'general', projectId: 'prj-1', episodeId: 'ep-2' },
+      { id: 'prm-foreign', name: 'foreign', text: 'other project episode', category: 'general', projectId: 'prj-2', episodeId: 'ep-1' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-cur', 'prm-other', 'prm-foreign']) })
+    // 计数与徽章口径一致：仅当前剧集 + 当前 ep-1 的那条才算本集
+    expect(view.container.querySelector('[data-prompt-library-scope="episode"]')?.textContent).toContain('1')
+    expect(view.container.querySelector('[data-prompt-library-episode="prm-cur"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-prompt-library-episode="prm-other"]')).toBeNull()
+    expect(view.container.querySelector('[data-prompt-library-episode="prm-foreign"]')).toBeNull()
+  })
+
+  // 「本剧（未归集）」按字面只该显示本剧通用提示词：别剧的通用提示词不得混进来
+  it('本剧范围只显示当前项目的未归集提示词', async () => {
+    const { view } = renderLibrary([
+      { id: 'prm-mine', name: 'mine', text: 'my series prompt', category: 'general', projectId: 'prj-1' },
+      { id: 'prm-theirs', name: 'theirs', text: 'other series prompt', category: 'general', projectId: 'prj-2' },
+      { id: 'prm-global', name: 'global', text: 'global prompt', category: 'general' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-mine', 'prm-theirs', 'prm-global']) })
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="project"]') as HTMLElement)
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-mine', 'prm-global']) })
+  })
+
   it('按范围拆开本集提示词与整剧提示词，新建时可以把提示词存进本集', async () => {
     const { host, view } = renderLibrary([
       { id: 'prm-ep', name: '本集定妆', text: 'episode only prompt', category: 'character', projectId: 'prj-1', episodeId: 'ep-1' },

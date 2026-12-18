@@ -50,6 +50,7 @@ export type WorkbenchLocaleKey =
   | 'projectSyncBase'
   | 'projectSyncNoBase'
   | 'projectSyncPush'
+  | 'projectSyncPushHint'
   | 'projectSyncPull'
   | 'projectSyncPushed'
   | 'projectSyncPulled'
@@ -73,6 +74,7 @@ export type WorkbenchLocaleKey =
   | 'projectSyncRevisionsEmpty'
   | 'projectSyncError'
   | 'projectSyncErrorLine'
+  | 'projectSyncErrNetwork'
   | 'projectSyncErrConflict'
   | 'projectSyncErrTooLarge'
   | 'projectSyncErrForbidden'
@@ -1984,6 +1986,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncBase: 'Local baseline v{revision}',
   projectSyncNoBase: 'No local baseline yet',
   projectSyncPush: 'Submit to cloud',
+  projectSyncPushHint: 'Not signed in or no local snapshot yet — submit is disabled until a series is ready.',
   projectSyncPull: 'Pull as copy',
   projectSyncPushed: 'Submitted as v{revision}',
   projectSyncPulled: 'Pulled into "{name}"',
@@ -2007,6 +2010,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisionsEmpty: 'Nothing submitted yet.',
   projectSyncError: 'Sync failed',
   projectSyncErrorLine: '{title}: {detail}',
+  projectSyncErrNetwork: 'Network connection failed — check your connection and retry.',
   projectSyncErrConflict: 'The cloud has a newer version — choose how to resolve it in the conflict panel.',
   projectSyncErrTooLarge: 'The submission is over the server size limit — split the series or trim media references.',
   projectSyncErrForbidden: 'Your role cannot do that — only the owner or an editor can submit and manage members.',
@@ -3970,6 +3974,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncBase: '本机基线 v{revision}',
   projectSyncNoBase: '本机还没有基线',
   projectSyncPush: '提交到云端',
+  projectSyncPushHint: '未登录或本地还没有可提交的剧集快照——登录后先选一个剧集，才能提交到云端。',
   projectSyncPull: '拉取为副本',
   projectSyncPushed: '已提交 v{revision}',
   projectSyncPulled: '已拉取为「{name}」',
@@ -3993,6 +3998,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncRevisionsEmpty: '还没有提交过。',
   projectSyncError: '同步失败',
   projectSyncErrorLine: '{title}：{detail}',
+  projectSyncErrNetwork: '网络连接失败，请检查网络后重试。',
   projectSyncErrConflict: '云端已有更新版本，请在冲突面板里选择处理方式。',
   projectSyncErrTooLarge: '提交内容超过服务端大小上限，请拆分剧集或精简素材引用。',
   projectSyncErrForbidden: '当前角色没有权限：只有项目所有者或编辑能提交和管理成员。',

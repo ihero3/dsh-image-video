@@ -169,6 +169,32 @@ describe('B-16 export history panel', () => {
 })
 
 describe('B-16 看产物的两种方式', () => {
+  // 2026-12-18 用户体检：筛选下拉里 8 个「DEMO · 霓虹雨夜」完全同名，没法选。
+  // 同名项目要在选项里附上可区分的尾巴（项目 id 短码），value 仍用完整 id 不变。
+  it('同名项目在筛选下拉里附上 id 短码以区分', async () => {
+    const host = fakeApi()
+    host.projects.push(
+      {
+        schemaVersion: 1, id: 'prj_aaaa1111', name: 'DEMO · 霓虹雨夜',
+        createdAt: '2026-10-23T00:00:00.000Z', updatedAt: '2026-10-23T00:00:00.000Z',
+      },
+      {
+        schemaVersion: 1, id: 'prj_bbbb2222', name: 'DEMO · 霓虹雨夜',
+        createdAt: '2026-10-24T00:00:00.000Z', updatedAt: '2026-10-24T00:00:00.000Z',
+      },
+    )
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    const filter = await waitFor(() => {
+      const found = view.container.querySelector('[data-exports-filter]') as HTMLSelectElement
+      expect([...found.querySelectorAll('option')].map(option => option.value)).toEqual(['all', 'prj_aaaa1111', 'prj_bbbb2222'])
+      return found
+    })
+    const labels = [...filter.querySelectorAll('option')].map(option => option.textContent ?? '')
+    expect(new Set(labels).size).toBe(labels.length)
+    expect(labels.join(' ')).toContain('aaaa1111')
+    expect(labels.join(' ')).toContain('bbbb2222')
+  })
+
   it('opens the containing folder when the output file name is clicked', async () => {
     const { host, view } = await renderExports({
       exports: [exportRecord('exp-ok', 'succeeded', { outputPath: '/tmp/outputs/movie.mp4', bytes: 2048 })],

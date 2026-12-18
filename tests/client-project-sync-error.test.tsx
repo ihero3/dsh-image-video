@@ -138,4 +138,17 @@ describe('同步失败在面板上的显示', () => {
     const view = await openPanel(api)
     expect((await errorAlert(view)).textContent ?? '').toContain('存储侧返回了个新错误')
   })
+
+  // 2026-12-18 用户体检：中文界面曾直接露出英文 `fetch failed`——网络层异常没有 code，
+  // 原文被当 detail 塞进中文句子。无 code 的英文异常必须换成本地化兜底文案。
+  it('无 code 的英文网络异常在中文界面给本地化兜底，不露英文原文', async () => {
+    const { api } = await linkedApi({
+      listCloudProjects: async () => { throw new Error('fetch failed') },
+    })
+    const view = render(<Workbench {...clientProps({ api })} t={key => zh[key]} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-project-sync-pane="true"]')).toBeTruthy() }, { timeout: 4000 })
+    const text = (await errorAlert(view)).textContent ?? ''
+    expect(text).not.toContain('fetch failed')
+    expect(text).toContain(zh.projectSyncErrNetwork)
+  })
 })

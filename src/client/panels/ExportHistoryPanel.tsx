@@ -42,6 +42,20 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
 }
 
+/**
+ * `2026-12-18`：项目库里可能有多个完全同名项目（演示项目堆了 8 个「DEMO · 霓虹雨夜」），
+ * 筛选下拉只显示 name 时无从选起。仅对重名项目附 id 短码区分，value 仍用完整 id。
+ */
+function projectOptionLabels(projects: readonly { readonly id: string; readonly name: string }[]): Map<string, string> {
+  const counts = new Map<string, number>()
+  for (const project of projects) counts.set(project.name, (counts.get(project.name) ?? 0) + 1)
+  return new Map(projects.map(project => {
+    const shortId = project.id.slice(-8)
+    const label = (counts.get(project.name) ?? 0) > 1 ? `${project.name} · ${shortId}` : project.name
+    return [project.id, label]
+  }))
+}
+
 /** ISO 时间戳 → 本地 HH:MM（跨天/时区差异对“刚才导出”的场景够用）。 */
 function clockTime(stamp: string): string {
   const parsed = Date.parse(stamp)
@@ -130,6 +144,7 @@ export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, on
 
   const projectName = (projectId: string): string =>
     projects.find(project => project.id === projectId)?.name ?? projectId
+  const optionLabels = projectOptionLabels(projects)
 
   /**
    * 在系统文件管理器里定位这条记录的产物（Windows 资源管理器 / Finder 会选中该文件）。
@@ -184,7 +199,7 @@ export function ExportHistoryPanel({ api, projects, formatBytes, refreshTick, on
         >
           <option value="all">{t('exportsFilterAll')}</option>
           {projects.map(project => (
-            <option key={project.id} value={project.id}>{project.name}</option>
+            <option key={project.id} value={project.id}>{optionLabels.get(project.id) ?? project.name}</option>
           ))}
         </select>
         <span className="iv-meta" data-exports-count="true">
