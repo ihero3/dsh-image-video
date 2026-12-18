@@ -85,7 +85,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -1022,6 +1022,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [exportResolution, setExportResolution] = useState('default')
   const [exportFps, setExportFps] = useState(30)
   const [exportAspect, setExportAspect] = useState('landscape')
+  /**
+   * `A31/A48` 导出预设：内置 + 用户自定义都从宿主 `presets/list` 取，
+   * 界面不再自己维护一份尺寸表（否则内置预设改了、界面还是旧值）。
+   */
+  const [exportPresets, setExportPresets] = useState<readonly ExportPresetView[]>([])
+  const [activeExportPresetId, setActiveExportPresetId] = useState('')
+  const [newExportPresetName, setNewExportPresetName] = useState('')
   /**
    * `P2-4` 发布规格：平台 + 文案。按时间轴存 localStorage（不同片子发不同平台，
    * 共用一份会让第二支片子上次选的平台莫名其妙被套上）。空平台 = 不启用。
@@ -3786,6 +3793,65 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBusy(false)
     }
   }, [hostErrorMessage])
+
+  /**
+   * `A31/A48` 导出预设：宿主是唯一数据源。拉失败只留空列表，不挡导出——
+   * 预设是便捷入口，没有它档位下拉仍然能用。
+   */
+  useEffect(() => {
+    let cancelled = false
+    void apiRef.current.listExportPresets()
+      .then(presets => { if (!cancelled) setExportPresets(presets) })
+      .catch(() => { /* 预设拉不到不影响档位手填 */ })
+    return () => { cancelled = true }
+  }, [])
+
+  /**
+   * 应用预设 = 写精确规格 + 把档位切到「沿用」。
+   *
+   * 只写 `timeline.exportFormat` 不够：档位下拉的 `aspect=landscape` 会按 16:9
+   * 重新算宽高，把竖屏预设压回横屏。切到 `resolution=default` + `aspect=''`
+   * 后，`resolveExportFormat` 原样保留预设（含码率），走既有去抖落库。
+   */
+  const applyExportPreset = (preset: ExportPresetView): void => {
+    if (timeline === undefined) return
+    const format = {
+      width: preset.width, height: preset.height, frameRate: preset.frameRate,
+      ...preset.bitrateKbps === undefined ? {} : { bitrateKbps: preset.bitrateKbps },
+    }
+    setTimeline(current => current === undefined ? current : { ...current, exportFormat: format })
+    setTimelineState('dirty')
+    setExportResolution('default')
+    setExportAspect('')
+    setExportFps(preset.frameRate)
+    setActiveExportPresetId(preset.id)
+    setAssetRegistered(false)
+  }
+
+  /** 把当前预览规格存成自定义预设（所见即所得，不另算一份）。 */
+  const saveCurrentAsPreset = (): void => {
+    const spec = exportPreviewFormat
+    if (spec === undefined) return
+    const customCount = exportPresets.filter(preset => preset.custom).length
+    const name = newExportPresetName.trim() || `${t('exportPresetCustom')} ${customCount + 1}`
+    void run(async () => {
+      const saved = await apiRef.current.saveExportPreset({ name, ...spec })
+      setExportPresets(await apiRef.current.listExportPresets())
+      setActiveExportPresetId(saved.id)
+      setNewExportPresetName('')
+    })
+  }
+
+  /** 只删自定义预设；内置预设没有删除入口。 */
+  const removeSelectedPreset = (): void => {
+    const preset = exportPresets.find(item => item.id === activeExportPresetId && item.custom)
+    if (preset === undefined) return
+    void run(async () => {
+      await apiRef.current.removeExportPreset(preset.id)
+      setExportPresets(await apiRef.current.listExportPresets())
+      setActiveExportPresetId('')
+    })
+  }
 
   /** 其它入口把提示词存进全局提示词库，存完让提示词库面板立刻多一行。 */
   const addPromptToLibrary = (text: string): void => {
@@ -7836,6 +7902,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <option value="portrait">{t('ratioPortrait')}</option>
                         <option value="square">{t('ratioSquare')}</option>
                         <option value="vertical">{t('ratioVertical')}</option>
+                        {/* 应用导出预设后切到这里：不按档位重算宽高，原样保留预设规格 */}
+                        <option value="">{t('exportPresetKeepRatio')}</option>
                       </select>
                     </label>
                     {/* `P2-4`：平台预设。选完顺手把分辨率/画幅档位换成平台推荐值——
@@ -7861,6 +7929,49 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         ))}
                       </select>
                     </label>
+                    {/* `A31/A48` 导出预设：内置平台规格 + 用户自定义规格都从这里取，
+                        不再让宿主实现了却没人能点。 */}
+                    <details className="iv-disclosure iv-export-preset" data-timeline-export-preset="true">
+                      <summary className="iv-disclosure-head">
+                        <Icon name="sliders" size={11} />{t('exportPreset')}
+                        <Icon name="chevron" size={10} className="iv-caret" />
+                      </summary>
+                      <div className="iv-disclosure-body iv-tl-params iv-export-preset-body">
+                        <select className="iv-select iv-select--sm" data-timeline-export-preset-select="true"
+                          aria-label={t('exportPreset')} disabled={renderRunning}
+                          value={activeExportPresetId}
+                          onChange={event => {
+                            const id = event.target.value
+                            setActiveExportPresetId(id)
+                            const preset = exportPresets.find(item => item.id === id)
+                            if (preset !== undefined) applyExportPreset(preset)
+                          }}>
+                          <option value="">{t('exportPresetCustom')}</option>
+                          {exportPresets.map(preset => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.name} · {preset.width}×{preset.height}@{preset.frameRate}
+                            </option>
+                          ))}
+                        </select>
+                        {exportPresets.find(item => item.id === activeExportPresetId)?.custom === true
+                          ? (
+                            <button type="button" className="iv-btn iv-btn--sm" data-timeline-export-preset-remove="true"
+                              disabled={renderRunning} onClick={removeSelectedPreset}>
+                              <Icon name="trash" size={11} />{t('exportPresetRemove')}
+                            </button>
+                          )
+                          : null}
+                        <input type="text" className="iv-input" data-timeline-export-preset-name="true"
+                          aria-label={t('exportPresetNamePlaceholder')} placeholder={t('exportPresetNamePlaceholder')}
+                          maxLength={40} disabled={renderRunning} value={newExportPresetName}
+                          onChange={event => setNewExportPresetName(event.target.value)} />
+                        <button type="button" className="iv-btn iv-btn--sm" data-timeline-export-preset-save="true"
+                          disabled={renderRunning || exportPreviewFormat === undefined}
+                          onClick={saveCurrentAsPreset}>
+                          <Icon name="plus" size={11} />{t('exportPresetSave')}
+                        </button>
+                      </div>
+                    </details>
                     {publishPlatform === undefined || publishPreview === undefined
                       ? null
                       : (

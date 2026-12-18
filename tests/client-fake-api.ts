@@ -16,7 +16,8 @@ import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
 import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
-import type { AssetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
+import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
+import { EXPORT_PRESETS } from '../src/workbench/presets.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
 import type { OutputFile } from '../src/workbench/outputs.ts'
@@ -116,6 +117,8 @@ export function fakeApi(options: {
   voiceClone?: (input: { audioPath?: string; audioBase64?: string; filename?: string; voiceId?: string; name?: string; text?: string }) => Promise<{ clone: VoiceCloneView }>
   /** `B-16`：导出历史初始内容（测试替身）。 */
   exports?: ExportRecord[]
+  /** `A48`：自定义导出预设初始内容（测试替身）；内置预设由 `EXPORT_PRESETS` 自动补。 */
+  exportPresets?: ExportPresetRecord[]
   /** 集（剧集四层结构）初始内容（测试替身）。 */
   episodes?: EpisodeRecord[]
   /** 输出目录里的产物（测试替身）：不给时是 shot.png + clip.mp4。 */
@@ -258,6 +261,12 @@ export function fakeApi(options: {
   /** `B-16`：导出历史（内存态，`recordExport`/`updateExport` 会改它）。 */
   const exportRecords: ExportRecord[] = [...(options.exports ?? [])]
   let exportSequence = exportRecords.length
+  /** `A48`：导出预设内存态（内置 + 自定义，与宿主 presets/list 同口径）。 */
+  const exportPresets: Array<ExportPresetRecord & { custom: boolean }> = [
+    ...EXPORT_PRESETS.map(preset => ({ ...preset, createdAt: '', custom: false })),
+    ...(options.exportPresets ?? []).map(preset => ({ ...preset, custom: true })),
+  ]
+  let exportPresetSequence = options.exportPresets?.length ?? 0
   let counter = 0
   const api: WorkbenchApi = {
   // `A152`：批量登记 / 批量导入（测试替身）
@@ -1715,6 +1724,33 @@ export function fakeApi(options: {
       timelines.splice(index, 1)
       return true
     },
+    listExportPresets: async () => {
+      calls.push('presets/list')
+      return exportPresets.map(preset => ({ ...preset }))
+    },
+    saveExportPreset: async input => {
+      calls.push('presets/save')
+      const existing = input.id === undefined ? undefined : exportPresets.find(preset => preset.id === input.id)
+      if (input.id !== undefined && existing === undefined) throw new Error(`找不到要更新的导出预设 ${input.id}`)
+      const record: ExportPresetRecord & { custom: boolean } = {
+        id: existing?.id ?? `preset-test-${++exportPresetSequence}`,
+        name: input.name,
+        width: input.width, height: input.height, frameRate: input.frameRate,
+        ...input.bitrateKbps === undefined ? {} : { bitrateKbps: input.bitrateKbps },
+        createdAt: existing?.createdAt ?? '2026-12-18T00:00:00.000Z',
+        custom: true,
+      }
+      if (existing === undefined) exportPresets.push(record)
+      else exportPresets[exportPresets.indexOf(existing)] = record
+      return record
+    },
+    removeExportPreset: async id => {
+      calls.push('presets/remove')
+      const index = exportPresets.findIndex(preset => preset.id === id && preset.custom)
+      if (index < 0) return false
+      exportPresets.splice(index, 1)
+      return true
+    },
     preflightTimeline: async (timelineId, input) => {
       calls.push('timelines/preflight')
       preflightRequests.push({ timelineId, ...input?.qc === true ? { qc: true } : {} })
@@ -1913,7 +1949,7 @@ export function fakeApi(options: {
       }
     },
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

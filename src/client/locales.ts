@@ -537,6 +537,12 @@ export type WorkbenchLocaleKey =
   | 'paramSize'
   | 'paramDuration'
   | 'paramResolution'
+  | 'exportPreset'
+  | 'exportPresetCustom'
+  | 'exportPresetKeepRatio'
+  | 'exportPresetSave'
+  | 'exportPresetRemove'
+  | 'exportPresetNamePlaceholder'
   | 'paramReferenceVideo'
   | 'paramCompare'
   | 'paramAssetName'
@@ -2545,6 +2551,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paramSize: 'Size',
   paramDuration: 'Duration (s)',
   paramResolution: 'Resolution',
+  exportPreset: 'Export preset',
+  exportPresetCustom: 'Custom spec',
+  exportPresetKeepRatio: 'Keep preset ratio',
+  exportPresetSave: 'Save as preset',
+  exportPresetRemove: 'Delete preset',
+  exportPresetNamePlaceholder: 'Preset name (1-40 chars)',
   paramReferenceVideo: 'Reference video',
   paramCompare: 'Also render a comparison clip',
   paramAssetName: 'Asset name',
@@ -4513,6 +4525,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paramSize: '尺寸',
   paramDuration: '时长（秒）',
   paramResolution: '分辨率',
+  exportPreset: '导出预设',
+  exportPresetCustom: '自定义规格',
+  exportPresetKeepRatio: '沿用预设比例',
+  exportPresetSave: '存为预设',
+  exportPresetRemove: '删除预设',
+  exportPresetNamePlaceholder: '预设名称（1-40 字）',
   paramReferenceVideo: '参考视频',
   paramCompare: '同时生成对比片',
   paramAssetName: '素材名',

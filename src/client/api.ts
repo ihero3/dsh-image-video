@@ -332,6 +332,23 @@ export interface ImportedScriptView {
   readonly bytes: number
 }
 
+/**
+ * 导出预设（内置 `A31` + 用户自定义 `A48`）的客户端视图。
+ *
+ * 宿主 `presets/list` 把两者合并返回，用 `custom` 区分；界面据此渲染并决定能不能删。
+ * 自定义预设带 `createdAt`，内置的没有。
+ */
+export interface ExportPresetView {
+  readonly id: string
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly frameRate: number
+  readonly bitrateKbps?: number
+  readonly custom: boolean
+  readonly createdAt?: string
+}
+
 /** 导出历史状态（`A-11`）：与宿主 `exports.json` 的记录同构。 */
 export type ExportStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 
@@ -1668,6 +1685,19 @@ export interface WorkbenchApi {
   }) => Promise<TimelineRecord>
   /** Remove one timeline document. */
   removeTimeline: (id: string) => Promise<boolean>
+  /** 导出预设（内置 + 自定义）：导出条展示与应用。 */
+  listExportPresets: () => Promise<readonly ExportPresetView[]>
+  /** 新建/覆盖自定义导出预设；传 id 表示更新（宿主找不到会明确报错）。 */
+  saveExportPreset: (input: {
+    id?: string
+    name: string
+    width: number
+    height: number
+    frameRate: number
+    bitrateKbps?: number
+  }) => Promise<ExportPresetView>
+  /** 删除一个自定义导出预设；内置预设删不掉（宿主返回 false）。 */
+  removeExportPreset: (id: string) => Promise<boolean>
   /**
    * 导出前体检（`A84` + `F-64`）：结构问题、体积/耗时预估、素材浪费；
    * 传 `qc: true` 再扫一遍素材内容（黑屏 / 长静音 / 削波）。质检只是建议，不阻断导出。
@@ -2100,6 +2130,12 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ timelines: TimelineRecord[] }>('timelines/list', { projectId })).timelines,
     saveTimeline: async input => (await call<{ timeline: TimelineRecord }>('timelines/save', input)).timeline,
     removeTimeline: async id => (await call<{ removed: boolean }>('timelines/remove', { id })).removed,
+    listExportPresets: async () => (await call<{ presets: ExportPresetView[] }>('presets/list', {})).presets,
+    saveExportPreset: async input => ({
+      ...(await call<{ preset: Omit<ExportPresetView, 'custom'> }>('presets/save', input)).preset,
+      custom: true,
+    }),
+    removeExportPreset: async id => (await call<{ removed: boolean }>('presets/remove', { id })).removed,
     preflightTimeline: async (timelineId, options) => call<TimelinePreflightView>(
       'timelines/preflight',
       { timelineId, ...options?.qc === true ? { qc: true } : {} },
