@@ -144,7 +144,7 @@ import {
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
   sliceScriptByOutline, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
-import { highlightsRule, isHighlightClaimed, missingParagraphs, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
+import { highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory,
   type ExtractItem,
@@ -1426,7 +1426,13 @@ async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Pro
           ? (item as { title: string }).title : ''))
       : undefined
   if (slices === undefined || slices.length < 2) {
-    throw new Error('批量生成需要至少两个「第 N 集」标记，或一份确认过的分集表')
+    // 软降级提示：说清"识别到什么、为什么不够、下一步怎么办"，而不是让用户对着
+    // 「需要至少两个标记」猜。正常 UI 已用同一套判定先做了 AI 分集，这里只是最后防线。
+    const inspection = inspectEpisodeMarkers(script)
+    const detail = inspection.warning === undefined
+      ? '剧本里没有可识别的「第 N 集」标记'
+      : inspection.warning
+    throw new Error(`${detail}；请先在界面点「生成剧本」让它自动分集，或把分集标题写成「第1集 / 第2集」各占一行`)
   }
   const fingerprint = scriptFingerprint(`${script}|${slices.map(slice => slice.no + slice.title).join(',')}`)
   const existing = await deps.store.findActiveGenerationJob(projectId, fingerprint)

@@ -288,6 +288,35 @@ describe('PipelineCard · 只生成剧本', () => {
     expect(payload).not.toHaveProperty('outlines')
   })
 
+  it('只有零散「5 集：说明」伪标记时先 AI 分集，不直接按标记建任务（避免报错）', async () => {
+    const outlineEpisodes = vi.fn(async () => ({
+      episodes: [{ title: '第一集' }, { title: '第二集' }], warnings: [], source: 'rules' as const,
+    }))
+    const startGenerationJob = vi.fn(async () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const, provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }, { no: 2, title: '第二集' }],
+      items: [
+        { no: 1, status: 'pending' as const, attempts: 0 },
+        { no: 2, status: 'pending' as const, attempts: 0 },
+      ],
+    }))
+    const api = queueApi({
+      outlineEpisodes: outlineEpisodes as never,
+      startGenerationJob: startGenerationJob as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    // 用户真实剧本：色表说明里的「5 集：灰、绿。」被正则命中，但不构成有效分集
+    fireEvent.change(scriptInput(container), {
+      target: { value: '6. 颜色。\n1-4 集：金色、红、亮。\n5 集：灰、绿。\n9-10 集：纯白，白到失真。' },
+    })
+    fireEvent.click(generateButton(container))
+    await waitFor(() => { expect(outlineEpisodes).toHaveBeenCalledTimes(1) })
+    await waitFor(() => { expect(startGenerationJob).toHaveBeenCalledTimes(1) })
+    // 走 AI 分集后把分集表交给宿主，不再靠标记切片
+    const payload = (startGenerationJob.mock.calls[0] as unknown as Array<Record<string, unknown>>)[0]!
+    expect(payload).toHaveProperty('outlines')
+  })
+
   it('选模型时把模型交给分集与建任务端点，任务带回的富化警告如实显示', async () => {
     // 用户口径：资产富化内嵌在建任务阶段——先富化再逐集落分镜，警告存进任务由前端显示。
     const outlineEpisodes = vi.fn(async () => ({

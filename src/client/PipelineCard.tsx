@@ -16,6 +16,7 @@ import type { EpisodeRecord } from '../workbench/episodes.ts'
 import {
   MAX_EPISODE_TARGET_SEC, MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS ,
 } from '../workbench/episode-plan.ts'
+import { hasValidEpisodeMarkers } from '../workbench/episode-slice.ts'
 import type { SkillRecord } from '../workbench/skills.ts'
 import { Icon } from './icons.tsx'
 import { switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
@@ -165,10 +166,11 @@ export function PipelineCard(props: PipelineCardProps) {
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '') { setError(t('pipelineGenerateNeedsSource')); return }
     setError(undefined); setNotice(undefined)
-    // 单一按钮统一走队列：有「第 N 集」标记直接按标记建任务；无标记先让 AI 分集，
-    // 把分集表交给宿主按句边界切原文（不要求用户输入标记）。
-    const hasMarkers = cleanScript.split(/\r?\n/u).some(line =>
-      /^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?\d+\s*集\s*[：: 　\-—]?[^\n]*$/u.test(line))
+    // 单一按钮统一走队列：有**规整的**「第 N 集」标记直接按标记建任务；否则先让 AI 分集。
+    // 判定必须与宿主切片同一口径：零散的「5 集：灰、绿。」这类说明行也算"有标记"，
+    // 但不足以切片（集号重复 / 只有一行），交给宿主会直接报错。这里用同一套强判定，
+    // 切不动就落到 AI 分集，用户不用改稿。
+    const hasMarkers = hasValidEpisodeMarkers(cleanScript)
     let outlines: readonly { readonly title: string }[] | undefined
     if (!hasMarkers) {
       setGeneratingScript(true)
