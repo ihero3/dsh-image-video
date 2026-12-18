@@ -9490,10 +9490,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     className="iv-pane-toggle"
                     data-pane-toggle="resources"
                     aria-expanded={!dockFolded.resources}
+                    title={resourcePaneTitle}
                     onClick={() => { toggleDockFold('resources') }}
                   >
                     <span className="iv-pane-tile"><Icon name="tag" size={13} /></span>
-                    {resourcePaneTitle}
+                    <span className="iv-ellipsis">{resourcePaneTitle}</span>
                   </button>
                 </h3>
                 <div className="iv-pane-actions">

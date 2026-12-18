@@ -524,6 +524,13 @@ describe('视觉层级契约（R7）', () => {
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-episode-refs .iv-row .iv-row-actions{flex:none}')
   })
 
+  it('资源面板标题与筛选框保持同一行，长剧集名由标题自己截断（2026-12-18 截图缺陷）', () => {
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneResources"] > .iv-pane-head{flex-wrap:nowrap}')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-title{flex:1 1 auto;min-width:0;overflow:hidden}')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-toggle .iv-ellipsis{flex:1 1 auto}')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-actions{flex:none;flex-wrap:nowrap}')
+  })
+
   it('任务卡缩略图保持 64×44，动作按钮在窄面板折行而不是被裁掉（2026-11-29 截图缺陷）', () => {
     // 起因：`.iv-pane img,video{width:100%}`（给整幅预览用的）优先级高于单类 `.iv-thumb`，
     // 把任务卡缩略图拉成整行宽 + object-fit:cover，竖屏产物只剩一条 44px 高的上半截。

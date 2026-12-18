@@ -580,6 +580,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               aria-selected={!cloud && kind === candidate}
               className={`iv-btn iv-btn--sm${!cloud && kind === candidate ? ' iv-btn--acc' : ''}`}
               data-skill-kind-tab={candidate}
+              title={t(KIND_META[candidate].desc)}
               onClick={() => { setCloud(false); setKind(candidate) }}
             >
               {t(KIND_META[candidate].label)}
@@ -591,6 +592,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
             aria-selected={cloud}
             className={`iv-btn iv-btn--sm${cloud ? ' iv-btn--acc' : ''}`}
             data-skill-cloud-tab="true"
+            title={t('skillCloudDesc')}
             onClick={() => { setCloud(true); void loadCloud(); void loadTeams(); void loadDefinitions() }}
           >
             {t('skillCloudTab')}
@@ -1030,7 +1032,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
       </div>}
       {loading ? <span className="iv-meta" data-skill-loading="true">{t('skillsRefresh')}…</span> : null}
 
-      <div className="iv-skill-import">
+      <div className="iv-skill-import" data-skill-import-hint="true" title={t('skillImportEntryHint')}>
         <span className="iv-meta">{t('skillImportLabel')}</span>
         <input
           className="iv-input"
@@ -1102,7 +1104,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
 
       {/* 技能包（`P2-2`）：打包 / 预检 / 导入。默认折着——这是"换机器"时才用的动作 */}
       <details className="iv-disclosure iv-skill-pack" data-skill-pack="true">
-        <summary className="iv-disclosure-head">
+        <summary className="iv-disclosure-head" data-skill-pack-hint="true" title={t('skillPackEntryHint')}>
           <Icon name="box" size={11} />{t('skillPackTitle')}
           <Icon name="chevron" size={10} className="iv-caret" />
         </summary>
@@ -1285,6 +1287,8 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
           type="button"
           className="iv-btn iv-btn--ghost iv-btn--sm"
           data-skill-create-toggle="true"
+          data-skill-create-hint="true"
+          title={t('skillCreateEntryHint')}
           aria-expanded={creating}
           onClick={() => { setCreating(value => !value) }}
         >

@@ -29,7 +29,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-18.5'
+export const MODERN_THEME_VERSION = '2026-12-18.6'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -192,6 +192,12 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-pane{gap:14px;padding:18px;border:1px solid var(--iv-line);border-radius:14px;background:var(--iv-panel);box-shadow:0 2px 10px color-mix(in srgb,#0b0d12 5%,transparent)}
 .iv .iv-pane--quiet{background:var(--iv-surface);box-shadow:none}
 .iv .iv-pane-head{gap:10px}
+/* 资源面板：剧集名可以很长，但筛选框与折叠箭头必须跟标题同一行；标题自己截断，不把整行挤下去 */
+.iv .iv-pane[data-workbench-pane="paneResources"] > .iv-pane-head{flex-wrap:nowrap}
+.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-title{flex:1 1 auto;min-width:0;overflow:hidden}
+.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-toggle{min-width:0}
+.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-toggle .iv-ellipsis{flex:1 1 auto}
+.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-actions{flex:none;flex-wrap:nowrap}
 .iv .iv-pane-title{font-size:15px;font-weight:600;letter-spacing:0}
 .iv .iv-pane-tile{width:28px;height:28px;border-radius:8px;color:var(--iv-tx2);background:var(--iv-acc-soft);border:1px solid var(--iv-line)}
 .iv .iv-sub,.iv .iv-fusion,.iv .iv-prompt-studio,.iv .iv-storyboard,.iv .iv-compose-params,.iv .iv-pipeline-pick,.iv .iv-card{gap:10px;padding:14px;border:1px solid var(--iv-line);border-radius:12px;background:var(--iv-surface)}

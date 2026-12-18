@@ -114,4 +114,49 @@ describe('双技能库', () => {
     await waitFor(() => { expect(view.container.querySelector(`[data-skill-item="${imported.id}"]`)).toBeNull() })
     confirm.mockRestore()
   })
+
+  it('五个技能库页签都有用途说明，顶部总述覆盖全部五个库', async () => {
+    const host = fakeApi({ episodes: [episode()] })
+    host.projects.push(project() as never)
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-kind-tab="director"]')).toBeTruthy()
+    })
+
+    // 4 个本地库页签 + 云端库页签，每个都要有非空 title，悬停即可知道用途。
+    const localTabs = ['director', 'reverse', 'production', 'stage']
+      .map(kind => view.container.querySelector(`[data-skill-kind-tab="${kind}"]`) as HTMLButtonElement | null)
+    const cloudTab = view.container.querySelector('[data-skill-cloud-tab="true"]') as HTMLButtonElement | null
+    for (const tab of [...localTabs, cloudTab]) {
+      expect(tab).toBeTruthy()
+      expect((tab as HTMLButtonElement).getAttribute('title')?.trim() ?? '').not.toBe('')
+    }
+
+    // 顶部总述不能再只讲导演库/逆向库两个——制作库/环节技能库/云端库都要点到。
+    const summary = (view.container.querySelector('[data-skill-library="true"] > .iv-meta')?.textContent ?? '').toLowerCase()
+    expect(summary).toContain('production')
+    expect(summary).toContain('stage')
+    expect(summary).toContain('cloud')
+  })
+
+  it('导入技能 / 技能包 / 手动新建三个入口各有不同的用途提示', async () => {
+    const host = fakeApi({ episodes: [episode()] })
+    host.projects.push(project() as never)
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-import-source="true"]')).toBeTruthy()
+    })
+
+    const importHint = view.container.querySelector('[data-skill-import-hint="true"]') as HTMLElement | null
+    const packHint = view.container.querySelector('[data-skill-pack-hint="true"]') as HTMLElement | null
+    const createHint = view.container.querySelector('[data-skill-create-hint="true"]') as HTMLElement | null
+    for (const node of [importHint, packHint, createHint]) {
+      expect(node).toBeTruthy()
+      expect((node as HTMLElement).getAttribute('title')?.trim() ?? '').not.toBe('')
+    }
+    const titles = [importHint, packHint, createHint].map(node => (node as HTMLElement).getAttribute('title'))
+    expect(new Set(titles).size).toBe(3)
+  })
 })

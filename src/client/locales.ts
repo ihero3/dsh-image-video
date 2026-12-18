@@ -889,6 +889,9 @@ export type WorkbenchLocaleKey =
   | 'projectSyncInspectHint'
   | 'projectSyncImportPackageHint'
   | 'skillImportNeedsSource'
+  | 'skillImportEntryHint'
+  | 'skillPackEntryHint'
+  | 'skillCreateEntryHint'
   | 'skillPackInspectHint'
   | 'skillPackImportHint'
   | 'timelineAddClipHint'
@@ -2792,7 +2795,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentSkillHint: 'Active director skills from the skill library; with none selected the default skill is used.',
   segmentSkillMissing: 'Disabled skill',
   skillsPaneTitle: 'Skill libraries',
-  skillsPaneDesc: 'The director library turns prompts into professional storyboards; the reverse library turns images and short clips into editable prompts.',
+  skillsPaneDesc: 'Director: prompts to storyboards. Reverse: images/clips to prompts. Production: script to episodes and shots. Stage: per-stage skills. Cloud: published packs from threevideo.',
   skillKindDirector: 'Director library',
   skillKindReverse: 'Reverse library',
   skillKindProduction: 'Production library',
@@ -2918,6 +2921,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncInspectHint: 'Enter a project package folder first, then inspect.',
   projectSyncImportPackageHint: 'Enter a project package folder first, then import.',
   skillImportNeedsSource: 'Enter a local path or https://.../skill.json first.',
+  skillImportEntryHint: 'Import one skill from a local path or URL; no overwrite of skills you have edited.',
+  skillPackEntryHint: 'Bundle skills, prompts and workflow templates into one .json for moving to another machine.',
+  skillCreateEntryHint: 'Write a new skill by hand: name, prompt and description, saved into this library.',
   skillPackInspectHint: 'Enter the path to a skill pack .json file first, then inspect.',
   skillPackImportHint: 'Inspect the pack and confirm it is compatible first, then import.',
   timelineAddClipHint: 'Pick an asset from the dropdown first, then add it to the track.',
@@ -4779,7 +4785,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentSkillHint: '只列出技能库里启用中的导演 Skill；不选时使用默认 Skill。',
   segmentSkillMissing: '已停用',
   skillsPaneTitle: '技能库',
-  skillsPaneDesc: '导演库把提示词生成为专业分镜；逆向库把图片或短视频提取成可编辑提示词。',
+  skillsPaneDesc: '导演库：提示词生成专业分镜；逆向库：图片/短视频提取提示词；制作库：剧本拆成分集分镜与实体设定；环节技能库：分集规划到成稿校验的分环节技能；云端库：threevideo 网站发布的技能包。',
   skillKindDirector: '导演库',
   skillKindReverse: '逆向库',
   skillKindProduction: '制作库',
@@ -4905,6 +4911,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncInspectHint: '先在左侧填「项目包目录」，再点预检。',
   projectSyncImportPackageHint: '先在左侧填「项目包目录」，再点导入。',
   skillImportNeedsSource: '先填本地路径或 https://…/skill.json，再点导入。',
+  skillImportEntryHint: '从本地路径或网址导入一条现成技能；不会覆盖你改过的版本。',
+  skillPackEntryHint: '把技能、提示词、工作流模板打成一个 .json，用于换机器时整体迁移。',
+  skillCreateEntryHint: '手动写一条新技能：填名字、提示词和描述，存进当前库。',
   skillPackInspectHint: '先填技能包 .json 的路径，再点预检。',
   skillPackImportHint: '先预检并显示兼容，才能导入。',
   timelineAddClipHint: '先在下拉里选一个素材，再加入轨道。',
