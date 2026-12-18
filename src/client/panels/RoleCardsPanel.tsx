@@ -18,6 +18,7 @@ import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { WorkbenchOptions } from '../../workbench-contract.ts'
 import type { MediaKind, ResourceRecord, RoleCard as ResourceRoleCard, RoleCardField } from '../../workbench/records.ts'
 import { ROLE_CARD_FIELDS } from '../../workbench/records.ts'
+import { withPrimaryViewFirst } from '../../workbench/shot-refs.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { readAssetDragData } from '../asset-drag.ts'
@@ -109,6 +110,38 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
 
   const patch = (id: string, change: Partial<RoleCard>): void => {
     onChange(cards.map(card => card.id === id ? { ...card, ...change } : card))
+  }
+
+  /**
+   * 主参考图要真正影响出图：把用户指定的图挪到同名角色资源的 `assetPaths` 首位。
+   *
+   * `primaryView` 只存在客户端草稿里，生成取图读的是 `ResourceRecord.assetPaths`
+   * （`resourceImagePaths` 首图=底图），不写回资源的话这个输入框就是个空控件。
+   * onChange 只改草稿、失焦/拖入时才提交，避免每敲一个字符打一次 RPC。
+   */
+  const commitPrimaryView = (card: RoleCard, raw: string): void => {
+    patch(card.id, { primaryView: raw })
+    const path = raw.trim()
+    if (path === '' || projectId === undefined) return
+    const found = existing.find(resource => resource.kind === 'role' && resource.name === card.name)
+    const remembered = writtenRoles.current.get(card.name)
+    const id = found?.id ?? remembered?.id
+    if (id === undefined) return
+    const prior = found !== undefined
+      ? (found.assetPaths ?? (found.assetPath === undefined ? [] : [found.assetPath]))
+      : (card.assetPath === undefined ? [] : [card.assetPath])
+    void (async () => {
+      try {
+        const updated = await api.updateResource({
+          id,
+          assetPaths: withPrimaryViewFirst(prior, path),
+        })
+        writtenRoles.current.set(card.name, { id: updated.id, roleCard: updated.roleCard })
+        await onCreated()
+      } catch (cause) {
+        onNotice(cause instanceof Error ? cause.message : String(cause), 'error')
+      }
+    })()
   }
 
   /**
@@ -283,6 +316,12 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
         })
       const path = result.asset?.path ?? result.path
       if (path === undefined) throw new Error('生成结果里没有图片路径')
+      // 用户先设了主参考、再出图时也要生效：把主参考排在生成图前面，
+      // 否则 resource 只有 assetPath=新图，"主参考"这块设置等于没填。
+      const primary = card.primaryView?.trim() ?? ''
+      const primaryPaths = primary === '' || primary === path.trim()
+        ? undefined
+        : withPrimaryViewFirst([...(known?.assetPaths ?? []), path], primary)
       if (known === undefined) {
         const resource = await api.createResource({
           projectId,
@@ -290,10 +329,14 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
           name: card.name,
           ...card.defaultPrompt.trim() === '' ? {} : { note: card.defaultPrompt.trim() },
           assetPath: path,
+          ...primaryPaths === undefined ? {} : { assetPaths: primaryPaths },
         })
         await api.episodeResources(episodeId, 'add', { resourceId: resource.id })
       } else {
-        await api.updateResource({ id: known.id, assetPath: path })
+        await api.updateResource({
+          id: known.id, assetPath: path,
+          ...primaryPaths === undefined ? {} : { assetPaths: primaryPaths },
+        })
       }
       // 出图自动生成主参考图锚点（已有手动指定则不覆盖）
       patch(card.id, {
@@ -557,6 +600,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                             value={card.primaryView ?? ''}
                             placeholder="/outputs/... 或从右侧素材拖入"
                             onChange={event => { patch(card.id, { primaryView: event.target.value }) }}
+                            onBlur={event => { commitPrimaryView(card, event.target.value) }}
                             onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
                             onDrop={event => {
                               // 素材行拖的是 {path,kind} JSON；普通输入框会把 text/plain 原样粘成 JSON 串，
@@ -564,7 +608,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                               event.preventDefault()
                               const entry = readAssetDragData(event.dataTransfer)
                               if (entry === undefined || entry.kind !== 'image') return
-                              patch(card.id, { primaryView: entry.path })
+                              commitPrimaryView(card, entry.path)
                             }}
                           />
                         </label>

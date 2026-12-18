@@ -213,4 +213,13 @@ describe('fillStoryboardFrames', () => {
     expect(filled.changed).toBe(false)
     expect(filled.storyboards).toEqual([])
   })
+
+  it('只补帧、不重算 finalPrompt：这是视图层兜底，不是提示词生成入口', () => {
+    // D4 复核：单镜生成读 imagePrompt/videoPrompt，工作流同步读 finalPrompt；
+    // 补帧不碰 finalPrompt，所以「补帧只在内存里」不会让下游拿到半截提示词。
+    const original = shot({ finalPrompt: '用户手改过的最终提示词' })
+    const filled = fillStoryboardFrames([storyboard([original])], [])
+    expect(filled.storyboards[0]?.shots[0]?.frames).toHaveLength(3)
+    expect(filled.storyboards[0]?.shots[0]?.finalPrompt).toBe('用户手改过的最终提示词')
+  })
 })

@@ -72,6 +72,26 @@ export function resourceImagePaths(resource: ResourceRecord): string[] {
 }
 
 /**
+ * 把用户指定的主参考图挪到首位，其余保序去重（`resourceImagePaths` 的首图即底图）。
+ *
+ * 角色卡的 `primaryView` 只存在客户端草稿里，生成取图读的是 `ResourceRecord.assetPaths`；
+ * 这个函数是两者之间唯一的重排口径——界面设主参考时用它写回资源，之后 `resolveRefImages`
+ * 自然拿主参考当底图。Windows 反斜杠与正斜杠视为同一张（`pathKey`）。
+ *
+ * @param paths - 资源原有参考图（可含空串，会被过滤）。
+ * @param primaryView - 用户指定的主参考图；空串/未指定时原样返回、不改变顺序。
+ * @returns 主参考在首位的有序去重路径。
+ */
+export function withPrimaryViewFirst(paths: readonly string[], primaryView: string | undefined): string[] {
+  const primary = primaryView?.trim() ?? ''
+  if (primary === '') return paths.map(path => path.trim()).filter(path => path !== '')
+  const rest = paths
+    .map(path => path.trim())
+    .filter(path => path !== '' && pathKey(path) !== pathKey(primary))
+  return [primary, ...rest]
+}
+
+/**
  * 把分镜引用展开成参考图路径。
  *
  * @param input.refs - 该分镜的引用（`order` 是用户排的顺序，首条最重要）。

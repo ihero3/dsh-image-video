@@ -6,7 +6,7 @@
  * 用户排的优先级契约，改动前先想清楚是不是真的要改行为。
  */
 import { describe, expect, it } from 'vitest'
-import { MAX_REFERENCE_IMAGES, generateRefArgs, resolveRefImages, resourceImagePaths } from '../src/workbench/shot-refs.ts'
+import { MAX_REFERENCE_IMAGES, generateRefArgs, resolveRefImages, resourceImagePaths, withPrimaryViewFirst } from '../src/workbench/shot-refs.ts'
 import type { SegmentRef } from '../src/workbench/episodes.ts'
 import type { AssetRecord, ResourceRecord } from '../src/workbench/records.ts'
 
@@ -121,6 +121,23 @@ describe('shot-refs：引用展开成参考图', () => {
     expect(resourceImagePaths(resource('r1', 'A', { assetPath: ' /o/a.png ' }))).toEqual(['/o/a.png'])
     expect(resourceImagePaths(resource('r2', 'B', { assetPaths: ['', '/o/b.png'] }))).toEqual(['/o/b.png'])
     expect(resourceImagePaths(resource('r3', 'C'))).toEqual([])
+  })
+
+  it('主参考图挪到首位，其余保序去重（Windows 反斜杠认同一张）', () => {
+    expect(withPrimaryViewFirst(['/o/a.png', '/o/b.png'], '/o/b.png'))
+      .toEqual(['/o/b.png', '/o/a.png'])
+    // 反斜杠写法的同一张图不重复带（首图底图语义不能被冲掉）
+    expect(withPrimaryViewFirst(['/o/front.png', '/o/side.png'], '\\o\\front.png'))
+      .toEqual(['\\o\\front.png', '/o/side.png'])
+    // 主参考原本不在列表里：插到最前面，不丢原有图
+    expect(withPrimaryViewFirst(['/o/a.png'], '/o/new.png'))
+      .toEqual(['/o/new.png', '/o/a.png'])
+    // 空主参考不改变顺序（清控件时不误删资源已有图）
+    expect(withPrimaryViewFirst(['/o/a.png', '/o/b.png'], '  '))
+      .toEqual(['/o/a.png', '/o/b.png'])
+    // 写回资源后，resolveRefImages 的首图就是主参考
+    const r = resource('r4', 'D', { assetPaths: withPrimaryViewFirst(['/o/a.png', '/o/b.png'], '/o/b.png') })
+    expect(resourceImagePaths(r)[0]).toBe('/o/b.png')
   })
 })
 

@@ -14,12 +14,14 @@ import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { switchPipelineEpisode } from '../src/client/workbench-store.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import { resourceImagePaths } from '../src/workbench/shot-refs.ts'
+import type { ResourceRecord } from '../src/workbench/records.ts'
 
 afterEach(cleanup)
 
 const stamp = '2026-11-25T00:00:00.000Z'
 
-async function renderRoles() {
+async function renderRoles(preloaded: readonly ResourceRecord[] = []) {
   const host = fakeApi({
     episodes: [{
       schemaVersion: 1, id: 'ep-1', projectId: 'prj-1', no: 0, title: '第0集',
@@ -28,6 +30,7 @@ async function renderRoles() {
     }],
   })
   host.projects.push({ schemaVersion: 1, id: 'prj-1', name: '剧', createdAt: stamp, updatedAt: stamp } as never)
+  host.resources.push(...preloaded)
   // 角色类已改为「以已有资源自动建卡」，不再显示候选框；夹具不预置角色资源，
   // 这样提取出的林夏才是列表里的第一张卡。「已在库」标记由场景类候选列表覆盖。
   host.skills.push({
@@ -114,6 +117,31 @@ describe('剧本生成页 · 角色提取与角色卡', () => {
     fireEvent.drop(input, { dataTransfer })
     await waitFor(() => { expect(input.value).toBe('/outputs/设定板.png') })
     expect(input.value).not.toContain('{')
+  })
+
+  it('设主参考图会把该图写回角色资源首位，生成取图的首图就是它（D5）', async () => {
+    const { host, view } = await renderRoles([{
+      schemaVersion: 5, id: 'res-lin', projectId: 'prj-1', kind: 'role', name: '林夏',
+      scope: 'project', assetPath: '/tmp/outputs/old.png', createdAt: stamp, updatedAt: stamp,
+    }])
+    await extractRoles(view)
+    const head = view.container.querySelector('[data-role-card] [data-role-card-head]') as HTMLElement
+    const cardId = head.getAttribute('data-role-card-head')!
+    const input = view.container.querySelector(`[data-role-card-primary-view="${cardId}"]`) as HTMLInputElement
+
+    fireEvent.change(input, { target: { value: '/outputs/设定板.png' } })
+    // onChange 只改草稿、不打 RPC：失焦才提交，避免每敲一个字符打一次请求
+    expect(host.calls).not.toContain('resources/update')
+    fireEvent.blur(input)
+
+    await waitFor(() => {
+      expect(host.calls).toContain('resources/update')
+      expect(host.resources.find(item => item.id === 'res-lin')?.assetPaths?.[0]).toBe('/outputs/设定板.png')
+    })
+    const updated = host.resources.find(item => item.id === 'res-lin')!
+    expect(updated.assetPaths).toEqual(['/outputs/设定板.png', '/tmp/outputs/old.png'])
+    // 生成取图首图=底图：主参考真的进了 resolveRefImages 的输入，不是只在卡上显示
+    expect(resourceImagePaths(updated)[0]).toBe('/outputs/设定板.png')
   })
 
   it('角色卡可折叠编辑；生成角色图写入素材库、本剧资源库与本集引用，并可预览', async () => {
