@@ -71,14 +71,23 @@ const script = await readFile(join(ROOT, 'cordis.patch.yml'), 'utf8')
 const only = args.only === undefined ? undefined : new Set(args.only.split(',').map(value => value.trim()).filter(Boolean))
 const aliases = ALIAS_PACKAGES.filter(alias => only === undefined || only.has(alias))
 
-/** Registry metadata for one package name, or `undefined` when the name is free (404). */
+/** Registry metadata for one package name, or `undefined` when the name is free (404). Retries transient failures. */
 async function registryPackage(name) {
-  const response = await fetch(`${args.registry}/${name.replace('/', '%2f')}`, {
-    headers: { Accept: 'application/json' },
-  })
-  if (response.status === 404) return undefined
-  if (!response.ok) throw new Error(`registry ${response.status} for ${name}`)
-  return await response.json()
+  let lastError
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    try {
+      const response = await fetch(`${args.registry}/${name.replace('/', '%2f')}`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (response.status === 404) return undefined
+      if (!response.ok) throw new Error(`registry ${response.status} for ${name}`)
+      return await response.json()
+    } catch (error) {
+      lastError = error
+      if (attempt < 4) await new Promise(resolve => setTimeout(resolve, 1_500 * attempt))
+    }
+  }
+  throw lastError
 }
 
 function aliasManifest(alias) {
@@ -132,40 +141,26 @@ function shortError(error) {
     ?? lines.slice(-3).join(' | ')
 }
 
-/**
- * Wait until the version is publicly listed. npm stages a brand-new name behind a
- * `0.0.0-stage` holding version for a while; the real version appears later
- * without another publish. Poll for ALIAS_PUBLISH_WAIT_MS (default 120s).
- */
-async function waitForListed(alias) {
-  const timeoutMs = Number(process.env.ALIAS_PUBLISH_WAIT_MS ?? 120_000)
-  const deadline = Date.now() + timeoutMs
-  while (true) {
-    const meta = await registryPackage(alias)
-    if (meta?.versions?.[manifest.version] !== undefined) return { listed: true, meta }
-    if (Date.now() >= deadline) return { listed: false, meta }
-    await new Promise(resolve => setTimeout(resolve, 5_000))
-  }
-}
+const results = new Map()
+const pending = new Set()
 
-const results = []
 for (const alias of aliases) {
   const existing = await registryPackage(alias)
   const published = existing?.versions?.[manifest.version] !== undefined
   if (args['dry-run']) {
-    results.push({ alias, state: published ? `already@${manifest.version}` : existing === undefined ? 'free' : `exists latest=${existing['dist-tags']?.latest ?? '-'} (version ${manifest.version} not published)` })
+    results.set(alias, published ? `already@${manifest.version}` : existing === undefined ? 'free' : `exists latest=${existing['dist-tags']?.latest ?? '-'} (version ${manifest.version} not published)`)
     continue
   }
   if (args.emit !== undefined) {
     const dir = join(resolve(args.emit), ...alias.split('/'))
     await mkdir(dir, { recursive: true })
     await writePackage(dir, alias)
-    results.push({ alias, state: `emitted -> ${dir}` })
+    results.set(alias, `emitted -> ${dir}`)
     continue
   }
   if (published) {
     const latest = existing['dist-tags']?.latest
-    results.push({ alias, state: latest === manifest.version ? `skip (already published ${manifest.version})` : `skip (version ${manifest.version} exists; latest=${latest ?? '-'})` })
+    results.set(alias, latest === manifest.version ? `skip (already published ${manifest.version})` : `skip (version ${manifest.version} exists; latest=${latest ?? '-'})`)
     continue
   }
   const work = await mkdtemp(join(tmpdir(), 'dsh-alias-'))
@@ -182,16 +177,36 @@ for (const alias of aliases) {
     await rm(work, { recursive: true, force: true })
     await rm(cache, { recursive: true, force: true })
   }
-  if (failure !== undefined) {
-    if (!/previously staged/i.test(failure)) {
-      results.push({ alias, state: `FAILED: ${failure}` })
-      continue
-    }
-    // The version is already staged by an earlier publish — just wait for release.
-    failure = undefined
+  if (failure !== undefined && !/previously staged/i.test(failure)) {
+    results.set(alias, `FAILED: ${failure}`)
+    continue
   }
-  const { listed } = await waitForListed(alias)
-  results.push({ alias, state: listed ? `published ${manifest.version}` : `staged/pending ${manifest.version} (npm has not released it yet; re-check later)` })
+  // Published now, or an earlier publish already staged this version: wait for release below.
+  pending.add(alias)
 }
 
-for (const result of results) console.log(`${result.alias}: ${result.state}`)
+// npm may hold a newly published version behind `0.0.0-stage` for a while. Poll all
+// pending names together (not one at a time) until listed or the wait budget runs out.
+if (pending.size > 0) {
+  const deadline = Date.now() + Number(process.env.ALIAS_PUBLISH_WAIT_MS ?? 120_000)
+  const done = new Set()
+  while (done.size < pending.size && Date.now() < deadline) {
+    for (const alias of pending) {
+      if (done.has(alias)) continue
+      try {
+        const meta = await registryPackage(alias)
+        if (meta?.versions?.[manifest.version] !== undefined) done.add(alias)
+      } catch {
+        // transient registry failure — try again next round
+      }
+    }
+    if (done.size < pending.size) await new Promise(resolve => setTimeout(resolve, 5_000))
+  }
+  for (const alias of pending) {
+    results.set(alias, done.has(alias)
+      ? `published ${manifest.version}`
+      : `staged/pending ${manifest.version} (npm has not released it yet; re-check later)`)
+  }
+}
+
+for (const alias of aliases) console.log(`${alias}: ${results.get(alias) ?? 'no result'}`)
