@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-17.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-18.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -45,7 +45,10 @@ export const WORKBENCH_STYLE = `
   --iv-line-2:var(--dsw-alias-border-l3,color-mix(in srgb,currentColor 22%,transparent));
   --iv-tx:var(--dsw-alias-label-primary,currentColor);
   --iv-tx2:var(--dsw-alias-label-secondary,color-mix(in srgb,currentColor 76%,transparent));
-  --iv-tx3:var(--dsw-alias-label-tertiary,color-mix(in srgb,currentColor 52%,transparent));
+  /* 三级文字用于 11–13px 的小号说明，Harness 的 tertiary 在浅色主题实测 #81858c，
+     白底只有 3.70:1，不达 WCAG AA 正文 4.5:1。这里按当前主题文字/面板混色，
+     浅色与深色主题都自动得到够深的弱化色，不依赖宿主令牌的具体取值。 */
+  --iv-tx3:color-mix(in srgb,var(--iv-tx) 68%,var(--iv-panel));
   /* 动作色：Harness 的 brand-primary 在两个主题下都是近中性色（浅色主题=近黑），
      那是它"主按钮=黑底白字"的极简口径；工作台要的是可辨识的蓝色动作色，
      所以取 Harness 为"彩色动作"准备的 info 令牌（浅色=#4176E6 / 深色=#7AAAFF），
@@ -60,6 +63,11 @@ export const WORKBENCH_STYLE = `
   --iv-ok:var(--dsw-alias-state-success-primary,#2ba471);
   --iv-warn:var(--dsw-alias-state-warn-primary,#c07d00);
   --iv-danger:var(--dsw-alias-state-error-primary,#e5534b);
+  /* 文字专用档：原色留给边框/底色/播放头，前景文字按主题文字色加深一档，
+     12px 的强调链接与琥珀/绿色徽章才能在白底过 WCAG AA 4.5:1。 */
+  --iv-acc-text:color-mix(in srgb,var(--iv-acc) 86%,var(--iv-tx));
+  --iv-warn-text:color-mix(in srgb,var(--iv-warn) 55%,var(--iv-tx));
+  --iv-ok-text:color-mix(in srgb,var(--iv-ok) 55%,var(--iv-tx));
   --iv-acc-soft:color-mix(in srgb,var(--iv-acc) 11%,transparent);
   --iv-ok-soft:color-mix(in srgb,var(--iv-ok) 11%,transparent);
   --iv-warn-soft:color-mix(in srgb,var(--iv-warn) 11%,transparent);
@@ -182,7 +190,7 @@ export const WORKBENCH_STYLE = `
 .iv-modes-btn.on{background:var(--iv-panel);color:var(--iv-tx);font-weight:var(--iv-fw-medium);
   box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .iv-top-tools{display:flex;align-items:center;gap:var(--iv-sp-1);flex:none}
-.iv-btn--on{background:var(--iv-acc-soft)!important;color:var(--iv-acc)!important}
+.iv-btn--on{background:var(--iv-acc-soft)!important;color:var(--iv-acc-text)!important}
 
 /* 展示列：竖排 5 块，独立滚动 */
 .iv-dock-col{min-width:0;display:flex;flex-direction:column;min-height:0;
@@ -335,8 +343,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-chip{display:inline-flex;align-items:center;gap:var(--iv-sp-2);height:19px;padding:0 8px;border-radius:var(--iv-r-pill);
   border:1px solid var(--iv-line-2);background:var(--iv-panel-2);font-size:var(--iv-fs-meta);color:var(--iv-tx2);white-space:nowrap}
 .iv-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
-.iv-chip--ok{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 35%,transparent);background:var(--iv-ok-soft)}
-.iv-chip--warn{color:var(--iv-warn);border-color:color-mix(in srgb,var(--iv-warn) 35%,transparent);background:var(--iv-warn-soft)}
+.iv-chip--ok{color:var(--iv-ok-text);border-color:color-mix(in srgb,var(--iv-ok) 35%,transparent);background:var(--iv-ok-soft)}
+.iv-chip--warn{color:var(--iv-warn-text);border-color:color-mix(in srgb,var(--iv-warn) 35%,transparent);background:var(--iv-warn-soft)}
 .iv-chip--err{color:var(--iv-danger);border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);background:var(--iv-danger-soft)}
 .iv-chip--run{color:var(--iv-info);border-color:color-mix(in srgb,var(--iv-info) 35%,transparent);background:color-mix(in srgb,var(--iv-info) 12%,transparent)}
 .iv-chip--run .iv-dot{animation:iv-pulse 1.2s ease-in-out infinite}
@@ -382,7 +390,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   padding:8px var(--iv-sp-5);border-bottom:1px solid var(--iv-line)}
 .iv-details-title{display:inline-flex;align-items:center;gap:var(--iv-sp-2);
   font-size:var(--iv-fs-strong);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
-.iv-details-title .iv-ico{color:var(--iv-acc)}
+.iv-details-title .iv-ico{color:var(--iv-acc-text)}
 .iv-details-head .iv-btn{margin-left:auto}
 /* 正文是唯一的滚动容器：min-height:0 不能省，否则 flex 子项不肯收缩、滚动条不出现 */
 .iv-details-body{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;
@@ -392,7 +400,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* P2 同名剧集入口徽标 */
 .iv-dupe-merge-btn{display:inline-flex;align-items:center;gap:var(--iv-sp-1);white-space:nowrap}
 .iv-dupe-badge{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:var(--iv-r-sm);
-  font-size:var(--iv-fs-meta);background:var(--iv-warn-soft,var(--iv-danger-soft));color:var(--iv-warn,var(--iv-danger))}
+  font-size:var(--iv-fs-meta);background:var(--iv-warn-soft,var(--iv-danger-soft));color:var(--iv-warn-text,var(--iv-danger))}
 
 /* ============ 生效参数摘要条 + 弹层 ============ */
 /* 摘要条同时是弹层的定位容器：这样弹层宽度按**栏宽**算，窄侧栏里也不会溢出/被裁。 */
@@ -403,7 +411,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
    原版把「当前生效参数」和六个参数平铺，读起来像第七个参数。 */
 .iv-defaults-head{display:inline-flex;flex:0 0 auto;align-items:center;gap:var(--iv-sp-2);
   padding-right:var(--iv-sp-5);border-right:1px solid var(--iv-line-2);white-space:nowrap}
-.iv-defaults-head .iv-ico{color:var(--iv-acc)}
+.iv-defaults-head .iv-ico{color:var(--iv-acc-text)}
 .iv-defaults-title{font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-medium);color:var(--iv-tx);letter-spacing:.02em}
 .iv-defaults-hint{color:var(--iv-tx3)}
 /* 参数按「图像 / 视频 / 文本」分组，与编辑器弹层同构；组之间是间距，组内才用细分隔线。 */
@@ -457,7 +465,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:1px solid transparent;background:color-mix(in srgb,var(--iv-tx) 5%,transparent);
   color:var(--iv-tx3);white-space:nowrap}
 .iv-def[data-default-source=override] .iv-row{flex-wrap:wrap}
-.iv-def[data-default-source=override] .iv-def-src{color:var(--iv-acc);border-color:color-mix(in srgb,var(--iv-acc) 40%,transparent);background:var(--iv-acc-soft)}
+.iv-def[data-default-source=override] .iv-def-src{color:var(--iv-acc-text);border-color:color-mix(in srgb,var(--iv-acc) 40%,transparent);background:var(--iv-acc-soft)}
 .iv-def+.iv-def::before{content:"";width:1px;height:10px;background:var(--iv-line-2);margin-right:2px;align-self:center}
 /* 中等宽度：标题与两个入口占首行，参数整组落到第二行，避免组内被拆散后东一块西一块。 */
 @container iv-defaults (max-width:1180px){
@@ -482,7 +490,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-pop-head{display:flex;align-items:flex-start;gap:var(--iv-sp-4);padding:9px 14px 8px;
   border-bottom:1px solid var(--iv-line);background:color-mix(in srgb,var(--iv-surface) 94%,var(--iv-tx));
   border-radius:var(--iv-r-xl) var(--iv-r-xl) 0 0;position:sticky;top:0;z-index:var(--iv-z-sticky)}
-.iv-pop-head .iv-ico{color:var(--iv-acc);margin-top:1px}
+.iv-pop-head .iv-ico{color:var(--iv-acc-text);margin-top:1px}
 .iv-pop-head-txt{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
 .iv-pop-head-title{font-size:var(--iv-fs-lead);font-weight:var(--iv-fw-medium);color:var(--iv-tx);line-height:1.35}
 .iv-pop-head-sub{font-size:var(--iv-fs-meta);color:var(--iv-tx3);line-height:1.45}
@@ -533,12 +541,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 @media (prefers-reduced-motion:reduce){.iv-pane--flash{animation:none;border-color:var(--iv-acc)}}
 .iv-pane-head{display:flex;align-items:center;gap:var(--iv-sp-4);flex-wrap:wrap}
 .iv-pane-tile{width:22px;height:22px;border-radius:var(--iv-r);display:grid;place-items:center;flex:none;
-  color:var(--iv-acc);background:var(--iv-acc-soft);border:1px solid color-mix(in srgb,var(--iv-acc) 24%,transparent)}
+  color:var(--iv-acc-text);background:var(--iv-acc-soft);border:1px solid color-mix(in srgb,var(--iv-acc) 24%,transparent)}
 .iv-pane-title{margin:0;display:inline-flex;align-items:center;font-size:var(--iv-fs-title);font-weight:var(--iv-fw-medium);letter-spacing:.01em}
 /* 标题本身就是折叠按钮：点模块名（连图标）也能展开/收起，不必只瞄那个小箭头 */
 .iv-pane-toggle{display:inline-flex;align-items:center;gap:var(--iv-sp-4);margin:0;padding:0;border:0;
   background:transparent;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer;text-align:left;min-width:0}
-.iv-pane-toggle:hover{color:var(--iv-acc)}
+.iv-pane-toggle:hover{color:var(--iv-acc-text)}
 .iv-pane-toggle:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px;border-radius:var(--iv-r-xs)}
 /* 次要停靠面板降权：底色退到 surface、边框减淡（保留边界，不做无框） */
 .iv-pane--quiet{background:var(--iv-surface);border-color:color-mix(in srgb,var(--iv-line) 55%,transparent)}
@@ -593,7 +601,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-preview-audio{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--iv-sp-3);
   width:100%;height:100%;padding:16px 12px;text-align:center}
 .iv-preview-audio-tile{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;
-  color:var(--iv-acc);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);
+  color:var(--iv-acc-text);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);
   border:1px solid color-mix(in srgb,var(--iv-acc) 30%,transparent)}
 .iv-preview-audio audio{width:100%;max-width:360px}
 .iv-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
@@ -615,8 +623,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:1px solid var(--iv-line-2);background:var(--iv-panel-2);color:var(--iv-tx2);font-size:var(--iv-fs-meta);cursor:pointer}
 .iv-tab:hover{color:var(--iv-tx);border-color:color-mix(in srgb,currentColor 35%,transparent)}
 .iv-tab .iv-ico{color:var(--iv-tx3)}
-.iv-tab.on{color:var(--iv-acc);border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);background:var(--iv-acc-soft)}
-.iv-tab.on .iv-ico{color:var(--iv-acc)}
+.iv-tab.on{color:var(--iv-acc-text);border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);background:var(--iv-acc-soft)}
+.iv-tab.on .iv-ico{color:var(--iv-acc-text)}
 .iv-tabs .iv-select{width:auto;min-width:64px}
 
 /* ============ 列表 ============ */
@@ -632,7 +640,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-row-actions{display:flex;align-items:center;gap:var(--iv-sp-2);flex:none}
 .iv-tile{width:22px;height:22px;border-radius:var(--iv-r);display:grid;place-items:center;flex:none;
   border:1px solid var(--iv-line);background:var(--iv-panel-2);color:var(--iv-tx2)}
-.iv-tile--video{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 30%,transparent);background:var(--iv-ok-soft)}
+.iv-tile--video{color:var(--iv-ok-text);border-color:color-mix(in srgb,var(--iv-ok) 30%,transparent);background:var(--iv-ok-soft)}
 /* 缩略图一律 contain：缩略图的职责是「认得出是哪一张」，cover 会把竖屏产物裁成一条横带。
    只有时间轴的胶片条（.iv-clip-thumb）继续用 cover——那条是铺满整段剪辑宽度的装饰条。 */
 .iv-thumb{width:64px;height:44px;border-radius:var(--iv-r-xs);object-fit:contain;flex:none;background:var(--iv-monitor);
@@ -725,11 +733,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
    —— 用 <button> 承载整行，所以要把按钮默认样式清干净，只保留布局 */
 .iv-module-head{display:flex;align-items:flex-start;gap:var(--iv-sp-4);min-width:0;width:100%;
   padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.iv-module-head:hover .iv-module-title{color:var(--iv-acc)}
+.iv-module-head:hover .iv-module-title{color:var(--iv-acc-text)}
 .iv-module-head:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px;border-radius:var(--iv-r-sm)}
 .iv-module-n{flex:none;width:18px;height:18px;border-radius:var(--iv-r-pill);display:inline-flex;align-items:center;
   justify-content:center;font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);
-  color:var(--iv-acc);background:var(--iv-acc-soft);margin-top:1px}
+  color:var(--iv-acc-text);background:var(--iv-acc-soft);margin-top:1px}
 .iv-module-text{display:grid;gap:var(--iv-sp-1);min-width:0}
 /* 模块内容容器：收起时用 hidden 属性整块隐藏（不是卸载，避免状态丢失）。
    **必须显式写 [hidden] 例外**：作者样式的 display:flex 会覆盖 UA 的
@@ -749,7 +757,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-create{display:flex;flex-direction:column;gap:var(--iv-sp-6)}
 .iv-create-head{display:flex;align-items:center;gap:var(--iv-sp-6)}
 .iv-create-ico{width:36px;height:36px;border-radius:var(--iv-r-lg);display:grid;place-items:center;flex:none;
-  color:var(--iv-acc);background:var(--iv-acc-soft);border:1px solid color-mix(in srgb,var(--iv-acc) 26%,transparent)}
+  color:var(--iv-acc-text);background:var(--iv-acc-soft);border:1px solid color-mix(in srgb,var(--iv-acc) 26%,transparent)}
 .iv-create-title{font-size:var(--iv-fs-lead);font-weight:var(--iv-fw-medium);letter-spacing:.01em}
 .iv-create-desc{font-size:var(--iv-fs-body);color:var(--iv-tx2);max-width:70ch}
 /* W1：主创提示词是本工具的核心输入，不得被 .iv-input 的 height:23px 压成单行条 */
@@ -858,7 +866,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-t-fade-btn{width:16px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
   color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer}
-.iv-t-fade-btn:hover{background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-t-fade-btn:hover{background:var(--iv-acc-soft);color:var(--iv-acc-text)}
 .iv-t-fade-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
 .iv-t-fade .iv-input{width:36px;height:18px;padding:0 2px;font-size:var(--iv-fs-micro);box-sizing:border-box;text-align:center}
 /* P1：BGM 情绪切点——轨头计数 + 两个 Compact 按钮（文字按钮，不用图标，窄轨头也读得出） */
@@ -867,7 +875,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-cut-btn{height:18px;padding:0 var(--iv-sp-2);display:inline-flex;align-items:center;justify-content:center;
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
   color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer;white-space:nowrap}
-.iv-cut-btn:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-cut-btn:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-acc-text)}
 .iv-cut-btn:disabled{opacity:.5;cursor:not-allowed}
 .iv-cut-btn:focus-visible{outline:2px solid var(--iv-acc);outline-offset:1px}
 /* P2：人声增强——80px 窄轨头里用下拉三档（关/轻/强），文案即语义，不再加参数面板 */
@@ -911,12 +919,12 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-clip-row{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap}
 /* P2-3 L1：画面片段上的审片评论角标（条数）；完整内容在 title 里 */
 .iv-clip-notes{display:inline-flex;align-items:center;padding:0 var(--iv-sp-1);height:14px;
-  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn);
+  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn-text);
   font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);font-variant-numeric:tabular-nums;white-space:nowrap}
 /* P2-3 L2：结构导入的缺素材片段——虚线框 + 标记，别画成空轨道 */
 .iv-clip--missing{border-style:dashed;border-color:var(--iv-warn);background:var(--iv-warn-soft)}
 .iv-clip-missing{display:inline-flex;align-items:center;padding:0 var(--iv-sp-1);height:14px;
-  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn);
+  border-radius:var(--iv-r-pill);background:var(--iv-warn-soft);color:var(--iv-warn-text);
   font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-medium);white-space:nowrap}
 .iv-clip .iv-input{height:18px;font-size:var(--iv-fs-meta);width:56px;padding:0 4px}
 .iv-clip .iv-select{height:18px;font-size:var(--iv-fs-meta);width:74px;padding:0 16px 0 5px}
@@ -937,11 +945,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-preflight{flex:1 1 100%;display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
 .iv-preflight .iv-hint{margin:0}
 .iv-preflight-list{margin:0;padding-left:var(--iv-sp-4);display:flex;flex-direction:column;gap:var(--iv-sp-1);
-  font-size:var(--iv-fs-micro);color:var(--iv-warn)}
+  font-size:var(--iv-fs-micro);color:var(--iv-warn-text)}
 .iv-preflight-list li{line-height:1.5}
 .iv-preflight-jump{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;
   cursor:pointer;text-decoration:underline dotted}
-.iv-preflight-jump:hover{color:var(--iv-acc)}
+.iv-preflight-jump:hover{color:var(--iv-acc-text)}
 
 /* ============ 工作流画布 ============ */
 /* 工作流画布：顶栏（模板/编辑/运行）+ 左侧节点库 + 画布 + 底部状态条。
@@ -963,7 +971,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-wf-lib-head{display:flex;align-items:center;gap:var(--iv-sp-2);min-width:0}
 .iv-wf-lib-title{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-bold);
   letter-spacing:.08em;text-transform:uppercase;color:var(--iv-tx3);white-space:nowrap}
-.iv-wf-lib-title .iv-ico{color:var(--iv-acc)}
+.iv-wf-lib-title .iv-ico{color:var(--iv-acc-text)}
 .iv-wf-lib-toggle{margin-left:auto;width:18px;height:18px;display:grid;place-items:center;flex:none;padding:0;
   border:0;border-radius:var(--iv-r-xs);background:transparent;color:var(--iv-tx3);cursor:pointer}
 .iv-wf-lib-toggle:hover{color:var(--iv-tx);background:var(--iv-panel-3)}
@@ -984,13 +992,13 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   font:inherit;font-size:var(--iv-fs-meta);cursor:grab;transition:background var(--iv-dur-1) ease,color var(--iv-dur-1) ease}
 .iv-wf-lib-item:hover{background:var(--iv-panel);border-color:var(--iv-line-2);color:var(--iv-tx)}
 .iv-wf-lib-item:active{cursor:grabbing}
-.iv-wf-lib-item .iv-ico{flex:none;color:var(--iv-acc)}
+.iv-wf-lib-item .iv-ico{flex:none;color:var(--iv-acc-text)}
 .iv-wf-lib-item[data-workflow-availability=planned]{color:var(--iv-tx3)}
 .iv-wf-lib-item[data-workflow-availability=planned] .iv-ico{color:var(--iv-tx3)}
 .iv-wf-lib-item-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .iv-wf-lib-item-tag{flex:none;font-size:var(--iv-fs-micro);color:var(--iv-tx3);border:1px dashed var(--iv-line-2);
   border-radius:var(--iv-r-pill);padding:0 4px;line-height:13px}
-.iv-wf-lib-item-tag--noexec{color:var(--iv-warn);border-color:color-mix(in srgb,var(--iv-warn) 38%,transparent)}
+.iv-wf-lib-item-tag--noexec{color:var(--iv-warn-text);border-color:color-mix(in srgb,var(--iv-warn) 38%,transparent)}
 [data-workflow-library-collapsed=true] .iv-wf-lib{width:40px;padding:6px 4px}
 [data-workflow-library-collapsed=true] .iv-wf-lib-search,
 [data-workflow-library-collapsed=true] .iv-wf-lib-title,
@@ -1018,7 +1026,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:1px solid var(--iv-line);border-radius:var(--iv-r-lg);background:var(--iv-surface);box-shadow:var(--iv-shadow-2)}
 .iv-wf-onboard-eyebrow{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);
   font-weight:var(--iv-fw-bold);letter-spacing:.08em;text-transform:uppercase;color:var(--iv-tx3)}
-.iv-wf-onboard-eyebrow .iv-ico{color:var(--iv-acc)}
+.iv-wf-onboard-eyebrow .iv-ico{color:var(--iv-acc-text)}
 .iv-wf-onboard-hint{margin:0;font-size:var(--iv-fs-meta);line-height:1.5;color:var(--iv-tx2)}
 .iv-wf-onboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--iv-sp-3)}
 /* 空态模板卡是这张起步卡唯一的主操作，按 CTA 档给到 34px 视觉高度与强调边框（W-e）。 */
@@ -1133,22 +1141,22 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border:0;border-radius:var(--iv-r-xs);background:transparent;color:var(--iv-tx2);
   font:inherit;font-size:var(--iv-fs-meta);cursor:pointer}
 .iv-wf-quick-item:hover{background:var(--iv-acc-soft);color:var(--iv-tx)}
-.iv-wf-quick-item .iv-ico{color:var(--iv-acc)}
+.iv-wf-quick-item .iv-ico{color:var(--iv-acc-text)}
 /* 状态条：节点/连线 + 校验 + 运行，替代原来散在画布下方的几行说明 */
 .iv-wf-status{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap;padding:0 1px;
   font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
 .iv-wf-status-count{font-family:var(--iv-mono);font-variant-numeric:tabular-nums}
 .iv-wf-status-flag{display:inline-flex;align-items:center;gap:var(--iv-sp-1)}
-.iv-wf-status-flag--ok{color:var(--iv-ok)}
+.iv-wf-status-flag--ok{color:var(--iv-ok-text)}
 .iv-wf-status-flag--err{color:var(--iv-danger)}
 /* F10：planned 是预期状态，按状态色表用 warn（与工具条「N 个问题」胶囊同色），不染红 */
-.iv-wf-status-flag--warn{color:var(--iv-warn)}
+.iv-wf-status-flag--warn{color:var(--iv-warn-text)}
 .iv-wf-status-run{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 .iv-wf-status-note{margin-left:auto;font-size:var(--iv-fs-micro);color:var(--iv-tx3);opacity:.85;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
 .iv-issues{display:grid;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);border-radius:var(--iv-r);padding:6px 9px;border:1px solid var(--iv-line)}
 .iv-issues strong{font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-bold);letter-spacing:.06em;opacity:.9;display:inline-flex;align-items:center;gap:var(--iv-sp-2);text-transform:uppercase}
-.iv-issues[data-ok=true]{color:var(--iv-ok);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 28%,transparent)}
+.iv-issues[data-ok=true]{color:var(--iv-ok-text);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 28%,transparent)}
 .iv-issues[data-ok=false]{color:var(--iv-danger);background:var(--iv-danger-soft);border-color:color-mix(in srgb,var(--iv-danger) 28%,transparent)}
 .iv-issues span{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 /* F8：带节点归属的问题做成按钮，点了能跳到那张卡；连线类问题仍是纯文本 */
@@ -1170,9 +1178,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-run-nodes{display:grid;gap:var(--iv-sp-1)}
 .iv-node-run{display:flex;align-items:center;gap:var(--iv-sp-3);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-node-run .iv-dot{width:5px;height:5px}
-.iv-node-run[data-status=succeeded] .iv-dot{color:var(--iv-ok)}
+.iv-node-run[data-status=succeeded] .iv-dot{color:var(--iv-ok-text)}
 .iv-node-run[data-status=failed] .iv-dot{color:var(--iv-danger)}
-.iv-node-run[data-status=running] .iv-dot{color:var(--iv-acc);animation:iv-pulse 1.2s ease-in-out infinite}
+.iv-node-run[data-status=running] .iv-dot{color:var(--iv-acc-text);animation:iv-pulse 1.2s ease-in-out infinite}
 .iv-node-run[data-status=cancelled] .iv-dot,.iv-node-run[data-status=skipped] .iv-dot{color:var(--iv-tx3)}
 .iv-run-actions{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2)}
 /* 工作流日志抽屉：校验与运行明细默认收起，画布独占剩余高度 */
@@ -1203,7 +1211,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-tpl-card{display:grid;gap:var(--iv-sp-2);padding:8px 10px;text-align:left;border:1px solid var(--iv-line-2);border-radius:var(--iv-r);
   background:var(--iv-panel-2);color:var(--iv-tx2);cursor:pointer;transition:border-color var(--iv-dur-1) ease,background var(--iv-dur-1) ease}
 .iv-tpl-card:hover{border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);background:var(--iv-acc-soft);color:var(--iv-tx)}
-.iv-tpl-card .iv-ico{color:var(--iv-acc)}
+.iv-tpl-card .iv-ico{color:var(--iv-acc-text)}
 .iv-tpl-name{display:flex;align-items:center;gap:var(--iv-sp-3);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
 .iv-tpl-desc{font-size:var(--iv-fs-meta);line-height:1.45;color:var(--iv-tx3)}
 .iv-inspector{display:grid;gap:var(--iv-sp-2);border:1px solid var(--iv-line);border-radius:var(--iv-r);padding:7px 9px;background:var(--iv-panel-2)}
@@ -1241,23 +1249,23 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   border-bottom:1px solid var(--iv-line);border-radius:calc(var(--iv-r) - 1px) calc(var(--iv-r) - 1px) 0 0;
   font-weight:var(--iv-fw-medium);min-width:0}
 .iv-node[data-workflow-node-group=generate] .iv-node-head{background:color-mix(in srgb,var(--iv-ok) 12%,var(--iv-panel-3))}
-.iv-node[data-workflow-node-group=generate] .iv-node-head .iv-ico{color:var(--iv-ok)}
+.iv-node[data-workflow-node-group=generate] .iv-node-head .iv-ico{color:var(--iv-ok-text)}
 .iv-node[data-workflow-node-group=story] .iv-node-head{background:color-mix(in srgb,var(--iv-warn) 13%,var(--iv-panel-3))}
-.iv-node[data-workflow-node-group=story] .iv-node-head .iv-ico{color:var(--iv-warn)}
+.iv-node[data-workflow-node-group=story] .iv-node-head .iv-ico{color:var(--iv-warn-text)}
 .iv-node[data-workflow-node-group=input] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 11%,var(--iv-panel-3))}
 .iv-node[data-workflow-node-group=finish] .iv-node-head{background:color-mix(in srgb,var(--iv-tx) 6%,var(--iv-panel-3))}
 .iv-node[data-workflow-node-group=finish] .iv-node-head .iv-ico{color:var(--iv-tx2)}
 /* 运行中的卡片头部让位给强调色：比组色更靠后，同优先级时以这条为准 */
 .iv-node[data-workflow-node-run-status=running] .iv-node-head{background:color-mix(in srgb,var(--iv-acc) 20%,var(--iv-panel-3))}
-.iv-node[data-workflow-node-run-status=running] .iv-node-head .iv-ico{color:var(--iv-acc)}
-.iv-node-head .iv-ico{color:var(--iv-acc)}
+.iv-node[data-workflow-node-run-status=running] .iv-node-head .iv-ico{color:var(--iv-acc-text)}
+.iv-node-head .iv-ico{color:var(--iv-acc-text)}
 .iv-node-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .iv-node-planned{margin-left:auto;display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);font-weight:var(--iv-fw-regular);
   color:var(--iv-tx3);white-space:nowrap}
 /* B5：runnable 但本期不执行的节点——planned 是 warn 语义，两者不共用属性，避免污染 T3-2 契约 */
 .iv-node-noexec{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:var(--iv-sp-2);
   padding:0 4px;border:1px dashed color-mix(in srgb,var(--iv-warn) 38%,transparent);border-radius:var(--iv-r-pill);
-  color:var(--iv-warn);font-size:var(--iv-fs-micro);line-height:13px;white-space:nowrap}
+  color:var(--iv-warn-text);font-size:var(--iv-fs-micro);line-height:13px;white-space:nowrap}
 .iv-node-noexec+.iv-node-run{margin-left:var(--iv-sp-2)}
 .iv-node-cached+.iv-node-noexec{margin-left:var(--iv-sp-2)}
 .iv-node-body{padding:5px 8px;display:grid;gap:var(--iv-sp-1);font-size:var(--iv-fs-meta);color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis}
@@ -1265,9 +1273,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-run{margin-left:auto;display:grid;place-items:center;flex:none}
 .iv-node-planned+.iv-node-run{margin-left:4px}
 .iv-node-run .iv-dot{width:7px;height:7px}
-.iv-node-run--running{color:var(--iv-acc)}
+.iv-node-run--running{color:var(--iv-acc-text)}
 .iv-node-run--running .iv-dot{animation:iv-pulse 1.2s ease-in-out infinite}
-.iv-node-run--succeeded{color:var(--iv-ok)}
+.iv-node-run--succeeded{color:var(--iv-ok-text)}
 .iv-node-run--failed{color:var(--iv-danger)}
 .iv-node-run--cancelled,.iv-node-run--skipped{color:var(--iv-tx3)}
 @media (prefers-reduced-motion:reduce){.iv-node-run--running .iv-dot{animation:none}}
@@ -1292,13 +1300,13 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);text-align:left}
 .iv-node-media:hover{filter:brightness(1.04)}
 .iv-node-media-play{display:grid;place-items:center;width:18px;height:18px;flex:none;border-radius:50%;
-  background:var(--iv-acc-soft);color:var(--iv-acc)}
+  background:var(--iv-acc-soft);color:var(--iv-acc-text)}
 .iv-node-media-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* P1-5：视频产物的一键入轨入口，跟在缩略图下面，不与预览按钮抢命中区 */
 .iv-node-timeline{display:flex;align-items:center;justify-content:center;gap:var(--iv-sp-2);width:100%;
   padding:3px 8px;border:0;border-top:1px solid var(--iv-line);background:var(--iv-panel-2);
   color:var(--iv-tx2);font:inherit;font-size:var(--iv-fs-micro);cursor:pointer}
-.iv-node-timeline:hover{color:var(--iv-acc);background:var(--iv-acc-soft)}
+.iv-node-timeline:hover{color:var(--iv-acc-text);background:var(--iv-acc-soft)}
 /* 引用节点选中即完成：图片和视频都铺首帧缩略图，视频叠播放徽标而不是文件名条带 */
 .iv-node .iv-node-media[data-workflow-node-ref-thumb=true]{display:block;height:96px;padding:0;background:var(--iv-monitor)}
 .iv-node .iv-node-media[data-workflow-node-ref-thumb=true] img,
@@ -1374,8 +1382,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-prompt-library-bar .iv-input{flex:1;min-width:120px}
 .iv-prompt-library-list{gap:0}
 .iv-prompt-library-row{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;padding:3px 0;border-top:1px solid var(--iv-line)}
-.iv-prompt-library-text{flex:1;min-width:120px;text-align:left;padding:2px 0;border:0;background:none;color:var(--iv-tx);font:inherit;cursor:pointer}
-.iv-prompt-library-text:hover{color:var(--iv-acc)}
+/* 文本按钮必须自身是 flex 容器：行内 .iv-ellipsis 不吃 text-overflow，长提示词会溢出盖住后面的徽章 */
+.iv-prompt-library-text{display:flex;align-items:center;flex:1 1 120px;min-width:0;text-align:left;padding:2px 0;border:0;background:none;color:var(--iv-tx);font:inherit;cursor:pointer}
+.iv-prompt-library-text .iv-ellipsis{flex:1;min-width:0}
+.iv-prompt-library-row > .iv-chip,.iv-prompt-library-row > .iv-row-actions{flex:none}
+.iv-prompt-library-text:hover{color:var(--iv-acc-text)}
 .iv-prompt-library-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent);-webkit-app-region:no-drag}
 .iv-prompt-library-dialog{width:min(560px,100%);max-height:min(80vh,720px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:var(--iv-sp-2);border:1px solid var(--iv-line);border-radius:var(--iv-r-lg);background:var(--iv-surface);box-shadow:0 12px 30px color-mix(in srgb,var(--iv-tx) 18%,transparent);color:var(--iv-tx)}
 .iv-prompt-library-dialog--confirm{width:min(420px,100%)}
@@ -1432,7 +1443,7 @@ background:var(--iv-panel-3);cursor:pointer}
   font-size:var(--iv-fs-meta);background:var(--iv-panel-3);color:var(--iv-tx3);border:1px solid var(--iv-line-2)}
 .iv-rhythm-cell--hook{background:color-mix(in srgb,var(--iv-danger) 18%,transparent);color:var(--iv-danger);border-color:var(--iv-danger)}
 .iv-rhythm-cell--suspense{background:color-mix(in srgb,var(--iv-warn,var(--iv-acc)) 18%,transparent);color:var(--iv-warn,var(--iv-acc));border-color:color-mix(in srgb,var(--iv-warn,var(--iv-acc)) 50%,transparent)}
-.iv-rhythm-cell--twist{background:var(--iv-acc-soft);color:var(--iv-acc);border-color:var(--iv-acc)}
+.iv-rhythm-cell--twist{background:var(--iv-acc-soft);color:var(--iv-acc-text);border-color:var(--iv-acc)}
 .iv-rhythm-cell--close{background:color-mix(in srgb,var(--iv-ok,var(--iv-acc)) 18%,transparent);color:var(--iv-ok,var(--iv-acc));border-color:color-mix(in srgb,var(--iv-ok,var(--iv-acc)) 50%,transparent)}
 .iv-rhythm-warn{font-size:var(--iv-fs-micro);color:var(--iv-warn,var(--iv-danger))}
 .iv-shot-beat{display:inline-flex;align-items:center}
@@ -1451,13 +1462,13 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-dub-line--failed{border-left-color:var(--iv-danger)}
 .iv-dub-line-head{display:flex;align-items:baseline;gap:var(--iv-sp-2);min-width:0}
 .iv-dub-index{display:grid;place-items:center;min-width:20px;height:20px;border-radius:var(--iv-r-pill);
-  background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-micro);flex:0 0 auto}
+  background:var(--iv-acc-soft);color:var(--iv-acc-text);font-size:var(--iv-fs-micro);flex:0 0 auto}
 .iv-dub-text{flex:1 1 auto;min-width:0;font-size:var(--iv-fs-body);overflow-wrap:anywhere}
 .iv-dub-chip{flex:0 0 auto}
-.iv-dub-chip--done{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 45%,transparent)}
+.iv-dub-chip--done{color:var(--iv-ok-text);border-color:color-mix(in srgb,var(--iv-ok) 45%,transparent)}
 .iv-dub-chip--failed{color:var(--iv-danger);border-color:color-mix(in srgb,var(--iv-danger) 45%,transparent)}
 .iv-dub-line-meta{display:flex;align-items:baseline;gap:var(--iv-sp-3);flex-wrap:wrap}
-.iv-dub-warn{color:var(--iv-warn)}
+.iv-dub-warn{color:var(--iv-warn-text)}
 .iv-dub-line-error{display:flex;align-items:flex-start;gap:var(--iv-sp-2);flex-wrap:wrap;
   padding:var(--iv-sp-2);border-radius:var(--iv-r-xs);background:var(--iv-danger-soft);
   color:var(--iv-danger);font-size:var(--iv-fs-micro)}
@@ -1475,7 +1486,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sb-shot[data-shot]{border:1px solid var(--iv-line-2);border-radius:var(--iv-r);background:var(--iv-panel);padding:var(--iv-sp-3)}
 /* 分集表合并块内：建集工具与本集编剧卡之间的一道分隔，替代原来第二个「分集表」折叠块 */
 .iv-outline-card-split{margin-top:var(--iv-sp-4);padding-top:var(--iv-sp-4);border-top:1px solid var(--iv-line-2)}
-.iv-sb-shot-index{display:grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--iv-acc-soft);color:var(--iv-acc);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium)}
+.iv-sb-shot-index{display:grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--iv-acc-soft);color:var(--iv-acc-text);font-size:var(--iv-fs-body);font-weight:var(--iv-fw-medium)}
 .iv-sb-shot-body{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
 /* 镜头提示词与引用列：有引用时右列展开，提示词区自动收缩 */
 .iv-shot-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--iv-sp-2);align-items:start}
@@ -1571,14 +1582,14 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-ref-picker-row{display:flex;align-items:center;gap:var(--iv-sp-1);min-width:0}
 .iv-ref-picker-row .iv-ref-picker-item{flex:1 1 auto;min-width:0}
 .iv-ref-picker-preview{flex:none;border-color:transparent;background:transparent;color:var(--iv-tx3)}
-.iv-ref-picker-preview:hover:not(:disabled){border-color:var(--iv-line);background:var(--iv-acc-soft);color:var(--iv-acc)}
+.iv-ref-picker-preview:hover:not(:disabled){border-color:var(--iv-line);background:var(--iv-acc-soft);color:var(--iv-acc-text)}
 .iv-ref-name{display:inline-flex;align-items:center;min-width:0;max-width:160px;padding:0;border:0;background:none;
   color:inherit;font:inherit;text-align:left;cursor:pointer}
-.iv-ref-name:hover .iv-ellipsis{color:var(--iv-acc);text-decoration:underline}
+.iv-ref-name:hover .iv-ellipsis{color:var(--iv-acc-text);text-decoration:underline}
 .iv-ref-name:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 .iv-studio-ref-preview{display:flex;flex:1 1 auto;align-items:center;gap:var(--iv-sp-3);min-width:0;padding:0;
   border:0;background:none;color:inherit;text-align:left;cursor:pointer}
-.iv-studio-ref-preview:hover .iv-ellipsis{color:var(--iv-acc)}
+.iv-studio-ref-preview:hover .iv-ellipsis{color:var(--iv-acc-text)}
 .iv-studio-ref-preview:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 /* 缩略图：自动命名的文件单看名字分不出来，选择器里直接给画面 */
 .iv-ref-picker-thumb{width:64px;height:44px;object-fit:contain;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);flex:none;display:block}
@@ -1605,7 +1616,7 @@ background:var(--iv-panel-3);cursor:pointer}
 /* 库里提示词名本身是「载入草稿」按钮；「带入生成」仍单列，避免误跳页 */
 .iv-studio-prompt-name{display:flex;flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:inherit;
   font:inherit;font-size:var(--iv-fs-body);text-align:left;cursor:pointer}
-.iv-studio-prompt-name:hover .iv-ellipsis{color:var(--iv-acc);text-decoration:underline}
+.iv-studio-prompt-name:hover .iv-ellipsis{color:var(--iv-acc-text);text-decoration:underline}
 .iv-studio-prompt-name:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
 .iv-studio-seg-row{display:flex;align-items:center;gap:var(--iv-sp-3);padding:2px 0;border-top:1px solid var(--iv-line);
   font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
@@ -1636,13 +1647,13 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-exp-row{display:flex;flex-direction:column;gap:var(--iv-sp-2);padding:5px 6px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel)}
 .iv-exp-head{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-exp-facts{display:flex;gap:var(--iv-sp-5);flex-wrap:wrap;font-size:var(--iv-fs-meta);color:var(--iv-tx2);font-variant-numeric:tabular-nums}
-.iv-exp-facts a{color:var(--iv-acc)}
+.iv-exp-facts a{color:var(--iv-acc-text)}
 /* 产物文件名即「在文件夹中显示」入口：做成链接样式的按钮，可键盘聚焦、有焦点环 */
-.iv-exp-file{display:inline-flex;align-items:center;gap:var(--iv-sp-2);padding:0;border:0;background:none;font:inherit;color:var(--iv-acc);cursor:pointer;text-align:left}
+.iv-exp-file{display:inline-flex;align-items:center;gap:var(--iv-sp-2);padding:0;border:0;background:none;font:inherit;color:var(--iv-acc-text);cursor:pointer;text-align:left}
 .iv-exp-file:hover{text-decoration:underline}
 .iv-exp-file:disabled{color:var(--iv-tx3);cursor:progress}
 .iv-exp-file:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px;border-radius:var(--iv-r-sm)}
-.iv-exp-note{color:var(--iv-warn)}
+.iv-exp-note{color:var(--iv-warn-text)}
 .iv-exp-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap}
 /* B-17 帮助浮层 */
 .iv-help-mask{position:fixed;inset:0;z-index:var(--iv-z-overlay);display:grid;place-items:center;padding:16px;background:color-mix(in srgb,var(--iv-tx) 22%,transparent)}
@@ -1660,7 +1671,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-help-update b{font-variant-numeric:tabular-nums}
 .iv-help-update .iv-meta{flex-basis:100%;color:var(--iv-tx3)}
 /* 顶栏「有新版本」胶囊：和保存状态、健康状态同排，点开帮助看详情。 */
-.iv-chip--update{cursor:pointer;border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);color:var(--iv-acc);background:var(--iv-acc-soft);font:inherit}
+.iv-chip--update{cursor:pointer;border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);color:var(--iv-acc-text);background:var(--iv-acc-soft);font:inherit}
 .iv-chip--update:hover{background:color-mix(in srgb,var(--iv-acc) 16%,transparent)}
 
 /* ============ 连接弹层（账号登录 / 自带 Key） ============ */
@@ -1683,12 +1694,12 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-param-row .iv-meta{flex:none}
 .iv-chip--toggle{cursor:pointer;transition:background var(--iv-dur-2),border-color var(--iv-dur-2),color var(--iv-dur-2)}
 .iv-chip--toggle:hover{border-color:var(--iv-acc);color:var(--iv-tx)}
-.iv-chip--toggle.on{color:var(--iv-acc);border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);background:var(--iv-acc-soft)}
+.iv-chip--toggle.on{color:var(--iv-acc-text);border-color:color-mix(in srgb,var(--iv-acc) 45%,transparent);background:var(--iv-acc-soft)}
 .iv-crop{display:grid;gap:var(--iv-sp-2)}
 .iv-crop-fields{display:flex;gap:var(--iv-sp-4);flex-wrap:wrap;align-items:center}
 .iv-crop-field{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx2)}
 .iv-crop-field input{font:inherit}
-.iv-meta--warn{color:var(--iv-warn)}
+.iv-meta--warn{color:var(--iv-warn-text)}
 .iv-meta--err{color:var(--iv-danger)}
 
 /* ============ B-4 续写开关 ============ */
@@ -1714,7 +1725,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-model-card-row{display:flex;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx2);align-items:baseline}
 .iv-model-card-features{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-feature{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx3);border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);padding:1px 6px}
-.iv-feature.on{color:var(--iv-ok);border-color:color-mix(in srgb,var(--iv-ok) 35%,transparent);background:var(--iv-ok-soft)}
+.iv-feature.on{color:var(--iv-ok-text);border-color:color-mix(in srgb,var(--iv-ok) 35%,transparent);background:var(--iv-ok-soft)}
 .iv-model-card-tips{font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-model-card-tips ul{margin:2px 0 0;padding-left:16px}
 

@@ -29,7 +29,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-17.1'
+export const MODERN_THEME_VERSION = '2026-12-18.2'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -70,7 +70,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-modes-btn{position:relative;height:32px;padding:0 12px;gap:6px;border-radius:8px 8px 0 0;font-size:13px;font-weight:500;color:var(--iv-tx3);background:transparent}
 .iv .iv-modes-btn:hover{color:var(--iv-tx);background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}
 .iv .iv-modes-btn.on{background:color-mix(in srgb,var(--iv-tx) 5%,transparent);color:var(--iv-tx);font-weight:600;box-shadow:none}
-.iv .iv-modes-btn.on .iv-ico{color:var(--iv-acc)}
+.iv .iv-modes-btn.on .iv-ico{color:var(--iv-acc-text)}
 .iv .iv-modes-btn.on::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--iv-acc)}
 @container iv-panel (max-width:1400px){.iv .iv-brand-sub{display:none}}
 @container iv-panel (max-width:1320px){.iv .iv-proj>.iv-micro,.iv .iv-episode>.iv-micro{display:none}}
@@ -148,7 +148,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-seg-prompt-row .iv-ref-pop{margin-left:0;align-self:start}
 .iv .iv-seg-refs-block{display:flex;flex-direction:column;gap:6px;min-width:0}
 .iv .iv-shot-ref-images{color:var(--iv-tx3);font-size:var(--iv-fs-micro);line-height:1.45}
-.iv .iv-shot-ref-images--warn{color:var(--iv-warn)}
+.iv .iv-shot-ref-images--warn{color:var(--iv-warn-text)}
 .iv .iv-seg-ref-side .iv-seg-refs-block{width:100%}
 .iv .iv-seg-ref-side .iv-ref-list{margin-top:0;max-height:200px}
 .iv .iv-shot-prompt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
@@ -170,7 +170,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--action--soft{background:var(--iv-panel-2);border-color:var(--iv-line-2);color:var(--iv-tx)}
 /* 生图 / 生视频主操作：悬停要有明确反馈（提亮 + 微抬 + 加深阴影），按下回落 */
 .iv .iv-btn--action--primary:hover:not(:disabled){background:var(--iv-solid-hover);box-shadow:0 4px 12px color-mix(in srgb,var(--iv-solid) 34%,transparent);transform:translateY(-1px)}
-.iv .iv-btn--action--soft:hover:not(:disabled){background:var(--iv-acc-soft);border-color:var(--iv-acc);color:var(--iv-acc);box-shadow:0 3px 9px color-mix(in srgb,var(--iv-acc) 18%,transparent);transform:translateY(-1px)}
+.iv .iv-btn--action--soft:hover:not(:disabled){background:var(--iv-acc-soft);border-color:var(--iv-acc);color:var(--iv-acc-text);box-shadow:0 3px 9px color-mix(in srgb,var(--iv-acc) 18%,transparent);transform:translateY(-1px)}
 .iv .iv-btn--action:hover:not(:disabled){filter:brightness(1.04)}
 .iv .iv-btn--action:active:not(:disabled){transform:translateY(0);box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 12%,transparent)}
 @media (prefers-reduced-motion:reduce){.iv .iv-btn--action{transition:none}.iv .iv-btn--action:hover:not(:disabled),.iv .iv-btn--action:active:not(:disabled){transform:none}}
@@ -230,7 +230,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-quick-tabs--minor .iv-btn .iv-ico{flex:none;margin-right:var(--iv-sp-1);opacity:.85}
 .iv .iv-quick-tabs--minor .iv-btn:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--iv-tx)}
 .iv .iv-quick-tabs--minor .iv-btn.is-active,.iv .iv-quick-tabs--minor .iv-btn[aria-selected="true"]{color:var(--iv-tx);background:var(--iv-panel);border-color:transparent;font-weight:var(--iv-fw-medium);box-shadow:0 1px 2px color-mix(in srgb,#0b0d12 5%,transparent)}
-.iv .iv-quick-tabs--minor .iv-btn.is-active .iv-ico,.iv .iv-quick-tabs--minor .iv-btn[aria-selected="true"] .iv-ico{color:var(--iv-acc);opacity:1}
+.iv .iv-quick-tabs--minor .iv-btn.is-active .iv-ico,.iv .iv-quick-tabs--minor .iv-btn[aria-selected="true"] .iv-ico{color:var(--iv-acc-text);opacity:1}
 .iv .iv-modules--quick,.iv .iv-module--quick{padding-top:0;border-top:0;gap:0}
 .iv .iv-module--quick .iv-module-body{gap:0}
 .iv .iv-quick-create{display:flex;flex-direction:column;gap:var(--iv-sp-5);min-width:0}
@@ -264,7 +264,7 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-ref-add-cell{aspect-ratio:4/3;min-width:0}
 .iv .iv-ref-add-cell .iv-pick{height:100%}
 .iv .iv-ref-add-cell .iv-pick>.iv-btn{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--iv-sp-2);padding:0;border:1px dashed var(--iv-line-2);border-radius:var(--iv-r-sm);background:transparent;color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
-.iv .iv-ref-add-cell .iv-pick>.iv-btn:hover:not(:disabled){border-color:var(--iv-acc);color:var(--iv-acc);background:var(--iv-acc-soft)}
+.iv .iv-ref-add-cell .iv-pick>.iv-btn:hover:not(:disabled){border-color:var(--iv-acc);color:var(--iv-acc-text);background:var(--iv-acc-soft)}
 .iv .iv-ref-add-cell .iv-pick>.iv-btn .iv-ico{margin-right:0}
 .iv .iv-advanced{border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-surface);overflow:hidden}
 .iv .iv-advanced-head{display:flex;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-3) var(--iv-sp-4);cursor:pointer;list-style:none;font-size:12.5px;font-weight:var(--iv-fw-medium);color:var(--iv-tx2)}
@@ -335,7 +335,7 @@ font-size:13px;line-height:1.55;
 /* 模板市场浮层（D2）：挂在 pane 头下方、覆盖画布右上，打开时画布高度不变 */
 .iv .iv-wf-runstate{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);color:var(--iv-tx2);white-space:nowrap}
 .iv .iv-wf-runstate[data-workflow-run-status="running"] .iv-dot{color:var(--iv-info)}
-.iv .iv-wf-runstate[data-workflow-run-status="succeeded"] .iv-dot{color:var(--iv-ok)}
+.iv .iv-wf-runstate[data-workflow-run-status="succeeded"] .iv-dot{color:var(--iv-ok-text)}
 .iv .iv-wf-runstate[data-workflow-run-status="failed"] .iv-dot{color:var(--iv-danger)}
 .iv .iv-flow-hint,.iv .iv-wf-onboard-hint{color:var(--iv-tx2)}
 .iv .iv-wf-onboard .iv-btn--sm{border-color:var(--iv-solid);color:var(--iv-tx)}
@@ -412,7 +412,7 @@ font-size:13px;line-height:1.55;
   padding:var(--iv-sp-2) var(--iv-sp-3);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
 .iv .iv-skill-pack-preview>.iv-meta{font-size:var(--iv-fs-micro)}
 .iv .iv-skill-pack-preview>.iv-alert{margin:0}
-.iv .iv-skill-pack-rejected{margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn)}
+.iv .iv-skill-pack-rejected{margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn-text)}
 /* B5 审稿：待审队列 + 正文块（等宽、限高，长提示词不撑爆面板） */
 .iv .iv-skill-review{display:flex;flex-direction:column;gap:var(--iv-sp-2);width:100%;min-width:0;
   margin-top:var(--iv-sp-3);padding-top:var(--iv-sp-3);border-top:1px solid var(--iv-line)}
@@ -436,7 +436,7 @@ font-size:13px;line-height:1.55;
 .iv .iv-publish-files li{display:flex;gap:var(--iv-sp-2);align-items:baseline;font-size:var(--iv-fs-micro);color:var(--iv-tx3);min-width:0}
 .iv .iv-publish-files li b{font-weight:600;color:var(--iv-tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .iv .iv-publish-files li i{font-style:normal;flex:none}
-.iv .iv-publish-warn{flex:1 1 100%;margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn)}
+.iv .iv-publish-warn{flex:1 1 100%;margin:0;padding-left:var(--iv-sp-4);font-size:var(--iv-fs-micro);color:var(--iv-warn-text)}
 .iv .iv-inline-check{display:inline-flex;align-items:center;gap:var(--iv-sp-2)}
 /* 波形压在片段下半部：文件名那一行保持干净，字不被波形顶花 */
 .iv .iv-clip-wave{position:absolute;left:8px;right:20px;bottom:1px;width:calc(100% - 28px);height:46%;
@@ -536,10 +536,10 @@ font-size:13px;line-height:1.55;
 .iv .iv-step-idx{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;
   background:color-mix(in srgb,var(--iv-tx) 9%,transparent);color:var(--iv-tx2);
   font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
-.iv .iv-step--done .iv-step-idx{background:color-mix(in srgb,var(--iv-ok) 20%,transparent);color:var(--iv-ok)}
+.iv .iv-step--done .iv-step-idx{background:color-mix(in srgb,var(--iv-ok) 20%,transparent);color:var(--iv-ok-text)}
 .iv .iv-step--now{border-color:color-mix(in srgb,var(--iv-acc) 36%,transparent);background:var(--iv-acc-soft);
-  color:var(--iv-acc);font-weight:600}
-.iv .iv-step--now:hover{background:color-mix(in srgb,var(--iv-acc) 17%,transparent);color:var(--iv-acc)}
+  color:var(--iv-acc-text);font-weight:600}
+.iv .iv-step--now:hover{background:color-mix(in srgb,var(--iv-acc) 17%,transparent);color:var(--iv-acc-text)}
 .iv .iv-step--now .iv-step-idx{background:var(--iv-acc);color:var(--iv-on-acc)}
 .iv .iv-step-tag{padding:0 5px;border-radius:4px;background:var(--iv-acc);color:var(--iv-on-acc);
   font-size:9.5px;font-weight:700;line-height:14px;letter-spacing:.02em}

@@ -310,6 +310,22 @@ describe('视觉层级契约（R7）', () => {
     expect(ruleOf('.iv-chip--err{')).toContain('var(--iv-danger)')
   })
 
+  it('小号前景色走 AA 文字令牌，原色仍留给边框/底色（2026-12-18 对比度修复）', () => {
+    // 起因（真机 CDP 扫描）：Harness 的 tertiary 实测 #81858c 在白底只有 3.70:1，
+    // 12px 的琥珀/绿色徽章 2.15/2.28:1，强调链接 4.23:1，均低于 WCAG AA 正文 4.5:1。
+    // 改法：原色令牌不动，前景文字按当前主题文字色混一档，浅色/深色主题都自动达标。
+    const root = ruleOf('.iv{')
+    expect(root).toContain('--iv-tx3:color-mix(in srgb,var(--iv-tx) 68%,var(--iv-panel))')
+    for (const token of ['acc', 'warn', 'ok']) {
+      expect(root).toContain(`--iv-${token}-text:color-mix(in srgb,var(--iv-${token}) `)
+    }
+    expect(ruleOf('.iv-dupe-badge{')).toContain('var(--iv-warn-text')
+    expect(ruleOf('.iv-chip--ok{')).toContain('var(--iv-ok-text)')
+    expect(ruleOf('.iv-exp-file{')).toContain('var(--iv-acc-text)')
+    // 背景/边框不能跟着文字变深：琥珀字幕块与蓝色选中态仍用原色
+    expect(ruleOf('.iv-clip--subtitle::before{')).toContain('var(--iv-warn)')
+  })
+
   it('进行中 busy 态有旋转环，且不套用 disabled 的 42% 透明度', () => {
     expect(ruleOf('.iv-btn--busy{')).toContain('pointer-events:none')
     expect(ruleOf('.iv-btn--busy::before{')).toContain('iv-spin')
@@ -472,6 +488,17 @@ describe('视觉层级契约（R7）', () => {
     expect(WORKBENCH_STYLE).toContain('overflow:hidden;text-align:left;padding:0 var(--iv-sp-2)')
     expect(WORKBENCH_STYLE).toContain('.iv-sb-seg-head-main>.iv-sc-sum-text{flex:1 1 auto;min-width:0}')
     expect(WORKBENCH_STYLE).toContain('.iv-sb-seg-actions{flex:none;margin-left:auto;display:flex')
+  })
+
+  it('提示词库长文本不压住徽章与操作按钮（2026-12-18 截图缺陷）', () => {
+    // 起因：.iv-prompt-library-text 只是 flex 项目、自身不是 flex 容器，行内 .iv-ellipsis
+    // 不吃 text-overflow，长提示词溢出后盖住后面的分类/本集徽章与操作按钮。
+    const textButton = WORKBENCH_STYLE.match(/\.iv-prompt-library-text\{[^}]*\}/)?.[0] ?? ''
+    expect(textButton).toContain('display:flex')
+    expect(textButton).toContain('flex:1 1 120px')
+    expect(textButton).toContain('min-width:0')
+    expect(WORKBENCH_STYLE).toContain('.iv-prompt-library-text .iv-ellipsis{flex:1;min-width:0}')
+    expect(WORKBENCH_STYLE).toContain('.iv-prompt-library-row > .iv-chip,.iv-prompt-library-row > .iv-row-actions{flex:none}')
   })
 
   it('本集创意输入框铺满内容区，分段卡不再有独占一行的序号圆点', () => {
