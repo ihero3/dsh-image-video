@@ -1263,6 +1263,12 @@ export type WorkbenchLocaleKey =
   | 'diagErrors'
   | 'diagErrorsNone'
   | 'diagRefresh'
+  | 'integrityCheck'
+  | 'integrityRun'
+  | 'integrityRunning'
+  | 'integrityHealthy'
+  | 'integritySummary'
+  | 'integrityHint'
   // ---- F2 多参考图选择器 ----
   | 'generateRefsLabel'
   | 'generateRefsPreviewHint'
@@ -3284,6 +3290,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   diagErrors: 'Recent errors',
   diagErrorsNone: 'No errors recorded',
   diagRefresh: 'Refresh',
+  integrityCheck: 'Data integrity',
+  integrityRun: 'Run check',
+  integrityRunning: 'Checking…',
+  integrityHealthy: 'No problems found',
+  integritySummary: '{total} issue(s): {dangling} dangling · {orphans} orphaned',
+  integrityHint: 'Read-only: reports broken links, never repairs them.',
 
   generateRefsLabel: 'Reference images (ordered)',
   generateRefsPreviewHint: 'Click the thumbnail or the filename to preview it',
@@ -5257,6 +5269,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   diagErrors: '最近错误',
   diagErrorsNone: '暂无错误记录',
   diagRefresh: '刷新',
+  integrityCheck: '数据完整性',
+  integrityRun: '运行巡检',
+  integrityRunning: '巡检中…',
+  integrityHealthy: '未发现问题',
+  integritySummary: '共 {total} 项：{dangling} 悬空引用 · {orphans} 孤儿记录',
+  integrityHint: '只读巡检：只报告断链，不会自动修复。',
 
   generateRefsLabel: '参考图（按序）',
   generateRefsPreviewHint: '点击缩略图或文件名，在预览里看这张图',

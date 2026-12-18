@@ -28,6 +28,7 @@ import type { EpisodeExportResult } from '../workbench/episode-export.ts'
 import type { ScreenplayExportResult } from '../workbench/screenplay-export.ts'
 import type { EpisodeOutlineItem } from '../workbench/episode-plan.ts'
 import type { RhythmReport } from '../workbench/rhythm-check.ts'
+import type { IntegrityReport } from '../workbench/integrity.ts'
 import type { EpisodeImportResult } from '../workbench/episode-import.ts'
 import type { PipelineMode, PipelineShot } from '../workbench/pipeline.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
@@ -1791,6 +1792,8 @@ export interface WorkbenchApi {
   listOutputs: (limit?: number) => Promise<OutputFile[]>
   /** 诊断快照：版本、数据规模、渲染队列、输出占用、近错。 */
   getDiagnostics: () => Promise<WorkbenchDiagnostics>
+  /** 数据完整性巡检（`A104`）：只读报告悬空引用与孤儿记录，不修复。 */
+  checkIntegrity: () => Promise<IntegrityReport>
 }
 
 /**
@@ -2217,5 +2220,6 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     assetProjectStats: async () => (await call<{ stats: AssetProjectStats }>('assets/project-stats')).stats,
     listOutputs: async limit => (await call<{ outputs: OutputFile[] }>('outputs/list', { limit })).outputs,
     getDiagnostics: () => call<WorkbenchDiagnostics>('diagnostics'),
+    checkIntegrity: async () => (await call<{ integrity: IntegrityReport }>('maintenance/integrity', {})).integrity,
   }
 }

@@ -17,6 +17,7 @@ import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
 import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
+import type { IntegrityReport } from '../src/workbench/integrity.ts'
 import { EXPORT_PRESETS } from '../src/workbench/presets.ts'
 import type { WorkflowRecord, WorkflowRunRecord } from '../src/workbench/workflow.ts'
 import type { TimelineRecord, TimelineTrack } from '../src/workbench/timeline.ts'
@@ -119,6 +120,8 @@ export function fakeApi(options: {
   exports?: ExportRecord[]
   /** `A48`：自定义导出预设初始内容（测试替身）；内置预设由 `EXPORT_PRESETS` 自动补。 */
   exportPresets?: ExportPresetRecord[]
+  /** `A104`：完整性巡检回执（测试替身）；缺省返回健康报告。 */
+  integrity?: IntegrityReport
   /** 集（剧集四层结构）初始内容（测试替身）。 */
   episodes?: EpisodeRecord[]
   /** 输出目录里的产物（测试替身）：不给时是 shot.png + clip.mp4。 */
@@ -1839,6 +1842,12 @@ export function fakeApi(options: {
         cache: { nodeResults: 0 },
         outputs: { files: 2, bytes: 4_098_048, referenced: 1, oldestAt: '2026-10-14T09:00:00.000Z', newestAt: '2026-10-14T10:00:00.000Z' },
         errors: { errors: [], errorCount: 0 },
+      }
+    },
+    checkIntegrity: async () => {
+      calls.push('maintenance/integrity')
+      return options.integrity ?? {
+        healthy: true, counts: { total: 0, dangling: 0, orphans: 0 }, issues: [],
       }
     },
     // `B-6`：模型能力卡（测试替身，固定两份）。

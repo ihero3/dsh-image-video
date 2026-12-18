@@ -72,6 +72,7 @@ import { checkRoleConsistency } from '../workbench/role-consistency.ts'
 import { addShotTake, createShotTake, replaceShotTimelineAsset } from '../workbench/shot-takes.ts'
 import { generateRefArgs, resolveRefImages } from '../workbench/shot-refs.ts'
 import { referenceImageNumber } from '../workbench/reference-images.ts'
+import type { IntegrityReport } from '../workbench/integrity.ts'
 import { composeShotPrompt } from '../workbench/shot-prompt.ts'
 // `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
 import {
@@ -971,6 +972,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    */
   const [templateRevision, setTemplateRevision] = useState(0)
   const [diagnostics, setDiagnostics] = useState<WorkbenchDiagnostics | undefined>(undefined)
+  // 数据完整性巡检（`A104`）：全文档扫描，只在用户点「运行巡检」时拉，不随挂载自动跑。
+  const [integrity, setIntegrity] = useState<IntegrityReport | undefined>(undefined)
+  const [integrityBusy, setIntegrityBusy] = useState(false)
   const [previewMs, setPreviewMs] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const [ffmpeg, setFfmpeg] = useState<FfmpegProbe | undefined>(undefined)
@@ -2171,6 +2175,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
     }
   }, [])
+
+  /** 数据完整性巡检（`A104`）：只读报告，按需跑一次；失败走 notice，不静默。 */
+  const runIntegrity = useCallback(async (): Promise<void> => {
+    if (integrityBusy) return
+    setIntegrityBusy(true)
+    try {
+      setIntegrity(await apiRef.current.checkIntegrity())
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
+    } finally {
+      setIntegrityBusy(false)
+    }
+  }, [integrityBusy])
 
   useEffect(() => {
     void loadDiagnostics()
@@ -9920,6 +9937,41 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </div>
                     </>
                   )}
+                  <div className="iv-diag-integrity" data-integrity-panel="true">
+                    <div className="iv-diag-row">
+                      <span className="iv-diag-k">{t('integrityCheck')}</span>
+                      <span className="iv-diag-v">
+                        <button type="button" className="iv-btn iv-btn--ghost iv-btn--sm"
+                          data-integrity-run="true" disabled={integrityBusy}
+                          title={t('integrityHint')}
+                          onClick={() => { void runIntegrity() }}>
+                          <Icon name="check" size={11} />
+                          {integrityBusy ? t('integrityRunning') : t('integrityRun')}
+                        </button>
+                      </span>
+                    </div>
+                    {integrity === undefined
+                      ? null
+                      : integrity.healthy
+                        ? <p className="iv-hint" data-integrity-healthy="true">{t('integrityHealthy')}</p>
+                        : (
+                          <>
+                            <p className="iv-hint" data-integrity-summary="true">
+                              {t('integritySummary')
+                                .replace('{total}', String(integrity.counts.total))
+                                .replace('{dangling}', String(integrity.counts.dangling))
+                                .replace('{orphans}', String(integrity.counts.orphans))}
+                            </p>
+                            <ul className="iv-preflight-list" data-integrity-issues="true">
+                              {integrity.issues.map((issue, index) => (
+                                <li key={`${issue.kind}-${issue.id}-${index}`} data-integrity-issue={issue.kind}>
+                                  {issue.detail}
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                  </div>
               </div>
               </PaneBoundary>
               </section>
