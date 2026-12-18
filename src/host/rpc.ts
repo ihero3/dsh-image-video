@@ -1305,12 +1305,31 @@ async function draftEpisodePlan(
             highlightsRule(slice.highlights),
             paragraphCoverageRule(slice.script),
           ].filter(text => text !== '').join('\n')
-          const raw = await callPlanModel(buildEpisodePlanPrompt(
+          let raw = await callPlanModel(buildEpisodePlanPrompt(
             sliceRequest, combinedSkillPrompt, coverage, roleCardsText,
           ))
+          // 模型偶发只吐 1 个敷衍镜头（如「花果山之日」4 秒），解析仍算合法但内容废了。
+          // 这种"明显过薄"的输出不能再照单全收：重试一次，仍过薄才走规则兜底。
+          const tooThin = (text: string): boolean => {
+            let plan: readonly EpisodePlanEpisode[]
+            try { plan = parseEpisodePlan(text, sliceRequest) } catch { return true }
+            const first = plan[0]
+            if (first === undefined) return true
+            const shots = first.segments.flatMap(segment => segment.shots)
+            const totalSec = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
+            const target = targetSec
+            return shots.length < 2 || (target !== undefined && totalSec < target * 0.5)
+          }
+          if (tooThin(raw)) {
+            warnings?.push(`第 ${slice.no} 集模型只给了过薄的分镜，已重试一次`)
+            raw = await callPlanModel(buildEpisodePlanPrompt(
+              sliceRequest, combinedSkillPrompt, coverage, roleCardsText,
+            ))
+          }
           const planned = parseEpisodePlan(raw, sliceRequest)
           const episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
+          if (tooThin(raw)) return fallbackForSlice('模型分镜过薄（镜头数或时长明显不足）')
           // 正文由代码填原文，不让模型写——从根上杜绝改写丢段 / 结尾截断。
           const withOriginal = { ...episode, script: slice.script }
           const missing = missingParagraphs(slice.script, episode.script)
@@ -2396,11 +2415,11 @@ async function extractEntities(
     {
       maxTokens: ENTITY_EXTRACT_MAX_TOKENS, system: undefined,
       // 解析也纳入重试：模型偶发返回分组标题/说明而非条目数组时，重试一次再决定失败。
-      validate: text => { parseExtractItems(text, category) },
+      validate: text => { parseExtractItems(text, category, script) },
     },
     signal,
   )
-  return { items: parseExtractItems(raw, category), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
+  return { items: parseExtractItems(raw, category, script), ...stack?.warnings.length === 0 || stack === undefined ? {} : { warnings: stack.warnings } }
 }
 
 /** 给耗时任务加总时限：超时就 reject，绝不让一个 RPC 请求无限挂着。 */

@@ -324,4 +324,50 @@ describe('批量生成任务端点', () => {
     expect(byNo[1]!.title).toContain('第二集')
     expect(byNo[2]!.title).toContain('第三集')
   })
+
+  it('模型只给一个敷衍镜头（过薄）时会重试，不直接落库成 1 镜', async () => {
+    let planCalls = 0
+    const planWith = (shots: number): string => JSON.stringify({
+      episodes: [{
+        title: '石头裂开',
+        script: '一块石头裂开，猴子爬出来。',
+        segments: [{
+          promptText: '石头裂开',
+          shots: Array.from({ length: shots }, (_, index) => ({
+            shot: `镜头${index + 1}`,
+            imagePrompt: `石头裂开，猴子爬出来，第${index + 1}镜`,
+            durationSec: 5,
+          })),
+        }],
+      }],
+    })
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          planCalls += 1
+          // 第一次给 1 镜（过薄），之后给 3 镜正常
+          const raw = planCalls === 1 ? planWith(1) : planWith(3)
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: raw }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: raw } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    await call('jobs/run-worker', { jobId: started.job.id })
+    for (let i = 0; i < 200; i += 1) {
+      const job = await store.getGenerationJob(started.job.id)
+      if (job !== undefined && !job.items.some(item => item.status === 'pending' || item.status === 'running')) break
+      await new Promise<void>(resolve => { setTimeout(resolve, 20) })
+    }
+    const episodes = await store.listEpisodes(project.id)
+    const first = episodes.find(e => e.title?.includes('石头裂开'))
+    const shots = (first?.storyboards ?? []).reduce((sum, sb) => sum + sb.shots.length, 0)
+    // 过薄输出触发重试，最终落库不是 1 镜
+    expect(shots).toBeGreaterThan(1)
+  })
 })

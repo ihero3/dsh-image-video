@@ -47,6 +47,40 @@ describe('buildExtractPrompt', () => {
 })
 
 describe('parseExtractItems', () => {
+  it('场景靠原文证据判定，不靠名字字表：任意命名风格都能收，人物/道具/方位词仍排除', () => {
+    // 剧本里出现的地点名故意用各种风格：有关卡字、没有关卡字、现代风、科幻风
+    const script = '众猴登上山巅。悟空被招安，在御马监任职。五根肉柱立在天边云上。悟空来到东海龙宫。师徒走在荒野小径。星际飞船驾驶舱里警报响起。公司会议室的门关上了。'
+    const raw = JSON.stringify([
+      { name: '山巅', note: '原文「众猴登上山巅。」——山顶' },
+      { name: '御马监', note: '原文「悟空被招安，在御马监任职。」——官署' },
+      { name: '天边云上', note: '原文「五根肉柱立在天边云上。」——云海' },
+      { name: '东海龙宫', note: '原文「悟空来到东海龙宫。」——水下宫殿' },
+      { name: '荒野小径', note: '原文「师徒走在荒野小径。」——小路' },
+      { name: '星际飞船驾驶舱', note: '原文「星际飞船驾驶舱里警报响起。」——太空舱' },
+      { name: '公司会议室', note: '原文「公司会议室的门关上了。」——室内' },
+      // 证据不在剧本里 / 人物动作 / 空说明：必须排除
+      { name: '凭空编造的城堡', note: '原文「这里从未出现过城堡。」——瞎编' },
+      { name: '悟空', note: '说道：俺老孙来也' },
+      { name: '左上', note: '' },
+    ])
+    const scenes = parseExtractItems(raw, 'scene', script).map(item => item.name)
+    expect(scenes).toEqual([
+      '山巅', '御马监', '天边云上', '东海龙宫', '荒野小径', '星际飞船驾驶舱', '公司会议室',
+    ])
+  })
+
+  it('场景按归一名去重，但保留嵌套地点（五行山 与 五行山下 是两处）', () => {
+    const raw = JSON.stringify([
+      { name: '花果山·山巅', note: '原文：登上山巅' },
+      { name: '花果山山巅', note: '同一地点的另一种写法' },
+      { name: '五行山', note: '原文：压在五行山下' },
+      { name: '五行山下', note: '原文：石缝在五行山下' },
+    ])
+    expect(parseExtractItems(raw, 'scene').map(item => item.name)).toEqual([
+      '花果山·山巅', '五行山', '五行山下',
+    ])
+  })
+
   it('按分区过滤明显串类的条目（道具/场景混进角色、服饰混进道具）', () => {
     const raw = JSON.stringify([
       { name: '展昭', note: '御前护卫' },
