@@ -611,7 +611,7 @@ describe('entities/extract (B-23)', () => {
       { name: '老周', note: '' },
     ])
     // 提示词带上了分区要求、用户补充的角色提取要求与剧本原文
-    expect(prompts[0]).toContain('所有角色')
+    expect(prompts[0]).toContain('只提取剧本里有名字')
     expect(prompts[0]).toContain('只提取有台词的人物')
     expect(prompts[0]).toContain('老周在屋檐下等她')
   })
