@@ -29,7 +29,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-18.2'
+export const MODERN_THEME_VERSION = '2026-12-18.3'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -108,12 +108,12 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-btn--acc.iv-btn--busy,.iv .iv-btn--acc.iv-btn--lg.iv-btn--busy{opacity:1;background:var(--iv-solid);color:var(--iv-on-solid);box-shadow:none}
 .iv .iv-btn--ghost{border-color:transparent;background:transparent;color:var(--iv-tx3)}
 .iv .iv-btn--ghost:hover:not(:disabled){background:var(--iv-acc-soft);color:var(--iv-tx)}
-.iv .iv-btn--danger{background:transparent;border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);color:var(--iv-danger)}
+.iv .iv-btn--danger{background:transparent;border-color:color-mix(in srgb,var(--iv-danger) 35%,transparent);color:var(--iv-danger-text)}
 .iv .iv-btn--danger:hover:not(:disabled){background:var(--iv-danger-soft);border-color:var(--iv-danger)}
 /* P2 视觉区分：删除入口平时就带弱化红色，与改名(ghost)一眼可分；不会被顶栏 icon 弱化规则吞掉 */
 .iv .iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85;background:transparent}
 .iv .iv-proj>.iv-btn--danger-quiet,.iv .iv-episode>.iv-btn--danger-quiet{color:color-mix(in srgb,var(--iv-danger) 80%,var(--iv-tx3));opacity:.85}
-.iv .iv-btn--danger-quiet:hover:not(:disabled){opacity:1;color:var(--iv-danger);background:var(--iv-danger-soft)}
+.iv .iv-btn--danger-quiet:hover:not(:disabled){opacity:1;color:var(--iv-danger-text);background:var(--iv-danger-soft)}
 .iv .iv-input,.iv .iv-select{height:36px;padding:0 12px;border:1px solid var(--iv-line-2);border-radius:8px;background:var(--iv-panel);color:var(--iv-tx);font-size:13px;line-height:1.5}
 .iv .iv-input::placeholder{color:var(--iv-tx3);opacity:1}
 .iv .iv-input:hover,.iv .iv-select:hover{border-color:color-mix(in srgb,var(--iv-tx) 30%,transparent)}
@@ -336,7 +336,7 @@ font-size:13px;line-height:1.55;
 .iv .iv-wf-runstate{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-micro);color:var(--iv-tx2);white-space:nowrap}
 .iv .iv-wf-runstate[data-workflow-run-status="running"] .iv-dot{color:var(--iv-info)}
 .iv .iv-wf-runstate[data-workflow-run-status="succeeded"] .iv-dot{color:var(--iv-ok-text)}
-.iv .iv-wf-runstate[data-workflow-run-status="failed"] .iv-dot{color:var(--iv-danger)}
+.iv .iv-wf-runstate[data-workflow-run-status="failed"] .iv-dot{color:var(--iv-danger-text)}
 .iv .iv-flow-hint,.iv .iv-wf-onboard-hint{color:var(--iv-tx2)}
 .iv .iv-wf-onboard .iv-btn--sm{border-color:var(--iv-solid);color:var(--iv-tx)}
 .iv .iv-pane--canvas>.iv-pane-head{position:relative}

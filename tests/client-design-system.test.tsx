@@ -307,7 +307,7 @@ describe('视觉层级契约（R7）', () => {
   })
 
   it('阻塞型告警有独立红色档 iv-chip--err', () => {
-    expect(ruleOf('.iv-chip--err{')).toContain('var(--iv-danger)')
+    expect(ruleOf('.iv-chip--err{')).toContain('var(--iv-danger-text)')
   })
 
   it('小号前景色走 AA 文字令牌，原色仍留给边框/底色（2026-12-18 对比度修复）', () => {
@@ -316,7 +316,7 @@ describe('视觉层级契约（R7）', () => {
     // 改法：原色令牌不动，前景文字按当前主题文字色混一档，浅色/深色主题都自动达标。
     const root = ruleOf('.iv{')
     expect(root).toContain('--iv-tx3:color-mix(in srgb,var(--iv-tx) 68%,var(--iv-panel))')
-    for (const token of ['acc', 'warn', 'ok']) {
+    for (const token of ['acc', 'warn', 'ok', 'danger']) {
       expect(root).toContain(`--iv-${token}-text:color-mix(in srgb,var(--iv-${token}) `)
     }
     expect(ruleOf('.iv-dupe-badge{')).toContain('var(--iv-warn-text')

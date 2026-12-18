@@ -1,3 +1,8 @@
+## 修复：对比度补漏——节奏体检琥珀与危险色（2026-12-18）
+
+- 真机复扫又抓到两类前一轮正则漏掉的写法：`color:var(--iv-warn,var(--iv-danger))`（11px 的节奏体检告警 2.15:1）与 `color:var(--iv-danger)`（chip--err 4.50:1 临界值）。补 `--iv-danger-text`，并把带 fallback 的前景声明一并切到文字档；版本戳 bump 到 2026-12-18.3。
+- 背景与边框仍用原色：琥珀字幕块、红色播放头/告警左条不受影响。`client-design-system` 49/49、`client-modern-theme` 19/19 通过。
+
 ## 修复：提示词库长文本溢出与小号文字对比度（2026-12-18）
 
 - **提示词库布局**：`.iv-prompt-library-text` 原来只是 flex 项目、自身不是 flex 容器，行内 `.iv-ellipsis` 不吃 `text-overflow`，长提示词溢出后盖住分类/本集徽章与操作按钮。改为文本按钮自身 flex、`min-width:0`，内部省略号区 `flex:1;min-width:0`，同行徽章/操作区 `flex:none`。
