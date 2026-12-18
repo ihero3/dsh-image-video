@@ -1,3 +1,14 @@
+## 发版工具：npm 别名包（alias meta-packages，2026-12-18）
+
+新增 `scripts/publish-aliases.mjs`：以 `dsh-image-video` 同一版本发布一组别名 meta 包。每个别名包不含代码，只有 `package.json` + 同一份 `cordis.patch.yml`（行 `id: image-video` / `name: dsh-image-video`）+ README，并以 `dependencies: { "dsh-image-video": "^<version>" }` 依赖主包——安装别名即安装主插件，主包升级时版本随依赖范围自动跟随。
+
+已发布 1.1.4 的 16 个别名：
+
+- 未加 scope：`dsh-image-video-gen`、`dsh-generate-video`、`dsh-video-workbench`、`dsh-media-workbench`、`dsh-image-video-ai`、`dsh-video-maker`、`dsh-videogenerator`、`image-video`、`video-gen`
+- `@threerouter/` scope：`@threerouter/dsh-video`、`@threerouter/videogen`、`@threerouter/dsh-video-gen`、`@threerouter/dshvideo`、`@threerouter/dsh-videogen`、`@threerouter/dsh-imagevideo`、`@threerouter/dshimagevideo`
+
+取舍：`dsh-video`、`videogen`、`dsh-video-gen`、`dsh-image`、`dsh-media`、`dsh-image-generation`、`dsh-video-editor` 已被他人占用；`dshvideo`、`dsh-videogen`、`dsh-imagevideo`、`dshimagevideo` 被 npm 以「Package name too similar to existing package」拒绝，改用 `@threerouter` scope 发布。npm 对新包名会先挂一个 `0.0.0-stage` 占位版本，稍后自动 release 真实版本；脚本会等待并在超时时标注 `staged/pending`。安装验证：临时 `DSH_HOME` 的 web profile 里 `dsh plugin add dsh-image-video-gen` 成功，composed config 为 `id: image-video` / `name: dsh-image-video`，依赖 `dsh-image-video@1.1.4` 已安装。别名与主包注册同一插件行，同一 profile 只装一个。
+
 ## [1.1.4] - 2026-12-17
 
 本版补强剧本生成链路与分镜引用，并给插件市场条目加上商店卡片图标与截图声明。
