@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-18.3'
+export const WORKBENCH_STYLE_VERSION = '2026-12-18.4'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -74,6 +74,8 @@ export const WORKBENCH_STYLE = `
   --iv-warn-soft:color-mix(in srgb,var(--iv-warn) 11%,transparent);
   --iv-danger-soft:color-mix(in srgb,var(--iv-danger) 10%,transparent);
   --iv-monitor:#0a0b0d;
+  /* 监视器底色在浅色/深色主题都是近黑；空态文字不能跟 --iv-tx 走（浅色主题会是近黑，几乎看不见）。 */
+  --iv-on-monitor:#e8eaf0;
   /* 顶栏实际高度（两行：对象行 + 视图标签栏）。浮层要贴在顶栏下方，只能靠这个值定位；
      改顶栏排版时必须同步，否则窄档浮层会压住顶栏或留空。窄档换行后在容器查询里逐档覆盖。 */
   --iv-top-h:80px;

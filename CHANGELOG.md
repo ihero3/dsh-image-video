@@ -1,3 +1,8 @@
+## 修复：预览舞台空态文字几乎不可见（2026-12-18 真机扫描）
+
+- 真机扫描到 `.iv-dock-preview` 的近黑底（`#0a0b0d`）上，空态文案仍用 `--iv-tx`（浅色主题近黑），对比度只有 1.04:1，「选中素材后可在此预览」读不出来。
+- 新增 `--iv-on-monitor:#e8eaf0`，预览舞台内 `.iv-empty` 与 `strong` 固定用亮色，不受主题文字色切换影响；版本戳 bump 到 2026-12-18.4。`client-design-system` 50/50、`client-modern-theme` 19/19 通过。
+
 ## 修复：对比度补漏——节奏体检琥珀与危险色（2026-12-18）
 
 - 真机复扫又抓到两类前一轮正则漏掉的写法：`color:var(--iv-warn,var(--iv-danger))`（11px 的节奏体检告警 2.15:1）与 `color:var(--iv-danger)`（chip--err 4.50:1 临界值）。补 `--iv-danger-text`，并把带 fallback 的前景声明一并切到文字档；版本戳 bump 到 2026-12-18.3。

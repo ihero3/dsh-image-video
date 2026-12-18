@@ -29,7 +29,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-18.3'
+export const MODERN_THEME_VERSION = '2026-12-18.4'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -296,6 +296,8 @@ font-size:var(--iv-fs-root);line-height:1.55;
    之前舞台与媒体都写 height:auto，媒体按自身比例撑得比舞台高时被 overflow:hidden 裁掉下半截
    （竖屏产物、8K 图必现）。定高 + contain 是唯一不依赖内容尺寸的稳定写法。 */
 .iv .iv-dock .iv-dock-preview{height:clamp(180px,30vh,380px);min-height:0;max-height:none}
+/* 空态文案落在近黑监视器上，必须用固定亮色；跟随 --iv-tx 在浅色主题会是近黑，读不出来。 */
+.iv .iv-dock .iv-dock-preview .iv-empty,.iv .iv-dock .iv-dock-preview .iv-empty strong{color:var(--iv-on-monitor)}
 .iv .iv-dock .iv-dock-preview img,.iv .iv-dock .iv-dock-preview video{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 .iv .iv-dock .iv-dock-preview--expanded img,.iv .iv-dock .iv-dock-preview--expanded video{width:100%;height:100%;max-width:100%;max-height:100%}
 /* 放大态是 position:fixed + inset 的视口浮层；上面的 clamp() 高度选择器更具体，

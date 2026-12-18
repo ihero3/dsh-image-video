@@ -490,6 +490,13 @@ describe('视觉层级契约（R7）', () => {
     expect(WORKBENCH_STYLE).toContain('.iv-sb-seg-actions{flex:none;margin-left:auto;display:flex')
   })
 
+  it('深色监视器上的空态文字用亮色，不跟随主题文字色（2026-12-18 真机扫描）', () => {
+    // 浅色主题下 --iv-tx 近黑，而预览舞台 --iv-monitor 恒为近黑：
+    // 两者相叠对比度只有 1.04:1，「选中素材后可在此预览」几乎不可见。
+    expect(ruleOf('.iv{')).toContain('--iv-on-monitor:')
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-dock .iv-dock-preview .iv-empty,.iv .iv-dock .iv-dock-preview .iv-empty strong{color:var(--iv-on-monitor)}')
+  })
+
   it('提示词库长文本不压住徽章与操作按钮（2026-12-18 截图缺陷）', () => {
     // 起因：.iv-prompt-library-text 只是 flex 项目、自身不是 flex 容器，行内 .iv-ellipsis
     // 不吃 text-overflow，长提示词溢出后盖住后面的分类/本集徽章与操作按钮。
