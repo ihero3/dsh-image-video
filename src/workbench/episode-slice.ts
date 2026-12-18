@@ -41,15 +41,29 @@ function extractHighlights(script: string): readonly string[] {
   return found
 }
 
+/** 一个分集标记行（含行号，0 起）。 */
+interface EpisodeHead {
+  readonly no: number
+  readonly title: string
+  /** 标记所在行下标（0 起）；正文从下一行开始。 */
+  readonly line: number
+}
+
 /**
- * 按「第 N 集」标记把剧本切成若干集。
+ * 扫描原文里的分集标记，并剔除混入的说明性伪标记。
  *
- * @returns 至少两集时返回切片数组；没有标记或只有一集标记时返回 undefined（交由模型划分）。
- *   一集标记也返回 undefined 是因为那种文本更接近"单集剧本 + 说明行"，走模型路径更稳。
+ * 借鉴 ZenStory 的 novel_index 与 FlashScript 的"识别不到就兜底"：真实写稿里，
+ * 目录 / 卷首语 / 色表这类说明块常含「5 集：灰、绿。」这种行，它不是分集标题，
+ * 但会被正则命中、造成集号重复或跳号，把整篇判成切不动。
+ *
+ * 剔除策略（保守，宁可少切也不错切）：
+ * 1. 连续递增的标记序列才算有效分集；一旦出现重复 / 倒退，从断点分成多段；
+ * 2. 只保留**最长的一段**（并列取最早）；真分集标题必然是一段长递增序列，
+ *    而说明块里的伪标记是零星几行、集号跳跃，会被当成短段丢掉。
+ * 这样既兼容"混入说明行"，又不误伤规整的多集剧本。
  */
-export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] | undefined {
-  const lines = script.split(/\r?\n/u)
-  const heads: Array<{ no: number, title: string, start: number }> = []
+function collectEpisodeHeads(lines: readonly string[]): { kept: EpisodeHead[]; dropped: number } {
+  const found: EpisodeHead[] = []
   lines.forEach((line, index) => {
     // 标记行必须在行首（允许 # 标题符），且整行不超过 60 字——正文里的
     // 「这与第 1 集不同」不会命中，因为前面有别的字。
@@ -58,20 +72,109 @@ export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] |
     if (match === null) return
     const no = Number.parseInt(match[1] ?? '', 10)
     if (!Number.isFinite(no) || no < 1) return
-    // 去掉「第 N 集对应：」前缀与 Markdown 加粗符号，留下标题文字
     const title = line
       .replace(/^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?\d+\s*集\s*(?:对应)?\s*[：: 　\-—]?\s*/u, '')
       .replace(/\*\*$/u, '').replace(/\*\*/gu, '').trim()
-    heads.push({ no, title, start: index + 1 })
+    found.push({ no, title, line: index })
   })
-  if (heads.length < 2) return undefined
-  // 集号必须严格递增且不重复，否则视为非标准写法，交模型处理
-  for (let i = 1; i < heads.length; i += 1) {
-    if (heads[i]!.no <= heads[i - 1]!.no) return undefined
+  // 按严格递增切成若干段，选"最像真分集"的一段：
+  // 真分集标题必然从 1 起、集号连续（步长 1）；说明块里的伪标记是零星几行、集号跳跃。
+  // 打分 = 连续段长度（步长1的子链）为主，段总长为辅；同分取最早。
+  let best: EpisodeHead[] = []
+  let bestScore = -1
+  let current: EpisodeHead[] = []
+  const scoreOf = (segment: readonly EpisodeHead[]): number => {
+    if (segment.length === 0) return -1
+    // 最长连续子链长度（步长恰好 1）
+    let run = 1
+    let longestRun = 1
+    for (let i = 1; i < segment.length; i += 1) {
+      if (segment[i]!.no === segment[i - 1]!.no + 1) run += 1
+      else run = 1
+      longestRun = Math.max(longestRun, run)
+    }
+    // 从 1 起是强信号；连续子链长度优先，段长兜底
+    const startsAtOne = segment[0]!.no === 1 ? 1 : 0
+    return longestRun * 10 + startsAtOne * 5 + Math.min(segment.length, 3)
   }
+  const consider = (segment: EpisodeHead[]): void => {
+    if (segment.length === 0) return
+    const score = scoreOf(segment)
+    if (score > bestScore) { bestScore = score; best = segment }
+  }
+  for (const head of found) {
+    // 只在"集号恰好 +1"时接进当前段；跳号（3→5）或重号（5→5）都断开。
+    // 真分集标题连续，跳号的多半是说明块伪标记，这样能把它单独切成短段丢掉。
+    if (current.length === 0 || head.no === current[current.length - 1]!.no + 1) {
+      current.push(head)
+    } else {
+      consider(current)
+      current = [head]
+    }
+  }
+  consider(current)
+  return { kept: best, dropped: found.length - best.length }
+}
+
+/** 判定结果：能否按标记切片，以及给人看的说明（重号/跳号/标记不足）。 */
+export interface EpisodeMarkerInspection {
+  readonly valid: boolean
+  readonly count: number
+  /** 非致命问题，供 UI/调用方提示；不阻断走 AI 分集。 */
+  readonly warning?: string
+  /** 有效标记的起始行下标（0 起），用于剔除前置说明块。 */
+  readonly firstMarkLine: number
+}
+
+/**
+ * 只判定"标记够不够切"，不产出切片。客户端与宿主共用，口径与 sliceScriptByEpisodes 一致。
+ *
+ * 判定规则（与 ZenStory 的软门禁一致）：清洗掉说明性伪标记后，剩下的连续递增标记
+ * 少于 2 个才判无效；且都不算错误——调用方应降级到 AI 分集，而不是把用户挡在报错页。
+ * 被剔除的伪标记数通过 warning 如实报出，不静默丢。
+ */
+export function inspectEpisodeMarkers(script: string): EpisodeMarkerInspection {
+  const lines = script.split(/\r?\n/u)
+  const { kept, dropped } = collectEpisodeHeads(lines)
+  const firstMarkLine = kept[0]?.line ?? -1
+  const droppedNote = dropped > 0 ? `，忽略 ${dropped} 处不规整标记` : ''
+  if (kept.length < 2) {
+    return {
+      valid: false,
+      count: kept.length,
+      ...kept.length === 0 ? {} : { warning: `只识别到 ${kept.length} 个连续分集标记${droppedNote}，已按 AI 分集处理` },
+      firstMarkLine,
+    }
+  }
+  return {
+    valid: true,
+    count: kept.length,
+    ...dropped === 0 ? {} : { warning: `按 ${kept.length} 个连续分集标记切片${droppedNote}` },
+    firstMarkLine,
+  }
+}
+
+/** 客户端分流用的轻量判定：true 表示可以直接按标记切片，false 表示应走 AI 分集。 */
+export function hasValidEpisodeMarkers(script: string): boolean {
+  return inspectEpisodeMarkers(script).valid
+}
+
+/**
+ * 按「第 N 集」标记把剧本切成若干集。
+ *
+ * @returns 至少两集且集号严格递增时返回切片数组；否则返回 undefined（交由模型划分）。
+ *   判定复用 {@link inspectEpisodeMarkers}，与客户端分流同一口径，避免"客户端以为有标记、
+ *   宿主却切不动"的错位。
+ */
+export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] | undefined {
+  const inspection = inspectEpisodeMarkers(script)
+  if (!inspection.valid) return undefined
+  const lines = script.split(/\r?\n/u)
+  const { kept: heads } = collectEpisodeHeads(lines)
   return heads.map((head, index) => {
-    const end = index + 1 < heads.length ? heads[index + 1]!.start - 1 : lines.length
-    const text = lines.slice(head.start, end).join('\n').trim()
+    const nextStart = index + 1 < heads.length ? heads[index + 1]!.line : -1
+    const end = nextStart < 0 ? lines.length : nextStart
+    const text = lines.slice(head.line + 1, end).join('\n').trim()
     return { no: head.no, title: head.title, script: text, highlights: extractHighlights(text) }
   }).filter(slice => slice.script !== '')
 }

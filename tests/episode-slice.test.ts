@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { highlightsRule, isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../src/workbench/episode-slice.ts'
+import {
+  hasValidEpisodeMarkers, highlightsRule, inspectEpisodeMarkers,
+  isHighlightClaimed, sliceScriptByEpisodes, titleWithEpisodeNumber,
+} from '../src/workbench/episode-slice.ts'
 
 describe('episode slice', () => {
   it('识别「第 N 集」标题并逐集切片，原稿不改', () => {
@@ -93,5 +96,61 @@ describe('episode slice', () => {
     expect(sliceScriptByEpisodes([
       '第 1 集', '甲', '第 1 集', '乙',
     ].join('\n'))).toBeUndefined()
+  })
+})
+
+describe('标记强判定与说明块剔除（分流不报错）', () => {
+  it('真分集标题 → 判定有效，可直接按标记切', () => {
+    const script = ['第 1 集：开端', '内容一', '第 2 集：发展', '内容二', '第 3 集：结尾', '内容三'].join('\n')
+    expect(hasValidEpisodeMarkers(script)).toBe(true)
+    expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([1, 2, 3])
+  })
+
+  it('只有零散的「5 集：说明」伪标记 → 判定无效，交 AI 分集而非报错', () => {
+    // 用户真实剧本：色表说明里的「5 集：灰、绿。」被正则命中，但没有真分集标题
+    const script = [
+      '6. 颜色。',
+      '1-4 集：金色、红、亮。',
+      '5 集：灰、绿。',
+      '9-10 集：纯白，白到失真。',
+      '金箍棒只在第 3、4、8、9 集出现。',
+    ].join('\n')
+    expect(hasValidEpisodeMarkers(script)).toBe(false)
+    expect(sliceScriptByEpisodes(script)).toBeUndefined()
+    const inspection = inspectEpisodeMarkers(script)
+    expect(inspection.valid).toBe(false)
+    expect(inspection.count).toBeLessThan(2)
+  })
+
+  it('真分集标题混入说明性伪标记 → 保留真标题那段，剔除伪标记', () => {
+    const script = [
+      '第 1 集：开端', '内容一',
+      '第 2 集：发展', '内容二',
+      '第 3 集：结尾', '内容三',
+      '6. 颜色。',
+      '5 集：灰、绿。',
+      '9-10 集：纯白。',
+    ].join('\n')
+    // 真标题 1,2,3 是最长递增段；末尾的「5 集」被当伪标记剔除
+    expect(hasValidEpisodeMarkers(script)).toBe(true)
+    expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([1, 2, 3])
+    const inspection = inspectEpisodeMarkers(script)
+    expect(inspection.warning).toContain('忽略 1 处不规整标记')
+  })
+
+  it('前置说明块里的伪标记不干扰真标题判定', () => {
+    const script = [
+      '5 集：灰、绿。', // 说明块里的伪标记，在最前
+      '第 1 集：开端', '内容一',
+      '第 2 集：发展', '内容二',
+    ].join('\n')
+    expect(hasValidEpisodeMarkers(script)).toBe(true)
+    expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([1, 2])
+  })
+
+  it('无标记剧本判定无效，warning 不误报', () => {
+    const script = '一段没有分集标记的剧本文字。'
+    expect(hasValidEpisodeMarkers(script)).toBe(false)
+    expect(inspectEpisodeMarkers(script).warning).toBeUndefined()
   })
 })

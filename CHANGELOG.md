@@ -1,3 +1,32 @@
+## 发版工具：npm 别名包（alias meta-packages，2026-12-18）
+
+新增 `scripts/publish-aliases.mjs`：以 `dsh-image-video` 同一版本发布一组别名 meta 包。每个别名包不含代码，只有 `package.json` + 同一份 `cordis.patch.yml`（行 `id: image-video` / `name: dsh-image-video`）+ README，并以 `dependencies: { "dsh-image-video": "^<version>" }` 依赖主包——安装别名即安装主插件，主包升级时版本随依赖范围自动跟随。
+
+已发布 1.1.4 的 16 个别名：
+
+- 未加 scope：`dsh-image-video-gen`、`dsh-generate-video`、`dsh-video-workbench`、`dsh-media-workbench`、`dsh-image-video-ai`、`dsh-video-maker`、`dsh-videogenerator`、`image-video`、`video-gen`
+- `@threerouter/` scope：`@threerouter/dsh-video`、`@threerouter/videogen`、`@threerouter/dsh-video-gen`、`@threerouter/dshvideo`、`@threerouter/dsh-videogen`、`@threerouter/dsh-imagevideo`、`@threerouter/dshimagevideo`
+
+取舍：`dsh-video`、`videogen`、`dsh-video-gen`、`dsh-image`、`dsh-media`、`dsh-image-generation`、`dsh-video-editor` 已被他人占用；`dshvideo`、`dsh-videogen`、`dsh-imagevideo`、`dshimagevideo` 被 npm 以「Package name too similar to existing package」拒绝，改用 `@threerouter` scope 发布。npm 对新包名会先挂一个 `0.0.0-stage` 占位版本，稍后自动 release 真实版本；脚本会等待并在超时时标注 `staged/pending`。安装验证：临时 `DSH_HOME` 的 web profile 里 `dsh plugin add dsh-image-video-gen` 成功，composed config 为 `id: image-video` / `name: dsh-image-video`，依赖 `dsh-image-video@1.1.4` 已安装。别名与主包注册同一插件行，同一 profile 只装一个。
+
+## [1.1.4] - 2026-12-17
+
+本版补强剧本生成链路与分镜引用，并给插件市场条目加上商店卡片图标与截图声明。
+
+## 完善剧本生成链路与分镜引用（2026-12-17）
+
+- **生成剧本单按钮融合**：按第 N 集标记分流，统一走队列边产边审。
+- **逐集锁**：标题沿用原文、正文逐字保留，不再重新拆分集数；第一集复用选中空集，消除残留的第 0 集；富化移到队列完成后执行。
+- **镜头字段与站位**：补齐说话人 / 音效 / 轨迹兜底；站位结构化 `stage`。
+- **实体提取与引用**：分类纠偏，服装改为按身份推断并写入穿着者；段级出场角色 / 地点按名称精确挂引用，服装按穿着者自动带出；引用区 UI 分组与折行修正，修复建议引用不显示的问题。
+- **测试**：补齐对应定向用例（auto-link、entity-extract、episode-plan、episode-shot-fields、rpc-generation-jobs、client-pipeline-card 等）；同步更新队列化后过时的断言（client-pipeline-merge · manual-pick · materials、host-skill-stack 的实体提取提示词标记、rpc-new-endpoints 的角色提取提示词），并补「分集不足 2 集不建任务」用例。
+- **体积基线**：本版客户端 API 转发与入口壳文案增长后，入口实测 38,762 B / 12,479 B（原预算 104% / 100%）；按既有「实测 + 约 1~2% 余量」口径把 `BUNDLE_BASELINE` 入口基线从 31,000 / 10,400 抬到 33,000 / 11,000（预算 39,600 / 13,200）。总产物 2,431,713 / 560,643 仍在预算内（98% / 97%），无新增依赖。
+
+## 市场条目增强：卡片图标与截图声明（2026-12-17）
+
+- 新增 `assets/icon-180.png`（由 `pitch/assets/logo.svg` 渲染的 180×180 位图）与 `screenshots.json`（3 张工作台截图路径），供 awesome-dsh-plugin / dsh-market 商店卡片与详情页展示。
+- 投稿条目 `data/plugins/ihero3__dsh-image-video.yml` 已引用该图标，PR 见 awesome-dsh-plugin#23819。
+
 ## [1.1.3] - 2026-12-16
 
 本版汇总 1.1.2 之后（12-05 ~ 12-16）累积的全部改动，是功能批次最多的一版；逐条明细见下方各条（按日期倒序排列）。

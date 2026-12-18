@@ -94,11 +94,11 @@ describe('批量生成任务端点', () => {
     expect(stopped.job.status).toBe('cancelled')
   })
 
-  it('少于两集标记时明确报错', async () => {
+  it('少于两集标记时明确报错，并给出可操作的 AI 分集提示', async () => {
     const { call, project } = await harness()
     await expect(call('jobs/start', {
       projectId: project.id, script: '**第 1 集：只有一集**\n正文。',
-    })).rejects.toThrow(/至少两个/)
+    })).rejects.toThrow(/AI 分集/)
   })
 
   it('建任务时锁定文本模型，逐集 step 不再报「请先配置文本模型」', async () => {

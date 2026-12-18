@@ -31,7 +31,7 @@ function fakeLlm(): { llm: unknown; prompts: string[]; systems: string[] } {
   const prompts: string[] = []
   const systems: string[] = []
   const categories: ReadonlyArray<{ marker: string; items: Array<{ name: string; note: string }> }> = [
-    { marker: '所有角色', items: [{ name: '林夏', note: '红围巾' }] },
+    { marker: '只提取剧本里有名字', items: [{ name: '林夏', note: '红围巾' }] },
     { marker: '场景与地点', items: [{ name: '天台', note: '雨夜霓虹' }] },
     { marker: '服装与服饰', items: [{ name: '风衣', note: '深色' }] },
     { marker: '道具与器物', items: [{ name: '雨伞', note: '黑伞' }] },
