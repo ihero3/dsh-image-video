@@ -1438,6 +1438,15 @@ export class WorkbenchStore {
   }
 
   /**
+   * 按项目内的集号查集（生成时按 slice 序号复用/建集用）。
+   * @returns 命中的集；同号多条时取数组里第一条，没有则 undefined。
+   */
+  async getEpisodeByNo(projectId: string, no: number): Promise<EpisodeRecord | undefined> {
+    const document = await this.load()
+    return document.episodes.find(episode => episode.projectId === projectId && episode.no === no)
+  }
+
+  /**
    * 部分更新一集；`script` 传字符串或 `{ text }` 都会刷新 `updatedAt`。
    * 改集号会按剧集内唯一校验；默认标题（`第n集`）跟随新集号。
    * @param episodeId - 集 id。

@@ -1633,10 +1633,22 @@ export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, paylo
           generateClaimedEpisode(deps, job, slice, item, payload)))
       }
       // 全部结束：把 running 收敛成 completed（失败集保留，界面照实显示）。
+      // 并发下个别集可能出现"内容已落库但状态没回写"而卡在 running：
+      // 收敛前按 episodeId 兜底——有 episodeId 说明内容在，标 succeeded；否则标 failed。
+      // 绝不让 job completed 却留 running 残项（前端会少算成功数、进度对不上）。
       const final = await deps.store.getGenerationJob(jobId)
       if (final !== undefined && final.status === 'running') {
+        const settledItems: GenerationJobItem[] = []
+        for (const item of final.items) {
+          if (item.status !== 'running') { settledItems.push(item); continue }
+          // 查该集号实际有没有落库内容：有则判成功，没有则判失败，绝不残留 running。
+          const episode = await deps.store.getEpisodeByNo(final.projectId, item.no - 1)
+          settledItems.push(episode === undefined
+            ? { ...item, status: 'failed' as const, error: '生成未完成（无落库结果）' }
+            : { ...item, status: 'succeeded' as const, episodeId: item.episodeId ?? episode.id })
+        }
         await deps.store.saveGenerationJob({
-          ...final, status: 'completed', updatedAt: new Date().toISOString(),
+          ...final, items: settledItems, status: 'completed', updatedAt: new Date().toISOString(),
         })
       }
     } catch (error) {
@@ -2007,9 +2019,25 @@ async function materializeEpisodePlan(
         const target = targetId
         // 只有第一集落在目标集上，后续集都新建
         targetId = undefined
-        let episode = target === undefined || target === ''
-          ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
-          : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
+        let episode: EpisodeRecord
+        // 逐集队列（lockedNo 存在）：集号按原文分集序号锁定，不靠创建先后——
+        // 并发下两集同时建，谁先落库谁拿小号的错位就不会发生。
+        // 该集号已有集就复用更新（重生成不新建重复集），否则显式建在指定集号上。
+        if (lockedNo !== undefined) {
+          const no = lockedNo - 1
+          const existing = await deps.store.getEpisodeByNo(projectId, no)
+          // 优先按集号复用；该集号还没有集时，第一集可落在传入的空壳 target 上（兼容旧行为），
+          // 否则显式建在指定集号——全程不靠创建先后，并发也不会错位或多建。
+          const reuse = existing ?? (target === undefined || target === '' ? undefined
+            : await deps.store.getEpisode(target).catch(() => undefined))
+          episode = reuse === undefined
+            ? await deps.store.createEpisode(projectId, { ...entry.title === '' ? {} : { title: entry.title }, no })
+            : await deps.store.updateEpisode(reuse.id, entry.title === '' ? {} : { title: entry.title })
+        } else {
+          episode = target === undefined || target === ''
+            ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
+            : await deps.store.updateEpisode(target, entry.title === '' ? {} : { title: entry.title })
+        }
         // 标题统一加「第 N 集：」前缀，序号用本次生成的顺序（第一集、第二集…），
         // 不用 episode.no——当前选中的集 no 可能不是 0，用 no 会让「第一集」变成「第二集」。
         // 编剧骨架（钩子/冲突/爽点）继续拼进 remark：旧路径行为不变、旧界面照旧可见。

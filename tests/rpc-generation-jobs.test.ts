@@ -288,4 +288,40 @@ describe('批量生成任务端点', () => {
     const done = await store.getGenerationJob(started.job.id)
     expect(done?.items.filter(item => item.status === 'succeeded').length).toBe(3)
   })
+
+  it('并发生成后集的 no 按分集序号分配（0/1/2），不因落库先后错位、不新建多余集', async () => {
+    let inFlight = 0
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          inFlight += 1
+          // 让先启动的集更慢，制造"后完成的先落库"的竞态
+          await new Promise<void>(resolve => { setTimeout(resolve, inFlight === 1 ? 30 : 5) })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          inFlight -= 1
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'threerouter', model: 'deepseek-v4-pro',
+    })
+    await call('jobs/run-worker', { jobId: started.job.id })
+    for (let i = 0; i < 200; i += 1) {
+      const job = await store.getGenerationJob(started.job.id)
+      if (job !== undefined && !job.items.some(item => item.status === 'pending' || item.status === 'running')) break
+      await new Promise<void>(resolve => { setTimeout(resolve, 20) })
+    }
+    const episodes = await store.listEpisodes(project.id)
+    // 恰好三集，no 为 0/1/2，且标题编号与 no 对应（第一集→no0）
+    expect(episodes).toHaveLength(3)
+    const byNo = [...episodes].sort((a, b) => a.no - b.no)
+    expect(byNo.map(e => e.no)).toEqual([0, 1, 2])
+    expect(byNo[0]!.title).toContain('第一集')
+    expect(byNo[1]!.title).toContain('第二集')
+    expect(byNo[2]!.title).toContain('第三集')
+  })
 })

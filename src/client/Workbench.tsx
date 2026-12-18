@@ -4916,7 +4916,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     onChange={event => { setActiveEpisodeId(event.target.value); setEpisodeRenaming(false) }}
                     style={{ maxWidth: '150px' }}
                   >
-                    {episodes.map(episode => <option key={episode.id} value={episode.id}>{episode.title}</option>)}
+                    {[...episodes].sort((a, b) => a.no - b.no).map(episode => (
+                      <option key={episode.id} value={episode.id}>{episode.title}</option>
+                    ))}
                   </select>
                 )}
               {activeEpisode === undefined || episodeRenaming ? null : (
@@ -6569,7 +6571,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 >
                                   {episodes.length === 0
                                     ? <option value="">{t('episodeNone')}</option>
-                                    : episodes.map(item => (
+                                    : [...episodes].sort((a, b) => a.no - b.no).map(item => (
                                       <option key={item.id} value={item.id}>{item.title}</option>
                                     ))}
                                 </select>
