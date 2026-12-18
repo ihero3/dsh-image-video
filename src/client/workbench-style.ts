@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-18.4'
+export const WORKBENCH_STYLE_VERSION = '2026-12-18.5'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -865,7 +865,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 音频轨淡入淡出：轨头窄，数值 + 显式增减按钮必须 Compact，不能靠原生 spinner（会吃掉数值） */
 .iv-t-fade{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
 .iv-t-fade .micro{white-space:nowrap;color:var(--iv-tx2)}
-.iv-t-fade-row{display:flex;align-items:center;gap:var(--iv-sp-1);min-width:0}
+.iv-t-fade-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-1);min-width:0}
 .iv-t-fade-btn{width:16px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;
   border:1px solid var(--iv-line-2);border-radius:var(--iv-r-xs);background:var(--iv-panel-2);
   color:var(--iv-tx);font-size:var(--iv-fs-micro);line-height:1;cursor:pointer}

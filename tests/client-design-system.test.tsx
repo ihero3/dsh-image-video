@@ -211,7 +211,7 @@ describe('令牌化契约（R6-1）', () => {
   it('音频轨淡入淡出收在轨头内，数值配显式 ± 按钮（2026-11-29）', () => {
     expect(WORKBENCH_STYLE).toContain('.iv-t-fade{display:flex;flex-direction:column;align-items:flex-start')
     expect(WORKBENCH_STYLE).toContain('.iv-t-fade .iv-input{width:36px;height:18px')
-    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-row{display:flex;align-items:center')
+    expect(WORKBENCH_STYLE).toContain('.iv-t-fade-row{display:flex;align-items:center;flex-wrap:wrap')
     expect(WORKBENCH_STYLE).toContain('.iv-t-fade-btn{width:16px;height:18px')
     expect(WORKBENCH_STYLE).toContain('.iv-tl{--iv-tl-head:80px')
   })

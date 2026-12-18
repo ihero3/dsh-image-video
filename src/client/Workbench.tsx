@@ -7295,7 +7295,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       value={subtitleDraft}
                                       onChange={event => { setSubtitleDraft(event.target.value) }} />
                                     <button type="button" className="iv-btn iv-btn--sm" disabled={subtitleDraft.trim() === ''}
-                                      aria-label={t('addSubtitle')}
+                                      aria-label={t('addSubtitle')} title={subtitleDraft.trim() === '' ? t('timelineAddSubtitleHint') : t('addSubtitle')}
                                       onClick={() => { appendClip(track.id, { text: subtitleDraft.trim() }); setSubtitleDraft('') }}>
                                       <Icon name="plus" />{t('addSubtitle')}
                                     </button>
@@ -7307,7 +7307,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       value={subtitleBatchDraft}
                                       onChange={event => { setSubtitleBatchDraft(event.target.value) }} />
                                     <button type="button" className="iv-btn iv-btn--sm" disabled={subtitleBatchDraft.trim() === ''}
-                                      aria-label={t('subtitlesBatch')} data-timeline-subtitles-batch-apply="true"
+                                      aria-label={t('subtitlesBatch')} title={subtitleBatchDraft.trim() === '' ? t('timelineBatchSubtitlesHint') : t('subtitlesBatch')}
+                                      data-timeline-subtitles-batch-apply="true"
                                       onClick={() => { applyBatchSubtitles(track.id, subtitleBatchDraft); setSubtitleBatchDraft('') }}>
                                       <Icon name="subtitle" />{t('subtitlesBatch')}
                                     </button>
@@ -7365,6 +7366,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   </select>
                                   <button type="button" className="iv-btn iv-btn--sm" disabled={clipAssetPath === ''}
                                     aria-label={`${t('addClip')} ${track.kind}`}
+                                    title={clipAssetPath === '' ? t('timelineAddClipHint') : `${t('addClip')} ${track.kind}`}
                                     onClick={() => { appendClip(track.id, { assetPath: clipAssetPath }); setClipAssetPath('') }}>
                                     <Icon name="plus" />{t('addClip')}
                                   </button>
@@ -8273,6 +8275,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         </span>
                       )}
                     <button type="button" className="iv-btn iv-btn--sm" disabled={!renderRunning} data-timeline-export-cancel="true"
+                      title={!renderRunning ? t('timelineExportCancelHint') : t('exportCancel')}
                       onClick={() => {
                         void run(async () => {
                           const id = renderJob?.id

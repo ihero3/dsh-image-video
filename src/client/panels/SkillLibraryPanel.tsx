@@ -1194,6 +1194,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               type="button"
               className="iv-btn iv-btn--ghost iv-btn--sm"
               data-skill-pack-inspect="true"
+              title={packSource.trim() === '' ? t('skillPackInspectHint') : t('skillPackInspect')}
               disabled={packBusy !== undefined || packSource.trim() === ''}
               onClick={() => { void inspectPack() }}
             >
@@ -1203,6 +1204,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               type="button"
               className="iv-btn iv-btn--acc iv-btn--sm"
               data-skill-pack-import="true"
+              title={packInspection?.compatible === true ? t('skillPackDoImport') : t('skillPackImportHint')}
               disabled={packBusy !== undefined || packInspection === undefined || packInspection.compatible !== true}
               onClick={() => { void importPack() }}
             >

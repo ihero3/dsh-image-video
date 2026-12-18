@@ -887,6 +887,12 @@ export type WorkbenchLocaleKey =
   | 'projectSyncInspectHint'
   | 'projectSyncImportPackageHint'
   | 'skillImportNeedsSource'
+  | 'skillPackInspectHint'
+  | 'skillPackImportHint'
+  | 'timelineAddClipHint'
+  | 'timelineAddSubtitleHint'
+  | 'timelineBatchSubtitlesHint'
+  | 'timelineExportCancelHint'
   | 'voiceCloneNeedsSample'
   | 'episodeResourceNoPreview'
   | 'studioTitle'
@@ -2908,6 +2914,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncInspectHint: 'Enter a project package folder first, then inspect.',
   projectSyncImportPackageHint: 'Enter a project package folder first, then import.',
   skillImportNeedsSource: 'Enter a local path or https://.../skill.json first.',
+  skillPackInspectHint: 'Enter the path to a skill pack .json file first, then inspect.',
+  skillPackImportHint: 'Inspect the pack and confirm it is compatible first, then import.',
+  timelineAddClipHint: 'Pick an asset from the dropdown first, then add it to the track.',
+  timelineAddSubtitleHint: 'Type subtitle text first, then add it to the track.',
+  timelineBatchSubtitlesHint: 'Paste a script first, then split it into subtitles.',
+  timelineExportCancelHint: 'Only available while an export is running.',
   voiceCloneNeedsSample: 'Pick a sample audio file and enter a voice name first.',
   episodeResourceNoPreview: 'No reference image yet - nothing to preview.',
   studioTitle: 'Extract prompts',
@@ -4887,6 +4899,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncInspectHint: '先在左侧填「项目包目录」，再点预检。',
   projectSyncImportPackageHint: '先在左侧填「项目包目录」，再点导入。',
   skillImportNeedsSource: '先填本地路径或 https://…/skill.json，再点导入。',
+  skillPackInspectHint: '先填技能包 .json 的路径，再点预检。',
+  skillPackImportHint: '先预检并显示兼容，才能导入。',
+  timelineAddClipHint: '先在下拉里选一个素材，再加入轨道。',
+  timelineAddSubtitleHint: '先输入字幕文本，再加入轨道。',
+  timelineBatchSubtitlesHint: '先粘贴一段台词，再批量切成字幕。',
+  timelineExportCancelHint: '只有导出进行中才能取消。',
   voiceCloneNeedsSample: '先选择样本音频并填音色名，再点复刻音色。',
   episodeResourceNoPreview: '还没有参考图，暂无预览。',
   studioTitle: '提取提示词',
