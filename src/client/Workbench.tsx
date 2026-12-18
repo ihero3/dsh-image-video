@@ -1248,6 +1248,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     | { readonly kind: 'episode'; readonly id: string }
     | undefined
   >(undefined)
+  // 删除确认条里如实显示会连带删掉几张工作流：打开确认时拉一次，删除口径与 store 对齐。
+  const [confirmWorkflows, setConfirmWorkflows] = useState<readonly { readonly id: string; readonly projectId?: string }[]>([])
   // P2 资产安全：同名剧集的合并去重弹层开关（只成一个状态，重复组从 projects 现算）。
   const [dupeOpen, setDupeOpen] = useState(false)
   /** 去重弹层里每组选中的「保留项目 id」；缺省 = 每组第一个。 */
@@ -2006,6 +2008,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           const snapshot = workflowRef.current
           const save = async (): Promise<void> => {
             if (snapshot === undefined) return
+            // 本集已被删除：宿主级联清掉了它的固定工作流，绝不能把旧图写回去再造成孤儿。
+            // 直接查 ref 快照，不依赖删集动作里 setWorkflow 的批处理时序。
+            if (snapshot.id.startsWith('wfl-ep-')) {
+              const episodeId = snapshot.id.slice('wfl-ep-'.length)
+              if (!episodesRef.current.some(ep => ep.id === episodeId && ep.projectId === snapshot.projectId)) return
+            }
             await apiRef.current.saveWorkflow({
               id: snapshot.id, projectId: snapshot.projectId, name: snapshot.name,
               nodes: snapshot.nodes, edges: snapshot.edges,
@@ -4154,7 +4162,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (activeEpisode === undefined || activeId === undefined) return
     void run(async () => {
       try {
+        const removedWorkflowId = episodeWorkflowId(activeEpisode.id)
         await apiRef.current.removeEpisode(activeEpisode.id, force)
+        // 宿主已级联删掉本集的固定工作流；画布若还停在这张图上，切集 effect 会把它
+        // 当「未保存改动」写回去，刚清的孤儿立刻复活。先把本地引用摘掉。
+        if (workflowRef.current?.id === removedWorkflowId) setWorkflow(undefined)
         setConfirming(undefined)
         setForceTarget(undefined)
         setRemoveConfirm(undefined)
@@ -4577,31 +4589,52 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     .map(id => ({ id, label: id }))
 
   // ---- P2 派生：删除确认条的数量 + 同名剧集分组 ----
+  // 打开删除确认时拉一次工作流列表，让确认条如实显示连带删除的张数。
+  // 只依赖确认目标：轮询每 5s 刷 projects 不该反复重拉，删除完成/取消时清空。
+  useEffect(() => {
+    if (removeConfirm === undefined || activeId === undefined) {
+      setConfirmWorkflows([])
+      return
+    }
+    let stale = false
+    void (async () => {
+      try {
+        const rows = await apiRef.current.listWorkflows(activeId)
+        if (!stale) setConfirmWorkflows(rows)
+      } catch {
+        if (!stale) setConfirmWorkflows([])
+      }
+    })()
+    return () => { stale = true }
+  }, [removeConfirm, activeId])
+
   const removeImpact = removeConfirm === undefined
     ? undefined
     : removeConfirm.kind === 'project'
       ? (() => {
         const target = projects.find(project => project.id === removeConfirm.id)
         if (target === undefined) return undefined
-        const impact = projectRemovalImpact(target.id, episodes, assets)
+        const impact = projectRemovalImpact(target.id, episodes, assets, confirmWorkflows)
         return {
           title: t('removeProjectConfirmTitle').replace('{name}', target.name),
           body: t('removeProjectConfirmBody')
             .replace('{episodes}', String(impact.episodes))
             .replace('{shots}', String(impact.shots))
+            .replace('{workflows}', String(impact.workflows))
             .replace('{assets}', String(impact.assets)),
         }
       })()
       : (() => {
         const target = episodes.find(episode => episode.id === removeConfirm.id)
         if (target === undefined) return undefined
-        const impact = episodeRemovalImpact(target)
+        const impact = episodeRemovalImpact(target, confirmWorkflows)
         return {
           title: t('removeEpisodeConfirmTitle').replace('{name}', target.title),
           body: t('removeEpisodeConfirmBody')
             .replace('{segments}', String(impact.segments))
             .replace('{shots}', String(impact.shots))
-            .replace('{refs}', String(impact.refs)),
+            .replace('{refs}', String(impact.refs))
+            .replace('{workflows}', String(impact.workflows)),
         }
       })()
   const dupeGroups = duplicateSeriesGroups(projects)

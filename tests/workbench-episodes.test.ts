@@ -270,4 +270,32 @@ describe('workbench episodes', () => {
     expect((await reopened.listEpisodes(project.id)).map(episode => episode.id)).toEqual([second.id])
     expect(await reopened.listSegments(second.id)).toEqual([])
   })
+
+  it('删除集时级联清掉该集的固定工作流，别集与用户自建工作流不受影响', async () => {
+    const { store, directory } = await makeStore()
+    const project = await store.createProject('级联')
+    const first = (await store.listEpisodes(project.id))[0]!
+    const second = await store.createEpisode(project.id, { title: '第二集' })
+
+    // 先给两集各造一份分镜图：固定 id 一集一图
+    await store.upsertStoryboard({ segmentId: (await store.createSegment(first.id)).id, shots: [{ imagePrompt: 'a' }] })
+    await store.upsertStoryboard({ segmentId: (await store.createSegment(second.id)).id, shots: [{ imagePrompt: 'b' }] })
+    const firstGraph = await store.syncEpisodeWorkflow(first.id)
+    const secondGraph = await store.syncEpisodeWorkflow(second.id)
+    // 用户自建的项目级工作流：随机 id，删集不该动
+    const custom = await store.saveWorkflow({ projectId: project.id, name: '我的流程', nodes: [], edges: [] })
+
+    expect((await store.listWorkflows(project.id)).map(row => row.id)).toContain(firstGraph.id)
+    await store.deleteEpisode(first.id)
+    const remaining = (await store.listWorkflows(project.id)).map(row => row.id)
+    expect(remaining).not.toContain(firstGraph.id)
+    expect(remaining).toContain(secondGraph.id)
+    expect(remaining).toContain(custom.id)
+
+    // 重开目录仍然干净：不是只在内存里删了
+    const reopened = new WorkbenchStore({ directory, now: () => new Date('2026-11-09T00:00:00.000Z') })
+    const persisted = (await reopened.listWorkflows(project.id)).map(row => row.id)
+    expect(persisted).not.toContain(firstGraph.id)
+    expect(persisted).toContain(secondGraph.id)
+  })
 })

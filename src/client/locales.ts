@@ -2649,9 +2649,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeRemove: 'Delete episode',
   // P2：删除二次确认 + 重复剧集合并去重
   removeProjectConfirmTitle: 'Delete series "{name}"?',
-  removeProjectConfirmBody: 'This also removes {episodes} episode(s), {shots} shot(s) and {assets} registered asset(s).',
+  removeProjectConfirmBody: 'This also removes {episodes} episode(s), {shots} shot(s), {workflows} workflow(s) and {assets} registered asset(s).',
   removeEpisodeConfirmTitle: 'Delete episode "{name}"?',
-  removeEpisodeConfirmBody: 'This also removes {segments} segment(s), {shots} shot(s) and {refs} asset reference(s) in it.',
+  removeEpisodeConfirmBody: 'This also removes {segments} segment(s), {shots} shot(s), {refs} asset reference(s) and {workflows} workflow(s) in it.',
   removeIrreversible: 'This cannot be undone.',
   removeConfirmYes: 'Delete',
   removeConfirmNo: 'Cancel',
@@ -4617,9 +4617,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeRemove: '删除集',
   // P2：删除二次确认 + 重复剧集合并去重
   removeProjectConfirmTitle: '删除剧集「{name}」？',
-  removeProjectConfirmBody: '将同时删除 {episodes} 集、{shots} 个分镜、{assets} 条已登记素材。',
+  removeProjectConfirmBody: '将同时删除 {episodes} 集、{shots} 个分镜、{workflows} 张工作流、{assets} 条已登记素材。',
   removeEpisodeConfirmTitle: '删除第 {name} 集？',
-  removeEpisodeConfirmBody: '将同时删除本集 {segments} 段、{shots} 个分镜、{refs} 条素材引用。',
+  removeEpisodeConfirmBody: '将同时删除本集 {segments} 段、{shots} 个分镜、{refs} 条素材引用、{workflows} 张工作流。',
   removeIrreversible: '此操作不可恢复。',
   removeConfirmYes: '确认删除',
   removeConfirmNo: '取消',

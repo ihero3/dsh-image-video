@@ -26,7 +26,7 @@ import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } f
 import { planArchive } from './archive.ts'
 import { inspectIntegrity } from './integrity.ts'
 import { duplicateTimeline, DEFAULT_FRAME_RATE, normalizeExportFormat, normalizeTimelineTracks, type TimelineRecord, type TimelineTrack } from './timeline.ts'
-import { buildEpisodeWorkflow } from './storyboard-workflow.ts'
+import { buildEpisodeWorkflow, episodeWorkflowId } from './storyboard-workflow.ts'
 import { applyShotFieldPatches, collectShotFieldPatches } from './shot-fields-sync.ts'
 import { buildImportedEpisode, type EpisodeImportResult } from './episode-import.ts'
 import { describeReferences, findAssetReferences, findResourceReferences } from './references.ts'
@@ -1457,6 +1457,9 @@ export class WorkbenchStore {
     document.episodes = document.episodes.filter(episode => episode.id !== episodeId)
     // 任务账本是历史记录：保留任务，只清掉悬空的集归属，避免按已删除的集继续筛选。
     document.tasks = document.tasks.map(task => (task.episodeId === episodeId ? { ...task, episodeId: undefined } : task))
+    // 一集一图：集没了，固定 id 的画布也没有镜头可回写，留着就是点开全是失效 shotId 的孤儿。
+    // 只按确定性 id 删这一张，用户自己复制的工作流（随机 id）不动。
+    document.workflows = document.workflows.filter(workflow => workflow.id !== episodeWorkflowId(episodeId))
     await this.save(document)
     return current
   }

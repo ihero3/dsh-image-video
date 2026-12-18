@@ -33,8 +33,16 @@ const episode = (id: string, projectId: string, shots: number, refs: number): Ep
 
 describe('episodeRemovalImpact', () => {
   it('统计分段 / 分镜 / 引用，缺字段按 0', () => {
-    const impact = episodeRemovalImpact(episode('e1', 'p1', 4, 2))
-    expect(impact).toEqual({ segments: 1, shots: 4, refs: 2 })
+    expect(episodeRemovalImpact(episode('e1', 'p1', 4, 2))).toEqual({ segments: 1, shots: 4, refs: 2, workflows: 0 })
+  })
+
+  it('只数本集固定 id 的工作流，别集/自建的都不算', () => {
+    const workflows = [
+      { id: 'wfl-ep-e1' }, { id: 'wfl-ep-e1' }, // 同一 id 重复出现仍只算一张
+      { id: 'wfl-ep-e2' }, { id: 'wfl-custom' },
+    ]
+    expect(episodeRemovalImpact(episode('e1', 'p1', 1, 0), workflows).workflows).toBe(1)
+    expect(episodeRemovalImpact(episode('e1', 'p1', 1, 0), []).workflows).toBe(0)
   })
 })
 
@@ -44,13 +52,23 @@ describe('projectRemovalImpact', () => {
 
   it('只统计目标项目的集与素材，不串项目', () => {
     expect(projectRemovalImpact('p1', episodes, assets)).toEqual({
-      episodes: 2, segments: 2, shots: 7, refs: 3, assets: 2,
+      episodes: 2, segments: 2, shots: 7, refs: 3, workflows: 0, assets: 2,
     })
+  })
+
+  it('项目删除数清该项目所有工作流（含自建），按 projectId 过滤', () => {
+    const workflows = [
+      { id: 'wfl-ep-e1', projectId: 'p1' },
+      { id: 'wfl-custom', projectId: 'p1' },
+      { id: 'wfl-ep-e3', projectId: 'p2' },
+    ]
+    expect(projectRemovalImpact('p1', episodes, assets, workflows).workflows).toBe(2)
+    expect(projectRemovalImpact('missing', episodes, assets, workflows).workflows).toBe(0)
   })
 
   it('空项目返回全 0', () => {
     expect(projectRemovalImpact('missing', episodes, assets)).toEqual({
-      episodes: 0, segments: 0, shots: 0, refs: 0, assets: 0,
+      episodes: 0, segments: 0, shots: 0, refs: 0, workflows: 0, assets: 0,
     })
   })
 })

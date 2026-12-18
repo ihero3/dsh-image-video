@@ -8,12 +8,18 @@
  */
 import type { ProjectRecord, AssetRecord } from './records.ts'
 import type { EpisodeRecord } from './episodes.ts'
+import { episodeWorkflowId } from './storyboard-workflow.ts'
+
+/** 参与删除影响统计的工作流记录（只需 id 与归属项目）。 */
+type WorkflowLike = { readonly id: string; readonly projectId?: string }
 
 /** 一集的删除影响（用户可见的口径）。 */
 export interface EpisodeRemovalImpact {
   readonly segments: number
   readonly shots: number
   readonly refs: number
+  /** 一并删除的、id 为 `wfl-ep-<集id>` 的固定工作流张数。 */
+  readonly workflows: number
 }
 
 /** 一个剧集的删除影响（跨该项目的所有集 + 已登记素材）。 */
@@ -23,12 +29,17 @@ export interface ProjectRemovalImpact extends EpisodeRemovalImpact {
 }
 
 /** 一集的分段 / 分镜 / 引用数量。 */
-export function episodeRemovalImpact(episode: EpisodeRecord): EpisodeRemovalImpact {
+export function episodeRemovalImpact(
+  episode: EpisodeRecord,
+  workflows: readonly WorkflowLike[] = [],
+): EpisodeRemovalImpact {
   const shots = episode.storyboards.reduce((total, storyboard) => total + storyboard.shots.length, 0)
+  const fixedId = episodeWorkflowId(episode.id)
   return {
     segments: episode.segments.length,
     shots,
     refs: episode.resourceRefs.length + episode.assetRefs.length,
+    workflows: new Set(workflows.filter(workflow => workflow.id === fixedId).map(workflow => workflow.id)).size,
   }
 }
 
@@ -37,11 +48,13 @@ export function episodeRemovalImpact(episode: EpisodeRecord): EpisodeRemovalImpa
  * @param projectId - 目标项目 id。
  * @param episodes - 全部集（跨项目；函数自己按 projectId 过滤）。
  * @param assets - 全部素材（跨项目；函数自己按 projectId 过滤）。
+ * @param workflows - 全部工作流（跨项目；项目删除会清掉该项目所有工作流，按 projectId 过滤）。
  */
 export function projectRemovalImpact(
   projectId: string,
   episodes: readonly EpisodeRecord[],
   assets: readonly AssetRecord[],
+  workflows: readonly WorkflowLike[] = [],
 ): ProjectRemovalImpact {
   const scoped = episodes.filter(episode => episode.projectId === projectId)
   let segments = 0
@@ -58,6 +71,8 @@ export function projectRemovalImpact(
     segments,
     shots,
     refs,
+    // 与 store.removeProject 对齐：清掉项目下所有工作流，不止逐集固定 id。
+    workflows: new Set(workflows.filter(workflow => workflow.projectId === projectId).map(workflow => workflow.id)).size,
     assets: assets.filter(asset => asset.projectId === projectId).length,
   }
 }
