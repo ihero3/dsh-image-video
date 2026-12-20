@@ -29,7 +29,7 @@ export type ChromeLocaleKey =
 
 /** 入口壳中文文案。 */
 export const chromeZh: Record<ChromeLocaleKey, string> = {
-  panelLabel: '三视dsh-image-video',
+  panelLabel: '三视AI制片厂',
   tabTitle: 'Three Video 工作台',
   relocatedTitle: '工作台已经搬到左栏',
   relocatedBody: '从这个右栏页签改成了和「插件」「自动化任务」一样的主面板，整块区域都归它使用。点击下面按钮直接打开。',
