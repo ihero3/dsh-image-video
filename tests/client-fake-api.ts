@@ -11,6 +11,7 @@
  */
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { setWorkbenchField } from '../src/client/workbench-store.ts'
 import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
@@ -47,6 +48,12 @@ export const OPTIONS = {
   videoDuration: { min: 1, max: 30 },
   videoResolutions: ['480P', '768P', '2K'],
   videoResolutionModels: ['minimax-h3'],
+  videoResolutionOptions: {
+    'minimax-h3': ['480P', '768P', '2K'],
+    happywan: ['480P', '720P', '1080P'],
+    'wan3.0-video': ['480P', '720P', '1080P'],
+  },
+  videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
 }
 
 export const HEALTH = {
@@ -89,10 +96,16 @@ export function fakeApi(options: {
   modelLive?: { probe: { attemptedAt: string; ok: boolean; ids: readonly string[]; reason?: string }, targets: Record<string, { status: 'available' | 'missing' | 'unknown'; detail?: string }> }
   /** 生效默认视频模型（L1 分辨率下拉显隐判断用）；缺省 minimax-h3。 */
   modelDefaultVideo?: string
+  /**
+   * 测试态默认停在哪个生成方式页签。产品初始值是「生视频」，
+   * 但绝大多数既有用例构造的是生图场景，所以测试替身默认预置为 `image`；
+   * 需要验证产品默认时传 `app-default`（不预置，走真实 INITIAL）。
+   */
+  initialCreateTab?: 'image' | 'video' | 'app-default'
   /** 提示词辅助 skill 选项（测试替身）；缺省给三个内置 skill。 */
   promptSkills?: readonly PromptSkillOption[]
   /** 默认值白名单（测试替身）；不给时 `defaults/options` 返回最小白名单。 */
-  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[] }
+  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[], videoResolutionOptions?: Readonly<Record<string, readonly string[]>>, videoResolutionDefaults?: Readonly<Record<string, string>> }
   /** `A-5` 提示词库初始内容（B-10 测试替身）。 */
   prompts?: PromptRecord[]
   /** `B-11` 体检三端点的返回（测试替身）。 */
@@ -203,7 +216,7 @@ export function fakeApi(options: {
   /** `B-9`：`composeMedia` 收到的入参（测试断言用，含 B-3 参数化字段）。 */
   const composePayloads: Array<{ projectId: string; prompt: string; resourceIds?: readonly string[]; pose?: string; lens?: string; styleNote?: string; cropScene?: unknown }> = []
   /** `B-10`：`extractPrompt` 收到的入参（测试断言用）。 */
-  const extractInputs: Array<{ path?: string; instructions?: string; provider?: string; model?: string; skillId?: string; skillIds?: readonly string[] }> = []
+  const extractInputs: Array<{ path?: string; url?: string; instructions?: string; provider?: string; model?: string; skillId?: string; skillIds?: readonly string[]; reaVideo?: boolean }> = []
   /** `B-15`：`planStoryboard` 收到的入参（测试断言用）。 */
   const storyboardPayloads: Array<{ projectId: string; script: string; shots?: number }> = []
   /** `B-4`：`generateMedia` 收到的入参（含续写意图与集归属，测试断言用）。 */
@@ -907,6 +920,7 @@ export function fakeApi(options: {
           ...typeof patch.durationSec === 'number' ? { durationSec: patch.durationSec } : {},
           ...typeof patch.imageModel === 'string' ? { imageModel: patch.imageModel === '' ? undefined : patch.imageModel } : {},
           ...typeof patch.videoModel === 'string' ? { videoModel: patch.videoModel === '' ? undefined : patch.videoModel } : {},
+          ...typeof patch.videoResolution === 'string' ? { videoResolution: patch.videoResolution === '' ? undefined : patch.videoResolution } : {},
           ...legacySkill,
           ...stackField,
           ...patch.sceneHeading === undefined ? {} : { sceneHeading: patch.sceneHeading as SegmentRecord['sceneHeading'] },
@@ -1884,7 +1898,13 @@ export function fakeApi(options: {
         videoDuration: { min: 1, max: 30 },
         videoResolutions: ['480P', '768P', '2K'],
         videoResolutionModels: ['minimax-h3'],
-      }
+        videoResolutionOptions: {
+          'minimax-h3': ['480P', '768P', '2K'],
+          happywan: ['480P', '720P', '1080P'],
+          'wan3.0-video': ['480P', '720P', '1080P'],
+        },
+        videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
+            }
     },
     // `B-6`：提示词风控（测试替身）：含 'block' 判拦截，含 'warn' 判提醒，否则 ok。
     checkPrompt: async text => {
@@ -1958,6 +1978,10 @@ export function fakeApi(options: {
         },
       }
     },
+  }
+  // 测试态预置页签（见 options.initialCreateTab 注释）；`app-default` 不预置，走产品 INITIAL。
+  if ((options.initialCreateTab ?? 'image') !== 'app-default') {
+    setWorkbenchField(api, 'createTab', options.initialCreateTab ?? 'image')
   }
   return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }

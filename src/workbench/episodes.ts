@@ -205,6 +205,8 @@ export interface ShotRecord {
   readonly videoPrompt: string
   readonly imageModel?: string
   readonly videoModel?: string
+  /** 本镜视频分辨率；未设时跟随分段/默认模型。 */
+  readonly videoResolution?: string
   readonly refs: readonly SegmentRef[]
   /** 以下五个字段来自 LiblibTV 分镜表：按镜头拆开记，缺省为空，老数据原样可用。 */
   readonly shotSize?: string
@@ -266,6 +268,8 @@ export interface SegmentRecord {
   readonly charactersPresent?: readonly string[]
   readonly imageModel?: string
   readonly videoModel?: string
+  /** 段级视频分辨率；镜头未单独设置时用它。 */
+  readonly videoResolution?: string
   /** 段级文本模型（`provider::model`）：拆本段分镜时调用它；空/缺省走规则。 */
   readonly textModel?: string
   readonly skillId?: string
@@ -315,6 +319,7 @@ export interface SegmentInput {
   readonly order?: unknown
   readonly imageModel?: unknown
   readonly videoModel?: unknown
+  readonly videoResolution?: unknown
   readonly textModel?: unknown
   readonly skillId?: unknown
   readonly skillIds?: unknown
@@ -749,6 +754,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       : index + FIRST_ORDER
     const imageModel = normalizeOptionalId(entry.imageModel, '镜头图片模型')
     const videoModel = normalizeOptionalId(entry.videoModel, '镜头视频模型')
+    const videoResolution = normalizeOptionalId(entry.videoResolution, '镜头视频分辨率')
     const shotSize = normalizeShotMeta(entry.shotSize, '景别')
     const angle = normalizeShotMeta(entry.angle, '机位角度')
     const lighting = normalizeShotMeta(entry.lighting, '光照氛围')
@@ -784,6 +790,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       videoPrompt: normalizePromptText(entry.videoPrompt),
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
+      ...videoResolution === undefined ? {} : { videoResolution },
       refs: normalizeSegmentRefs(entry.refs),
       ...shotSize === '' ? {} : { shotSize },
       ...angle === '' ? {} : { angle },

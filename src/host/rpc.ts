@@ -14,6 +14,11 @@ import { DEFAULT_SHOT_DURATION, planPipeline, type PipelineOptions, type Pipelin
 import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
 import { pickDefaultTextModel, rewritePromptWithSkill } from '../workbench/prompt-rewrite.ts'
+import {
+  REA_VIDEO_DEEP_SYSTEM, ReaVideoRunError, ReaVideoUnavailableError,
+  reaVideoEvidenceText, reaVideoReportLink, runReaVideoDecompose,
+} from '../workbench/rea-video.ts'
+import { downloadVideoFromUrl } from '../workbench/video-downloader.ts'
 import type { PromptSkillService } from '../prompt-skills.ts'
 import { cropImage } from '../media/image-crop.ts'
 import { planRatioSlices } from '../workbench/derive-ratios.ts'
@@ -24,8 +29,8 @@ import {
 import type { ReviewManifest, ReviewShare } from '../workbench/review-package.ts'
 import { DEFAULT_REVIEW_BASE_URL, uploadReviewPackage } from '../workbench/review-upload.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
-import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../media/model-catalog.ts'
-import { compareCardsAgainstRegistry, type ModelCatalogLive, type ModelRegistryProbe } from '../media/model-health.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isTextModelEntry, providerModelsFromIds } from '../media/model-catalog.ts'
+import { compareCardsAgainstRegistry, type ModelRegistryProbe } from '../media/model-health.ts'
 import { assertPromptAllowed, scanPrompt } from '../media/prompt-safety.ts'
 import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRequest, type TtsService } from '../media/tts.ts'
 import { AsrNotReadyError, extractAudioForAsr, type AsrService } from '../media/asr.ts'
@@ -92,7 +97,7 @@ import type { RevealResult } from './reveal.ts'
 import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION,
   MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
-  VIDEO_MODEL_DEFAULT_RESOLUTION, VIDEO_RESOLUTIONS,
+  VIDEO_MODEL_DEFAULT_RESOLUTION, VIDEO_MODEL_RESOLUTIONS, VIDEO_RESOLUTIONS,
 } from '../runtime-defaults.ts'
 import type { WorkbenchStore } from '../workbench/store.ts'
 import {
@@ -263,6 +268,16 @@ export interface WorkbenchRpcDeps {
   skills?: SkillLibrary
   /** 现场探测服务商模型目录（`GET /models`）；缺省时能力卡只能标「无法校验」。 */
   probeModels?: () => Promise<ModelRegistryProbe>
+  /**
+   * rea-video 本地 CLI（可选）：提取提示词的深度逆向模式使用。
+   * 缺省时不做 CLI 取证，只按模型同口径分析。
+   */
+  reaVideo?: { readonly command?: string; readonly vlm?: boolean }
+  /**
+   * video-downloader（kangarooking-skills）本地脚本：提取提示词页 URL 视频源用。
+   * `script` 留空自动查找；`python` 为解释器；`quality` 为平台下载画质偏好。
+   */
+  videoDownloader?: { readonly script?: string; readonly python?: string; readonly quality?: string }
   /** 逐字段来源（override / settings / none）；缺省时不带该字段，界面也就不标来源。 */
   defaultSources?: () => NonNullable<WorkbenchHealth['defaultsSources']>
   /** 默认值编辑器的可选项；缺省时不带该字段。 */
@@ -316,12 +331,12 @@ export function workbenchOptions(): WorkbenchOptions {
     imageStyles: IMAGE_STYLE_OPTIONS.filter(option => option.id !== '').map(option => option.id),
     videoAspectRatios: [...VIDEO_ASPECT_RATIOS],
     videoDuration: { min: MIN_VIDEO_DURATION, max: MAX_VIDEO_DURATION },
-    // 分辨率档位 + 当前开放选择的视频模型：都从宿主事实推导，
-    // 浏览器包不内置模型名（T2-11）。界面只在当前模型命中名单时才显示分辨率下拉。
-    // 名单取「必须显式携带 resolution」的模型（目前只有 threevideo 的 minimax-h3 系），
-    // 与本次范围一致；补登记了 resolutions 的 wan 系不开放，避免无谓的 400 风险。
+    // 分辨率：每模型三档 + 默认值，都从宿主事实推导，浏览器包不内置模型名（T2-11）。
+    // 旧字段 videoResolutions/videoResolutionModels 保留给旧调用方；新界面优先按模型查 map。
     videoResolutions: [...VIDEO_RESOLUTIONS],
-    videoResolutionModels: Object.keys(VIDEO_MODEL_DEFAULT_RESOLUTION),
+    videoResolutionModels: Object.keys(VIDEO_MODEL_RESOLUTIONS),
+    videoResolutionOptions: VIDEO_MODEL_RESOLUTIONS,
+    videoResolutionDefaults: VIDEO_MODEL_DEFAULT_RESOLUTION,
   }
 }
 
@@ -886,13 +901,13 @@ const MODEL_PROBE_TTL_MS = 60_000
 const modelProbeCache = new WeakMap<WorkbenchRpcDeps, { at: number; probe: ModelRegistryProbe }>()
 
 /**
- * 组装能力卡的实时段：默认走缓存，`refresh` 强制重新探测。
+ * 取一次服务商目录探测结果：默认走缓存，`refresh` 强制重新探测。
  * 探测失败不是异常路径——返回 `ok:false` 的 probe，界面如实显示"无法校验（原因）"。
  * @param deps - handler 依赖（探测能力可选）。
  * @param refresh - 是否绕开缓存。
- * @returns 一次探测 + 逐卡片结论。
+ * @returns 一次探测结果。
  */
-async function liveCatalog(deps: WorkbenchRpcDeps, refresh: boolean): Promise<ModelCatalogLive> {
+async function probeModelCatalog(deps: WorkbenchRpcDeps, refresh: boolean): Promise<ModelRegistryProbe> {
   const cached = modelProbeCache.get(deps)
   const now = Date.now()
   let probe: ModelRegistryProbe
@@ -904,7 +919,7 @@ async function liveCatalog(deps: WorkbenchRpcDeps, refresh: boolean): Promise<Mo
     probe = await deps.probeModels()
   }
   modelProbeCache.set(deps, { at: now, probe })
-  return { probe, targets: compareCardsAgainstRegistry(modelCards(), probe) }
+  return probe
 }
 
 /** 拆段请求的输出上限：一段 2–3 句提示词，40 段也远低于该预算。 */
@@ -2678,6 +2693,10 @@ const PROMPT_EXTRACT_MAX_TOKENS = 4096
 
 /** 一段视频最多交给模型多少帧：足够看出走位/转场，又不至于撑爆视觉请求。 */
 const MAX_EXTRACT_VIDEO_FRAMES = 6
+/** 深度逆向模式多给几帧：要和 rea-video 的逐镜取证对齐。 */
+const MAX_DEEP_EXTRACT_VIDEO_FRAMES = 12
+/** 深度逆向比普通提取多留输出预算（报告 + 逐镜提示词）。 */
+const PROMPT_EXTRACT_DEEP_MAX_TOKENS = 8192
 
 /** 没给提取要点时使用的中性口径。 */
 const PROMPT_EXTRACT_DEFAULT_POINTS = '提取可直接用于生图或生视频的中文提示词：主体、风格、材质与光线、构图与镜头细节。'
@@ -2723,9 +2742,9 @@ interface ExtractFrameBatch {
 }
 
 /** 视频时长 → 均匀抽样的时间点（秒）；时长未知时单独一帧且不带时间。 */
-function sampleVideoFrameTimes(durationSec: number): number[] {
+function sampleVideoFrameTimes(durationSec: number, maxFrames = MAX_EXTRACT_VIDEO_FRAMES): number[] {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return []
-  const count = Math.min(MAX_EXTRACT_VIDEO_FRAMES, Math.max(1, Math.round(durationSec)))
+  const count = Math.min(maxFrames, Math.max(1, Math.round(durationSec)))
   return Array.from({ length: count }, (_, index) => {
     const midpoint = durationSec * (index + 0.5) / count
     return Math.round(Math.min(midpoint, Math.max(0, durationSec - 0.05)) * 100) / 100
@@ -2775,7 +2794,7 @@ async function extractVideoFrame(
  * @returns 帧批次与可选清理动作。
  * @throws {Error} 视频引用但宿主没有可用的 ffmpeg，或取帧失败时。
  */
-async function readExtractFrames(path: string, signal?: AbortSignal): Promise<ExtractFrameBatch> {
+async function readExtractFrames(path: string, signal?: AbortSignal, maxFrames = MAX_EXTRACT_VIDEO_FRAMES): Promise<ExtractFrameBatch> {
   if (!VIDEO_EXTENSIONS.has(extname(path).toLowerCase())) {
     const contentType = IMAGE_CONTENT_TYPES[extname(path).toLowerCase()] ?? 'image/png'
     return {
@@ -2790,7 +2809,7 @@ async function readExtractFrames(path: string, signal?: AbortSignal): Promise<Ex
   }
   const spec = await probeMediaSpec(ffmpeg, path)
   const durationSec = spec?.durationMs === undefined ? undefined : spec.durationMs / 1000
-  const times = durationSec === undefined ? [] : sampleVideoFrameTimes(durationSec)
+  const times = durationSec === undefined ? [] : sampleVideoFrameTimes(durationSec, maxFrames)
   const dir = await mkdtemp(join(tmpdir(), 'dsh-image-video-extract-'))
   try {
     const frames: ExtractFrame[] = []
@@ -2830,17 +2849,63 @@ async function extractPromptByPath(
   deps: WorkbenchRpcDeps,
   payload: unknown,
   signal?: AbortSignal,
-): Promise<{ text: string; warnings?: readonly string[] }> {
-  const path = text(payload, 'path')
+): Promise<{ text: string; warnings?: readonly string[]; sourcePath?: string }> {
+  const rawPath = optionalText(payload, 'path')?.trim() ?? ''
+  const sourceUrl = optionalText(payload, 'url')?.trim() ?? ''
+  if (rawPath === '' && sourceUrl === '') throw new Error('提示词提取缺少 path 或 url')
+  if (rawPath !== '' && sourceUrl !== '') throw new Error('提示词提取的 path 与 url 只能二选一')
+  let path = rawPath
+  let sourcePath: string | undefined
+  if (sourceUrl !== '') {
+    const downloaded = await downloadVideoFromUrl({
+      url: sourceUrl,
+      outputsDir: deps.outputsDir,
+      ...deps.videoDownloader === undefined ? {} : { options: deps.videoDownloader },
+      ...signal === undefined ? {} : { signal },
+    })
+    path = downloaded.path
+    sourcePath = downloaded.path
+  }
   // 原来绕过 resolver 直连 get()：禁用 / kind 不符的技能也会进提示词，未知 id 直接抛错。
   const skill = await resolveEndpointSkills(deps, payload, 'reverse')
   const skillPrompt = skill.prompt
   const points = optionalText(payload, 'instructions')?.trim()
+  const deepRequested = field(payload, 'reaVideo') === true
+  const isVideo = VIDEO_EXTENSIONS.has(extname(path).toLowerCase())
+  const deepMode = deepRequested && isVideo
   const guidance = [skillPrompt?.trim(), points === undefined || points === '' ? undefined : points]
     .filter((part): part is string => part !== undefined && part !== '')
     .join('\n\n')
+
+  // 深度逆向：先在本地跑 rea-video 做确定性取证；CLI 缺失/失败绝不阻断，
+  // 退回文本模型按同口径分析，并在结果里如实说明。
+  let cliArtifact: Awaited<ReturnType<typeof runReaVideoDecompose>> | undefined
+  let deepWarning = ''
+  if (deepMode && deps.reaVideo !== undefined) {
+    try {
+      cliArtifact = await runReaVideoDecompose({
+        videoPath: path,
+        outputsDir: deps.outputsDir,
+        options: deps.reaVideo,
+        ...signal === undefined ? {} : { signal },
+      })
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      if (error instanceof ReaVideoUnavailableError) {
+        deepWarning = `未找到 rea-video CLI（${error.message}）；以下由文本模型按同口径分析。安装：https://github.com/JuneYaooo/rea-video`
+      } else if (error instanceof ReaVideoRunError) {
+        deepWarning = `rea-video CLI 取证失败（${error.message}）；以下回退到文本模型分析。`
+      } else {
+        deepWarning = `rea-video CLI 取证失败（${error instanceof Error ? error.message : String(error)}）；以下回退到文本模型分析。`
+      }
+    }
+  } else if (deepMode) {
+    deepWarning = '未启用 rea-video 本地 CLI：以下由文本模型按同口径分析。'
+  }
+  const evidence = cliArtifact === undefined ? '' : reaVideoEvidenceText(cliArtifact)
+
   const choice = optionalModelChoice(payload)
-  if (choice === undefined) {
+  if (!deepMode && choice === undefined) {
     const vision = (deps as unknown as { generate?: { vision?: GenerationTool } }).generate?.vision
     if (vision === undefined) {
       throw new Error('提示词提取需要模型：请选择文本模型，或让宿主注入 vision 适配器')
@@ -2852,17 +2917,60 @@ async function extractPromptByPath(
     )
     const outcome = extractOutcome(value)
     if (outcome.outputPath === undefined) throw new Error('视觉模型没有返回提示词结果')
-    return { text: outcome.outputPath, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
+    return {
+      text: outcome.outputPath,
+      ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings },
+      ...sourcePath === undefined ? {} : { sourcePath },
+    }
   }
   const llm = deps.llm
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法提取提示词')
+  const effectiveChoice = deepMode ? choice ?? await pickDefaultTextModel(llm) : choice
+  if (effectiveChoice === undefined) {
+    throw new Error('深度逆向需要可用的文本模型：请先选择文本模型，或配置一个可用的文本模型服务')
+  }
   const attachments = deps.attachments
   if (attachments === undefined) throw new Error('当前宿主未提供附件服务，无法把引用画面交给文本模型')
-  const batch = await readExtractFrames(path, signal)
+  // 深度模式且 CLI 给了逐镜联系表时，直接用它们做视觉证据（比均匀 12 帧更贴镜头）；
+  // 没装 CLI 或没有联系表时，退回均匀抽帧。
+  const shotSheets = deepMode && cliArtifact !== undefined && cliArtifact.shotImages.length > 0
+    ? cliArtifact.shotImages
+    : undefined
+  const batch: ExtractFrameBatch = shotSheets === undefined
+    ? await readExtractFrames(
+        path,
+        signal,
+        deepMode ? MAX_DEEP_EXTRACT_VIDEO_FRAMES : MAX_EXTRACT_VIDEO_FRAMES,
+      )
+    : {
+        frames: shotSheets.map(image => ({
+          data: image.data,
+          contentType: 'image/jpeg',
+          name: `rea-video 镜头 #${image.index} 联系表`,
+        })),
+        isVideo: true,
+      }
   try {
-    const instruction = guidance === '' ? PROMPT_EXTRACT_DEFAULT_POINTS : guidance
+    const instruction = deepMode
+      ? [
+          '【本次任务：rea-video 深度逆向】',
+          '请结合下面抽取的帧和（如有）rea-video 工具取证，按系统要求的 Markdown 报告结构输出。',
+          points === undefined || points === ''
+            ? ''
+            : `\n【用户补充的提取要点】\n${points}`,
+          cliArtifact === undefined
+            ? '\n【rea-video 工具取证】未安装或未取得 CLI 结果；请只根据画面帧分析，声音/包装等没有证据的项写无法确认。'
+            : `\n【rea-video 工具取证（确定性，优先于模型猜测）】\n${evidence}`,
+        ].filter(part => part !== '').join('\n')
+      : guidance === '' ? PROMPT_EXTRACT_DEFAULT_POINTS : guidance
     const content: ContentBlock[] = []
-    if (batch.isVideo) {
+    if (shotSheets !== undefined) {
+      const labels = shotSheets.map(image => `#${image.index}`).join('、')
+      content.push({
+        type: 'text',
+        text: `${instruction}\n\n下面是 rea-video 的逐镜联系表（本批包含镜头 ${labels}）；每张是单个镜头的联系表，请与工具取证里的镜头号对应；其余镜头按工具取证的时间线文本分析。`,
+      })
+    } else if (batch.isVideo) {
       const duration = batch.durationSec === undefined ? '' : `（约 ${formatFrameTime(batch.durationSec)} 秒）`
       const labels = batch.frames
         .map((frame, index) => frame.atSec === undefined
@@ -2871,20 +2979,27 @@ async function extractPromptByPath(
         .join('、')
       content.push({
         type: 'text',
-        text: `${instruction}\n\n参考视频${duration}按时间顺序抽取了 ${batch.frames.length} 帧：${labels}。只使用这些帧观察到的信息；帧与帧之间没有给出的中间过程不要凭空补写。`,
+        text: `${instruction}\n\n参考视频${duration}按时间顺序抽取了 ${batch.frames.length} 帧：${labels}。只使用这些帧观察到的信息；帧与帧之间没有给出的中间过程不要凭空补写。`
+          + (deepMode ? '这些帧用于视觉复核；逐镜切点与确定性证据以 rea-video 工具取证为准。' : ''),
       })
     } else {
       content.push({ type: 'text', text: instruction })
     }
     for (const [index, frame] of batch.frames.entries()) {
       const ref = await saveImageAttachment(attachments, frame.data, frame.contentType, frame.name)
-      if (frame.atSec !== undefined) {
+      if (shotSheets !== undefined) {
+        content.push({ type: 'text', text: frame.name })
+      } else if (frame.atSec !== undefined) {
         content.push({ type: 'text', text: `第 ${index + 1} 帧 · ${formatFrameTime(frame.atSec)} 秒` })
       }
       content.push({ type: 'image', attachment: ref })
     }
     const prepared = await llm.prepareCall(
-      { provider: choice.provider, model: choice.model, maxTokens: PROMPT_EXTRACT_MAX_TOKENS },
+      {
+        provider: effectiveChoice.provider,
+        model: effectiveChoice.model,
+        maxTokens: deepMode ? PROMPT_EXTRACT_DEEP_MAX_TOKENS : PROMPT_EXTRACT_MAX_TOKENS,
+      },
       signal,
     )
     const options: GenerateOptions = {
@@ -2893,7 +3008,7 @@ async function extractPromptByPath(
         content,
         source: { kind: 'user' },
       })],
-      system: PROMPT_EXTRACT_SYSTEM,
+      system: deepMode ? REA_VIDEO_DEEP_SYSTEM : PROMPT_EXTRACT_SYSTEM,
       ...signal === undefined ? {} : { signal },
     }
     const assembler = new BlockAssembler()
@@ -2904,7 +3019,24 @@ async function extractPromptByPath(
       .join('')
       .trim()
     if (raw === '') throw new Error('模型没有返回提示词结果')
-    return { text: raw, ...skill.warnings.length === 0 ? {} : { warnings: skill.warnings } }
+    const warnings = [
+      ...skill.warnings,
+      ...deepWarning === '' ? [] : [deepWarning],
+    ]
+    if (!deepMode) {
+      return { text: raw, ...warnings.length === 0 ? {} : { warnings }, ...sourcePath === undefined ? {} : { sourcePath } }
+    }
+    let result = raw
+    if (deepWarning !== '') result = `${deepWarning}\n\n${result}`
+    if (cliArtifact !== undefined) {
+      const sections: string[] = []
+      if (cliArtifact.summary.trim() !== '') {
+        sections.push(`### rea-video 工具取证摘要\n${cliArtifact.summary.trim()}`)
+      }
+      sections.push(`完整报告：[report.html](${reaVideoReportLink(cliArtifact)})`)
+      result = `${result}\n\n---\n\n${sections.join('\n\n')}`
+    }
+    return { text: result, ...warnings.length === 0 ? {} : { warnings }, ...sourcePath === undefined ? {} : { sourcePath } }
   } finally {
     await batch.cleanup?.()
   }
@@ -3314,7 +3446,6 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         return { projectId: target.id, projectName: target.name, asset: attached.asset, created: attached.created }
       }
       // 放进时间轴：用该项目最近的时间轴；没有就建一条三轨的
-      const stamp = Date.now().toString(36)
       const timelines = await deps.store.listTimelines(target.id)
       const existing = timelines[0]
       const base = existing ?? await deps.store.saveTimeline({
@@ -3338,7 +3469,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const tracks = base.tracks.map(track => {
         if (track.kind !== 'video') return { ...track, clips: [...track.clips] }
         const end = track.clips.reduce((longest, clip) => Math.max(longest, clip.startMs + clip.durationMs), 0)
-        clipId = `clip-${stamp}-quick`
+        clipId = newWorkbenchId('clip')
         return { ...track, clips: [...track.clips, { id: clipId, assetPath: attached.asset.path, startMs: end, durationMs }] }
       })
       const saved = await deps.store.saveTimeline({
@@ -4688,16 +4819,25 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     }
     // ---- `B-6`：模型能力卡 + 提示词风险校验 -------------------------------------------
     case 'models/catalog': {
-      const cards = modelCards()
       // `refresh`：界面刷新按钮要求现场重探服务商目录，而不是再读一遍静态清单
       const refresh = (payload as { refresh?: unknown } | undefined)?.refresh === true
+      const probe = await probeModelCatalog(deps, refresh)
+      // 卡片清单跟着服务商目录走：目录里有的生图/生视频模型才给卡，
+      // 目录里新增、未登记能力的模型自动补最小卡；目录里没有的旧卡不再展示。
+      const cards = cardsForProviderCatalog(probe)
       return {
         cards,
         consistencyIssues: catalogConsistencyIssues(),
         generatedAt: new Date().toISOString(),
         // 「不选模型会用哪个」：宿主解析好再下发，界面直接显示默认模型名
         ...deps.defaultModels === undefined ? {} : { defaults: deps.defaultModels() },
-        live: await liveCatalog(deps, refresh),
+        live: {
+          probe,
+          // 只对实际下发的卡片算结论；探测失败时 cards 退回静态清单，结论全部 unknown
+          targets: compareCardsAgainstRegistry(cards, probe),
+          // 目录原样返回（含文本/语音等），模型详情顶部据此展示“服务商到底返回了什么”
+          models: providerModelsFromIds(probe.ok ? probe.ids : []),
+        },
       }
     }
     // 默认值编辑器的白名单：编辑器打开时现取一次，避免只靠 health 那次快照
@@ -5567,7 +5707,7 @@ function refInput(payload: unknown): EpisodeRefInput {
 
 /** Read the optional fields shared by segment create and update. */
 function segmentInput(payload: unknown): SegmentInput {
-  const keys = ['promptText', 'sceneHeading', 'charactersPresent', 'durationSec', 'order', 'imageModel', 'videoModel', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
+  const keys = ['promptText', 'sceneHeading', 'charactersPresent', 'durationSec', 'order', 'imageModel', 'videoModel', 'videoResolution', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
   const input: Record<string, unknown> = {}
   for (const key of keys) {
     const value = field(payload, key)

@@ -228,7 +228,7 @@ export interface WorkbenchUiState {
 const INITIAL: WorkbenchUiState = {
   mode: 'quick',
   quickTab: 'produce',
-  createTab: 'image',
+  createTab: 'video',
   scriptTab: 'split',
   dockOpen: true,
   activeId: undefined,

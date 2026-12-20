@@ -85,4 +85,36 @@ describe('生视频分辨率下拉（L1）', () => {
     await waitFor(() => { expect(generateSpy).toHaveBeenCalledTimes(1) })
     expect((generateSpy.mock.calls[0]![0] as { resolution?: string }).resolution).toBeUndefined()
   })
+
+  it('HappyWan 默认 720P，提供 480P/720P/1080P 三档', async () => {
+    const { view } = renderVideo({ modelDefaultVideo: 'happywan' })
+    await openCreateTab(view, 'video')
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-generate-resolution]')).toBeTruthy()
+    })
+    const select = view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement
+    expect([...select.options].map(option => option.value)).toEqual(['', '480P', '720P', '1080P'])
+    expect(select.options[0]!.textContent).toContain('720P')
+  })
+
+  it('切换视频模型时清掉新模型不支持的分辨率', async () => {
+    const { view } = renderVideo()
+    await openCreateTab(view, 'video')
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-generate-resolution]')).toBeTruthy()
+    })
+    fireEvent.change(view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement, { target: { value: '2K' } })
+    const model = view.container.querySelector('[data-generate-model="video"]') as HTMLSelectElement
+    await waitFor(() => { expect(model.options.length).toBeGreaterThan(1) })
+    fireEvent.change(model, { target: { value: 'm1' } })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-generate-resolution]')).toBeNull()
+    })
+    fireEvent.change(model, { target: { value: '' } })
+    await waitFor(() => {
+      const select = view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement | null
+      expect(select).not.toBeNull()
+      expect(select!.value).toBe('')
+    })
+  })
 })

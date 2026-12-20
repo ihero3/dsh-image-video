@@ -291,7 +291,7 @@ describe('generate_video 参数与编排', () => {
     media.resolveVideoMedia.mockResolvedValue([{ type: 'first_frame', url: 'data:image/png;base64,A' }])
     const frames = [{ image: '/out/a.png', type: 'first_frame' }]
     await tool.execute({ prompt: '多帧', media: frames }, exec)
-    expect(adapters.threevideo.submitVideo.mock.calls[0]![0].model).toBe('MiniMax-H3')
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0].model).toBe('happywan')
     await expect(tool.execute({ prompt: '多帧', model: 'wan2.5-t2v', media: frames }, exec)).rejects.toThrow('不支持多关键帧')
   })
 

@@ -1614,6 +1614,7 @@ background:var(--iv-panel-3);cursor:pointer}
   border:0;background:none;color:inherit;text-align:left;cursor:pointer}
 .iv-studio-ref-preview:hover .iv-ellipsis{color:var(--iv-acc-text)}
 .iv-studio-ref-preview:focus-visible{outline:2px solid var(--iv-acc);outline-offset:2px}
+.iv-studio-url-link{text-decoration:none}
 /* 缩略图：自动命名的文件单看名字分不出来，选择器里直接给画面 */
 .iv-ref-picker-thumb{width:64px;height:44px;object-fit:contain;border-radius:var(--iv-r-xs);background:var(--iv-panel-3);flex:none;display:block}
 /* 面板内的通用图片规则会覆盖上面这行，这里按同层级写回固定尺寸（首图不能糊成整行宽） */

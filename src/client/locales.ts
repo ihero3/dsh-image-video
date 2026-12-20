@@ -237,7 +237,6 @@ export type WorkbenchLocaleKey =
   | 'roleCardPromptAddLibrarySaved'
   | 'roleCardImportLibrary'
   | 'roleCardImportLibraryHint'
-  | 'roleCardImportLibraryEmpty'
   | 'modulePipeline'
   | 'moduleEpisode'
   | 'moduleEpisodeDesc'
@@ -255,15 +254,10 @@ export type WorkbenchLocaleKey =
   | 'scriptStepAllDone'
   | 'scriptTextModel'
   | 'scriptTextModelEmpty'
-  | 'scriptImageModel'
-  | 'scriptVideoModel'
   | 'scriptDirectorSkill'
-  | 'scriptFollowDefault'
   | 'scriptSplit'
   | 'scriptSplitting'
   | 'scriptSplitHint'
-  | 'scriptSplitMode'
-  | 'scriptSplitModeModel'
   | 'episodeScriptJump'
   | 'episodeScriptAll'
   | 'scriptSplitNeedsModel'
@@ -762,9 +756,6 @@ export type WorkbenchLocaleKey =
   | 'segmentSkillLabel'
   | 'segmentTextModel'
   | 'segmentVideoTooLong'
-  | 'segmentSkillDefault'
-  | 'segmentSkillHint'
-  | 'segmentSkillMissing'
   | 'skillsPaneTitle'
   | 'skillsPaneDesc'
   | 'skillKindDirector'
@@ -903,10 +894,7 @@ export type WorkbenchLocaleKey =
   | 'timelineExportCancelHint'
   | 'voiceCloneNeedsSample'
   | 'episodeResourceNoPreview'
-  | 'studioTitle'
-  | 'studioDesc'
   | 'studioSkillLabel'
-  | 'studioSkillDefault'
   | 'studioSources'
   | 'studioSourcesHint'
   | 'studioSourcesEmpty'
@@ -915,30 +903,22 @@ export type WorkbenchLocaleKey =
   | 'studioSourceOutput'
   | 'studioSourceLimit'
   | 'studioAddSource'
+  | 'studioAddUrl'
+  | 'studioUrlLabel'
+  | 'studioUrlPlaceholder'
+  | 'studioUrlHint'
+  | 'studioUrlInvalid'
+  | 'studioUrlDuplicate'
   | 'studioRulesLabel'
   | 'studioRulesPlaceholder'
+  | 'studioReaVideo'
+  | 'studioReaVideoHint'
   | 'studioModelLabel'
   | 'studioModelEmpty'
   | 'studioExtractAction'
   | 'studioExtracting'
   | 'studioExtracted'
   | 'studioExtractFailed'
-  | 'studioClearSources'
-  | 'studioNameLabel'
-  | 'studioNamePlaceholder'
-  | 'studioDraftNameSuffix'
-  | 'studioDraftLabel'
-  | 'studioDraftPlaceholder'
-  | 'studioSaveAction'
-  | 'studioSaved'
-  | 'studioSaveFailed'
-  | 'studioApply'
-  | 'studioPromptLibrary'
-  | 'studioPromptEmpty'
-  | 'studioRemovePrompt'
-  | 'studioStoryboard'
-  | 'studioStoryboardEmpty'
-  | 'studioShotApply'
   | 'studioNoEpisode'
   | 'studioLoadFailed'
   | 'studioExtractCancelled'
@@ -946,21 +926,8 @@ export type WorkbenchLocaleKey =
   | 'studioExtractPartial'
   | 'studioExtractCancel'
   | 'studioExtractingProgress'
-  | 'studioRestoreDraft'
-  | 'studioDraftCount'
-  | 'studioCopyDraft'
   | 'studioCopied'
   | 'studioCopyFailed'
-  | 'studioClearDraft'
-  | 'studioClearConfirm'
-  | 'studioSegments'
-  | 'studioSegmentDrop'
-  | 'studioRestored'
-  | 'studioRemoved'
-  | 'studioUndoRemove'
-  | 'studioPromptLoad'
-  | 'studioPromptCount'
-  | 'studioAddLibrary'
   | 'generatePromptAddLibrary'
   | 'promptLibraryPaneTitle'
   | 'promptLibraryDesc'
@@ -1035,7 +1002,6 @@ export type WorkbenchLocaleKey =
   | 'segmentRefCostumes'
   | 'segmentRefOthers'
   | 'segmentGenerateAllImages'
-  | 'segmentGenerateAllVideos'
   | 'segmentGenerateAllImagesDone'
   | 'segmentGenerateAllVideosDone'
   | 'segmentRemove'
@@ -1097,9 +1063,6 @@ export type WorkbenchLocaleKey =
   | 'previewSentReference'
   | 'previewSentLastFrame'
   | 'previewSentReferenceVideo'
-  | 'storyboardToPipeline'
-  | 'storyboardToPipelineHint'
-  | 'storyboardSentToPipeline'
   | 'storyboardNeedsShotsForPipeline'
   | 'taskErrorShow'
   | 'taskErrorHide'
@@ -1285,14 +1248,10 @@ export type WorkbenchLocaleKey =
   | 'integritySummary'
   | 'integrityHint'
   // ---- F2 多参考图选择器 ----
-  | 'generateRefsLabel'
   | 'generateRefsPreviewHint'
   // ---- 生成方式标签页（生图 / 生视频）与参考图选择 ----
   | 'createTabImage'
   | 'createTabVideo'
-  | 'generateRefsModeHint'
-  | 'generateRefsPick'
-  | 'generateRefsDragHint'
   | 'refPickerSearch'
   | 'refPickerAssets'
   | 'refPickerResources'
@@ -1300,25 +1259,10 @@ export type WorkbenchLocaleKey =
   | 'refPickerAdded'
   | 'videoFirstFrame'
   | 'videoFirstFramePick'
-  | 'pipelineToCanvas'
-  | 'pipelineToCanvasHint'
-  | 'pipelineInlineRun'
-  | 'pipelineInlineRunHint'
-  | 'pipelineInlineVideoFailed'
-  | 'pipelineInlineVideoCancelled'
-  | 'pipelineInlineVideoTimeout'
-  | 'pipelineInlineVideoNoOutput'
-  | 'pipelineShotDuration'
-  | 'pipelineShotEditable'
   | 'modelDetails'
   | 'defaultsFollow'
   | 'defaultSeriesName'
-  | 'generateRefsAdd'
   | 'generateRefsFull'
-  | 'generateRefsMoveUp'
-  | 'generateRefsMoveDown'
-  | 'generateRefsBase'
-  | 'generateRefsStyle'
   // ---- F3 生成进度 ----
   | 'generateElapsed'
   | 'generateProgress'
@@ -1409,16 +1353,11 @@ export type WorkbenchLocaleKey =
   | 'segReplay'
   | 'segTotal'
   | 'segJump'
-  | 'pipelineTitle'
   | 'pipelineScriptLabel'
   | 'seriesScriptLabel'
   | 'pipelineScriptPlaceholder'
   | 'pipelineShots'
   | 'pipelineDuration'
-  | 'pipelineRunning'
-  | 'pipelineStarted'
-  | 'pipelineCompose'
-  | 'pipelineComposed'
   | 'pipelinePlanEpisodes'
   | 'pipelinePlanSegments'
   | 'pipelinePlanShots'
@@ -1428,14 +1367,11 @@ export type WorkbenchLocaleKey =
   | 'pipelineAutoCountsHint'
   | 'pipelineSummaryCount'
   | 'pipelineGenerate'
-  | 'pipelineBatchGenerate'
   | 'pipelineBatchProgress'
   | 'pipelineBatchFailure'
   | 'pipelineBatchReview'
   | 'pipelineGeneratingScript'
   | 'pipelineGenerateNeedsSource'
-  | 'pipelineShotsCount'
-  | 'pipelineWarnings'
   | 'pipelineNeedsProject'
   | 'pipelinePlanOpen'
   | 'pipelinePlanHint'
@@ -1463,26 +1399,14 @@ export type WorkbenchLocaleKey =
   | 'pipelinePlanDeliverMissing'
   | 'pipelinePlanDelivered'
   | 'pipelinePlanNoScript'
-  | 'pipelineMissingTitle'
-  | 'pipelineMissingHint'
-  | 'pipelineMissingNone'
-  | 'pipelineRegisterRole'
-  | 'pipelineRegisterScene'
-  | 'pipelineRegisterProp'
   | 'voiceTitle'
-  | 'voiceHint'
   | 'voicePlan'
-  | 'voicePlanning'
   | 'voiceLines'
   | 'voiceChars'
   | 'voiceEstimate'
-  | 'voiceGenerate'
   | 'voiceNotReady'
   | 'voiceVoice'
   | 'voiceDefaultVoice'
-  | 'voiceSynthesizing'
-  | 'voiceSynthesized'
-  | 'voiceSynthesizePartial'
   | 'voiceDurationHint'
   | 'dubLinesTitle'
   | 'dubLinesHint'
@@ -1521,33 +1445,15 @@ export type WorkbenchLocaleKey =
   | 'voiceCloneDone'
   | 'voiceClonePickFile'
   | 'voiceCloneFilePicked'
-  | 'storyboardTitle'
-  | 'storyboardHint'
-  | 'storyboardScriptLabel'
   | 'storyboardScriptPlaceholder'
-  | 'storyboardCountLabel'
-  | 'storyboardPlan'
   | 'storyboardPlanning'
-  | 'storyboardEmpty'
-  | 'storyboardShotsCount'
-  | 'storyboardReferenced'
   | 'storyboardNeedsScript'
   | 'storyboardNeedsProject'
   | 'storyboardPlanFailed'
   | 'storyboardPlanDone'
   | 'storyboardAddShot'
   | 'storyboardRemoveShot'
-  | 'storyboardShotLabel'
-  | 'storyboardCharactersLabel'
-  | 'storyboardCharactersEmpty'
-  | 'storyboardSceneLabel'
   | 'storyboardImagePromptLabel'
-  | 'storyboardVideoPromptLabel'
-  | 'storyboardToGenerate'
-  | 'storyboardToCanvas'
-  | 'storyboardSentGenerate'
-  | 'storyboardSentCanvas'
-  | 'storyboardToCanvasFailed'
   | 'storyboardEmptyPrompt'
   | 'paneExports'
   | 'exportsHint'
@@ -1608,29 +1514,7 @@ export type WorkbenchLocaleKey =
   | 'pipelineImportFailed'
   | 'pipelineSkill'
   | 'pipelineSkillHint'
-  | 'pipelineSkillNone'
   | 'pipelineSkillMissing'
-  | 'pipelineInlineImage'
-  | 'pipelineInlineImageHint'
-  | 'pipelineInlineImageAria'
-  | 'pipelineInlineRunAria'
-  | 'pipelineInlineProgress'
-  | 'pipelineShotImage'
-  | 'pipelineExport'
-  | 'pipelineSaveEpisode'
-  | 'pipelineSavedEpisode'
-  | 'pipelineSaveNeedsEpisode'
-  | 'pipelineReplanShot'
-  | 'pipelineReplanNoModel'
-  | 'pipelineAddShot'
-  | 'pipelineShotGenerate'
-  | 'pipelineShotToCanvas'
-  | 'pipelineSourceModel'
-  | 'pipelineSourceRules'
-  | 'pipelineEntitiesTitle'
-  | 'pipelineEntitiesEmpty'
-  | 'pipelineCancel'
-  | 'pipelineCancelled'
   // ---- B-3 融合生图参数化（姿态 / 镜头 / 风格 / 场景裁剪） ----
   | 'fusionPoseLabel'
   | 'fusionPoseNone'
@@ -1683,6 +1567,7 @@ export type WorkbenchLocaleKey =
   | 'modelCardsDrift'
   | 'modelCardsTextModels'
   | 'modelCardsTextModelsEmpty'
+  | 'modelCardsProviderModels'
   | 'modelCardsTextFailures'
   | 'modelCardsVoiceModels'
   | 'modelCardsVoiceReady'
@@ -1692,6 +1577,9 @@ export type WorkbenchLocaleKey =
   | 'modelCardsVoiceFailed'
   | 'modelCardKindsImage'
   | 'modelCardKindsVideo'
+  | 'modelCardKindsText'
+  | 'modelCardKindsAudio'
+  | 'modelCardKindsOther'
   | 'modelCardDuration'
   | 'modelCardDurationCustom'
   | 'modelCardDurationFixed'
@@ -1708,6 +1596,8 @@ export type WorkbenchLocaleKey =
   | 'defaultsOptionsMissing'
   | 'defaultsOptionsLoading'
   | 'modelCardUnverified'
+  | 'modelCardUnregistered'
+  | 'modelCardUnregisteredHint'
   | 'modelFeatureOn'
   | 'modelFeatureOff'
   | 'modelCardImageToVideo'
@@ -1716,13 +1606,6 @@ export type WorkbenchLocaleKey =
   | 'modelCardReferenceVideo'
   | 'modelCardAudio'
   | 'modelCardTips'
-  | 'promptRiskTitle'
-  | 'promptRiskChecking'
-  | 'promptRiskOk'
-  | 'promptRiskWarn'
-  | 'promptRiskBlock'
-  | 'promptRiskBlocked'
-  | 'promptRiskFailed'
   // ---- B-7 资源分类 + 重绘计划 ----
   | 'resourceFoldersTitle'
   | 'resourceFolderAll'
@@ -1737,11 +1620,6 @@ export type WorkbenchLocaleKey =
   | 'redrawPlanApplied'
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   | 'pipelineManualPick'
-  | 'pipelineManualPickHint'
-  | 'pipelineManualPickClear'
-  | 'pipelineManualPickCount'
-  | 'pipelineMatchedTitle'
-  | 'pipelineMatchedItem'
   // ---- 剧本生成：四个分区共享输入 + 角色提取 / 角色卡片 ----
   | 'scriptSharedInputTitle'
   | 'scriptSharedInputDesc'
@@ -1759,31 +1637,11 @@ export type WorkbenchLocaleKey =
   | 'roleFieldTwist'
   | 'roleCardSetupSaved'
   | 'roleCardApplyDefault'
-  | 'roleCardGenerate'
   | 'roleCardGenerating'
   | 'roleCardPreview'
   | 'roleCardGenerated'
   | 'roleCardNeedsProject'
-  | 'roleViewsTitle'
-  | 'roleViewFront'
-  | 'roleViewSide'
-  | 'roleViewBack'
-  | 'roleViewsBatchGenerate'
-  | 'roleViewsBatchGenerating'
-  | 'roleViewsBatchHint'
-  | 'roleViewsBatchDone'
-  | 'roleViewsBatchPartial'
-  | 'roleViewsBatchFailed'
-  | 'roleViewPromptFront'
-  | 'roleViewPromptSide'
-  | 'roleViewPromptBack'
   | 'rolePrimaryView'
-  | 'roleTagOutfit'
-  | 'roleTagExpression'
-  | 'roleTagAge'
-  | 'roleConsistencyOk'
-  | 'roleConsistencyMissingView'
-  | 'roleConsistencyNoReference'
   | 'autoLinkSuggestions'
   | 'autoLinkNoReference'
   | 'autoLinkAmbiguous'
@@ -1805,7 +1663,6 @@ export type WorkbenchLocaleKey =
   | 'clipInspectorAdvanced'
   | 'segmentAdvanced'
   | 'segmentShotUnit'
-  | 'segmentSummary'
   | 'scriptSettings'
   | 'episodeMore'
   | 'episodeSyncConfirmTitle'
@@ -1823,10 +1680,8 @@ export type WorkbenchLocaleKey =
   | 'demoBannerDismiss'
   | 'demoBannerRestore'
   | 'helpDemoTitle'
-  | 'pipelineGenerateElapsed'
   | 'pipelineGenerateCancel'
   | 'pipelineGenerateCancelled'
-  | 'pipelineEnrichFailed'
   | 'shotViewCard'
   | 'shotViewTable'
   | 'shotFieldShotSize'
@@ -1857,10 +1712,6 @@ export type WorkbenchLocaleKey =
   | 'shotCopyDone'
   | 'shotCopyFailed'
   | 'shotTableActions'
-  | 'shotReplan'
-  | 'shotReplanning'
-  | 'shotReplanDone'
-  | 'shotReplanFailed'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -1870,16 +1721,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   tabTitle: 'Three Video workbench',
   guideDescription: 'Series, media assets and generation tasks for image and video work.',
   sectionProject: 'Series',
-  pipelineTitle: 'One-click film: script → shots → image → video',
   pipelineScriptLabel: 'Episode idea',
   seriesScriptLabel: 'Series script',
   pipelineScriptPlaceholder: 'Rainy street at night — paste a full script, or just a one-line idea and let the model expand it.',
   pipelineShots: 'Shots',
   pipelineDuration: 'Seconds per shot',
-  pipelineRunning: 'Running…',
-  pipelineStarted: 'Pipeline started',
-  pipelineCompose: 'Generate shots',
-  pipelineComposed: 'Shots ready — edit them below',
   pipelinePlanEpisodes: 'Episodes',
   pipelinePlanSegments: 'Segments / episode',
   pipelinePlanShots: 'Shots / segment',
@@ -1889,14 +1735,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineAutoCountsHint: 'Auto counts are estimated from script length (or recommended by the text model when selected) — still editable afterwards',
   pipelineSummaryCount: '({value})',
   pipelineGenerate: 'Generate script',
-  pipelineBatchGenerate: 'Batch generate (episode queue)',
   pipelineBatchProgress: 'Episode {done}/{total} (failed {failed})',
   pipelineBatchFailure: 'Episode {no} failed: {error}',
   pipelineBatchReview: 'Review: {failed} episodes need attention',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
-  pipelineShotsCount: 'shots',
-  pipelineWarnings: 'Note',
   pipelineNeedsProject: 'Create or pick a series first',
   pipelinePlanOpen: 'One-line film plan',
   pipelinePlanHint: 'Describe what you want. Planning costs nothing; generation starts only after you confirm.',
@@ -1924,26 +1767,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanDeliverMissing: '{n} shot(s) had no output and were skipped',
   pipelinePlanDelivered: 'Timeline {id} · {n} clip(s)',
   pipelinePlanNoScript: 'Write a script first',
-  pipelineMissingTitle: 'Missing materials',
-  pipelineMissingHint: 'Names the script mentions but the resource library does not have yet. Strict mode refuses to run; register one and matching re-runs automatically.',
-  pipelineMissingNone: 'No missing materials detected',
-  pipelineRegisterRole: 'As role',
-  pipelineRegisterScene: 'As scene',
-  pipelineRegisterProp: 'As prop',
   voiceTitle: 'Dub (voice-over)',
-  voiceHint: 'Turn the subtitle track into a dub plan — lines, characters and estimated duration — then synthesize it to audio files under outputs/.',
   voicePlan: 'Build dub plan',
-  voicePlanning: 'Planning…',
   voiceLines: 'lines',
   voiceChars: 'chars',
   voiceEstimate: 'estimated',
-  voiceGenerate: 'Synthesize',
   voiceNotReady: 'Not available yet',
   voiceVoice: 'Voice',
   voiceDefaultVoice: 'Default voice',
-  voiceSynthesizing: 'Synthesizing…',
-  voiceSynthesized: 'Speech saved',
-  voiceSynthesizePartial: 'Synthesized {done}/{total} lines',
   voiceDurationHint: 'Duration',
   dubLinesTitle: 'Line-by-line dub',
   dubLinesHint: 'One line per shot. Each line synthesizes on its own — a failed line is marked in place and does not stop the rest.',
@@ -2173,7 +2004,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleCardPromptAddLibrarySaved: 'Added to episode prompts: {name}',
   roleCardImportLibrary: 'Import from episode prompts',
   roleCardImportLibraryHint: 'Use a saved episode prompt as this card\'s default value.',
-  roleCardImportLibraryEmpty: 'This episode has no prompts yet',
   scriptSharedInputTitle: 'Shared script input',
   scriptSharedInputDesc: 'One series script and one import list across all four tabs; saved per project, unchanged when switching episodes.',
   extractModelLabel: 'Extraction text model',
@@ -2190,31 +2020,11 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleFieldTwist: 'Twist identity',
   roleCardSetupSaved: 'Character sheet for "{name}" saved.',
   roleCardApplyDefault: 'Apply default',
-  roleCardGenerate: 'Generate character image',
   roleCardGenerating: 'Generating…',
   roleCardPreview: 'View character image',
   roleCardGenerated: 'Character "{name}" generated and saved.',
   roleCardNeedsProject: 'Pick a series and an episode before generating a character image.',
-  roleViewsTitle: 'Consistency views (front / side / back)',
-  roleViewFront: 'Front',
-  roleViewSide: 'Side',
-  roleViewBack: 'Back',
-  roleViewsBatchGenerate: 'Generate 3 views',
-  roleViewsBatchGenerating: 'Generating 3 views…',
-  roleViewsBatchHint: 'Runs front / side / back in sequence (3 billed image calls) and overwrites existing views.',
-  roleViewsBatchDone: 'Generated {n}/{total} views',
-  roleViewsBatchPartial: 'Not generated: {names}',
-  roleViewsBatchFailed: 'No view was generated: {reason}',
-  roleViewPromptFront: 'full-body front view, standing straight, eye level, same character',
-  roleViewPromptSide: 'full-body side view, standing straight, eye level, same character',
-  roleViewPromptBack: 'full-body back view, standing straight, eye level, same character',
   rolePrimaryView: 'Primary reference',
-  roleTagOutfit: 'Outfit',
-  roleTagExpression: 'Expression',
-  roleTagAge: 'Age group',
-  roleConsistencyOk: 'References complete; consistency still depends on the model.',
-  roleConsistencyMissingView: 'Missing {views}; add these views for steadier cross-shot results.',
-  roleConsistencyNoReference: 'No primary reference; generate a character image or fill the reference path.',
   autoLinkSuggestions: 'Suggested references',
   autoLinkNoReference: 'No reference image',
   autoLinkAmbiguous: 'Same name, please confirm',
@@ -2239,15 +2049,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptStepAllDone: 'All three steps are done — sync the storyboard to the canvas, or send clips to the timeline.',
   scriptTextModel: 'Text model',
   scriptTextModelEmpty: 'Not selected',
-  scriptImageModel: 'Image model',
-  scriptVideoModel: 'Video model',
   scriptDirectorSkill: 'Select segment skill',
-  scriptFollowDefault: 'Use default',
   scriptSplit: 'Start splitting',
   scriptSplitting: 'Splitting…',
   scriptSplitHint: 'Split the script into segments with rules or the selected text model',
-  scriptSplitMode: 'Split by',
-  scriptSplitModeModel: 'Text model',
   episodeScriptJump: 'Jump to segment',
   episodeScriptAll: 'All segments',
   scriptSplitNeedsModel: 'The host provides no text model, so model splitting cannot be used.',
@@ -2798,9 +2603,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentSkillLabel: 'Select segment skill',
   segmentTextModel: 'Text model for storyboard',
   segmentVideoTooLong: 'One-click video supports up to 30s per segment. Split it into shots first to generate a longer video.',
-  segmentSkillDefault: 'Default skill',
-  segmentSkillHint: 'Active director skills from the skill library; with none selected the default skill is used.',
-  segmentSkillMissing: 'Disabled skill',
   skillsPaneTitle: 'Skill libraries',
   skillsPaneDesc: 'Director: prompts to storyboards. Reverse: images/clips to prompts. Production: script to episodes and shots. Stage: per-stage skills. Cloud: published packs from threevideo.',
   skillKindDirector: 'Director library',
@@ -2939,20 +2741,25 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineExportCancelHint: 'Only available while an export is running.',
   voiceCloneNeedsSample: 'Pick a sample audio file and enter a voice name first.',
   episodeResourceNoPreview: 'No reference image yet - nothing to preview.',
-  studioTitle: 'Extract prompts',
-  studioDesc: 'Turn each reference into a prompt with your key points, then save it to this episode.',
   studioSkillLabel: 'Reverse skill',
-  studioSkillDefault: 'Default Skill',
   studioSources: 'References',
-  studioSourcesHint: 'Images and videos from the media library and the output folder; at most 8.',
-  studioSourcesEmpty: 'No references yet — add images or videos.',
-  studioSourcesMissing: 'Nothing to reference yet: generate an image or video first, or register outputs as media.',
+  studioSourcesHint: 'Local media or video URLs; at most 8.',
+  studioSourcesEmpty: 'No references yet — add images, videos, or a video URL.',
+  studioSourcesMissing: 'Nothing to reference yet: generate an image or video first, register outputs as media, or paste a video URL.',
   studioSourceAsset: 'Library',
   studioSourceOutput: 'Output',
   studioSourceLimit: 'At most {n} references',
   studioAddSource: 'Add reference',
+  studioAddUrl: 'Add URL',
+  studioUrlLabel: 'Video URL',
+  studioUrlPlaceholder: 'Paste a video URL (Douyin / Bilibili / YouTube / Xiaohongshu…)',
+  studioUrlHint: 'Resolved and downloaded by the video-downloader Skill; direct video URLs (MP4 etc.) also work. The video is saved to outputs.',
+  studioUrlInvalid: 'Enter an http(s) video URL',
+  studioUrlDuplicate: 'This URL is already added',
   studioRulesLabel: 'Extraction key points',
   studioRulesPlaceholder: 'For example: focus on character look, camera language and lighting; ignore watermarks and subtitles.',
+  studioReaVideo: 'Deep reverse (rea-video)',
+  studioReaVideoHint: 'rea-video deep reverse for videos: forensics + per-shot prompts (Markdown). Ignores the selected reverse skill. Uses the local CLI when available, otherwise the text model. First run may download models.',
   studioModelLabel: 'Text model',
   studioModelEmpty: 'Default (host vision model)',
   studioExtractAction: 'Extract prompts',
@@ -2964,21 +2771,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioExtractPartial: 'Merged {ok} result(s); {failed} reference(s) failed',
   studioExtractCancel: 'Cancel',
   studioExtractingProgress: 'Extracting {done}/{total}…',
-  studioRestoreDraft: 'Restore previous',
-  studioDraftCount: '{n} characters',
-  studioCopyDraft: 'Copy',
   studioCopied: 'Copied to clipboard',
   studioCopyFailed: 'Could not copy',
-  studioClearDraft: 'Clear draft',
-  studioClearConfirm: 'Remove all references? The draft is kept.',
-  studioSegments: 'Per-reference results ({n})',
-  studioSegmentDrop: 'Remove this segment',
-  studioRestored: 'Restored {name}',
-  studioRemoved: 'Deleted {name}',
-  studioUndoRemove: 'Undo',
-  studioPromptLoad: 'Load into draft',
-  studioPromptCount: '{n} saved',
-  studioAddLibrary: 'Save to library',
   generatePromptAddLibrary: 'Save to library',
   promptLibraryPaneTitle: 'Prompt library',
   promptLibraryDesc: 'Reusable prompts: search, filter, edit, delete, and send one to the generation box.',
@@ -3022,22 +2816,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   promptCategorySound: 'Sound',
   promptCategoryStyle: 'Style',
   promptCategoryOther: 'Other',
-  studioClearSources: 'Clear',
-  studioNameLabel: 'Prompt name',
-  studioNamePlaceholder: 'Prompt name shown in the episode library',
-  studioDraftNameSuffix: 'prompt',
-  studioDraftLabel: 'Editable prompt',
-  studioDraftPlaceholder: 'Extracted or hand-written prompt…',
-  studioSaveAction: 'Save to episode',
-  studioSaved: 'Saved {name}',
-  studioSaveFailed: 'Could not save the prompt',
-  studioApply: 'Use in production',
-  studioPromptLibrary: 'Episode prompt library',
-  studioPromptEmpty: 'No prompts saved in this episode yet',
-  studioRemovePrompt: 'Delete',
-  studioStoryboard: 'Storyboard shots',
-  studioStoryboardEmpty: 'No storyboard for this episode yet',
-  studioShotApply: 'Use shot prompt',
   studioNoEpisode: 'Create an episode first',
   studioLoadFailed: 'Could not load the prompt studio',
   shotRefAdd: 'Pick image / video for this shot',
@@ -3077,7 +2855,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentRefCostumes: 'Costumes',
   segmentRefOthers: 'Other',
   segmentGenerateAllImages: 'Generate all images',
-  segmentGenerateAllVideos: 'Generate all videos',
   segmentGenerateAllImagesDone: 'Generated {done}/{total} images.',
   segmentGenerateAllVideosDone: 'Queued {done}/{total} videos — follow the task list.',
   segmentRemove: 'Delete segment',
@@ -3139,9 +2916,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   previewSentReference: 'Added to reference images',
   previewSentLastFrame: 'Set as last frame',
   previewSentReferenceVideo: 'Set as reference video',
-  storyboardToPipeline: 'Build pipeline',
-  storyboardToPipelineHint: 'Turn the current storyboard into a script for One-click compose (no re-pasting)',
-  storyboardSentToPipeline: 'Storyboard script sent to One-click compose',
   storyboardNeedsShotsForPipeline: 'No shots yet — plan the storyboard first, then build the pipeline',
   taskErrorShow: 'Why it failed',
   taskErrorHide: 'Hide reason',
@@ -3327,13 +3101,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   integritySummary: '{total} issue(s): {dangling} dangling · {orphans} orphaned',
   integrityHint: 'Read-only: reports broken links, never repairs them.',
 
-  generateRefsLabel: 'Reference images (ordered)',
   generateRefsPreviewHint: 'Click the thumbnail or the filename to preview it',
   createTabImage: 'Image',
   createTabVideo: 'Video',
-  generateRefsModeHint: 'No reference = text-to-image; one or more = image-to-image, first is the base',
-  generateRefsPick: 'Choose reference',
-  generateRefsDragHint: 'Drag an image here from the asset library or the series resources',
   refPickerSearch: 'Search by name',
   refPickerAssets: 'Asset library',
   refPickerResources: 'Series resources',
@@ -3341,30 +3111,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   refPickerAdded: 'Added',
   videoFirstFrame: 'First frame',
   videoFirstFramePick: 'Choose first frame',
-  pipelineToCanvas: 'Build canvas',
-  pipelineToCanvasHint: 'Only lays the shots out on the canvas — nothing starts until you run it there',
-  pipelineInlineRun: 'Generate video',
-  pipelineInlineRunHint: 'Generates the videos shot by shot right here, without opening the canvas',
-  pipelineInlineImage: 'Generate images',
-  pipelineInlineImageHint: 'Generates the images shot by shot right here, without opening the canvas',
-  pipelineInlineImageAria: 'Generate images (shot by shot)',
-  pipelineInlineRunAria: 'Generate video (shot by shot)',
-  pipelineInlineProgress: 'Inline generation',
-  pipelineInlineVideoFailed: 'Shot video failed',
-  pipelineInlineVideoCancelled: 'Shot video was cancelled',
-  pipelineInlineVideoTimeout: 'Timed out waiting for the shot video',
-  pipelineInlineVideoNoOutput: 'The shot video task finished without a file',
-  pipelineShotDuration: 'Shot seconds',
-  pipelineShotEditable: 'Each shot text and seconds can be edited before generating',
   modelDetails: 'Model details',
   defaultsFollow: 'Follow default',
   defaultSeriesName: 'First series',
-  generateRefsAdd: 'Add selected asset',
   generateRefsFull: 'At most 8 reference images',
-  generateRefsMoveUp: 'Move earlier',
-  generateRefsMoveDown: 'Move later',
-  generateRefsBase: 'base',
-  generateRefsStyle: 'ref',
 
   generateElapsed: 'Generating · {sec}s',
   generateProgress: 'Generation progress',
@@ -3448,33 +3198,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segReplay: 'Replay',
   segTotal: 'total',
   segJump: 'Jump to segment',
-  storyboardTitle: 'Storyboard workshop',
-  storyboardHint: 'Paste a script, break it into shots, then edit every shot before it goes to generation or the canvas.',
-  storyboardScriptLabel: 'Script',
   storyboardScriptPlaceholder: 'Paste or write the script here — one shot per sentence group…',
-  storyboardCountLabel: 'Target shots',
-  storyboardPlan: 'Break into shots',
   storyboardPlanning: 'Breaking…',
-  storyboardEmpty: 'No shots yet — paste a script above and break it into shots.',
-  storyboardShotsCount: '{n} shots',
-  storyboardReferenced: '{n} resources referenced',
   storyboardNeedsScript: 'The script is empty — at least one sentence is needed.',
   storyboardNeedsProject: 'Create or pick a series first.',
   storyboardPlanFailed: 'Storyboard planning failed',
   storyboardPlanDone: 'Planned {n} shots.',
   storyboardAddShot: 'Add shot',
   storyboardRemoveShot: 'Remove shot',
-  storyboardShotLabel: 'Shot',
-  storyboardCharactersLabel: 'Characters',
-  storyboardCharactersEmpty: 'none detected',
-  storyboardSceneLabel: 'Scene',
   storyboardImagePromptLabel: 'Shot prompt',
-  storyboardVideoPromptLabel: 'Video prompt',
-  storyboardToGenerate: 'To generate form',
-  storyboardToCanvas: 'To canvas',
-  storyboardSentGenerate: 'Shot {n} storyboard prompt sent to the generate form.',
-  storyboardSentCanvas: 'Shot {n} storyboard prompt sent to the canvas image node.',
-  storyboardToCanvasFailed: 'Could not send to canvas',
   storyboardEmptyPrompt: 'This shot has no shot prompt yet — write one first.',
   paneExports: 'Export history',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
@@ -3573,6 +3305,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardsDrift: 'Card drifted from runtime capabilities — verify before relying on it.',
   modelCardsTextModels: 'Available text models',
   modelCardsTextModelsEmpty: 'No text models available.',
+  modelCardsProviderModels: 'Provider catalog (/v1/models)',
   modelCardsTextFailures: 'Some providers could not be listed:',
   modelCardsVoiceModels: 'Available voice models',
   modelCardsVoiceReady: 'Ready',
@@ -3582,6 +3315,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardsVoiceFailed: 'Failed to read the voice model status',
   modelCardKindsImage: 'Image',
   modelCardKindsVideo: 'Video',
+  modelCardKindsText: 'Text',
+  modelCardKindsAudio: 'Audio',
+  modelCardKindsOther: 'Other',
   modelCardDuration: 'Duration',
   modelCardDurationCustom: 'Custom',
   modelCardDurationFixed: 'Fixed',
@@ -3599,6 +3335,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   defaultsOptionsLoading: 'Loading options…',
 
   modelCardUnverified: 'Unverified',
+  modelCardUnregistered: 'Not registered',
+  modelCardUnregisteredHint: 'Listed by the provider; capability details are not registered yet. Selecting it calls the model id directly.',
   modelFeatureOn: 'Supported',
   modelFeatureOff: 'Not supported',
   modelCardImageToVideo: 'Image → video',
@@ -3607,13 +3345,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardReferenceVideo: 'Reference video',
   modelCardAudio: 'Audio',
   modelCardTips: 'Prompt tips',
-  promptRiskTitle: 'Prompt safety check',
-  promptRiskChecking: 'Checking…',
-  promptRiskOk: 'Looks safe',
-  promptRiskWarn: 'Caution',
-  promptRiskBlock: 'Blocked',
-  promptRiskBlocked: 'This prompt is blocked — it will not be submitted.',
-  promptRiskFailed: 'Safety check failed; submit at your own risk.',
 
   // ---- B-7 资源分类 + 重绘计划 ----
   resourceFoldersTitle: 'Folders',
@@ -3630,11 +3361,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   pipelineManualPick: 'Materials',
-  pipelineManualPickHint: 'Tick resources to force them into this run; leave empty to auto-match from the script.',
-  pipelineManualPickClear: 'Clear',
-  pipelineManualPickCount: '{n} picked',
-  pipelineMatchedTitle: 'Matched materials',
-  pipelineMatchedItem: '{name} · {kind}',
   exampleProject: 'Example series',
   exampleProjectDone: 'Example series created — try the Quick image template on the canvas.',
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
@@ -3652,24 +3378,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineImportFailed: 'Could not import the script file',
   pipelineSkill: 'Skill',
   pipelineSkillHint: 'Pick a skill as many times as you like — each pick adds a token to the script; delete the token to remove it',
-  pipelineSkillNone: 'No skill',
   pipelineSkillMissing: 'No director skill available — prompts use the built-in rules.',
-  pipelineExport: 'Export storyboard',
-  pipelineSaveEpisode: 'Save to this episode',
-  pipelineSavedEpisode: 'Saved {n} shots to the episode storyboard',
-  pipelineSaveNeedsEpisode: 'Pick an episode first',
-  pipelineReplanShot: 'Redo this shot',
-  pipelineReplanNoModel: 'Pick a script model to redo a single shot',
-  pipelineAddShot: 'Add shot',
-  pipelineShotGenerate: 'Generate video',
-  pipelineShotImage: 'Generate image',
-  pipelineShotToCanvas: 'Open in canvas',
-  pipelineSourceModel: 'Shots planned by the script model',
-  pipelineSourceRules: 'Shots planned by rules (no model)',
-  pipelineEntitiesTitle: 'Character / prop / scene references',
-  pipelineEntitiesEmpty: 'No references extracted.',
-  pipelineCancel: 'Cancel',
-  pipelineCancelled: 'Stopped — nothing was saved.',
   planEpisodeUnit: 'eps',
   planSegmentUnit: 'segs',
   timelineClipDeleted: 'Clip deleted',
@@ -3684,7 +3393,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   clipInspectorAdvanced: 'More parameters',
   segmentAdvanced: 'Advanced',
   segmentShotUnit: 'shots',
-  segmentSummary: '{duration}s · {shots} shots',
   scriptSettings: 'Generation settings',
   episodeMore: 'More actions',
   episodeSyncConfirmTitle: 'Sync this episode to the canvas?',
@@ -3702,10 +3410,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   demoBannerDismiss: 'Hide this hint',
   demoBannerRestore: 'Show the demo hint again',
   helpDemoTitle: 'Demo data',
-  pipelineGenerateElapsed: 'Generating · {sec}s',
   pipelineGenerateCancel: 'Cancel',
   pipelineGenerateCancelled: 'Generation cancelled',
-  pipelineEnrichFailed: 'Script saved, but auto-creating roles/scenes/props failed: {message}',
   shotViewCard: 'Cards',
   shotViewTable: 'Table',
   shotFieldShotSize: 'Shot size',
@@ -3736,10 +3442,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: 'Copied to clipboard',
   shotCopyFailed: 'Clipboard unavailable',
   shotTableActions: 'Actions',
-  shotReplan: 'Regenerate this shot',
-  shotReplanning: 'Regenerating',
-  shotReplanDone: 'Shot regenerated',
-  shotReplanFailed: 'Shot regeneration failed',
 }
 
 /** Simplified Chinese copy. */
@@ -3799,6 +3501,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardsDrift: '卡片与运行时能力漂移——依赖前请先核对。',
   modelCardsTextModels: '可用文本模型',
   modelCardsTextModelsEmpty: '暂无可用的文本模型。',
+  modelCardsProviderModels: '服务商目录（/v1/models）',
   modelCardsVoiceModels: '可用语音模型',
   modelCardsVoiceReady: '已就绪',
   modelCardsVoiceSynth: '合成',
@@ -3808,6 +3511,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardsTextFailures: '部分服务商目录不可用：',
   modelCardKindsImage: '图',
   modelCardKindsVideo: '视频',
+  modelCardKindsText: '文本',
+  modelCardKindsAudio: '语音',
+  modelCardKindsOther: '其他',
   modelCardDuration: '时长',
   modelCardDurationCustom: '可自定义',
   modelCardDurationFixed: '固定',
@@ -3825,6 +3531,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   defaultsOptionsLoading: '正在读取可选项…',
 
   modelCardUnverified: '未校验',
+  modelCardUnregistered: '能力未登记',
+  modelCardUnregisteredHint: '该模型来自服务商目录，能力信息尚未登记；选择后按模型 id 直接调用。',
   modelFeatureOn: '支持',
   modelFeatureOff: '不支持',
   modelCardImageToVideo: '图生视频',
@@ -3833,13 +3541,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardReferenceVideo: '参考视频',
   modelCardAudio: '音频',
   modelCardTips: '提示词技巧',
-  promptRiskTitle: '提示词风控',
-  promptRiskChecking: '检测中…',
-  promptRiskOk: '看起来安全',
-  promptRiskWarn: '需注意',
-  promptRiskBlock: '已拦截',
-  promptRiskBlocked: '该提示词被拦截——不会提交。',
-  promptRiskFailed: '风控检测失败；自行承担风险提交。',
 
   // ---- B-7 资源分类 + 重绘计划 ----
   resourceFoldersTitle: '分类',
@@ -3856,25 +3557,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   pipelineManualPick: '指定物料',
-  pipelineManualPickHint: '勾选要强制带进本次生成的物料；不选就按剧本自动匹配。',
-  pipelineManualPickClear: '清空',
-  pipelineManualPickCount: '已挑 {n} 个',
-  pipelineMatchedTitle: '匹配到的物料',
-  pipelineMatchedItem: '{name} · {kind}',
 
   tabTitle: 'Three Video 工作台',
   guideDescription: '图片与视频创作的剧集、媒体素材与生成任务。',
   sectionProject: '剧集',
-  pipelineTitle: '一键成片：剧本 → 分镜 → 生图 → 生视频',
   pipelineScriptLabel: '本集创意',
   seriesScriptLabel: '本剧剧本',
   pipelineScriptPlaceholder: '雨夜街头，林夏撑伞走来——粘贴整段剧本，或只写一句话创意，模型会补全成剧本。',
   pipelineShots: '分镜数',
   pipelineDuration: '每镜秒数',
-  pipelineRunning: '执行中…',
-  pipelineStarted: '已起跑',
-  pipelineCompose: '生成分镜',
-  pipelineComposed: '分镜已生成，可在下面逐条修改',
   pipelinePlanEpisodes: '集数',
   pipelinePlanSegments: '每集段数',
   pipelinePlanShots: '每段分镜数',
@@ -3884,14 +3575,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineAutoCountsHint: '自动：按剧本文字长度推算这三个数量（选了文本模型则由模型推荐），填好后仍可手动修改',
   pipelineSummaryCount: '（{value}）',
   pipelineGenerate: '生成剧本',
-  pipelineBatchGenerate: '批量生成（逐集队列）',
   pipelineBatchProgress: '第 {done}/{total} 集（失败 {failed}）',
   pipelineBatchFailure: '第 {no} 集失败：{error}',
   pipelineBatchReview: '校验：{failed} 集需人工复核',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',
-  pipelineShotsCount: '个分镜',
-  pipelineWarnings: '提醒',
   pipelineNeedsProject: '先创建或选择一个剧集',
   pipelinePlanOpen: '一句话成片计划',
   pipelinePlanHint: '用一句话描述需求。生成计划不花钱，确认后才开始调用生成。',
@@ -3919,26 +3607,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelinePlanDeliverMissing: '有 {n} 镜没有产物，已跳过',
   pipelinePlanDelivered: '时间轴 {id} · {n} 段',
   pipelinePlanNoScript: '请先写剧本',
-  pipelineMissingTitle: '物料缺失',
-  pipelineMissingHint: '剧本提到、剧集资源里还没有的角色/场景/物品：照常能生成，但这些物料没有参考图，一致性不保证；登记后会自动重新匹配。',
-  pipelineMissingNone: '未检测到缺失物料',
-  pipelineRegisterRole: '登记为角色',
-  pipelineRegisterScene: '登记为场景',
-  pipelineRegisterProp: '登记为物品',
   voiceTitle: '配音（旁白）',
-  voiceHint: '把字幕轨变成配音计划：台词、字数、估算时长一目了然；确认后一键合成为 outputs/ 下的音频文件。',
   voicePlan: '生成配音计划',
-  voicePlanning: '计算中…',
   voiceLines: '句',
   voiceChars: '字',
   voiceEstimate: '预计',
-  voiceGenerate: '生成配音',
   voiceNotReady: '暂不可用',
   voiceVoice: '音色',
   voiceDefaultVoice: '默认音色',
-  voiceSynthesizing: '合成中…',
-  voiceSynthesized: '配音已生成',
-  voiceSynthesizePartial: '已合成 {done}/{total} 句',
   voiceDurationHint: '时长',
   dubLinesTitle: '逐行配音',
   dubLinesHint: '一个镜头一句台词。每句单独合成——某句失败只在这一行标注，不影响其他句。',
@@ -4174,31 +3850,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleFieldTwist: '反转身份',
   roleCardSetupSaved: '角色「{name}」的人设卡已保存。',
   roleCardApplyDefault: '应用默认值',
-  roleCardGenerate: '生成角色图',
   roleCardGenerating: '生成中…',
   roleCardPreview: '查看角色图',
   roleCardGenerated: '角色「{name}」已生成并入库。',
   roleCardNeedsProject: '先选择剧集与本集，再生成角色图。',
-  roleViewsTitle: '一致性视图（正面 / 侧面 / 背面）',
-  roleViewFront: '正面',
-  roleViewSide: '侧面',
-  roleViewBack: '背面',
-  roleViewsBatchGenerate: '生成三视图',
-  roleViewsBatchGenerating: '正在生成三视图…',
-  roleViewsBatchHint: '按正面 / 侧面 / 背面连续生成 3 张（计费 3 次），已有视图会被覆盖。',
-  roleViewsBatchDone: '三视图已生成 {n}/{total}',
-  roleViewsBatchPartial: '未生成：{names}',
-  roleViewsBatchFailed: '三视图没生成出来：{reason}',
-  roleViewPromptFront: '正面全身定妆照，正面站姿，平视镜头，同一角色',
-  roleViewPromptSide: '侧面全身定妆照，侧面站姿，平视镜头，同一角色',
-  roleViewPromptBack: '背面全身定妆照，背面站姿，平视镜头，同一角色',
   rolePrimaryView: '主参考图',
-  roleTagOutfit: '服装',
-  roleTagExpression: '表情',
-  roleTagAge: '年龄段',
-  roleConsistencyOk: '参考齐备；一致性仍取决于模型本身。',
-  roleConsistencyMissingView: '缺少{views}视图，补齐后多镜更稳。',
-  roleConsistencyNoReference: '没有主参考图，先生成角色图或填参考路径。',
   autoLinkSuggestions: '建议引用',
   autoLinkNoReference: '无参考图',
   autoLinkAmbiguous: '同名，请确认',
@@ -4216,7 +3872,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleCardPromptAddLibrarySaved: '已加入本集提示词库：{name}',
   roleCardImportLibrary: '从本集提示词库取用',
   roleCardImportLibraryHint: '把本集已存的提示词填进这张卡的默认值，再按需改写。',
-  roleCardImportLibraryEmpty: '本集还没有提示词',
   modulePipeline: '剧本 → 分镜',
   modulePipelineDesc: '剧本 → 集 → 分段 → 分镜；每一级都能在下面继续增删、修改。',
   moduleEpisode: '本集工作区',
@@ -4234,15 +3889,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptStepAllDone: '三步都已完成：分镜可同步到工作流，素材可加入时间轴。',
   scriptTextModel: '文本模型',
   scriptTextModelEmpty: '未选择',
-  scriptImageModel: '图像模型',
-  scriptVideoModel: '视频模型',
   scriptDirectorSkill: '选择分段技能',
-  scriptFollowDefault: '跟随默认',
   scriptSplit: '开始分段',
   scriptSplitting: '分段中…',
   scriptSplitHint: '用默认规则或所选文本模型把剧本拆成分段',
-  scriptSplitMode: '分段方式',
-  scriptSplitModeModel: '调用大模型',
   episodeScriptJump: '跳到分段',
   episodeScriptAll: '全部内容',
   scriptSplitNeedsModel: '宿主没有提供文本模型，无法用大模型分段。',
@@ -4792,9 +4442,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentSkillLabel: '选择分段技能',
   segmentTextModel: '分镜文本模型',
   segmentVideoTooLong: '一键生成视频只支持 30 秒以内的分段；超过 30 秒请先生成分镜，再逐镜生成视频。',
-  segmentSkillDefault: '默认 Skill',
-  segmentSkillHint: '只列出技能库里启用中的导演 Skill；不选时使用默认 Skill。',
-  segmentSkillMissing: '已停用',
   skillsPaneTitle: '技能库',
   skillsPaneDesc: '导演库：提示词生成专业分镜；逆向库：图片/短视频提取提示词；制作库：剧本拆成分集分镜与实体设定；环节技能库：分集规划到成稿校验的分环节技能；云端库：threevideo 网站发布的技能包。',
   skillKindDirector: '导演库',
@@ -4933,20 +4580,25 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineExportCancelHint: '只有导出进行中才能取消。',
   voiceCloneNeedsSample: '先选择样本音频并填音色名，再点复刻音色。',
   episodeResourceNoPreview: '还没有参考图，暂无预览。',
-  studioTitle: '提取提示词',
-  studioDesc: '按提取要点把每一份引用转成提示词，再存入本集提示词库。',
   studioSkillLabel: '逆向 Skill',
-  studioSkillDefault: '默认 Skill',
-  studioSources: '引用素材',
-  studioSourcesHint: '来自素材库与输出目录的图片或视频；最多 8 个。',
-  studioSourcesEmpty: '还没有引用——添加图片或视频。',
-  studioSourcesMissing: '还没有可引用的素材：先在「内容生产」生成一张图或一段视频，或到素材面板把产物登记为素材。',
+  studioSources: '引用来源',
+  studioSourcesHint: '本地素材或视频 URL；最多 8 个。',
+  studioSourcesEmpty: '还没有引用——添加图片、视频或视频 URL。',
+  studioSourcesMissing: '还没有本地可引用的素材：先在「内容生产」生成一张图或一段视频，或到素材面板把产物登记为素材；也可以直接粘贴视频 URL。',
   studioSourceAsset: '素材',
   studioSourceOutput: '产物',
-  studioSourceLimit: '最多选择 {n} 个素材',
+  studioSourceLimit: '最多选择 {n} 个引用',
   studioAddSource: '添加引用',
+  studioAddUrl: '添加 URL',
+  studioUrlLabel: '视频 URL',
+  studioUrlPlaceholder: '粘贴视频链接（抖音 / B站 / YouTube / 小红书等）',
+  studioUrlHint: '通过 video-downloader Skill 解析并下载；也支持 MP4 等视频直链。下载后会保存到输出目录。',
+  studioUrlInvalid: '请输入 http(s) 视频链接',
+  studioUrlDuplicate: '这个 URL 已经添加过',
   studioRulesLabel: '提取要点',
   studioRulesPlaceholder: '例如：重点描述人物外观、镜头语言与光影；忽略水印与字幕。',
+  studioReaVideo: '深度逆向（rea-video）',
+  studioReaVideoHint: '对视频按 rea-video 口径逐镜取证并输出逐镜提示词（Markdown）；不使用所选逆向 Skill。优先用本地 CLI，未安装时用当前文本模型同口径分析。首次运行可能下载模型。',
   studioModelLabel: '文本模型',
   studioModelEmpty: '默认（宿主视觉模型）',
   studioExtractAction: '提取提示词',
@@ -4955,24 +4607,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioExtractFailed: '提取失败',
   studioExtractCancelled: '已取消提取，草稿保持原样。',
   studioExtractEmpty: '没有提取到可用内容：换一个文本模型或调整提取要点再试。',
-  studioExtractPartial: '已合并 {ok} 段；{failed} 个素材失败',
+  studioExtractPartial: '已合并 {ok} 段；{failed} 个引用失败',
   studioExtractCancel: '取消',
   studioExtractingProgress: '提取中 {done}/{total}…',
-  studioRestoreDraft: '恢复上一版',
-  studioDraftCount: '{n} 字',
-  studioCopyDraft: '复制',
   studioCopied: '已复制到剪贴板',
   studioCopyFailed: '复制失败',
-  studioClearDraft: '清空草稿',
-  studioClearConfirm: '确定清空全部引用？草稿会保留。',
-  studioSegments: '分段结果（{n}）',
-  studioSegmentDrop: '移除这一段',
-  studioRestored: '已恢复 {name}',
-  studioRemoved: '已删除 {name}',
-  studioUndoRemove: '撤销',
-  studioPromptLoad: '载入草稿',
-  studioPromptCount: '共 {n} 条',
-  studioAddLibrary: '存入提示词库',
   generatePromptAddLibrary: '存入提示词库',
   promptLibraryPaneTitle: '提示词库',
   promptLibraryDesc: '常用提示词集中管理：搜索、分类、改内容、删除；一键带入生图框。',
@@ -5016,22 +4655,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   promptCategorySound: '音效',
   promptCategoryStyle: '风格',
   promptCategoryOther: '其它',
-  studioClearSources: '清空',
-  studioNameLabel: '提示词名称',
-  studioNamePlaceholder: '显示在本集提示词库里的名称',
-  studioDraftNameSuffix: '提示词',
-  studioDraftLabel: '可编辑提示词',
-  studioDraftPlaceholder: '提取结果或手写提示词…',
-  studioSaveAction: '存入本集',
-  studioSaved: '已保存 {name}',
-  studioSaveFailed: '提示词保存失败',
-  studioApply: '带入生成',
-  studioPromptLibrary: '本集提示词库',
-  studioPromptEmpty: '本集还没有保存提示词',
-  studioRemovePrompt: '删除',
-  studioStoryboard: '分镜镜头',
-  studioStoryboardEmpty: '本集还没有分镜',
-  studioShotApply: '带入镜头提示词',
   studioNoEpisode: '请先新建一集',
   studioLoadFailed: '提取提示词读取失败',
   shotRefAdd: '为本镜选择图片 / 视频',
@@ -5071,7 +4694,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentRefCostumes: '服装',
   segmentRefOthers: '其他素材',
   segmentGenerateAllImages: '一键生成图片',
-  segmentGenerateAllVideos: '一键生成视频',
   segmentGenerateAllImagesDone: '已生成 {done}/{total} 张图片。',
   segmentGenerateAllVideosDone: '已提交 {done}/{total} 个视频任务，去任务列表看进度。',
   segmentRemove: '删除分段',
@@ -5133,9 +4755,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   previewSentReference: '已加入参考图',
   previewSentLastFrame: '已设为尾帧',
   previewSentReferenceVideo: '已设为参考视频',
-  storyboardToPipeline: '编排成流水线',
-  storyboardToPipelineHint: '把当前分镜表组装成剧本，交给「一键成片」编排（不用重新粘剧本）',
-  storyboardSentToPipeline: '已把分镜脚本送入一键成片',
   storyboardNeedsShotsForPipeline: '还没有分镜：先用上面的脚本生成分镜表，再编排成流水线',
   taskErrorShow: '查看原因',
   taskErrorHide: '收起原因',
@@ -5321,32 +4940,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   integritySummary: '共 {total} 项：{dangling} 悬空引用 · {orphans} 孤儿记录',
   integrityHint: '只读巡检：只报告断链，不会自动修复。',
 
-  generateRefsLabel: '参考图（按序）',
   generateRefsPreviewHint: '点击缩略图或文件名，在预览里看这张图',
-  pipelineToCanvas: '生成画布',
-  pipelineToCanvasHint: '只把分镜铺到画布，不开始生成；你在画布确认后再点生成',
-  pipelineInlineRun: '生成视频',
-  pipelineInlineRunHint: '不跳画布，直接按分镜逐镜出视频',
-  pipelineInlineImage: '生成图片',
-  pipelineInlineImageHint: '不跳画布，直接按分镜逐镜出图片',
-  pipelineInlineImageAria: '生成图片（按分镜逐镜）',
-  pipelineInlineRunAria: '生成视频（按分镜逐镜）',
-  pipelineInlineProgress: '就地生成进度',
-  pipelineInlineVideoFailed: '本镜视频生成失败',
-  pipelineInlineVideoCancelled: '本镜视频已取消',
-  pipelineInlineVideoTimeout: '等本镜视频超时',
-  pipelineInlineVideoNoOutput: '本镜视频任务结束但没有产物文件',
-  pipelineShotDuration: '本镜时长(秒)',
-  pipelineShotEditable: '分镜可以逐条改内容与时长',
   modelDetails: '模型详情',
   defaultsFollow: '跟随默认',
   defaultSeriesName: '三视剧集',
-  generateRefsAdd: '加入选中素材',
   createTabImage: '生图',
   createTabVideo: '生视频',
-  generateRefsModeHint: '不带参考图 = 文生图；带 1 张以上 = 图生图，首图为底图',
-  generateRefsPick: '选择参考图',
-  generateRefsDragHint: '把素材库或剧集资源里的图片拖到这里',
   refPickerSearch: '按名称搜索',
   refPickerAssets: '素材库',
   refPickerResources: '剧集资源',
@@ -5355,10 +4954,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   videoFirstFrame: '首帧',
   videoFirstFramePick: '选择首帧',
   generateRefsFull: '最多 8 张参考图',
-  generateRefsMoveUp: '前移',
-  generateRefsMoveDown: '后移',
-  generateRefsBase: '底图',
-  generateRefsStyle: '参考',
 
   generateElapsed: '生成中 · {sec}s',
   generateProgress: '生成进度',
@@ -5442,33 +5037,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segReplay: '重播',
   segTotal: '总长',
   segJump: '跳到第',
-  storyboardTitle: '分镜工坊',
-  storyboardHint: '贴上剧本，一键拆成镜头表；每个镜头都能改，改完再送进生成表单或画布。',
-  storyboardScriptLabel: '剧本',
   storyboardScriptPlaceholder: '把剧本粘贴或输入到这里——按句组拆成镜头…',
-  storyboardCountLabel: '目标镜头数',
-  storyboardPlan: '拆解分镜',
   storyboardPlanning: '拆解中…',
-  storyboardEmpty: '还没有镜头——在上方贴上剧本并点「拆解分镜」。',
-  storyboardShotsCount: '{n} 个镜头',
-  storyboardReferenced: '引用 {n} 个创作资源',
   storyboardNeedsScript: '剧本是空的——至少需要一句话。',
   storyboardNeedsProject: '先创建或选择一个剧集。',
   storyboardPlanFailed: '分镜拆解失败',
   storyboardPlanDone: '已拆出 {n} 个镜头。',
   storyboardAddShot: '添加镜头',
   storyboardRemoveShot: '删除镜头',
-  storyboardShotLabel: '镜头描述',
-  storyboardCharactersLabel: '角色',
-  storyboardCharactersEmpty: '未识别到角色',
-  storyboardSceneLabel: '场景',
   storyboardImagePromptLabel: '分镜提示词',
-  storyboardVideoPromptLabel: '视频提示词',
-  storyboardToGenerate: '带入生成',
-  storyboardToCanvas: '送入画布',
-  storyboardSentGenerate: '第 {n} 镜的分镜提示词已带入生成表单。',
-  storyboardSentCanvas: '第 {n} 镜的分镜提示词已送入画布图片节点。',
-  storyboardToCanvasFailed: '送入画布失败',
   storyboardEmptyPrompt: '这一镜还没有分镜提示词——先写一个。',
   paneExports: '导出历史',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
@@ -5529,24 +5106,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineImportFailed: '剧本文件导入失败',
   pipelineSkill: '技能',
   pipelineSkillHint: '可多次选择导演技能：每选一次就往剧本里追加一个技能标记，删掉标记即取消',
-  pipelineSkillNone: '不使用技能',
   pipelineSkillMissing: '技能库里没有导演技能——提示词按内置规则生成。',
-  pipelineExport: '导出分镜表',
-  pipelineSaveEpisode: '保存到本集分镜',
-  pipelineSavedEpisode: '已把 {n} 镜保存到本集分镜',
-  pipelineSaveNeedsEpisode: '请先选一集',
-  pipelineReplanShot: '重拆这一镜',
-  pipelineReplanNoModel: '重拆单镜需要先选一个剧本模型',
-  pipelineAddShot: '添加一镜',
-  pipelineShotGenerate: '生成视频',
-  pipelineShotImage: '生成图片',
-  pipelineShotToCanvas: '在画布打开',
-  pipelineSourceModel: '分镜由剧本模型拆解',
-  pipelineSourceRules: '分镜由规则拆解（未用模型）',
-  pipelineEntitiesTitle: '角色 / 道具 / 场景参考',
-  pipelineEntitiesEmpty: '没有抽取到实体。',
-  pipelineCancel: '取消',
-  pipelineCancelled: '已停止，没有保存任何东西。',
   planEpisodeUnit: '集',
   planSegmentUnit: '段',
   timelineClipDeleted: '已删除片段',
@@ -5561,7 +5121,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   clipInspectorAdvanced: '更多参数',
   segmentAdvanced: '高级设置',
   segmentShotUnit: '镜',
-  segmentSummary: '{duration}s · {shots} 镜',
   scriptSettings: '生成设置',
   episodeMore: '更多操作',
   episodeSyncConfirmTitle: '同步本集到画布？',
@@ -5579,10 +5138,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   demoBannerDismiss: '不再显示这条提示',
   demoBannerRestore: '重新显示演示提示',
   helpDemoTitle: '演示数据',
-  pipelineGenerateElapsed: '生成中 · {sec} 秒',
   pipelineGenerateCancel: '取消',
   pipelineGenerateCancelled: '已取消生成',
-  pipelineEnrichFailed: '剧本已生成，但自动生成角色/场景/道具失败：{message}',
   shotViewCard: '卡片',
   shotViewTable: '表格',
   shotFieldShotSize: '景别',
@@ -5613,8 +5170,4 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: '已复制到剪贴板',
   shotCopyFailed: '剪贴板不可用',
   shotTableActions: '操作',
-  shotReplan: '重拆本镜',
-  shotReplanning: '重拆中',
-  shotReplanDone: '本镜已重拆',
-  shotReplanFailed: '本镜重拆失败',
 }

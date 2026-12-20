@@ -232,7 +232,7 @@ dsh --profile <profile>
 → 完成后视频首帧即该图片
 ```
 
-`resolution` 为可选分辨率档位，取值由服务商与模型决定（如 MiniMax-H3：`480P/768P/2K`；wan 图生视频：`480P/1080P`），留空使用服务商默认（MiniMax 系要求显式携带，未指定时插件自动注入 `768P`），不支持的值由上游响亮报错。图生视频的字段映射：threevideo `image`、wanx `input.img_url`、Seedance content 数组 `image_url` 块、MiniMax 官方 `first_frame_image`（MiniMax/Seedance 分支按官方协议实现，未在真实账号验证）。
+`resolution` 为可选分辨率档位；插件按模型给出三档：`wan3.0-video` / `happywan` 为 `480P/720P/1080P`（默认 `720P`），`minimax-h3` / `MiniMax-H3` / `MiniMax-H3-Highspeed` 为 `480P/768P/2K`（默认 `768P`）。留空时适配器自动注入模型默认值，不支持的值由上游响亮报错。图生视频的字段映射：threevideo `image`、wanx `input.img_url`、Seedance content 数组 `image_url` 块、MiniMax 官方 `first_frame_image`（MiniMax/Seedance 分支按官方协议实现，未在真实账号验证）。
 
 **视频编辑（参考视频换主体 / 改元素）：**
 
@@ -378,7 +378,12 @@ dsh-image-video/
 | `defaultImageProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认图片服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultVideoProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认视频服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultImageModel` | `string` | `''` | 默认图片模型，留空用服务商内置默认（模型取值链：调用参数 > 此配置 > 内置默认） |
-| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `minimax-h3`） |
+| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `happywan`） |
+| `reaVideo.command` | `string` | `'rea-video'` | 提取提示词深度逆向用的 rea-video CLI；留空停用 CLI 取证（仍走模型同口径分析） |
+| `reaVideo.vlm` | `boolean` | `false` | 是否给 rea-video `decompose` 传 `--vlm`（需要 rea-video 自己的 VLM 环境变量） |
+| `videoDownloader.script` | `string` | `''` | 视频 URL 下载用的 `video-downloader` 脚本/目录；留空自动查找（`.tools/kangarooking-skills` 等）；安装见 [docs/url-video-source.md](docs/url-video-source.md) |
+| `videoDownloader.python` | `string` | `'python3'` | 运行 `video-downloader` 的 Python 解释器 |
+| `videoDownloader.quality` | `'1080p' \| '720p' \| '480p' \| 'best'` | `'1080p'` | 平台视频下载画质偏好；缺档位由 skill 回退最高可用 |
 | `defaultImageSize` | `string` | `'1024*1024'` | 默认图片尺寸，形如 `宽*高`（百炼接口要求 `*` 分隔） |
 | `defaultVideoDuration` | `number` | `5` | 默认视频时长（秒），范围 1–30（上限由上游模型校验） |
 | `timeoutMs` | `number` | `60000` | 单次 HTTP 请求超时（毫秒） |

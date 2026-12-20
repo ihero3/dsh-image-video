@@ -68,6 +68,8 @@ function queueApi(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
     })),
     startGenerationJob: vi.fn(async () => snapshot()),
     getGenerationJob: vi.fn(async () => snapshot()),
+    // 取消按钮会通知宿主停后台 worker；假宿主也必须提供这个端点，否则点击取消会抛 TypeError
+    stopGenerationJob: vi.fn(async () => snapshot()),
     runGenerationJobStep: vi.fn(async () => {
       const idx = statuses.findIndex(status => status === 'pending')
       if (idx >= 0) statuses[idx] = 'succeeded'

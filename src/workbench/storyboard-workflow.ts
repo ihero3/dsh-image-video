@@ -153,6 +153,7 @@ export function buildEpisodeWorkflow(episode: EpisodeRecord, ratio?: string): Ep
         duration: shot.durationSec,
         compare: false,
         ...shot.videoModel === undefined ? {} : { model: shot.videoModel },
+        ...shot.videoResolution === undefined ? {} : { resolution: shot.videoResolution },
       },
     })
     // 分镜节点同时喂给图片与视频节点：两者都从它读最终提示词。

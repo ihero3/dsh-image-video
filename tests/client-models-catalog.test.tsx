@@ -7,6 +7,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { ModelCardsPanel } from '../src/client/panels/ModelCardsPanel.tsx'
 import { en } from '../src/client/locales.ts'
 import type { WorkbenchLocaleKey } from '../src/client/locales.ts'
+import type { ModelCardView } from '../src/client/api.ts'
 import { cleanup, fakeApi, render } from './client-fake-api.ts'
 
 afterEach(cleanup)
@@ -114,6 +115,40 @@ describe('ModelCardsPanel (B-6)', () => {
     })
     render(<ModelCardsPanel api={host.api} t={t} />)
     await waitFor(() => expect(screen.getByText(/drifted from runtime/i)).toBeTruthy())
+  })
+
+  it('shows the provider catalog as returned and marks unregistered capability cards', async () => {
+    const host = fakeApi()
+    const live = {
+      probe: { attemptedAt: '2026-12-20T00:00:00.000Z', ok: true, ids: ['happywan', 'deepseek-flash'] },
+      targets: { happywan: { status: 'available' as const } },
+      models: [
+        { id: 'happywan', name: 'happywan', kind: 'video' as const },
+        { id: 'deepseek-flash', name: 'deepseek-flash', kind: 'text' as const },
+      ],
+    }
+    const unregistered: ModelCardView = {
+      id: 'happywan', name: 'happywan', family: 'provider', kinds: ['video'], strength: '',
+      costTier: 'medium', aspectRatios: [],
+      features: {
+        imageToVideo: false,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false },
+        audio: { supported: false },
+      },
+      promptTips: [], verified: false, unregistered: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [unregistered], consistencyIssues: [], live })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-provider-models]')).toBeTruthy() })
+    // 目录原样列出，包括不生成卡片的文本模型
+    expect(view.container.querySelector('[data-model-provider-model="happywan"]')?.getAttribute('data-model-provider-kind')).toBe('video')
+    expect(view.container.querySelector('[data-model-provider-model="deepseek-flash"]')?.getAttribute('data-model-provider-kind')).toBe('text')
+    // 未登记能力的卡只给名称/类型/提示，不伪造能力矩阵
+    expect(view.container.querySelector('[data-model-card="happywan"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-card-unregistered="true"]')).toBeTruthy()
+    expect(screen.queryByText(en.modelCardImageToVideo)).toBeNull()
   })
 
   it('shows the empty hint when no cards are returned', async () => {

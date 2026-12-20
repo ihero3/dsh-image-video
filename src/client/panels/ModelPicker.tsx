@@ -31,17 +31,33 @@ interface ModelPickerProps {
   readonly selectAttrs?: Readonly<Record<string, string>>
 }
 
-/** 目录缓存：同一会话只拉一次（键是 api 实例，避免跨 API 串味）。 */
-const catalogCache = new WeakMap<WorkbenchApi, Promise<ModelCatalogView>>()
+/**
+ * 模型目录刷新事件：模型详情里点 ↻ 并成功拿到新目录后广播，
+ * 所有还挂着的模型下拉都重新拉一次，避免“弹窗里出现了、下拉里还是没有”。
+ */
+export const MODEL_CATALOG_REFRESHED_EVENT = 'dsh-image-video:model-catalog-refreshed'
+
+let catalogGeneration = 0
+
+/** 目录缓存：同一代目录只拉一次（键是 api 实例，避免跨 API 串味）。 */
+const catalogCache = new WeakMap<WorkbenchApi, { generation: number; promise: Promise<ModelCatalogView> }>()
 
 function loadCatalog(api: WorkbenchApi): Promise<ModelCatalogView> {
   const cached = catalogCache.get(api)
-  if (cached !== undefined) return cached
+  if (cached !== undefined && cached.generation === catalogGeneration) return cached.promise
   const pending = api.modelsCatalog()
-  catalogCache.set(api, pending)
+  catalogCache.set(api, { generation: catalogGeneration, promise: pending })
   // 失败不缓存：下次挂载还能重试
-  pending.catch(() => { catalogCache.delete(api) })
+  pending.catch(() => {
+    if (catalogCache.get(api)?.promise === pending) catalogCache.delete(api)
+  })
   return pending
+}
+
+/** 让所有已挂载的模型下拉丢掉旧目录并重拉（模型详情刷新成功后调用）。 */
+export function notifyModelCatalogRefreshed(): void {
+  catalogGeneration += 1
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(MODEL_CATALOG_REFRESHED_EVENT))
 }
 
 export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = false, selectAttrs }: ModelPickerProps) {
@@ -50,12 +66,23 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
 
   useEffect(() => {
     let alive = true
-    loadCatalog(api)
-      .then(view => { if (alive) setCatalog(view) })
-      .catch((thrown: unknown) => {
-        if (alive) setError(thrown instanceof Error ? thrown.message : String(thrown))
-      })
-    return () => { alive = false }
+    const load = () => {
+      loadCatalog(api)
+        .then(view => {
+          if (!alive) return
+          setCatalog(view)
+          setError(undefined)
+        })
+        .catch((thrown: unknown) => {
+          if (alive) setError(thrown instanceof Error ? thrown.message : String(thrown))
+        })
+    }
+    load()
+    window.addEventListener(MODEL_CATALOG_REFRESHED_EVENT, load)
+    return () => {
+      alive = false
+      window.removeEventListener(MODEL_CATALOG_REFRESHED_EVENT, load)
+    }
   }, [api])
 
   const candidates = (catalog?.cards ?? []).filter(card => card.kinds.includes(mediaMode))
@@ -76,7 +103,7 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
         <option value="">{t('generateParamAuto')}</option>
         {candidates.map(card => (
           <option key={card.id} value={card.id}>
-            {card.name}{card.verified ? '' : ' ?'}{card.id === defaultModel ? `（${t('modelDefaultTag')}）` : ''}
+            {card.name}{card.verified || card.unregistered === true ? '' : ' ?'}{card.id === defaultModel ? `（${t('modelDefaultTag')}）` : ''}
           </option>
         ))}
       </select>

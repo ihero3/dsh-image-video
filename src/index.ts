@@ -511,6 +511,13 @@ export function apply(ctx: Context, rawConfig: Config): void {
       },
       // 下拉白名单由宿主下发：浏览器包不内置服务商名（`T2-11`）
       options: workbenchOptions,
+      // rea-video 深度逆向（可选本地 CLI）；提取提示词页勾选深度逆向时使用
+      reaVideo: { command: config.reaVideo.command, vlm: config.reaVideo.vlm },
+      videoDownloader: {
+        script: config.videoDownloader.script,
+        python: config.videoDownloader.python,
+        quality: config.videoDownloader.quality,
+      },
     })
 
   // Agent 工具面（`T6-3`）：项目/素材/时间轴/工作流/任务。注册在 effect 内，

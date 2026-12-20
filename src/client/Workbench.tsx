@@ -4559,8 +4559,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         return [unset, ...(options?.imageStyles ?? []).map(id => ({ value: id, label: t(styleLabelKeys[id] ?? 'optStylePhoto') }))]
       case 'videoAspectRatio':
         return [unset, ...(options?.videoAspectRatios ?? []).map(ratio => ({ value: ratio, label: ratio }))]
-      case 'videoResolution':
-        return [unset, ...(options?.videoResolutions ?? []).map(value => ({ value, label: value }))]
       case 'videoDuration': {
         const duration = options?.videoDuration
         if (duration === undefined) return [unset]
@@ -4578,18 +4576,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 快速生成的参数候选（`T1`）：复用默认值那套宿主白名单，只把首项语义从「未设置」改成
    * 「自动（跟随当前生效值）」——生成面板里空值是有含义的，不是"没配"。
    */
-  const generateParameterOptions = (field: 'imageSize' | 'videoAspectRatio' | 'videoDuration' | 'videoResolution') =>
+  const generateParameterOptions = (field: 'imageSize' | 'videoAspectRatio' | 'videoDuration') =>
     defaultsOptions(field).map(option => option.value === ''
       ? { value: '', label: t('generateParamAuto') }
       : option)
 
-  // `L1`：只有当前生效视频模型在宿主下发的名单里，才显示分辨率下拉。
-  // 自动模式用宿主解析出的默认模型名；名单或默认缺失时一律不显示，不猜。
+  // 分辨率按「当前生效视频模型」取宿主下发的模型专属 3 档；旧宿主回退到全局名单。
+  // 自动模式用宿主解析出的默认模型名；没有该模型的分辨率信息时一律不显示，不猜。
+  const videoResolutionOptionsFor = (model: string): readonly string[] | undefined => {
+    if (model === '') return undefined
+    return options?.videoResolutionOptions?.[model]
+      ?? (options?.videoResolutionModels?.includes(model) ? options?.videoResolutions : undefined)
+  }
   const effectiveVideoModel = generateVideoModel.trim() === '' ? defaultVideoModel : generateVideoModel.trim()
-  const resolutionModelList = options?.videoResolutionModels ?? []
-  const showVideoResolution = effectiveVideoModel !== ''
-    && resolutionModelList.includes(effectiveVideoModel)
-    && (options?.videoResolutions ?? []).length > 0
+  const resolutionOptions = videoResolutionOptionsFor(effectiveVideoModel)
+  const defaultResolution = options?.videoResolutionDefaults?.[effectiveVideoModel]
+  const showVideoResolution = effectiveVideoModel !== '' && (resolutionOptions?.length ?? 0) > 0
 
   // 非本机宿主：`/outputs` 只在回环注册，预览会打不开——先告诉用户怎么办（`T2-9`）
   const hostIsLoopback = (() => {
@@ -5604,23 +5606,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={createTab === 'image'}
-                        className={`iv-btn${createTab === 'image' ? ' iv-btn--acc' : ''}`}
-                        data-create-tab="image"
-                        onClick={() => { setCreateTab('image') }}
-                      >
-                        <Icon name="image" size={14} /> {t('createTabImage')}
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-
                         aria-selected={createTab === 'video'}
                         className={`iv-btn${createTab === 'video' ? ' iv-btn--acc' : ''}`}
                         data-create-tab="video"
                         onClick={() => { setCreateTab('video') }}
                       >
                         <Icon name="film" size={14} /> {t('createTabVideo')}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={createTab === 'image'}
+                        className={`iv-btn${createTab === 'image' ? ' iv-btn--acc' : ''}`}
+                        data-create-tab="image"
+                        onClick={() => { setCreateTab('image') }}
+                      >
+                        <Icon name="image" size={14} /> {t('createTabImage')}
                       </button>
                     </div>
                     {createTab !== 'image'
@@ -6264,8 +6265,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     disabled={videoJob !== undefined}
                                     onChange={event => setGenerateVideoResolution(event.target.value)}
                                   >
-                                    {generateParameterOptions('videoResolution').map(option => (
-                                      <option key={option.value} value={option.value}>{option.label}</option>
+                                    <option value="">{t('generateParamAuto')}{defaultResolution === undefined ? '' : ` · ${defaultResolution}`}</option>
+                                    {(resolutionOptions ?? []).map(value => (
+                                      <option key={value} value={value}>{value}</option>
                                     ))}
                                   </select>
                                 </div>
@@ -6274,7 +6276,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               <label className="iv-qc-field-label">{t('generateVideoModel')}</label>
                               <ModelPicker
                                 api={apiRef.current} t={t} mediaMode="video"
-                                value={generateVideoModel} onChange={setGenerateVideoModel}
+                                value={generateVideoModel}
+                                onChange={model => {
+                                  setGenerateVideoModel(model)
+                                  const target = model === '' ? defaultVideoModel : model
+                                  const allowed = videoResolutionOptionsFor(target)
+                                  if (generateVideoResolution !== '' && (allowed === undefined || !allowed.includes(generateVideoResolution))) {
+                                    setGenerateVideoResolution('')
+                                  }
+                                }}
                                 disabled={videoJob !== undefined}
                               />
                             </div>
@@ -6427,6 +6437,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       onPreviewAsset={previewAsset}
                       onNotice={(text, tone) => { setNotice({ text, tone }) }}
                       onNeedAuth={needTextModel}
+                      onOutputsChanged={() => { void loadOutputs() }}
                     />
                   </div>
                   </PaneBoundary>
@@ -6567,6 +6578,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             resources={resources}
                             assets={assets}
                             options={options}
+                            defaultVideoModel={defaultVideoModel}
                             skills={directorSkills}
                             episodePicker={(
                               <div className="iv-plan-row" data-module-episode-picker="true">
@@ -6810,6 +6822,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     onChange={next => { setWorkflow(next); setWorkflowState('dirty') }}
                     t={t}
                     api={apiRef.current}
+                    videoResolutionOptions={options?.videoResolutionOptions}
+                    videoResolutionDefaults={options?.videoResolutionDefaults}
+                    defaultVideoModel={defaultVideoModel}
                     referenceSources={{
                       assets: assets.map(asset => ({ id: asset.id, name: asset.prompt?.trim() || baseName(asset.path), path: asset.path, kind: asset.kind })),
                       resources: resources.map(resource => ({

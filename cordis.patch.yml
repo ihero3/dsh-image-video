@@ -59,6 +59,18 @@
         imageUnknownStatePolicy: fail
         # 生成媒体落地目录（相对路径基于进程 cwd 解析）
         outputsDir: './outputs'
+        # rea-video 深度逆向（可选本地 CLI；提取提示词页勾选「深度逆向」时使用）
+        # 找不到可执行文件/执行失败时自动回退为文本模型同口径分析，不影响普通提取。
+        reaVideo:
+          command: rea-video
+          vlm: false
+        # video-downloader Skill（可选本地脚本）：提取提示词页的视频 URL 源用，
+        # 只跑下载阶段（--asr none --vision none）。script 留空自动查找；
+        # 用户也可以配置为 video-downloader/scripts/download_video.py 的绝对路径。
+        videoDownloader:
+          script: ''
+          python: python3
+          quality: 1080p
         # 语音（TTS）：同步合成 / 语音克隆 / 长文本异步。
         # apiKey/apiKeyEnv/baseURL 全空时**回落上面 threevideo 的凭证与端点**
         # （语音与生图/生视频同一个网关账号，用户不必配两遍 Key）。

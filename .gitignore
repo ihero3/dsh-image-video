@@ -14,3 +14,7 @@ docs/ui-baseline/current/
 docs/ui-baseline/diff/
 .workbuddy/
 .tmp-cdp.mjs
+
+# rea-video CLI 本地 venv/模型/缓存（不随仓库分发）
+.tools/
+.cache/

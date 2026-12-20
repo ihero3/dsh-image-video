@@ -35,6 +35,7 @@ import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
 import { createProviderHealth, recordProviderResult } from '../../workbench/provider-health.ts'
 import { useGenerationQueue } from '../use-generation-queue.ts'
+import { ModelPicker } from './ModelPicker.tsx'
 import { planStoryboard } from '../../workbench/storyboard.ts'
 import { fillShotDefaults, fillStoryboardFrames, resizeShotFrames } from '../../workbench/shot-defaults.ts'
 import { DEFAULT_PLAN_SHOT_SEC, splitScriptIntoSegments } from '../../workbench/episode-plan.ts'
@@ -59,6 +60,8 @@ export interface EpisodeWorkspaceProps {
   /** 顶部集选择器：节点由父级渲染，切换逻辑仍留在父级。 */
   readonly episodePicker?: ReactNode
   readonly options: WorkbenchOptions | undefined
+  /** 宿主解析的默认视频模型（段级模型为空时，用它取分辨率选项）。 */
+  readonly defaultVideoModel?: string
   /** 导演库里启用中的技能（分段的 Skill 选择器）。 */
   readonly skills: readonly SkillRecord[]
   /** 文本模型目录：只有真实文本模型（`provider::model` 作为值）。 */
@@ -550,7 +553,12 @@ export function recordSkillStack(record: { readonly skillId?: string; readonly s
 }
 
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
-  const { api, t, projectId, episode, resources, assets, episodePicker, options, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
+  const { api, t, projectId, episode, resources, assets, episodePicker, options, defaultVideoModel, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
+  /** 段级模型为空时按宿主默认模型取分辨率三档；旧宿主没有 map 时返回 undefined（界面不显示）。 */
+  const resolutionOptionsFor = (model: string | undefined): readonly string[] | undefined => {
+    const key = (model ?? '') || defaultVideoModel || ''
+    return key === '' ? undefined : options?.videoResolutionOptions?.[key]
+  }
 
   // 目录由宿主过滤成纯文本模型；已移除「默认规则」，旧持久化值失效时清空
   const activeTextModelKey = textModels.some(model => `${model.provider}::${model.id}` === textModelKey) ? textModelKey : ''
@@ -951,6 +959,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         durationSec: next.durationSec,
         imageModel: next.imageModel ?? '',
         videoModel: next.videoModel ?? '',
+        videoResolution: next.videoResolution ?? '',
         ...skillStackPayload(recordSkillStack(next)),
         refs: next.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
         ...extra,
@@ -1170,6 +1179,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         videoPrompt: shot.videoPrompt,
         ...segment.imageModel === undefined ? {} : { imageModel: segment.imageModel },
         ...segment.videoModel === undefined ? {} : { videoModel: segment.videoModel },
+        ...segment.videoResolution === undefined ? {} : { videoResolution: segment.videoResolution },
         refs: segment.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
         ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
         ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
@@ -1397,6 +1407,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         durationSec: segment.durationSec,
         imageModel: segment.imageModel ?? '',
         videoModel: segment.videoModel ?? '',
+        videoResolution: segment.videoResolution ?? '',
         ...skillStackPayload(segmentStack),
         refs: segment.refs.map((ref, position) => ({ ...ref, order: position + 1 })),
       })
@@ -1498,6 +1509,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     if (mode === 'image' && refImages.skipped.length > 0) {
       onNotice(t('shotRefSkipped').replace('{n}', String(refImages.skipped.length)), 'info')
     }
+    const videoModel = mode === 'video' ? shot.videoModel ?? segment.videoModel : undefined
+    const videoResolution = mode === 'video' ? shot.videoResolution ?? segment.videoResolution : undefined
     generationQueue.submit([{
       id: taskId,
       key: taskId,
@@ -1514,7 +1527,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           ...refArgs,
           ...shot.imageModel === undefined || mode !== 'image' ? {} : { model: shot.imageModel },
           ...mode === 'video'
-            ? { duration: shot.durationSec, wait: false, ...shot.videoModel === undefined ? {} : { model: shot.videoModel } }
+            ? {
+                duration: shot.durationSec, wait: false,
+                ...videoModel === undefined || videoModel === '' ? {} : { model: videoModel },
+                ...videoResolution === undefined || videoResolution === '' ? {} : { resolution: videoResolution },
+              }
             : {},
         })
         await onMediaGenerated()
@@ -1564,6 +1581,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
       const model = mode === 'image'
         ? shot.imageModel ?? segment.imageModel
         : shot.videoModel ?? segment.videoModel
+      const resolution = mode === 'video' ? shot.videoResolution ?? segment.videoResolution : undefined
       const taskId = `${mode}:${shot.id}`
       const blocking = blockingLine(shot.blocking)
       const basePrompt = blocking === '' ? prompt : `${prompt}；${blocking}`
@@ -1585,7 +1603,12 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             shotId: shot.id,
             ...generateRefArgs(mode, resolveRefImages({ refs: shot.refs, resources, assets }).images),
             ...model === undefined || model === '' ? {} : { model },
-            ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
+            ...mode === 'video'
+              ? {
+                  duration: shot.durationSec, wait: false,
+                  ...resolution === undefined || resolution === '' ? {} : { resolution },
+                }
+              : {},
           })
           return {
             ...result.provider === undefined ? {} : { provider: result.provider },
@@ -1867,21 +1890,53 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           </label>
           <label className="iv-sb-field">
             <span className="iv-meta">{t('generateVideoModel')}</span>
-            <select
-              className="iv-input"
+            <ModelPicker
+              api={api}
+              t={t}
+              mediaMode="video"
               value={segment.videoModel ?? ''}
-              data-segment-video-model={segment.id}
               disabled={busy}
-              onChange={event => {
-                const next = { ...segment, videoModel: event.target.value === '' ? undefined : event.target.value }
+              selectAttrs={{ 'data-segment-video-model': segment.id }}
+              onChange={model => {
+                const nextModel = model === '' ? undefined : model
+                const allowed = resolutionOptionsFor(nextModel)
+                const current = segment.videoResolution
+                const next = {
+                  ...segment,
+                  videoModel: nextModel,
+                  ...current !== undefined && current !== '' && (allowed === undefined || !allowed.includes(current))
+                    ? { videoResolution: undefined } : {},
+                }
                 patchSegment(next)
                 void commitSegment(next)
               }}
-            >
-              <option value="">{t('generateParamAuto')}</option>
-              {(options?.videoProviders ?? []).map(id => <option key={id} value={id}>{id}</option>)}
-            </select>
+            />
           </label>
+          {(() => {
+            const allowed = resolutionOptionsFor(segment.videoModel)
+            if (allowed === undefined || allowed.length === 0) return null
+            const key = (segment.videoModel ?? '') || defaultVideoModel || ''
+            const fallback = options?.videoResolutionDefaults?.[key]
+            return (
+              <label className="iv-sb-field">
+                <span className="iv-meta">{t('generateVideoResolution')}</span>
+                <select
+                  className="iv-input"
+                  value={segment.videoResolution ?? ''}
+                  data-segment-video-resolution={segment.id}
+                  disabled={busy}
+                  onChange={event => {
+                    const next = { ...segment, videoResolution: event.target.value === '' ? undefined : event.target.value }
+                    patchSegment(next)
+                    void commitSegment(next)
+                  }}
+                >
+                  <option value="">{t('generateParamAuto')}{fallback === undefined ? '' : ` · ${fallback}`}</option>
+                  {allowed.map(value => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+            )
+          })()}
           <label className="iv-sb-field">
             <span className="iv-meta">{t('segmentTextModel')}</span>
             <select

@@ -67,7 +67,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '服务商选择：配置链服务商优先（composer 会话选定 > 配置默认服务商 > 激活服务商，默认 threevideo 聚合器）；'
       + '视频生成固定通过 Threevideo 提交（项目约定，禁止切换到 OpenArt 或其他直连服务商），'
       + '不使用任何其他服务商回退。'
-      + '模型取值：调用参数 model > 配置 defaultVideoModel > 多关键帧自动路由 > 服务商内置默认模型（threevideo 默认 minimax-h3）。'
+      + '模型取值：调用参数 model > 配置 defaultVideoModel > 多关键帧自动路由 > 服务商内置默认模型（threevideo 默认 happywan）。'
       + '不要自行编写脚本或直接调用服务商 API。'
       + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，wan 系模型不支持自定义时长时会在结果 notes 注明。`
       + '生成完成后视频保存到本地 outputs/ 目录。'
@@ -77,7 +77,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + 'aspectRatio（宽高比，可选，留空 16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
       + '传 video 即「视频编辑」——把参考视频交给 wan3.0-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
-      + '此时 model 缺省为 wan3.0-video、ratio 缺省 adaptive、duration 缺省 -1；适用于 MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选，取值随模型）、'
+      + '此时 model 缺省为 HappyWan、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 系列 480P/768P/2K 默认 768P）、'
       + 'compare（是否额外产出「原片 / 复刻」对比片，可选，存在参考视频时缺省 true；拼接方向按原片画幅自动选择——竖屏（3:4、9:16）左右并排，横屏（4:3、16:9）上下堆叠）。',
 
     parameters: {
@@ -105,7 +105,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       media: {
         type: 'array',
-        description: '参考素材序列（MiniMax-H3 / wan3.0-video）：每项为 {image|video, type?, position?}，适配器转换为服务端的 type/url。'
+        description: '参考素材序列（HappyWan / MiniMax-H3 / wan3.0-video）：每项为 {image|video, type?, position?}，适配器转换为服务端的 type/url。'
           + '传 video 即视频编辑：保留参考视频的构图与动作，按提示词替换/增删元素（缺省 type=reference_video）。存在时 image 字段忽略。',
         items: {
           type: 'object',
@@ -120,7 +120,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       resolution: {
         type: 'string',
-        description: '分辨率档位，取值由模型决定（如 MiniMax-H3：480P/768P/2K；wan 图生视频：480P/1080P）。留空使用服务商默认。',
+        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 / MiniMax-H3-Highspeed 可选 480P/768P/2K（默认 768P）。留空使用模型默认。',
       },
       compare: {
         type: 'boolean',
@@ -262,7 +262,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const imageRef = typedArgs.image
         ? await compressVideoFirstFrame(await resolveImageReference(typedArgs.image))
         : undefined
-      // 模型取值链：调用参数 model > 参考视频固定 wan3.0-video（All-in-One，只有它支持视频编辑）
+      // 模型取值链：调用参数 model > 参考视频优先 HappyWan / wan3.0-video（All-in-One 视频编辑）
       // > 配置 defaultVideoModel > adapter 内置默认
       let model = typedArgs.model
         || (hasRefVideo ? REFERENCE_VIDEO_CAPABLE_MODELS[0] : config.defaultVideoModel)

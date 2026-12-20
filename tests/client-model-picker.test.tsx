@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
+import { notifyModelCatalogRefreshed } from '../src/client/panels/ModelPicker.tsx'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, openCreateTab, render } from './client-fake-api.ts'
 import type { ModelCardView } from '../src/client/api.ts'
@@ -70,6 +71,23 @@ describe('模型选择器（T2）', () => {
       return element
     })
     expect(Array.from(video.options).map(o => o.value)).toEqual(['', 'vid-b'])
+  })
+
+  it('模型详情刷新目录后，挂着的下拉会跟着重拉候选', async () => {
+    const { view, catalog } = renderQuick()
+    await waitFor(() => {
+      const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+      expect(image?.options.length).toBe(2)
+    })
+    catalog.mockResolvedValue({
+      cards: [...CARDS, { ...CARDS[0]!, id: 'img-new', name: 'Image New' }],
+      consistencyIssues: [],
+    })
+    notifyModelCatalogRefreshed()
+    await waitFor(() => {
+      const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+      expect(Array.from(image.options).map(option => option.value)).toEqual(['', 'img-a', 'img-new'])
+    })
   })
 
   it('显示宿主解析的默认模型：下拉标「默认」+ 下方写出模型名', async () => {

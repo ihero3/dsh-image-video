@@ -9,9 +9,10 @@
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import type { ModelCardView, ModelLiveStatusView, ModelRegistryProbeView, TextModelOption, VoiceStatus, WorkbenchApi } from '../api.ts'
+import type { ModelCardView, ModelLiveStatusView, ModelProviderEntryView, ModelRegistryProbeView, TextModelOption, VoiceStatus, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { PanelState } from './PanelState.tsx'
+import { notifyModelCatalogRefreshed } from './ModelPicker.tsx'
 
 interface ModelCardsPanelProps {
   readonly api: WorkbenchApi
@@ -24,6 +25,15 @@ const COST_KEY: Record<CostTier, WorkbenchLocaleKey> = {
   low: 'modelCardCostLow',
   medium: 'modelCardCostMedium',
   high: 'modelCardCostHigh',
+}
+
+/** 服务商目录里的模型类型 → 展示文案键。 */
+const PROVIDER_KIND_KEY: Record<ModelProviderEntryView['kind'], WorkbenchLocaleKey> = {
+  image: 'modelCardKindsImage',
+  video: 'modelCardKindsVideo',
+  text: 'modelCardKindsText',
+  audio: 'modelCardKindsAudio',
+  other: 'modelCardKindsOther',
 }
 
 /** 能力矩阵里的一行（图标 + 标签 + 支持/不支持）。 */
@@ -41,7 +51,11 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
   const [error, setError] = useState<string | undefined>(undefined)
   const [cards, setCards] = useState<readonly ModelCardView[] | undefined>(undefined)
   const [drift, setDrift] = useState<readonly string[]>([])
-  const [live, setLive] = useState<{ probe: ModelRegistryProbeView; targets: Readonly<Record<string, ModelLiveStatusView>> } | undefined>(undefined)
+  const [live, setLive] = useState<{
+    probe: ModelRegistryProbeView
+    targets: Readonly<Record<string, ModelLiveStatusView>>
+    models?: readonly ModelProviderEntryView[]
+  } | undefined>(undefined)
   const [textModels, setTextModels] = useState<readonly TextModelOption[] | undefined>(undefined)
   const [textFailures, setTextFailures] = useState<readonly string[]>([])
   // 语音模型（合成 / 克隆）也在这里展示：此前只有图/视频卡片与文本模型，语音能力像是"没有"
@@ -57,6 +71,8 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
           setCards(result.cards)
           setDrift(result.consistencyIssues)
           setLive(result.live)
+          // 刷新成功后通知还挂着的模型下拉重拉：面板与下拉必须用同一份目录
+          if (refresh) notifyModelCatalogRefreshed()
         })
         .catch(thrown => { setError(thrown instanceof Error ? thrown.message : String(thrown)) }),
       // 文本模型目录与生成能力卡一起展示：某一路失败不影响另一路
@@ -127,6 +143,29 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
           <span className="iv-meta" data-model-live-probe={live.probe.ok ? 'ok' : 'failed'}>
             {live.probe.ok ? `${t('modelLiveProbeOk')} · ${new Date(live.probe.attemptedAt).toLocaleTimeString()}` : `${t('modelLiveProbeFailed')}：${live.probe.reason ?? ''}`}
           </span>
+        )}
+
+      {/* 服务商 /models 原样目录：有什么就展示什么，文本/语音等也在这一条里 */}
+      {live?.models === undefined || live.models.length === 0
+        ? null
+        : (
+          <div className="iv-text-models" data-model-provider-models="true">
+            <span className="iv-micro">{t('modelCardsProviderModels')}</span>
+            <div className="iv-text-model-chips">
+              {live.models.map(model => (
+                <span
+                  className="iv-chip iv-text-model-chip"
+                  key={`${model.kind}::${model.id}`}
+                  title={model.id}
+                  data-model-provider-model={model.id}
+                  data-model-provider-kind={model.kind}
+                >
+                  {model.name}
+                  <span className="iv-meta"> · {t(PROVIDER_KIND_KEY[model.kind])}</span>
+                </span>
+              ))}
+            </div>
+          </div>
         )}
 
       {/* 可用文本模型：与生成能力卡同屏，避免"只有图/视频模型"的错觉 */}
@@ -265,37 +304,57 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                 <div className="iv-model-card-kinds">
                   {card.kinds.includes('image') ? <span className="iv-chip">{t('modelCardKindsImage')}</span> : null}
                   {card.kinds.includes('video') ? <span className="iv-chip">{t('modelCardKindsVideo')}</span> : null}
-                  <span className="iv-chip">{t(COST_KEY[card.costTier])}</span>
+                  {card.unregistered === true
+                    ? <span className="iv-chip">{t('modelCardUnregistered')}</span>
+                    : <span className="iv-chip">{t(COST_KEY[card.costTier])}</span>}
                 </div>
-                <div className="iv-model-card-row">
-                  <span className="iv-meta">{t('modelCardDuration')}：</span>
-                  <span>
-                    {card.duration === undefined
-                      ? '—'
-                      : `${card.duration.minSec}–${card.duration.maxSec}s${card.duration.customizable ? `（${t('modelCardDurationCustom')}）` : `（${t('modelCardDurationFixed')}）`}`}
-                  </span>
-                </div>
-                <div className="iv-model-card-row">
-                  <span className="iv-meta">{t('modelCardRatios')}：</span>
-                  <span>{card.aspectRatios.join('、') || '—'}</span>
-                </div>
-                <div className="iv-model-card-features">
-                  <FeatureRow on={card.features.imageToVideo} label={t('modelCardImageToVideo')} t={t} />
-                  <FeatureRow on={card.features.firstLastFrame.supported} label={t('modelCardFirstLastFrame')} t={t} />
-                  <FeatureRow on={card.features.multiFrame.supported} label={t('modelCardMultiFrame')} t={t} />
-                  <FeatureRow on={card.features.referenceVideo.supported} label={t('modelCardReferenceVideo')} t={t} />
-                  <FeatureRow on={card.features.audio.supported} label={t('modelCardAudio')} t={t} />
-                </div>
-                {card.promptTips.length > 0
+                {card.unregistered === true
                   ? (
                     <div className="iv-model-card-tips">
-                      <span className="iv-meta">{t('modelCardTips')}：</span>
-                      <ul>
-                        {card.promptTips.map((tip, index) => <li key={index}>{tip}</li>)}
-                      </ul>
+                      <span className="iv-meta" data-model-card-unregistered="true">{t('modelCardUnregisteredHint')}</span>
                     </div>
                   )
-                  : null}
+                  : (
+                    <>
+                      <div className="iv-model-card-row" title={card.duration?.note}>
+                        <span className="iv-meta">{t('modelCardDuration')}：</span>
+                        <span>
+                          {card.duration === undefined
+                            ? '—'
+                            : `${card.duration.minSec}–${card.duration.maxSec}s${card.duration.customizable ? `（${t('modelCardDurationCustom')}）` : `（${t('modelCardDurationFixed')}）`}`}
+                        </span>
+                      </div>
+                      <div className="iv-model-card-row">
+                        <span className="iv-meta">{t('modelCardRatios')}：</span>
+                        <span>{card.aspectRatios.join('、') || '—'}</span>
+                      </div>
+                      {card.resolutions === undefined || card.resolutions.length === 0
+                        ? null
+                        : (
+                          <div className="iv-model-card-row">
+                            <span className="iv-meta">{t('paramResolution')}：</span>
+                            <span>{card.resolutions.join('、')}</span>
+                          </div>
+                        )}
+                      <div className="iv-model-card-features">
+                        <FeatureRow on={card.features.imageToVideo} label={t('modelCardImageToVideo')} t={t} />
+                        <FeatureRow on={card.features.firstLastFrame.supported} label={t('modelCardFirstLastFrame')} t={t} />
+                        <FeatureRow on={card.features.multiFrame.supported} label={t('modelCardMultiFrame')} t={t} />
+                        <FeatureRow on={card.features.referenceVideo.supported} label={t('modelCardReferenceVideo')} t={t} />
+                        <FeatureRow on={card.features.audio.supported} label={t('modelCardAudio')} t={t} />
+                      </div>
+                      {card.promptTips.length > 0
+                        ? (
+                          <div className="iv-model-card-tips">
+                            <span className="iv-meta">{t('modelCardTips')}：</span>
+                            <ul>
+                              {card.promptTips.map((tip, index) => <li key={index}>{tip}</li>)}
+                            </ul>
+                          </div>
+                        )
+                        : null}
+                    </>
+                  )}
               </div>
             ))}
           </div>

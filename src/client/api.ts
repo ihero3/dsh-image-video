@@ -258,6 +258,8 @@ export interface ExtractedPrompt {
   readonly text?: string
   /** 技能被跳过等非阻断说明。 */
   readonly warnings?: readonly string[]
+  /** URL 源下载后发布到 outputs 顶层的视频路径。 */
+  readonly sourcePath?: string
 }
 
 /** 提示词库记录（`A-5` `prompts/list|save|remove`）。 */
@@ -546,6 +548,8 @@ export interface ModelCardView {
   }
   readonly promptTips: readonly string[]
   readonly verified: boolean
+  /** 服务商目录自动补出的卡：能力信息尚未登记。 */
+  readonly unregistered?: boolean
 }
 
 /** 提示词风险报告（`B-6`，`prompts/check`）。 */
@@ -687,7 +691,16 @@ export interface ModelCatalogView {
   readonly live?: {
     readonly probe: ModelRegistryProbeView
     readonly targets: Readonly<Record<string, ModelLiveStatusView>>
+    /** 服务商 `/models` 的原样目录（含文本/语音等）；旧宿主可能不下发。 */
+    readonly models?: readonly ModelProviderEntryView[]
   }
+}
+
+/** 服务商目录里的一个模型（模型详情原样展示用）。 */
+export interface ModelProviderEntryView {
+  readonly id: string
+  readonly name: string
+  readonly kind: 'image' | 'video' | 'text' | 'audio' | 'other'
 }
 
 /** 文本模型选项（剧本模块的「模型」选择器；来自宿主 `ctx.llm`）。 */
@@ -1482,14 +1495,19 @@ export interface WorkbenchApi {
    * 传 `provider`+`model` 时由该文本模型提取；不可用时宿主返回清晰错误，界面如实展示。
    */
   extractPrompt: (input: {
-    readonly path: string
+    /** 本地图片 / 视频路径；与 url 二选一。 */
+    readonly path?: string
+    /** 视频 URL（平台链接经 video-downloader，直链直接下载）；与 path 二选一。 */
+    readonly url?: string
     readonly skillId?: string
     readonly skillIds?: readonly string[]
     /** 提取要点与大纲；为空时用内置口径。 */
     readonly instructions?: string
     readonly provider?: string
     readonly model?: string
-  }) => Promise<ExtractedPrompt>
+    /** rea-video 深度逆向（视频）：先跑本地 CLI 取证，再输出 Markdown 报告；没装 CLI 时模型同口径分析。 */
+    readonly reaVideo?: boolean
+  }, signal?: AbortSignal) => Promise<ExtractedPrompt>
   /**
    * 提示词生成（`A-5` 补充）：给一个主体名（角色 / 场景 / 道具）+ 可选说明，
    * 让文本模型写出可直接出图的定妆提示词。返回纯文本，落库由调用方决定。
@@ -2181,7 +2199,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     importMedia: input => call<{ imported: number; assets: AssetRecord[]; skipped: Array<{ path: string; reason: string }> }>('media/import', input),
     generateMedia: input => call<MediaGenerateResult>('media/generate', input),
     composeMedia: input => call<ComposeMediaResult>('media/compose', input),
-    extractPrompt: input => call<ExtractedPrompt>('prompts/extract', input),
+    extractPrompt: (input, signal) => call<ExtractedPrompt>('prompts/extract', input, signal),
     generatePrompt: input => call<{ text: string }>('prompts/generate', input),
     generateFramePrompts: input => call<{
       frames: { second: number; framePrompt: string }[]

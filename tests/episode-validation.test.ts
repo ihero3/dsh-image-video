@@ -89,13 +89,14 @@ describe('episode field validation', () => {
     expect(() => normalizeSegmentRefs([{ kind: 'asset', id: '  ' }])).toThrow(/id/)
 
     const shots = normalizeShots([
-      { id: ' b ', order: 5, durationSec: 3, imagePrompt: 'img', videoPrompt: 'vid', imageModel: 'm1', videoModel: '' },
+      { id: ' b ', order: 5, durationSec: 3, imagePrompt: 'img', videoPrompt: 'vid', imageModel: 'm1', videoModel: '', videoResolution: ' 720P ' },
       { order: 1 },
     ])
     expect(shots.map(shot => shot.order)).toEqual([1, 2])
     expect(shots[1]!.id).toBe('b')
     expect(shots[1]!.imageModel).toBe('m1')
     expect(shots[1]!.videoModel).toBeUndefined()
+    expect(shots[1]!.videoResolution).toBe('720P')
     // 缺 id 时自动生成，缺时长落到默认 30 秒
     expect(shots[0]!.id).not.toBe('')
     expect(shots[0]!.durationSec).toBe(30)

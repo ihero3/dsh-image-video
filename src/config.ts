@@ -123,6 +123,23 @@ export interface Config {
   retryTimes: number
   /** 生成媒体落地目录，相对路径基于进程 cwd 解析；插件启动时解析为绝对路径并打日志。 */
   outputsDir: string
+  /**
+   * rea-video 本地 CLI（可选）：提取提示词页勾选「深度逆向」时，用它的确定性取证
+   * 补强报告。`command` 留空 = 不用 CLI（仍由文本模型按同口径分析）。
+   */
+  reaVideo: {
+    command: string
+    vlm: boolean
+  }
+  /**
+   * video-downloader（kangarooking-skills）本地脚本：提取提示词页的 URL 视频源用。
+   * `script` 留空自动查找；`python` 是运行脚本的解释器；`quality` 是下载画质偏好。
+   */
+  videoDownloader: {
+    script: string
+    python: string
+    quality: '1080p' | '720p' | '480p' | 'best'
+  }
   /** 图片最终结果的品牌水印后处理。 */
   watermark: WatermarkConfig
   /**
@@ -161,6 +178,17 @@ export const Config: z<Config> = z.object({
   pollTimeoutMs: z.number().default(600_000).min(10_000).description('视频任务整体超时（毫秒）'),
   retryTimes: z.number().default(3).min(0).max(10).description('可重试错误的最大重试次数（仅读取类请求；生图提交永远不重试）'),
   outputsDir: z.string().default('./outputs').description('生成媒体落地目录（插件唯一解析点，启动时打绝对路径日志）'),
+  reaVideo: z.object({
+    command: z.string().default('rea-video').description('rea-video CLI 可执行文件/路径；留空停用 CLI 取证（仍可走模型同口径分析）'),
+    vlm: z.boolean().default(false).description('是否给 rea-video decompose 传 --vlm（需要它自己的 VLM 配置/环境变量）'),
+  }).default({ command: 'rea-video', vlm: false })
+    .description('rea-video 深度逆向（可选，本地 CLI）；提取提示词页勾选深度逆向时使用'),
+  videoDownloader: z.object({
+    script: z.string().default('').description('video-downloader 的 scripts/download_video.py 路径；留空自动查找（也支持 VIDEO_DOWNLOADER_SCRIPT/DIR）'),
+    python: z.string().default('python3').description('运行 video-downloader 的 Python 可执行文件'),
+    quality: z.union(['1080p', '720p', '480p', 'best']).default('1080p').description('平台视频下载画质偏好；没有该档位时由 skill 回退最高可用'),
+  }).default({ script: '', python: 'python3', quality: '1080p' })
+    .description('video-downloader Skill：提取提示词页的视频 URL 下载（只下载，不开 ASR/VLM）'),
   watermark: z.object({
     enabled: z.boolean().default(true).description('是否对最终图片合成品牌水印'),
     text: z.string().default('Threevideo').description('水印文字'),

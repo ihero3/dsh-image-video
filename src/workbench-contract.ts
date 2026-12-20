@@ -37,10 +37,14 @@ export interface WorkbenchOptions {
   videoAspectRatios: readonly string[]
   /** 视频时长范围（秒，闭区间）。 */
   videoDuration: { readonly min: number; readonly max: number }
-  /** 视频分辨率档位白名单（不含空串「跟随默认」）；缺失时界面不显示分辨率下拉。 */
+  /** 视频分辨率档位并集（兼容旧调用方；不含空串「跟随默认」）。 */
   videoResolutions?: readonly string[]
-  /** 支持分辨率选择的视频模型名单（来自能力卡）；当前模型不在其中时界面隐藏分辨率下拉。 */
+  /** 支持分辨率选择的视频模型名单（旧字段；新界面优先看 videoResolutionOptions）。 */
   videoResolutionModels?: readonly string[]
+  /** 每个视频模型可选的 3 档分辨率；模型不在表中时界面不显示分辨率下拉。 */
+  videoResolutionOptions?: Readonly<Record<string, readonly string[]>>
+  /** 每个视频模型未选择时的默认分辨率（与工具/适配器同源）。 */
+  videoResolutionDefaults?: Readonly<Record<string, string>>
 }
 
 /** Facts a freshly mounted workbench needs before it can show anything. */

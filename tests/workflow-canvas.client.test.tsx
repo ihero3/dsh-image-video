@@ -795,6 +795,34 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
     })
     expect(Array.from(select.options).map(option => option.value)).toEqual(['', 'vid-b'])
   })
+
+  it('视频节点分辨率按模型给出三档，空模型按宿主默认模型', async () => {
+    const view = render(
+      <WorkflowCanvas
+        record={makeRecord()}
+        onChange={() => {}}
+        t={t}
+        defaultVideoModel="happywan"
+        videoResolutionOptions={{ happywan: ['480P', '720P', '1080P'], 'minimax-h3': ['480P', '768P', '2K'] }}
+        videoResolutionDefaults={{ happywan: '720P', 'minimax-h3': '768P' }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
+    const resolution = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-param="resolution"]')
+      if (element === null) throw new Error('分辨率下拉没出现')
+      return element as HTMLSelectElement
+    })
+    expect([...resolution.options].map(option => option.value)).toEqual(['', '480P', '720P', '1080P'])
+    expect(resolution.options[0]!.textContent).toContain('720P')
+    const modelInput = view.container.querySelector('[data-workflow-param="model"]') as HTMLInputElement
+    fireEvent.change(modelInput, { target: { value: 'minimax-h3' } })
+    await waitFor(() => {
+      const select = view.container.querySelector('[data-workflow-param="resolution"]') as HTMLSelectElement
+      expect([...select.options].map(option => option.value)).toEqual(['', '480P', '768P', '2K'])
+      expect(select.options[0]!.textContent).toContain('768P')
+    })
+  })
 })
 
 describe('F8 问题定位：点问题能指到节点，但高亮不进图数据', () => {

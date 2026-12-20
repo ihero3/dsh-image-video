@@ -351,6 +351,12 @@ export interface WorkflowCanvasProps {
    * 不传时该字段退回纯文本输入——画布不该因为拿不到目录就整块不可用。
    */
   readonly api?: WorkbenchApi
+  /** 视频模型 → 可选分辨率三档；模型不在表中时退回节点静态选项。 */
+  readonly videoResolutionOptions?: Readonly<Record<string, readonly string[]>>
+  /** 视频模型 → 未选择时的默认分辨率（空值旁展示）。 */
+  readonly videoResolutionDefaults?: Readonly<Record<string, string>>
+  /** 自动模式下的视频模型；用于给空 model 的节点选分辨率档位。 */
+  readonly defaultVideoModel?: string
   /**
    * 引用节点可选的文件来源：素材库与资源库。不传时引用节点只保留路径输入框（离线可用）。
    * 选中后写 `assetId`/`resourceId` 与解析出的 `path`，供执行器产出自身结果、下游当媒体用。
@@ -817,7 +823,7 @@ function CanvasOnboarding({
 /** 画布内部实现（需要 `ReactFlowProvider` 才能调用 `fitView`）。 */
 function CanvasSurface({
   record, onChange, t, run, onNotice, onPreview, onAddToTimeline, onRetakeShot, focusNodeRequest,
-  api, referenceSources, replaceRevision, shotNumber,
+  api, videoResolutionOptions, videoResolutionDefaults, defaultVideoModel, referenceSources, replaceRevision, shotNumber,
 }: WorkflowCanvasProps): JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(toCanvasNodes(record, referenceSources))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toCanvasEdges(record))
@@ -1256,6 +1262,21 @@ function CanvasSurface({
     // 连续打字合并成一步历史
     applyGraph({ nodes: nextNodes, edges }, `param:${id}:${key}`)
   }, [nodes, edges, applyGraph])
+
+  /** 切视频模型时同步清掉该模型不支持的分辨率，避免带着 720P 去调只认 768P/2K 的模型。 */
+  const updateVideoModel = useCallback((id: string, model: string) => {
+    const nextNodes = nodes.map(node => {
+      if (node.id !== id) return node
+      const params: Record<string, NodeParamValue> = { ...node.data.params, model }
+      if (videoResolutionOptions !== undefined) {
+        const current = typeof params.resolution === 'string' ? params.resolution : ''
+        const allowed = model === '' ? undefined : videoResolutionOptions[model]
+        if (current !== '' && (allowed === undefined || !allowed.includes(current))) params.resolution = ''
+      }
+      return { ...node, data: { ...node.data, params } }
+    })
+    applyGraph({ nodes: nextNodes, edges }, `param:${id}:model`)
+  }, [nodes, edges, applyGraph, videoResolutionOptions])
 
   /** 自定义节点显示名；清空 = 回落种类标签。连续打字合并成一步历史。 */
   const updateLabel = useCallback((id: string, label: string) => {
@@ -2106,7 +2127,11 @@ function CanvasSurface({
                             t={t}
                             mediaMode={selectedNodes[0]!.data.kind === 'video-generate' ? 'video' : 'image'}
                             value={String(selectedNodes[0]!.data.params.model ?? '')}
-                            onChange={model => { updateParam(selectedNodes[0]!.id, field.id, model) }}
+                            onChange={model => {
+                              const node = selectedNodes[0]!
+                              if (field.id === 'model' && node.data.kind === 'video-generate') updateVideoModel(node.id, model)
+                              else updateParam(node.id, field.id, model)
+                            }}
                             selectAttrs={{ 'data-workflow-param': field.id }}
                           />
                         )
@@ -2131,18 +2156,31 @@ function CanvasSurface({
                           />
                         )
                         : field.type === 'select'
-                          ? (
-                            <select
-                              className="iv-select"
-                              data-workflow-param={field.id}
-                              value={String(selectedNodes[0]!.data.params[field.id] ?? '')}
-                              onChange={event => { updateParam(selectedNodes[0]!.id, field.id, event.target.value) }}
-                            >
-                              {(field.options ?? []).map(option => (
-                                <option key={option.value} value={option.value}>{t(option.labelKey as WorkbenchLocaleKey)}</option>
-                              ))}
-                            </select>
-                          )
+                          ? (() => {
+                            const node = selectedNodes[0]!
+                            const model = field.id === 'resolution' && node.data.kind === 'video-generate'
+                              ? String(node.data.params.model ?? '').trim() || defaultVideoModel || ''
+                              : ''
+                            const allowed = model === '' ? undefined : videoResolutionOptions?.[model]
+                            const options = field.id === 'resolution' && node.data.kind === 'video-generate' && allowed !== undefined
+                              ? [
+                                  { value: '', label: `${t('resolutionDefault')}${videoResolutionDefaults?.[model] === undefined ? '' : ` · ${videoResolutionDefaults[model]}`}` },
+                                  ...allowed.map(value => ({ value, label: value })),
+                                ]
+                              : (field.options ?? []).map(option => ({ value: option.value, label: t(option.labelKey as WorkbenchLocaleKey) }))
+                            return (
+                              <select
+                                className="iv-select"
+                                data-workflow-param={field.id}
+                                value={String(node.data.params[field.id] ?? '')}
+                                onChange={event => { updateParam(node.id, field.id, event.target.value) }}
+                              >
+                                {options.map(option => (
+                                  <option key={option.value} value={option.value}>{option.label}</option>
+                                ))}
+                              </select>
+                            )
+                          })()
                           : field.type === 'textarea'
                             ? (
                               <>

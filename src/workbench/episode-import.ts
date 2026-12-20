@@ -116,6 +116,7 @@ export function buildImportedEpisode(input: {
     segmentIdMap.set(oldId, newId)
     const imageModel = normalizeOptionalId(entry['imageModel'], '分段图片模型')
     const videoModel = normalizeOptionalId(entry['videoModel'], '分段视频模型')
+    const videoResolution = normalizeOptionalId(entry['videoResolution'], '分段视频分辨率')
     const textModel = normalizeOptionalId(entry['textModel'], '分段文本模型')
     const skillId = normalizeOptionalId(entry['skillId'], '分段技能')
     const oldStoryboardId = normalizeOptionalId(entry['storyboardId'], `segments[${index}].storyboardId`)
@@ -132,6 +133,7 @@ export function buildImportedEpisode(input: {
       ...charactersPresent === undefined ? {} : { charactersPresent },
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
+      ...videoResolution === undefined ? {} : { videoResolution },
       ...textModel === undefined ? {} : { textModel },
       ...skillId === undefined ? {} : { skillId },
       refs: normalizeSegmentRefs(entry['refs']),

@@ -5,10 +5,11 @@
  * （首尾帧/参考图/参考视频）、时长与分辨率上限、成本档位、提示词怎么写。
  *
  * 硬约束（与代码事实保持一致，见 `runtime-defaults.ts`）：
- * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['wan3.0-video']` —— 只有它支持参考视频/续写；
- * - `MULTI_FRAME_CAPABLE_MODELS = ['MiniMax-H3','minimax-h3','wan3.0-video']` —— 多关键帧；
+ * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['happywan','wan3.0-video']` —— 支持参考视频/编辑/续写；
+ * - `MULTI_FRAME_CAPABLE_MODELS = ['happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3.0-video']` —— 多关键帧/参考素材；
  * - `VIDEO_DURATION_UNSUPPORTED` 里的模型**不能**自定义时长（传了会被上游拒绝）；
- * - 能力卡只描述"我们实际接入并验证过"的模型，不写没验证过的猜测（`verified` 字段）。
+ * - 能力卡只描述"我们实际接入并验证过"的模型，不写没验证过的猜测（`verified` 字段）；
+ *   HappyWan 的能力来自阿里云官方 API 文档，当前网关目录里可探测到。
  *
  * 能力卡只从**宿主端点**下发（`models/catalog`），不进客户端 bundle：
  * 客户端产物里出现服务商/模型名会被 `client-no-hardcoding` 判为部署事实泄漏。
@@ -16,7 +17,7 @@
  * @module dsh-image-video/media/model-catalog
  */
 import {
-  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, VIDEO_DURATION_UNSUPPORTED, VIDEO_RESOLUTIONS,
+  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, VIDEO_DURATION_UNSUPPORTED,
 } from '../runtime-defaults.ts'
 
 /** 卡片描述的一个能力项：支持/不支持 + 人话说明。 */
@@ -68,6 +69,18 @@ export interface ModelCapabilityCard {
   readonly promptTips: readonly string[]
   /** 事实来源：`verified` = 我们实测过；`catalog` = 以服务商目录为准，未逐项实测。 */
   readonly verified: boolean
+  /** true = 服务商目录自动补出的卡：只保证 id 存在，能力矩阵尚未登记。 */
+  readonly unregistered?: boolean
+}
+
+/** 服务商 `/models` 返回的模型类型（目录本身不返回类型，这里按已知卡与命名规则推断）。 */
+export type ProviderModelKind = 'image' | 'video' | 'text' | 'audio' | 'other'
+
+/** 服务商目录里的一个模型（模型详情原样展示用）。 */
+export interface ProviderModelView {
+  readonly id: string
+  readonly name: string
+  readonly kind: ProviderModelKind
 }
 
 /** 视频通用宽高比（与 `VIDEO_ASPECT_RATIOS` 一致）。 */
@@ -135,7 +148,31 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
-      referenceVideo: { supported: false, note: '参考视频/续写请用 wan3.0-video' },
+      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
+      audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
+    },
+    promptTips: [
+      '写"镜头怎么动 + 主体做什么"，不要只写画面内容',
+      '首帧已经决定构图，提示词里别再描述构图',
+      '时长 >10s 时建议拆成两个镜头再拼',
+    ],
+    verified: true,
+  },
+  {
+    id: 'MiniMax-H3-Highspeed',
+    name: 'MiniMax-H3-Highspeed',
+    family: 'minimax',
+    kinds: ['video'],
+    strength: '兼顾质量与速度，适合日常内容创作',
+    costTier: 'medium',
+    duration: { minSec: 1, maxSec: 30, customizable: true },
+    aspectRatios: VIDEO_RATIOS,
+    resolutions: ['480P', '768P', '2K'],
+    features: {
+      imageToVideo: true,
+      firstLastFrame: { supported: true },
+      multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
+      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
       audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
     },
     promptTips: [
@@ -154,18 +191,43 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'high',
     duration: { minSec: 1, maxSec: 30, customizable: true },
     aspectRatios: [...VIDEO_RATIOS, 'adaptive'],
-    resolutions: ['480P', '1080P'],
+    resolutions: ['480P', '720P', '1080P'],
     features: {
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true },
-      referenceVideo: { supported: true, note: '唯一支持参考视频的模型：编辑（改内容）与续写（往后接）都走它' },
+      referenceVideo: { supported: true, note: '编辑（改内容）与续写（往后接）都走它' },
       audio: { supported: false },
     },
     promptTips: [
       '编辑：明确说"替换/改成/去掉"什么，保留原片动作由模型负责',
       '续写：用 continuation=true，提示词只写"接下来发生什么"',
       '参考视频越长越贵，先把要改的片段剪出来再传',
+    ],
+    verified: true,
+  },
+  {
+    id: 'happywan',
+    name: 'HappyWan',
+    family: 'happywan',
+    kinds: ['video'],
+    strength: '全能视频：文生 / 首尾帧 / 参考图·视频·音频，支持视频编辑与延长；单次 30 秒（官方 45 秒），可输出对白、配乐与音效',
+    costTier: 'high',
+    duration: { minSec: 2, maxSec: 30, customizable: true, note: '官方支持 2–45 秒；插件当前单次上限 30 秒' },
+    aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive'],
+    resolutions: ['480P', '720P', '1080P'],
+    features: {
+      imageToVideo: true,
+      firstLastFrame: { supported: true },
+      multiFrame: { supported: true, note: '参考图可多张；按时间点排关键帧时以网关路由为准' },
+      referenceVideo: { supported: true, note: '视频编辑/延长：media 传 reference_video + 编辑意图' },
+      audio: { supported: true, note: '默认输出有声视频（对白/配乐/音效）' },
+    },
+    promptTips: [
+      '全能参考：用「图1 / 视频1 / 音频1」指代素材，按编号写清每份素材的用途',
+      '编辑：明确说「替换/改成/去掉」什么，保留原片动作交给模型；续写用 continuation=true',
+      '首帧/尾帧与参考素材（reference_*）互斥，不能在同一请求里混用',
+      '官方支持最长 45 秒；当前插件单次上限 30 秒，超长请先分段再拼',
     ],
     verified: true,
   },
@@ -178,7 +240,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'low',
     duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片：传 duration 会被拒绝（工具会自动丢弃）' },
     aspectRatios: VIDEO_RATIOS,
-    resolutions: [...VIDEO_RESOLUTIONS],
+    resolutions: ['480P', '768P', '2K'],
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },
@@ -198,7 +260,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'medium',
     duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片（工具会自动丢弃 duration）' },
     aspectRatios: VIDEO_RATIOS,
-    resolutions: [...VIDEO_RESOLUTIONS],
+    resolutions: ['480P', '768P', '2K'],
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },
@@ -219,6 +281,109 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
 export function modelCards(kind?: 'image' | 'video'): readonly ModelCapabilityCard[] {
   const cards = kind === undefined ? MODEL_CARDS : MODEL_CARDS.filter(card => card.kinds.includes(kind))
   return [...cards].sort((left, right) => Number(right.verified) - Number(left.verified))
+}
+
+/** 归一化模型 id：大小写与分隔符差异不视为不同模型（与服务商目录探测同口径）。 */
+function compactModelId(id: string): string {
+  return id.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '')
+}
+
+/** 已登记卡片按归一化 id 查表；用于给目录里的已知模型补能力信息。 */
+const CARD_BY_COMPACT_ID = new Map(MODEL_CARDS.map(card => [compactModelId(card.id), card]))
+
+/** 明确知道类型、但尚未登记成完整能力卡的模型。 */
+const PROVIDER_KIND_BY_ID: Readonly<Record<string, ProviderModelKind>> = {
+  happywan: 'video',
+  'happywan-prime': 'video',
+  'image-01': 'image',
+}
+
+const AUDIO_MODEL_PATTERN = /(?:^|[-_.])(?:audio|tts|speech|voice|asr|whisper|sensevoice|transcri(?:be|ption))(?=$|[-_.\d])/i
+const IMAGE_MODEL_PATTERN = /(?:^|[-_.])(?:image|img|t2i|i2i|seedream|seededit|dall-?e|flux|imagen|kolors|sdxl)(?=$|[-_.\d])/i
+const VIDEO_MODEL_PATTERN = /(?:^|[-_.])(?:video|t2v|i2v|v2v|seedance|hailuo|sora|veo|kling|runway|happywan|minimax[-_]h\d)(?=$|[-_.\d])/i
+const TEXT_MODEL_PATTERN = /(?:^|[-_.])(?:gpt|chatgpt|claude|deepseek|gemini|llama|mistral|glm|kimi|qwen|moonshot|doubao|ernie|hunyuan|minimax[-_]m\d|o\d)(?=$|[-_.\d])/i
+
+/**
+ * 推断服务商目录里某个模型的类型。`/models` 只给 id（没有 modality），
+ * 所以顺序是：已登记能力卡 → 明确 id → 音频 → 图片 → 视频 → 文本 → 其他。
+ * 宁可落到“其他”，也不把文本模型误当生成模型塞进下拉。
+ */
+export function providerModelKind(id: string): ProviderModelKind {
+  const lower = id.trim().toLowerCase()
+  if (lower === '') return 'other'
+  const known = CARD_BY_COMPACT_ID.get(compactModelId(lower))
+  if (known !== undefined) return known.kinds.includes('image') ? 'image' : 'video'
+  const exact = PROVIDER_KIND_BY_ID[lower]
+  if (exact !== undefined) return exact
+  if (AUDIO_MODEL_PATTERN.test(lower)) return 'audio'
+  if (IMAGE_MODEL_PATTERN.test(lower)) return 'image'
+  if (VIDEO_MODEL_PATTERN.test(lower)) return 'video'
+  if (TEXT_MODEL_PATTERN.test(lower)) return 'text'
+  return 'other'
+}
+
+/** 从目录 id 自动补一张“已列出但能力未登记”的卡；只有 id 与类型是确定的。 */
+function unregisteredCard(id: string, kind: 'image' | 'video'): ModelCapabilityCard {
+  return {
+    id,
+    name: id,
+    family: 'provider',
+    kinds: [kind],
+    strength: '',
+    costTier: 'medium',
+    aspectRatios: [],
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false, note: '能力未登记' },
+      multiFrame: { supported: false, note: '能力未登记' },
+      referenceVideo: { supported: false, note: '能力未登记' },
+      audio: { supported: false, note: '能力未登记' },
+    },
+    promptTips: [],
+    verified: false,
+    unregistered: true,
+  }
+}
+
+/**
+ * 能力卡跟着服务商目录走：探测成功时只返回目录里有的图片/视频模型，
+ * 目录里新增、尚未登记能力的模型自动补一张最小卡（`unregistered`）。
+ * 探测失败时退回静态清单，避免整页空白——此时卡片会被标为“无法校验”。
+ */
+export function cardsForProviderCatalog(
+  probe: { readonly ok: boolean; readonly ids: readonly string[] },
+): readonly ModelCapabilityCard[] {
+  if (!probe.ok) return modelCards()
+  const seen = new Set<string>()
+  const cards: ModelCapabilityCard[] = []
+  for (const id of probe.ids) {
+    const key = compactModelId(id)
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    const known = CARD_BY_COMPACT_ID.get(key)
+    if (known !== undefined) {
+      // 用服务商返回的原始 id（大小写/连接符原样保留），调用时才能对上目录。
+      cards.push(known.id === id ? known : { ...known, id })
+      continue
+    }
+    const kind = providerModelKind(id)
+    if (kind === 'image' || kind === 'video') cards.push(unregisteredCard(id, kind))
+  }
+  return cards
+}
+
+/** 服务商目录原样列表（含文本/语音/其他），供模型详情展示“目录里到底有什么”。 */
+export function providerModelsFromIds(ids: readonly string[]): readonly ProviderModelView[] {
+  const seen = new Set<string>()
+  const models: ProviderModelView[] = []
+  for (const id of ids) {
+    const key = compactModelId(id)
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    const known = CARD_BY_COMPACT_ID.get(key)
+    models.push({ id, name: known?.name ?? id, kind: providerModelKind(id) })
+  }
+  return models
 }
 
 /**

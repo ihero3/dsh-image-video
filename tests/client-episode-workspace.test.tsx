@@ -79,13 +79,18 @@ function asset(id: string, path: string, kind: AssetRecord['kind'] = 'image'): A
 
 /** 挂载到「剧本生成」页的「本集工作区」出现为止。 */
 async function renderWorkspace(
-  options: Parameters<typeof episode>[0] & { skills?: readonly SkillRecord[]; resources?: readonly ResourceRecord[] } = {},
+  options: Parameters<typeof episode>[0] & {
+    skills?: readonly SkillRecord[]
+    resources?: readonly ResourceRecord[]
+    modelCards?: ReadonlyArray<{ id: string; name: string }>
+  } = {},
 ) {
   const host = fakeApi({
     episodes: [episode(options)],
     assets: [asset('ast-1', '/tmp/outputs/ref.png'), asset('ast-2', '/tmp/outputs/clip.mp4', 'video')],
     ...options.skills === undefined ? {} : { skills: options.skills },
   })
+  host.modelCards.push(...(options.modelCards ?? []))
   host.projects.push(project() as never)
   host.resources.push(...(options.resources ?? [resource('res-1', '主角')]))
   const view = render(<Workbench {...clientProps({ api: host.api })} />)
@@ -915,6 +920,29 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     const imageModel = [...picker.options].find(option => option.value !== '')!.value
     fireEvent.change(picker, { target: { value: imageModel } })
     await waitFor(() => { expect(host.episodes[0]?.segments[1]?.imageModel).toBe(imageModel) })
+  })
+
+  it('段级视频模型用实时目录，并保存分辨率', async () => {
+    const { host, view } = await renderWorkspace({
+      modelCards: [{ id: 'happywan', name: 'HappyWan' }, { id: 'minimax-h3', name: 'MiniMax H3' }],
+    })
+    const modelSelect = await waitFor(() => {
+      const element = view.container.querySelector(`[data-segment-video-model="seg-1"]`)
+      if (element === null) throw new Error('视频模型下拉没出现')
+      return element as HTMLSelectElement
+    })
+    expect([...modelSelect.options].map(option => option.value)).toContain('happywan')
+    fireEvent.change(modelSelect, { target: { value: 'happywan' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.videoModel).toBe('happywan') })
+
+    const resolution = await waitFor(() => {
+      const element = view.container.querySelector(`[data-segment-video-resolution="seg-1"]`)
+      if (element === null) throw new Error('分辨率下拉没出现')
+      return element as HTMLSelectElement
+    })
+    expect([...resolution.options].map(option => option.value)).toEqual(['', '480P', '720P', '1080P'])
+    fireEvent.change(resolution, { target: { value: '720P' } })
+    await waitFor(() => { expect(host.episodes[0]?.segments[0]?.videoResolution).toBe('720P') })
   })
 
   it('adds references from the picker (assets and resources), inserts [@n] into the prompt, and reorders them', async () => {

@@ -243,37 +243,59 @@ export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set([
 ])
 
 /**
- * 视频分辨率档位白名单（与工作流视频节点的 `VIDEO_RESOLUTION_OPTIONS` 同源）。
+ * 视频分辨率档位的并集（兼容旧调用方与兜底；界面按 {@link VIDEO_MODEL_RESOLUTIONS}
+ * 的模型专属列表展示）。
  *
- * 只列上游实际接受的档位：现场曾传 `720P` 被 minimax-h3 以 HTTP 400 拒绝。
- * 档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
+ * 各上游只接受自己的档位：minimax-h3 拒绝 720P（现场 HTTP 400），wan3/HappyWan
+ * 不接受 768P/2K。档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
  */
-export const VIDEO_RESOLUTIONS = ['480P', '768P', '2K'] as const
+export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K'] as const
 
 /**
- * 未显式指定 resolution 时的模型默认档位：Threevideo 的 MiniMax 系要求请求携带
- * resolution（缺失时上游 400），注入默认档位避免默认路径失败；wan 系上游按模型
- * 默认处理，无需注入。
+ * 每个视频模型可选的 3 档分辨率（界面/工作流按模型取这一段）。
+ * - wan3 / HappyWan：480P / 720P / 1080P，默认 720P；
+ * - MiniMax H3 系列：480P / 768P / 2K，默认 768P。
+ */
+export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
+  'wan3.0-video': ['480P', '720P', '1080P'],
+  happywan: ['480P', '720P', '1080P'],
+  'happywan-prime': ['480P', '720P', '1080P'],
+  'minimax-h3': ['480P', '768P', '2K'],
+  'MiniMax-H3': ['480P', '768P', '2K'],
+  'MiniMax-H3-Highspeed': ['480P', '768P', '2K'],
+}
+
+/**
+ * 未显式指定 resolution 时的模型默认档位。Threevideo 的 MiniMax 系要求请求携带
+ * resolution（缺失时上游 400）；wan3 / HappyWan 默认 720P。空串在界面上表现为
+ * 「自动（跟随当前生效值）」，实际落到这里。
  */
 export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = {
+  'wan3.0-video': '720P',
+  happywan: '720P',
+  'happywan-prime': '720P',
   'minimax-h3': '768P',
   'MiniMax-H3': '768P',
+  'MiniMax-H3-Highspeed': '768P',
 }
 
 /**
  * 支持多关键帧（media[]）的视频模型列表，按优先序排列。
- * media 存在且未显式指定模型时自动选择首项；当前只有 wan3.0-video。
+ * media 存在且未显式指定模型时自动选择首项。HappyWan 排第一：它是当前网关的
+ * 默认视频模型，且支持首帧/尾帧/多张参考图/参考视频；MiniMax 系保留给仍提供
+ * 这些模型的账号。
  * 后续新增模型（如 seedance 多帧支持）直接追加即可。
  */
-export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = ['MiniMax-H3', 'minimax-h3', 'wan3.0-video']
+export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video']
 
 /**
- * 支持参考视频（视频编辑）的视频模型列表，按优先序排列。
- * wan3.0-video 是 All-in-One 视频模型：按 `input.media[].type` 与提示词意图自动路由任务类型，
- * `reference_video` 素材 + 编辑意图提示词（"替换""改成""去掉"等）即「保留原片构图与动作、
- * 只改写指定元素」，因此视频编辑只声明模型名即可，不需要额外的控制参数。
+ * 支持参考视频（视频编辑/延长）的视频模型列表，按优先序排列。
+ * HappyWan 与 wan3.0-video 都是 All-in-One 视频模型：按 `input.media[].type`
+ * 与提示词意图自动路由任务类型，`reference_video` 素材 + 编辑意图提示词
+ * （"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」。
+ * 未显式指定模型时用首项 HappyWan（当前默认视频模型）。
  */
-export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['wan3.0-video']
+export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'wan3.0-video']
 
 /**
  * 构建候选服务商序列（工具层按序尝试提交，回退语义见工具实现）：

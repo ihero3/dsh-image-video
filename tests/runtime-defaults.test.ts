@@ -24,6 +24,7 @@ import {
   MIN_VIDEO_DURATION,
   MODEL_FAMILY_RULES,
   MULTI_FRAME_CAPABLE_MODELS,
+  REFERENCE_VIDEO_CAPABLE_MODELS,
   parseDefaultsPatch,
   PROVIDERS,
   registerDefaultsRoute,
@@ -31,6 +32,8 @@ import {
   resolveDefaultsView,
   resolveModelCandidates,
   VIDEO_ASPECT_RATIOS,
+  VIDEO_MODEL_DEFAULT_RESOLUTION,
+  VIDEO_MODEL_RESOLUTIONS,
 } from '../src/runtime-defaults.ts'
 import type { Config, Provider } from '../src/config.ts'
 import type { PersistedDefaultsView } from '../src/runtime-defaults.ts'
@@ -327,9 +330,15 @@ describe('POST 协议校验', () => {
     expect(IMAGE_SIZE_OPTIONS.map((o) => o.size)).toEqual(['1024*1024', '1152*864', '1152*1536', '1280*720', '720*1280'])
   })
 
-  it('MULTI_FRAME_CAPABLE_MODELS 首项为 MiniMax-H3，且仍包含 wan3.0-video', () => {
-    expect(MULTI_FRAME_CAPABLE_MODELS[0]).toBe('MiniMax-H3')
+  it('MULTI_FRAME_CAPABLE_MODELS 首项为默认视频模型 happywan，且仍包含 MiniMax-H3 / wan3.0-video', () => {
+    expect(MULTI_FRAME_CAPABLE_MODELS[0]).toBe('happywan')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('MiniMax-H3')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('wan3.0-video')
+  })
+
+  it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为 happywan，且保留 wan3.0-video', () => {
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS[0]).toBe('happywan')
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('wan3.0-video')
   })
 
   it('imageStyle 仅接受白名单风格', () => {
@@ -590,4 +599,19 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
       if (sources[key] === 'override') expect(view[key]).not.toBeNull()
     }
   })
+
+describe('视频模型分辨率表', () => {
+  it('wan3 / HappyWan = 480P/720P/1080P，默认 720P；H3 系列 = 480P/768P/2K，默认 768P', () => {
+    expect(VIDEO_MODEL_RESOLUTIONS['wan3.0-video']).toEqual(['480P', '720P', '1080P'])
+    expect(VIDEO_MODEL_RESOLUTIONS.happywan).toEqual(['480P', '720P', '1080P'])
+    expect(VIDEO_MODEL_RESOLUTIONS['minimax-h3']).toEqual(['480P', '768P', '2K'])
+    expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3-Highspeed']).toEqual(['480P', '768P', '2K'])
+    expect(VIDEO_MODEL_DEFAULT_RESOLUTION['wan3.0-video']).toBe('720P')
+    expect(VIDEO_MODEL_DEFAULT_RESOLUTION.happywan).toBe('720P')
+    expect(VIDEO_MODEL_DEFAULT_RESOLUTION['MiniMax-H3-Highspeed']).toBe('768P')
+    for (const [model, options] of Object.entries(VIDEO_MODEL_RESOLUTIONS)) {
+      expect(options, model).toContain(VIDEO_MODEL_DEFAULT_RESOLUTION[model])
+    }
+  })
+})
 })

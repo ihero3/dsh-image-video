@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createWorkbenchHandler, type WorkbenchRpcDeps } from '../src/host/rpc.ts'
-import { catalogConsistencyIssues, isTextModelEntry, modelCards } from '../src/media/model-catalog.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isTextModelEntry, modelCards, providerModelKind, providerModelsFromIds } from '../src/media/model-catalog.ts'
 import { assertPromptAllowed, scanPrompt } from '../src/media/prompt-safety.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import type { GenerationTool } from '../src/workbench/runner.ts'
@@ -53,10 +53,53 @@ describe('模型能力卡', () => {
     expect(catalogConsistencyIssues()).toEqual([])
   })
 
+  it('能力卡跟着服务商目录走：目录里有的才展示，未登记的新模型自动补最小卡', () => {
+    expect(providerModelKind('qwen-image-3.0')).toBe('image')
+    expect(providerModelKind('wan3.0-video')).toBe('video')
+    expect(providerModelKind('happywan')).toBe('video')
+    expect(providerModelKind('MiniMax-H3-Highspeed')).toBe('video')
+    expect(providerModelKind('deepseek-flash')).toBe('text')
+    expect(providerModelKind('qwen-audio-3.1-tts-flash')).toBe('audio')
+    expect(providerModelKind('mystery-model')).toBe('other')
+
+    const cards = cardsForProviderCatalog({
+      ok: true,
+      ids: ['qwen-image-3.0', 'happywan', 'happywan-prime', 'deepseek-flash', 'qwen-audio-3.1-tts-flash'],
+    })
+    // 目录里没有的旧卡（MiniMax 等）不再出现；文本/语音不混进生成卡
+    expect(cards.map(card => card.id)).toEqual(['qwen-image-3.0', 'happywan', 'happywan-prime'])
+    // HappyWan 已登记成完整能力卡；同系列的 happywan-prime 尚未登记，自动补最小卡
+    const happy = cards.find(card => card.id === 'happywan')
+    expect(happy?.kinds).toEqual(['video'])
+    expect(happy?.unregistered).toBeUndefined()
+    expect(happy?.features.referenceVideo.supported).toBe(true)
+    expect(happy?.features.imageToVideo).toBe(true)
+    const prime = cards.find(card => card.id === 'happywan-prime')
+    expect(prime?.unregistered).toBe(true)
+    // 能力未登记时不伪造支持矩阵
+    expect(prime?.features.referenceVideo.supported).toBe(false)
+    expect(prime?.features.imageToVideo).toBe(false)
+
+    // 目录只剩文本模型时生成卡为空；探测失败才退回静态清单（此时会被标“无法校验”）
+    expect(cardsForProviderCatalog({ ok: true, ids: ['deepseek-flash'] })).toEqual([])
+    expect(cardsForProviderCatalog({ ok: true, ids: ['MiniMax-H3-Highspeed'] })[0]?.resolutions)
+      .toEqual(['480P', '768P', '2K'])
+    expect(cardsForProviderCatalog({ ok: false, ids: [] }).map(card => card.id))
+      .toEqual(modelCards().map(card => card.id))
+
+    expect(providerModelsFromIds(['qwen-image-3.0', 'happywan', 'deepseek-flash', 'qwen-audio-3.1-tts-flash']))
+      .toEqual([
+        { id: 'qwen-image-3.0', name: 'Qwen Image 3.0', kind: 'image' },
+        { id: 'happywan', name: 'HappyWan', kind: 'video' },
+        { id: 'deepseek-flash', name: 'deepseek-flash', kind: 'text' },
+        { id: 'qwen-audio-3.1-tts-flash', name: 'qwen-audio-3.1-tts-flash', kind: 'audio' },
+      ])
+  })
+
   it('文本模型目录保留所有服务商的文本模型（含 threevideo 网关），只排除生图/生视频模型', async () => {
     const textIds = ['deepseek-chat', 'deepseek-v4-pro', 'DeepSeek-V4-Flash', 'qwen3.5']
     const mediaIds = [
-      'image-01', 'minimax-image-01', 'qwen-image-3.0', 'minimax-h3',
+      'image-01', 'minimax-image-01', 'qwen-image-3.0', 'minimax-h3', 'MiniMax-H3-Highspeed',
       'wan2.7-t2v', 'wan2.2-i2v-plus', 'wan3.0-video', 'wanx2.1-t2i-turbo', 'doubao-seedream-1-0',
     ]
     for (const id of textIds) expect(isTextModelEntry({ id }), id).toBe(true)
@@ -157,6 +200,29 @@ describe('端点装配', () => {
     const value = result.value as { cards: unknown[]; consistencyIssues: string[] }
     expect(value.cards.length).toBeGreaterThan(0)
     expect(value.consistencyIssues).toEqual([])
+  })
+
+  it('models/catalog 的卡片与目录列表跟随服务商 /models 返回', async () => {
+    const { call } = await harness(undefined, {
+      probeModels: async () => ({
+        attemptedAt: '2026-12-20T00:00:00.000Z',
+        ok: true,
+        ids: ['qwen-image-3.0', 'happywan', 'deepseek-flash'],
+      }),
+    })
+    const result = await call('models/catalog', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const value = result.value as {
+      cards: readonly { id: string }[]
+      live: { models?: readonly { id: string; kind: string }[] }
+    }
+    expect(value.cards.map(card => card.id)).toEqual(['qwen-image-3.0', 'happywan'])
+    expect(value.live.models?.map(model => [model.id, model.kind])).toEqual([
+      ['qwen-image-3.0', 'image'],
+      ['happywan', 'video'],
+      ['deepseek-flash', 'text'],
+    ])
   })
 
   it('models/catalog 带上生效默认模型：界面能显示「默认：xxx」而不是一片空白', async () => {

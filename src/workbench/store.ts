@@ -1627,6 +1627,7 @@ export class WorkbenchStore {
     const current = this.findEpisode(document, episodeId)
     const imageModel = normalizeOptionalId(input.imageModel, '图片模型')
     const videoModel = normalizeOptionalId(input.videoModel, '视频模型')
+    const videoResolution = normalizeOptionalId(input.videoResolution, '视频分辨率')
     const textModel = normalizeOptionalId(input.textModel, '文本模型')
     const skill = skillStackFields(input, 'director 技能')
     const sceneHeading = normalizeSceneHeading(input.sceneHeading)
@@ -1640,6 +1641,7 @@ export class WorkbenchStore {
       ...charactersPresent === undefined ? {} : { charactersPresent },
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
+      ...videoResolution === undefined ? {} : { videoResolution },
       ...textModel === undefined ? {} : { textModel },
       ...skill.skillId === undefined ? {} : { skillId: skill.skillId },
       ...skill.skillIds === undefined ? {} : { skillIds: skill.skillIds },
@@ -1665,6 +1667,7 @@ export class WorkbenchStore {
     const { episode, segment } = this.findSegment(document, segmentId)
     const imageModel = normalizeOptionalId(patch.imageModel, '图片模型')
     const videoModel = normalizeOptionalId(patch.videoModel, '视频模型')
+    const videoResolution = normalizeOptionalId(patch.videoResolution, '视频分辨率')
     const textModel = normalizeOptionalId(patch.textModel, '文本模型')
     const skill = skillStackFields(patch, 'director 技能')
     const sceneHeading = patch.sceneHeading === undefined ? undefined : normalizeSceneHeading(patch.sceneHeading)
@@ -1677,6 +1680,7 @@ export class WorkbenchStore {
       ...patch.charactersPresent === undefined ? {} : charactersPresent === undefined ? { charactersPresent: undefined } : { charactersPresent },
       ...patch.imageModel === undefined ? {} : { imageModel },
       ...patch.videoModel === undefined ? {} : { videoModel },
+      ...patch.videoResolution === undefined ? {} : { videoResolution },
       ...patch.textModel === undefined ? {} : { textModel },
       // 空 skillIds 是显式「本次无技能」：清掉旧主技能，而不是静默沿用。
       ...skill.clearSkill ? { skillId: undefined, skillIds: undefined, skillDigest: undefined } : {},

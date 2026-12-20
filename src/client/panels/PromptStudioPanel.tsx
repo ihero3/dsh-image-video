@@ -45,11 +45,25 @@ export interface PromptStudioPanelProps {
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
   /** 没有可用文本模型时请求弹出登录框；返回 true 表示模型可用可继续。 */
   readonly onNeedAuth?: () => boolean
+  /** URL 源下载后会多出 outputs 产物；上层据此刷新产物/候选列表。 */
+  readonly onOutputsChanged?: () => void
 }
 
 /** 文件路径 → 文件名。 */
 function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
+}
+
+/** 校验视频 URL：只接受 http(s)，去掉首尾空白；不合法返回 undefined。 */
+function normalizeVideoUrl(raw: string): string | undefined {
+  const value = raw.trim()
+  if (value === '') return undefined
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** 提取结果 → 一段提示词文本（宿主拼好的 `text` 优先）。 */
@@ -67,20 +81,28 @@ function SourceThumb(props: { readonly kind: AssetRecord['kind'] | undefined, re
 }
 
 export function PromptStudioPanel(props: PromptStudioPanelProps) {
-  const { api, t, episode, assets, outputs, onPreviewAsset, onNotice, onNeedAuth } = props
+  const { api, t, episode, assets, outputs, onPreviewAsset, onNotice, onNeedAuth, onOutputsChanged } = props
   const [skills, setSkills] = useState<readonly SkillRecord[]>([])
   const [models, setModels] = useState<readonly TextModelOption[]>([])
   const [modelChoice, setModelChoice] = useState('')
   const [rules, setRules] = useState('')
   const [selected, setSelected] = useState<readonly string[]>([])
+  /** 视频 URL 源：提取时由宿主下载，再走同一套逆向流程。 */
+  const [urlSelected, setUrlSelected] = useState<readonly string[]>([])
+  const [urlInput, setUrlInput] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  /** 深度逆向：用 rea-video 口径出 Markdown 报告；本机有 CLI 时先取确定性证据。 */
+  const [reaVideo, setReaVideo] = useState(false)
   /** 提取进度：串行跑多个素材时显示「2/5」，也让用户知道还能取消。 */
   const [progress, setProgress] = useState<{ readonly done: number, readonly total: number } | null>(null)
   const cancelRef = useRef(false)
+  /** 取消时不仅停止后续素材，还要中止当前在飞请求（深拆 CLI/模型都能停）。 */
+  const activeCallRef = useRef<AbortController | null>(null)
   const sourceListRef = useRef<HTMLUListElement | null>(null)
   const addSourceRef = useRef<HTMLButtonElement | null>(null)
+  const urlInputRef = useRef<HTMLInputElement | null>(null)
   const pickerRef = useRef<HTMLDivElement | null>(null)
   const pickerAnchor = useRef<HTMLDivElement | null>(null)
   /** 默认推荐技能只补一次：用户删掉标记后不再强行塞回去。 */
@@ -153,10 +175,12 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
     return () => { document.removeEventListener('mousedown', onMouseDown) }
   }, [pickerOpen, closePicker])
 
+  const sourceCount = selected.length + urlSelected.length
+
   /** 追加一条引用；超过上限时如实提示。 */
   const addSource = (path: string): void => {
     if (selected.includes(path)) return
-    if (selected.length >= MAX_STUDIO_SOURCES) {
+    if (sourceCount >= MAX_STUDIO_SOURCES) {
       onNotice(t('studioSourceLimit').replace('{n}', String(MAX_STUDIO_SOURCES)), 'error')
       return
     }
@@ -164,41 +188,92 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
     closePicker()
   }
 
+  /** 追加一个视频 URL 源；只接受 http(s)，重复/超限如实提示。 */
+  const addUrl = (): void => {
+    const value = normalizeVideoUrl(urlInput)
+    if (value === undefined) {
+      if (urlInput.trim() !== '') onNotice(t('studioUrlInvalid'), 'error')
+      return
+    }
+    if (urlSelected.includes(value)) {
+      onNotice(t('studioUrlDuplicate'), 'error')
+      return
+    }
+    if (sourceCount >= MAX_STUDIO_SOURCES) {
+      onNotice(t('studioSourceLimit').replace('{n}', String(MAX_STUDIO_SOURCES)), 'error')
+      return
+    }
+    setUrlSelected([...urlSelected, value])
+    setUrlInput('')
+  }
+
   /** 逐条调用提取适配器；单个素材失败不影响其余，结束后如实汇报成功与失败。 */
   const extract = async (): Promise<void> => {
+    if (busy) return
     // 没有可用模型（含视觉模型）就弹出登录框，引导用户配置。
     if (models.length === 0 && onNeedAuth !== undefined && !onNeedAuth()) return
-    if (selected.length === 0 || busy) return
-    const paths = [...selected]
+    // URL 输入框里还停着没点「添加 URL」的链接：提取时直接收下，避免用户以为无法逆向。
+    const pendingUrl = urlInput.trim()
+    let effectiveUrls = urlSelected
+    if (pendingUrl !== '') {
+      const normalized = normalizeVideoUrl(pendingUrl)
+      if (normalized === undefined) {
+        onNotice(t('studioUrlInvalid'), 'error')
+        return
+      }
+      if (!effectiveUrls.includes(normalized)) {
+        if (selected.length + effectiveUrls.length >= MAX_STUDIO_SOURCES) {
+          onNotice(t('studioSourceLimit').replace('{n}', String(MAX_STUDIO_SOURCES)), 'error')
+          return
+        }
+        effectiveUrls = [...effectiveUrls, normalized]
+        setUrlSelected(effectiveUrls)
+      }
+      setUrlInput('')
+    }
+    if (selected.length + effectiveUrls.length === 0) return
+    const batch = [
+      ...selected.map(path => ({ kind: 'path' as const, path, label: fileName(path) })),
+      ...effectiveUrls.map(url => ({ kind: 'url' as const, url, label: url })),
+    ]
     cancelRef.current = false
     setBusy(true)
-    setProgress({ done: 0, total: paths.length })
+    setProgress({ done: 0, total: batch.length })
     const separator = modelChoice.indexOf('::')
     const choice = separator <= 0
       ? undefined
       : { provider: modelChoice.slice(0, separator), model: modelChoice.slice(separator + 2) }
     const instructions = stripSkillTokens(rules, skills)
-    const collected: { path: string, text: string }[] = []
+    const collected: { label: string, text: string }[] = []
     const failures: string[] = []
     let processed = 0
-    for (const path of paths) {
+    for (const source of batch) {
       if (cancelRef.current) break
+      const controller = new AbortController()
+      activeCallRef.current = controller
       try {
-        const piece = promptText(await api.extractPrompt({
-          path,
+        const result = await api.extractPrompt({
+          ...(source.kind === 'path' ? { path: source.path } : { url: source.url }),
           ...skillIds.length === 0 ? {} : skillStackPayload(skillIds),
           ...instructions === '' ? {} : { instructions },
           ...choice === undefined ? {} : choice,
-        })).trim()
-        if (piece !== '') collected.push({ path, text: piece })
+          ...reaVideo ? { reaVideo: true } : {},
+        }, controller.signal)
+        const piece = promptText(result).trim()
+        if (piece !== '') collected.push({ label: source.label, text: piece })
       } catch (thrown) {
-        failures.push(`${fileName(path)}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+        if (cancelRef.current || controller.signal.aborted) break
+        failures.push(`${source.label}：${thrown instanceof Error ? thrown.message : String(thrown)}`)
+      } finally {
+        if (activeCallRef.current === controller) activeCallRef.current = null
       }
       processed += 1
-      setProgress({ done: processed, total: paths.length })
+      setProgress({ done: processed, total: batch.length })
     }
     setProgress(null)
     setBusy(false)
+    // URL 源会在 outputs 顶层生成视频，刷新产物/候选列表（失败时也可能已下载成功）。
+    if (effectiveUrls.length > 0) onOutputsChanged?.()
     if (cancelRef.current) {
       onNotice(t('studioExtractCancelled'), 'info')
       return
@@ -232,8 +307,24 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
     )
   }
 
-  /** 取消提取：停止后续素材（已拿到的结果不复制，避免半成品进剪贴板）。 */
-  const cancelExtract = (): void => { cancelRef.current = true }
+  /** 取消提取：停止后续素材并中止当前请求（已拿到的结果不复制，避免半成品进剪贴板）。 */
+  const cancelExtract = (): void => {
+    cancelRef.current = true
+    activeCallRef.current?.abort()
+  }
+
+  /** 移除一条 URL；焦点落到下一条 URL 的删除钮，没了回到 URL 输入框。 */
+  const removeUrl = (url: string): void => {
+    const index = urlSelected.indexOf(url)
+    setUrlSelected(urlSelected.filter(item => item !== url))
+    requestAnimationFrame(() => {
+      const rows = sourceListRef.current?.querySelectorAll<HTMLButtonElement>('[data-studio-url-remove]')
+      const target = rows === undefined || rows.length === 0
+        ? urlInputRef.current
+        : rows[Math.min(index, rows.length - 1)]
+      target?.focus()
+    })
+  }
 
   /** 移除一条引用；焦点落到同位置的下一行，列表空了回到「添加引用」。 */
   const removeSource = (path: string): void => {
@@ -265,7 +356,7 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
       <section className="iv-studio-sources">
         <div className="iv-studio-sources-head">
           <span className="iv-chip"><Icon name="image" size={11} />{t('studioSources')}</span>
-          <span className="iv-meta" data-studio-source-count="true">（{selected.length}/{MAX_STUDIO_SOURCES}）</span>
+          <span className="iv-meta" data-studio-source-count="true">（{sourceCount}/{MAX_STUDIO_SOURCES}）</span>
           <span className="iv-ref-hint iv-meta">{t('studioSourcesHint')}</span>
           <div className="iv-ref-pop" ref={pickerAnchor}>
             <button
@@ -346,8 +437,40 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
               : null}
           </div>
         </div>
+        <div className="iv-sb-row" data-studio-url-row="true">
+          <label className="iv-sb-field">
+            <span className="iv-meta">{t('studioUrlLabel')}</span>
+            <input
+              className="iv-input"
+              type="url"
+              value={urlInput}
+              ref={urlInputRef}
+              placeholder={t('studioUrlPlaceholder')}
+              aria-label={t('studioUrlPlaceholder')}
+              data-studio-url-input="true"
+              disabled={busy}
+              onChange={event => { setUrlInput(event.target.value) }}
+              onKeyDown={event => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                addUrl()
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="iv-btn iv-btn--sm"
+            data-studio-url-add="true"
+            disabled={busy || urlInput.trim() === '' || sourceCount >= MAX_STUDIO_SOURCES}
+            title={sourceCount >= MAX_STUDIO_SOURCES ? t('studioSourceLimit').replace('{n}', String(MAX_STUDIO_SOURCES)) : undefined}
+            onClick={addUrl}
+          >
+            <Icon name="link" size={11} />{t('studioAddUrl')}
+          </button>
+        </div>
+        <span className="iv-meta" data-studio-url-hint="true">{t('studioUrlHint')}</span>
         <ul className="iv-ref-list" data-studio-sources="true" ref={sourceListRef}>
-          {selected.length === 0
+          {sourceCount === 0
             ? (
                 <>
                   <li className="iv-meta" data-studio-sources-empty="true">{t('studioSourcesEmpty')}</li>
@@ -384,6 +507,31 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
                   </li>
                 )
               })}
+          {urlSelected.map(url => (
+            <li className="iv-studio-ref-row" key={url} data-studio-ref-url={url}>
+              <a
+                className="iv-studio-ref-preview iv-studio-url-link"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                title={url}
+                data-studio-url-open={url}
+              >
+                <Icon name="link" size={12} />
+                <span className="iv-ellipsis">{url}</span>
+              </a>
+              <button
+                type="button"
+                className="iv-btn iv-btn--icon iv-btn--sm"
+                data-studio-url-remove={url}
+                aria-label={`${t('remove')} ${url}`}
+                title={t('remove')}
+                onClick={() => { removeUrl(url) }}
+              >
+                <Icon name="x" size={11} />
+              </button>
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -430,13 +578,25 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
         />
       </label>
 
+      <label className="iv-check">
+        <input
+          type="checkbox"
+          data-studio-rea-video="true"
+          checked={reaVideo}
+          disabled={busy}
+          onChange={event => { setReaVideo(event.target.checked) }}
+        />
+        {t('studioReaVideo')}
+      </label>
+      <span className="iv-meta" data-studio-rea-video-hint="true">{t('studioReaVideoHint')}</span>
+
       <div className="iv-studio-actions">
         <button
           type="button"
           className={`iv-btn iv-btn--acc iv-btn--cta${busy ? ' iv-btn--busy' : ''}`}
           data-studio-extract="true"
           aria-busy={busy}
-          disabled={busy || selected.length === 0}
+          disabled={busy || (sourceCount === 0 && normalizeVideoUrl(urlInput) === undefined)}
           onClick={() => { void extract() }}
         >
           <Icon name="sparkles" size={12} />{busy ? t('studioExtracting') : t('studioExtractAction')}

@@ -99,6 +99,83 @@ describe('提取提示词标签页', () => {
     expect(view.container.querySelector('[data-studio-draft="true"]')).toBeNull()
   })
 
+  it('adds a video URL source and sends url (not path) to the host', async () => {
+    const writeText = stubClipboard()
+    const { host, view } = renderStudio()
+    await openStudio(view)
+
+    const input = view.container.querySelector('[data-studio-url-input="true"]') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'https://v.douyin.com/abc/' } })
+    const addButton = view.container.querySelector('[data-studio-url-add="true"]') as HTMLButtonElement
+    await waitFor(() => { expect(addButton.disabled).toBe(false) })
+    fireEvent.click(addButton)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-studio-ref-url]')).toHaveLength(1)
+    })
+    expect(view.container.querySelector('[data-studio-ref-url]')?.textContent).toContain('v.douyin.com/abc')
+    expect(screen.getByText(/1\/8/)).toBeTruthy()
+
+    fireEvent.click(view.container.querySelector('[data-studio-extract="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.extractInputs).toHaveLength(1) })
+    expect(host.extractInputs[0]).toMatchObject({ url: 'https://v.douyin.com/abc/' })
+    expect(host.extractInputs[0]?.path).toBeUndefined()
+    await waitFor(() => { expect(writeText).toHaveBeenCalledTimes(1) })
+    expect((writeText.mock.calls[0]?.[0] as string)).toContain('a courier in the rain')
+  })
+
+  it('直接输入 URL、不点「添加 URL」也能提取', async () => {
+    const writeText = stubClipboard()
+    const { host, view } = renderStudio()
+    await openStudio(view)
+
+    const input = view.container.querySelector('[data-studio-url-input="true"]') as HTMLInputElement
+    const extract = view.container.querySelector('[data-studio-extract="true"]') as HTMLButtonElement
+    expect(extract.disabled).toBe(true)
+
+    // 只填 URL、不点「添加 URL」：截图里「0/8 + 按钮灰」的那种情况
+    fireEvent.change(input, { target: { value: 'https://x.com/Influencer_Aura/status/2134280814510940448/video/1' } })
+    await waitFor(() => { expect(extract.disabled).toBe(false) })
+
+    fireEvent.click(extract)
+    await waitFor(() => { expect(host.extractInputs).toHaveLength(1) })
+    expect(host.extractInputs[0]).toMatchObject({
+      url: 'https://x.com/Influencer_Aura/status/2134280814510940448/video/1',
+    })
+    // 提取时把待处理的 URL 收成正式引用，输入框清空
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-studio-ref-url]')).toHaveLength(1)
+    })
+    expect(input.value).toBe('')
+    await waitFor(() => { expect(writeText).toHaveBeenCalledTimes(1) })
+  })
+
+  it('rejects non-http URLs and duplicates without adding', async () => {
+    const { view } = renderStudio()
+    await openStudio(view)
+    const input = view.container.querySelector('[data-studio-url-input="true"]') as HTMLInputElement
+    const add = view.container.querySelector('[data-studio-url-add="true"]') as HTMLButtonElement
+
+    fireEvent.change(input, { target: { value: 'ftp://example.com/a.mp4' } })
+    await waitFor(() => { expect(add.disabled).toBe(false) })
+    fireEvent.click(add)
+    await waitFor(() => {
+      expect((document.querySelector('.iv-notice')?.textContent ?? '')).toContain('http(s) video URL')
+    })
+    expect(view.container.querySelectorAll('[data-studio-ref-url]')).toHaveLength(0)
+
+    fireEvent.change(input, { target: { value: 'https://v.douyin.com/abc/' } })
+    await waitFor(() => { expect(add.disabled).toBe(false) })
+    fireEvent.click(add)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-studio-ref-url]')).toHaveLength(1) })
+    fireEvent.change(input, { target: { value: 'https://v.douyin.com/abc/' } })
+    await waitFor(() => { expect(add.disabled).toBe(false) })
+    fireEvent.click(add)
+    await waitFor(() => {
+      expect((document.querySelector('.iv-notice')?.textContent ?? '')).toContain('already added')
+    })
+    expect(view.container.querySelectorAll('[data-studio-ref-url]')).toHaveLength(1)
+  })
+
   it('lets you reference an output that is not registered as media yet', async () => {
     // 起因（2026-11-29）：空素材库的项目里「添加引用」是灰的，刚生成的产物必须先手动登记
     // 才能出现在候选里。提取只认文件路径，输出目录里的产物应当直接可选。
@@ -169,6 +246,30 @@ describe('提取提示词标签页', () => {
       provider: 'fake',
       model: 'fake-text',
     })
+  })
+
+  it('勾选深度逆向时给宿主送 reaVideo，取消会中止当前请求', async () => {
+    const { host, view } = renderStudio()
+    await openStudio(view)
+    addSource(view, 'ast-3')
+    fireEvent.click(view.container.querySelector('[data-studio-rea-video="true"]') as HTMLElement)
+    expect((view.container.querySelector('[data-studio-rea-video="true"]') as HTMLInputElement).checked).toBe(true)
+
+    let signal: AbortSignal | undefined
+    let received: unknown
+    ;(host.api as unknown as { extractPrompt: (input: unknown, abort?: AbortSignal) => Promise<unknown> }).extractPrompt =
+      async (input, abort) => {
+        received = input
+        signal = abort
+        await new Promise((_resolve, reject) => {
+          abort?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }
+    fireEvent.click(view.container.querySelector('[data-studio-extract="true"]') as HTMLElement)
+    await waitFor(() => { expect(signal).toBeTruthy() })
+    expect(received).toMatchObject({ path: '/tmp/outputs/clip.mp4', reaVideo: true })
+    fireEvent.click(view.container.querySelector('[data-studio-cancel="true"]') as HTMLElement)
+    await waitFor(() => { expect(signal?.aborted).toBe(true) })
   })
 
   it('只保留引用 / 技能 / 文本模型 / 提取要点 / 提取按钮', async () => {

@@ -16,7 +16,7 @@
  *
  * @module dsh-image-video/media/model-health
  */
-import type { ModelCapabilityCard } from './model-catalog.ts'
+import type { ModelCapabilityCard, ProviderModelView } from './model-catalog.ts'
 
 /** 一次探测的结果：成功给出服务商目录里的模型 id；失败给出可读原因。 */
 export interface ModelRegistryProbe {
@@ -44,6 +44,8 @@ export interface ModelLiveStatus {
 export interface ModelCatalogLive {
   readonly probe: ModelRegistryProbe
   readonly targets: Readonly<Record<string, ModelLiveStatus>>
+  /** 服务商 `/models` 的原样目录（含文本/语音模型），模型详情据此展示。 */
+  readonly models?: readonly ProviderModelView[]
 }
 
 /** 探测超时（毫秒）：比生成请求短得多，界面等不起。 */
