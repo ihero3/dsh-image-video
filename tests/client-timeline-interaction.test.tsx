@@ -557,6 +557,25 @@ describe('B5 timeline interaction', () => {
     await waitFor(() => { expect(scrolled).toHaveLength(1) })
   })
 
+  it('空音频轨默认收起高级控件，「音频设置」开关能展开（2026-12-20）', async () => {
+    const { view } = await renderTimeline()
+    const toggle = () => view.container.querySelector('[data-timeline-audio-tools-toggle]') as HTMLButtonElement
+    const fadeGroup = () => view.container.querySelector('[data-timeline-track="audio"] .iv-t-fade') as HTMLElement
+    const voiceGroup = () => view.container.querySelector('[data-timeline-track="audio"] .iv-t-voice') as HTMLElement
+
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(fadeGroup().hidden).toBe(true)
+    expect(voiceGroup().hidden).toBe(true)
+
+    fireEvent.click(toggle())
+    await waitFor(() => { expect(toggle().getAttribute('aria-expanded')).toBe('true') })
+    expect(fadeGroup().hidden).toBe(false)
+    expect(voiceGroup().hidden).toBe(false)
+
+    fireEvent.click(toggle())
+    await waitFor(() => { expect(fadeGroup().hidden).toBe(true) })
+  })
+
   it('supports keyboard clip selection and a real zoom slider (2026-11-26)', async () => {    const { view } = await renderTimeline()
     await addClipViaPicker(view)
 

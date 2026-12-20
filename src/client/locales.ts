@@ -1213,6 +1213,7 @@ export type WorkbenchLocaleKey =
   | 'subtitleBackground'
   | 'subtitleBackgroundOpacity'
   | 'trackFade'
+  | 'audioTools'
   | 'trackCutPoints'
   | 'cutPointAdd'
   | 'cutPointClear'
@@ -3251,6 +3252,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   subtitleBackground: 'Background',
   subtitleBackgroundOpacity: 'Background opacity',
   trackFade: 'Fade',
+  audioTools: 'Audio tools',
   trackCutPoints: 'Cut points',
   cutPointAdd: 'Mark',
   cutPointClear: 'Clear',
@@ -5241,6 +5243,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   subtitleBackground: '底色',
   subtitleBackgroundOpacity: '底色不透明度',
   trackFade: '淡入淡出',
+  audioTools: '音频设置',
   trackCutPoints: '情绪切点',
   cutPointAdd: '打点',
   cutPointClear: '清空',

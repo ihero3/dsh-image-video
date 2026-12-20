@@ -172,7 +172,11 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
 // 2_415_316 / 559_998，对上一条预算超 raw 0 / gzip 3_198 B。没有新增依赖，增长全在
 // 懒加载的 client.Workbench.js，属可解释的功能增长；按既有「实测 + 约 1% 余量」口径抬基线
 // （预算 2_472_000 / 576_000，实测占 98% / 97%）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_060_000, gzip: 480_000 })
+// 2026-12-20 抬总产物 gzip 基线（480_000 → 481_000）：空音频轨留白收口（高级控件收进
+// 「音频设置」开关 + 空轨居中虚线提示 + 一组中英文案）落在懒加载 chunk，实测总产物
+// 2_467_833 / 576_106，对上一条预算 raw 占 99.8%、gzip 超 106 B。没有新增依赖，
+// 入口 39_210 B 未变，属可解释的界面增量；按既有「实测 + 约 1% 余量」口径抬基线。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_060_000, gzip: 481_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

@@ -57,6 +57,17 @@ describe('workbench stylesheet injection', () => {
     expect(WORKBENCH_STYLE).not.toContain('`')
   })
 
+  it('折叠面板的子项和间距都强约束到 0（内联 max-height 与主题 gap 不能留空白）', () => {
+    // VirtualList 的 ul 带内联 max-height:240px，主题层 pane gap 是 14px；
+    // 普通声明压不住，素材库折叠后比技能库高二百多像素。
+    expect(WORKBENCH_STYLE).toContain('.iv-pane--folded{overflow:hidden;gap:0 !important}')
+    const folded = WORKBENCH_STYLE.match(/\.iv-pane--folded > \.iv-pane-head ~ \*\{([^}]*)\}/)
+    expect(folded).not.toBeNull()
+    const body = folded?.[1] ?? ''
+    expect(body).toContain('height:0 !important')
+    expect(body).toContain('max-height:0 !important')
+  })
+
   it('根容器 .iv 自己撑满宽度（否则宿主 flex 包装会把它收缩成一条竖线）', () => {
     // 回归：宿主把 tab 内容挂进 display:flex;column 的容器，中间包装是 display:contents，
     // 于是 .iv 成为 flex item。只写 height:100% 时宽度会被收缩到内容最小宽（实测 8px），

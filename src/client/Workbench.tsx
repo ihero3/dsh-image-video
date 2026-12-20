@@ -919,6 +919,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
   /** `P1` 节拍检测中的轨道 id：只锁这一条轨的按钮，不冻结整个时间轴。 */
   const [beatBusyTrackId, setBeatBusyTrackId] = useState<string | undefined>(undefined)
+  /** 空音频轨把四组高级控件收进「音频设置」，免得轨头把泳道撑出一大块空白；有内容或改过设置就自动展开。 */
+  const [audioToolsOpen, setAudioToolsOpen] = useState<Record<string, boolean>>({})
+  const audioToolsExpanded = (track: TimelineTrack): boolean => audioToolsOpen[track.id] ?? (
+    track.clips.length > 0
+    || (track.cutPoints?.length ?? 0) > 0
+    || track.beatGrid !== undefined
+    || (track.fadeMs ?? 0) > 0
+    || (track.voiceEnhance ?? 'off') !== 'off'
+  )
   /** `P1-5`：画布节点最新产物按 shotId 归拢；只有成功运行里的视频/图片节点算数。 */
   const canvasOutputsByShot = useMemo(
     () => latestOutputsByShot(workflow?.nodes ?? [], runs),
@@ -7050,7 +7059,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             {track.kind === 'audio'
                               ? (
                                 <>
-                                  <div className="iv-t-fade">
+                                  {/* 空轨默认收起高级控件：轨头不再把整条泳道撑成一大块空白 */}
+                                  <button type="button" className="iv-t-more"
+                                    data-timeline-audio-tools-toggle={track.id}
+                                    aria-expanded={audioToolsExpanded(track)}
+                                    title={t('audioTools')}
+                                    onClick={() => setAudioToolsOpen(current => ({
+                                      ...current, [track.id]: !audioToolsExpanded(track),
+                                    }))}>
+                                    {t('audioTools')}
+                                  </button>
+                                  <div className="iv-t-fade" hidden={!audioToolsExpanded(track)}>
                                     <span className="micro">{t('trackFade')}</span>
                                     <span className="iv-t-fade-row">
                                       <button type="button" className="iv-t-fade-btn" data-timeline-track-fade-step="down"
@@ -7073,7 +7092,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     <span className="micro">ms</span>
                                   </div>
                                   {/* `P1` BGM 情绪切点：播放头处打一个点，拖手柄时自动吸附，卡点不靠手抖 */}
-                                  <div className="iv-t-cuts">
+                                  <div className="iv-t-cuts" hidden={!audioToolsExpanded(track)}>
                                     <span className="micro" data-timeline-cut-point-count={track.cutPoints?.length ?? 0}>
                                       {t('trackCutPoints')} {track.cutPoints?.length ?? 0}
                                     </span>
@@ -7088,7 +7107,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     </span>
                                   </div>
                                   {/* `P1` 节拍网格：一键从 BGM 解出 BPM/相位，拍点画在泳道上并参与吸附 */}
-                                  <div className="iv-t-cuts">
+                                  <div className="iv-t-cuts" hidden={!audioToolsExpanded(track)}>
                                     <span className="micro" data-timeline-beat-bpm={track.beatGrid?.bpm ?? 0}>
                                       {t('trackBeatGrid')} {track.beatGrid === undefined ? t('beatGridNone') : `${track.beatGrid.bpm.toFixed(1)} BPM`}
                                     </span>
@@ -7106,7 +7125,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     </span>
                                   </div>
                                   {/* `P2` 人声增强：旁白/对白轨三档（关/轻/强），导出时插入固定滤镜链 */}
-                                  <div className="iv-t-voice">
+                                  <div className="iv-t-voice" hidden={!audioToolsExpanded(track)}>
                                     <span className="micro">{t('voiceEnhance')}</span>
                                     <select className="iv-select" data-timeline-track-voice-enhance={track.voiceEnhance ?? 'off'}
                                       aria-label={t('voiceEnhance')} title={t('voiceEnhanceHint')}
@@ -7153,6 +7172,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             {track.clips.length === 0
                               ? (
                                 <div className="iv-t-empty" data-timeline-empty={track.kind}>
+                                  <Icon name={TRACK_ICONS[track.kind]} size={13} />
                                   <span className="iv-meta">{t('timelineEmpty')}</span>
                                   {/* `F15`：空轨只有一行灰字，而右侧素材面板可能被收起——
                                       给一个真入口：打开展示列 + 展开素材块，并滚到它 */}

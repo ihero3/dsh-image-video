@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-18.5'
+export const WORKBENCH_STYLE_VERSION = '2026-12-20.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -223,9 +223,12 @@ export const WORKBENCH_STYLE = `
 .iv-dock .iv-pane-body{max-height:none}
 /* 展示列块折叠：标题行常驻，其余兄弟节点压到零高（PaneBoundary 健康时零包裹，head 是直接子节点）。
    不用 display:none：折叠块里的行仍要能被用例与读屏软件按角色找到，只是视觉上收起。 */
-.iv-pane--folded{overflow:hidden}
-.iv-pane--folded > .iv-pane-head ~ *{height:0;max-height:0;margin:0;padding:0;border:0;opacity:0;
-  overflow:hidden;pointer-events:none}
+.iv-pane--folded{overflow:hidden;gap:0 !important}
+/* 2026-12-20：VirtualList 给 ul 写了内联 max-height:240px，主题层又把 pane 的 gap 调到 14px。
+   普通 height/max-height 声明被内联样式与主题间距架空——素材库折叠后仍留一大块空白，
+   技能库只有一个子项所以看着正常。折叠态必须强约束到 0，所有面板收起后高度才一致。 */
+.iv-pane--folded > .iv-pane-head ~ *{height:0 !important;max-height:0 !important;min-height:0 !important;
+  margin:0 !important;padding:0 !important;border:0 !important;opacity:0;overflow:hidden;pointer-events:none}
 .iv-pane-fold .iv-ico{transition:transform var(--iv-dur-2) ease}
 .iv-pane-fold[aria-expanded="false"] .iv-ico{transform:rotate(-90deg)}
 /* 预览舞台：固定高度，媒体按 contain 收进框内，不再被图片原始比例撑高 */
@@ -885,11 +888,21 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-t-voice{display:flex;flex-direction:column;align-items:flex-start;gap:var(--iv-sp-1);min-width:0;margin-top:3px}
 .iv-t-voice .micro{white-space:nowrap;color:var(--iv-tx2)}
 .iv-t-voice .iv-select{width:100%;height:18px;font-size:var(--iv-fs-micro);padding:0 14px 0 3px}
+/* 空音频轨：四组高级控件收进开关，控件仍在 DOM（测试与快捷键口径不变），只隐藏视觉 */
+.iv-t-more{height:18px;padding:0 var(--iv-sp-1);display:inline-flex;align-items:center;gap:var(--iv-sp-1);
+  border:1px dashed var(--iv-line-2);border-radius:var(--iv-r-xs);background:transparent;
+  color:var(--iv-tx2);font-size:var(--iv-fs-micro);cursor:pointer;white-space:nowrap}
+.iv-t-more:hover:not(:disabled){color:var(--iv-acc-text);border-color:var(--iv-acc);background:var(--iv-acc-soft)}
+.iv-t-fade[hidden],.iv-t-cuts[hidden],.iv-t-voice[hidden]{display:none}
 .iv-t-kind{font-size:var(--iv-fs-micro);color:var(--iv-tx2)}
 .iv-t-lane{position:relative;padding:4px 8px;display:flex;flex-direction:column;gap:var(--iv-sp-2);min-height:40px}
-/* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道 */
-.iv-t-empty{display:flex;align-items:center;flex-wrap:wrap;gap:var(--iv-sp-2);min-width:0}
-.iv-t-empty .iv-meta{margin:0}
+/* F15：空轨从"一行灰字"改成可点入口（文案 + 从素材添加），窄面板下整体换行不挤出泳道
+   2026-12-20：再收一层——居中虚线提示把空泳道变成明确的拖放区，不再是一大片无意义灰底 */
+.iv-t-empty{flex:1 1 auto;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:var(--iv-sp-2);
+  min-width:0;min-height:38px;padding:var(--iv-sp-1) var(--iv-sp-2);border:1px dashed var(--iv-line-2);
+  border-radius:var(--iv-r);background:color-mix(in srgb,var(--iv-panel) 55%,transparent)}
+.iv-t-empty .iv-meta{margin:0;color:var(--iv-tx3)}
+.iv-t-empty .iv-ico{color:var(--iv-tx3)}
 /* B5：片段按**时间**绝对定位（left=起点比例、width=时长比例），拖拽/手柄才有"落点即时间" */
 .iv-clips{position:relative;display:block;height:58px}
 .iv-clip{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:16px;flex-basis:auto;min-height:34px;
