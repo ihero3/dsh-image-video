@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-20.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-20.5'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1022,10 +1022,11 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 [data-workflow-library-collapsed=true] .iv-wf-lib-item-name,
 [data-workflow-library-collapsed=true] .iv-wf-lib-item-tag{display:none}
 [data-workflow-library-collapsed=true] .iv-wf-lib-item{justify-content:center;padding:0}
+/* 窄容器：收窄到 132px 仍保留功能名（默认不最小化）；只有用户手动折叠时才收成图标条。 */
 @container iv-canvas (max-width:880px){
-  .iv-wf-lib{width:40px;padding:6px 4px}
-  .iv-wf-lib-search,.iv-wf-lib-title,.iv-wf-lib-group-title,.iv-wf-lib-item-name,.iv-wf-lib-item-tag{display:none}
-  .iv-wf-lib-item{justify-content:center;padding:0}
+  .iv-wf-lib{width:132px;padding:6px 4px}
+  .iv-wf-lib-item-name{font-size:var(--iv-fs-micro)}
+  .iv-wf-lib-item-tag{display:none}
 }
 .iv-flow{position:relative;flex:1 1 auto;min-width:0;min-height:280px;border:1px solid var(--iv-line);
   border-radius:var(--iv-r);overflow:hidden;background:var(--iv-panel-2)}
@@ -1199,6 +1200,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-node-run[data-status=running] .iv-dot{color:var(--iv-acc-text);animation:iv-pulse 1.2s ease-in-out infinite}
 .iv-node-run[data-status=cancelled] .iv-dot,.iv-node-run[data-status=skipped] .iv-dot{color:var(--iv-tx3)}
 .iv-run-actions{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2)}
+/* disabled 按钮不触发原生 hover，tooltip 挂在包装层上；inline-flex 保持原按钮尺寸与对齐 */
+.iv-run-wrap{display:inline-flex;max-width:100%}
+.iv-run-wrap[data-workflow-run-disabled=true]{cursor:not-allowed}
 /* 工作流日志抽屉：校验与运行明细默认收起，画布独占剩余高度 */
 .iv-worklog{display:flex;flex-direction:column;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2);min-width:0}
 .iv-worklog-head{display:flex;align-items:center;gap:var(--iv-sp-3);flex-wrap:wrap;width:100%;padding:5px 9px;
@@ -1528,6 +1532,9 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sb-seg-meta>.iv-sb-field{flex:0 0 auto}
 .iv-sb-field .iv-input{width:100%}
 .iv-sb-actions{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end}
+/* disabled 按钮不触发原生 hover，禁用原因挂这一层包装上；inline-flex 保持按钮尺寸与对齐 */
+.iv-tip-wrap{display:inline-flex;max-width:100%}
+.iv-tip-wrap:has(> button:disabled){cursor:not-allowed}
 /* 生成队列行（P2-1）：在跑 / 排队 / 完成数 + 全部取消 + 重试失败。刻意不做进度条——
    宿主不给百分比，画一条假进度比不画更糟。 */
 .iv-sb-queue{display:flex;align-items:center;gap:var(--iv-sp-2);flex-wrap:wrap;justify-content:flex-end;margin:0}

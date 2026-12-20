@@ -1601,6 +1601,14 @@ function CanvasSurface({
       status: run.latest.status,
     }
   const runBusy = run?.busy === true || run?.latest?.status === 'running'
+  /** 运行按钮禁用原因：disabled 按钮不触发 hover，包装层靠它给 tooltip，别让用户对着灰按钮猜想。 */
+  const runDisabledReason = runBusy
+    ? t('runDisabledBusy')
+    : !validation.ok
+      ? t('runDisabledIssues').replace('{count}', String(validation.issues.length))
+      : nodes.length === 0
+        ? t('runDisabledEmpty')
+        : undefined
   const progressPercent = runProgress === undefined || runProgress.total === 0
     ? 0
     : Math.round((runProgress.done / runProgress.total) * 100)
@@ -1701,13 +1709,16 @@ function CanvasSurface({
                   <i className="iv-dot" aria-hidden="true" />
                   {run.latest === undefined ? t('runNone') : t(runStatusKey(run.latest.status))}
                 </span>
-                <button type="button" className="iv-btn iv-btn--acc iv-btn--sm iv-btn--cta" data-workflow-run-action="start"
-                  disabled={runBusy || !validation.ok || nodes.length === 0} onClick={run.onStart}>
-                  <Icon name="play" size={12} />
-                  {run.latest?.status === 'running'
-                    ? t('canvasProgress').replace('{done}', String(runProgress?.done ?? 0)).replace('{total}', String(runProgress?.total ?? 0))
-                    : t('runStart')}
-                </button>
+                <span className="iv-run-wrap" data-workflow-run-disabled={runDisabledReason === undefined ? 'false' : 'true'}
+                  title={runDisabledReason ?? t('runStart')}>
+                  <button type="button" className="iv-btn iv-btn--acc iv-btn--sm iv-btn--cta" data-workflow-run-action="start"
+                    disabled={runDisabledReason !== undefined} onClick={run.onStart}>
+                    <Icon name="play" size={12} />
+                    {run.latest?.status === 'running'
+                      ? t('canvasProgress').replace('{done}', String(runProgress?.done ?? 0)).replace('{total}', String(runProgress?.total ?? 0))
+                      : t('runStart')}
+                  </button>
+                </span>
                 {run.latest?.status === 'running'
                   ? (
                     <button type="button" className="iv-btn iv-btn--sm" data-workflow-run-action="cancel"
@@ -1784,11 +1795,11 @@ function CanvasSurface({
                         data-workflow-palette-item={entry.kind}
                         data-workflow-availability={entry.spec.availability}
                         draggable
-                        aria-label={`${t('canvasAdd')} ${entry.kind}`}
+                        aria-label={`${t('canvasAdd')} ${entry.label}`}
                         data-workflow-no-executor={entry.spec.availability === 'runnable' && entry.spec.group === 'finish' && !hasNodeExecutor(entry.kind) ? 'true' : undefined}
-                        title={entry.spec.availability === 'runnable' && entry.spec.group === 'finish' && !hasNodeExecutor(entry.kind)
+                        title={`${entry.label}\n${entry.spec.availability === 'runnable' && entry.spec.group === 'finish' && !hasNodeExecutor(entry.kind)
                           ? t('canvasNoExecutorHint')
-                          : entry.spec.reasonKey === undefined ? t('canvasDragHint') : t(entry.spec.reasonKey as WorkbenchLocaleKey)}
+                          : entry.spec.reasonKey === undefined ? t('canvasDragHint') : t(entry.spec.reasonKey as WorkbenchLocaleKey)}`}
                         onDragStart={event => {
                           event.dataTransfer.setData(NODE_DND_TYPE, entry.kind)
                           event.dataTransfer.effectAllowed = 'copy'

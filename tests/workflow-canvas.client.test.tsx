@@ -78,6 +78,21 @@ describe('workflow canvas', () => {
     expect(view.container.querySelectorAll('[data-workflow-availability="runnable"]')).toHaveLength(10)
   })
 
+  it('节点库条目 tooltip 先写功能名、换行再写拖拽提示，折叠成图标条也能认出功能', () => {
+    const { view } = renderCanvas()
+    const item = view.container.querySelector('[data-workflow-palette-item="creative-input"]') as HTMLElement
+    expect(item.getAttribute('title')).toBe(`${en.nodeCreativeInput}\n${en.canvasDragHint}`)
+    // 无障碍名也得是本地化功能名，不能是内部 kind（屏幕阅读器读不出 image-generate 是什么）
+    expect(item.getAttribute('aria-label')).toBe(`${en.canvasAdd} ${en.nodeCreativeInput}`)
+
+    // 规划中节点保留"为什么不能用"的原因，但功能名仍在第一行（不再是清一色拖拽提示）
+    const planned = view.container.querySelector('[data-workflow-availability="planned"]') as HTMLElement
+    const plannedTitle = planned.getAttribute('title') ?? ''
+    expect(plannedTitle).toContain('\n')
+    expect(plannedTitle.split('\n')[0]).toBeTruthy()
+    expect(plannedTitle).not.toBe(en.canvasDragHint)
+  })
+
   it('输入组改名为提示词，隐藏的旧节点也搜不出来', async () => {
     const { view } = renderCanvas()
     const input = view.container.querySelector('[data-workflow-library-group="input"]') as HTMLElement
@@ -112,7 +127,7 @@ describe('workflow canvas', () => {
 
   it('B5：无执行器节点可加入画布，但卡片和检视器如实标「不执行」', async () => {
     const { view } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} preview` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodePreview}` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-node="preview"]')?.getAttribute('data-workflow-node-no-executor'))
         .toBe('true')
@@ -124,7 +139,7 @@ describe('workflow canvas', () => {
     expect(view.container.querySelector('[data-workflow-no-executor-note]')?.textContent).toContain(en.canvasNoExecutorHint)
 
     // 真正有执行器的节点不该被误标
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-node="image-generate"]')?.getAttribute('data-workflow-node-no-executor'))
         .toBeNull()
@@ -161,7 +176,7 @@ describe('workflow canvas', () => {
     const flag = (): HTMLElement => view.container.querySelector('[data-workflow-status-validation]') as HTMLElement
 
     // 只放一个 planned 节点（lip-sync 属 planned 组）：没有阻塞项，不该红色报警
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} lip-sync` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeLipSync}` }))
     await waitFor(() => { expect(flag().getAttribute('data-workflow-status-validation')).toBe('planned') })
     expect(flag().className).toContain('iv-wf-status-flag--warn')
     expect(flag().className).not.toContain('iv-wf-status-flag--err')
@@ -170,7 +185,7 @@ describe('workflow canvas', () => {
     expect(flag().getAttribute('title')).toBe(en.canvasStatusPlannedOnly)
 
     // 真阻塞（必填参数缺失）才用 danger，并且只数阻塞项、不把 planned 算进去
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     await waitFor(() => { expect(flag().getAttribute('data-workflow-status-validation')).toBe('issues') })
     expect(flag().className).toContain('iv-wf-status-flag--err')
     expect(Number(flag().getAttribute('data-workflow-status-blockers'))).toBeGreaterThan(0)
@@ -214,7 +229,7 @@ describe('workflow canvas', () => {
 
   it('lets a planned node be placed but marks it as not runnable', async () => {
     const { view, current } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} lip-sync` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeLipSync}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
 
     // 节点卡片由 xyflow 量完尺寸后渲染，等它出现
@@ -230,7 +245,7 @@ describe('workflow canvas', () => {
 
   it('adds a node and writes its parameters into the record', async () => {
     const { view, current } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
 
     // 选中后参数面板出现，改时长写进事实源
@@ -244,7 +259,7 @@ describe('workflow canvas', () => {
 
   it('renders the card with the localized name and parameter labels', async () => {
     const { view } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-node="video-generate"]')).toBeTruthy()
     })
@@ -258,7 +273,7 @@ describe('workflow canvas', () => {
 
   it('shows validation issues and clears them once the parameter is filled', async () => {
     const { view } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-issues]')?.getAttribute('data-workflow-issues')).toBe('1')
     })
@@ -293,7 +308,7 @@ describe('workflow canvas', () => {
 
   it('keeps the transient selection out of the record', async () => {
     const { current } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(current().nodes).toHaveLength(1) })
     // 文档字段只有这些：没有 selection / selectedId
     expect(Object.keys(current()).sort()).toEqual(
@@ -303,7 +318,7 @@ describe('workflow canvas', () => {
 
   it('deletes the selected node from the record', async () => {
     const { view, current } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} preview` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodePreview}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
 
     fireEvent.click(view.container.querySelector('[data-workflow-action="delete-node"]') as HTMLElement)
@@ -363,7 +378,7 @@ describe('B4 canvas interaction', () => {
 
   it('undoes and redoes node additions, and the record follows', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     expect(canvas(view).getAttribute('data-workflow-history')).toBe('1/0')
     expect(current().nodes).toHaveLength(1)
@@ -382,7 +397,7 @@ describe('B4 canvas interaction', () => {
 
   it('copies and pastes a node with a fresh id and an offset position', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     const original = current().nodes[0]!
 
@@ -402,9 +417,9 @@ describe('B4 canvas interaction', () => {
 
   it('deletes several selected nodes in one batch', async () => {
     const { view, current } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} preview` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodePreview}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('2') })
 
     // 点选第一个（xyflow 的选择在 mousedown 上裁决）。jsdom 合成事件的 view 默认是
@@ -432,7 +447,7 @@ describe('B4 canvas interaction', () => {
 
   it('removes the selected node on the Delete key', async () => {
     const { view } = renderWith(makeRecord())
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     fireEvent.keyDown(window, { key: 'Delete' })
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('0') })
@@ -444,7 +459,7 @@ describe('B4 canvas interaction', () => {
       onStart: () => {}, onCancel: () => {}, onRetry: () => {}, onSelectRun: () => {},
     }
     const { view, current, onRunNode } = renderWith(makeRecord(), run)
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} creative-input` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     const nodeId = current().nodes[0]?.id
     expect(nodeId).toBeTruthy()
@@ -501,7 +516,7 @@ describe('B4 canvas interaction', () => {
 
   it('closes the inspector first on Escape, then leaves maximize (2026-11-26)', async () => {
     const { view } = renderCanvas()
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} lip-sync` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeLipSync}` }))
     await waitFor(() => { expect(view.container.querySelector('[data-workflow-inspector]')).toBeTruthy() })
     const inspector = view.container.querySelector('[data-workflow-inspector-open]') as HTMLElement
     expect(inspector.getAttribute('role')).toBe('complementary')
@@ -730,7 +745,7 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
   it('生图节点列出图片模型，并把宿主默认标出来；选择写进事实源', async () => {
     const { view, current } = renderCanvas()
     // renderCanvas 不传 api：模型字段退回文本输入（画布不该因为拿不到目录就不可用）
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     await waitFor(() => { expect(canvas(view).getAttribute('data-workflow-nodes')).toBe('1') })
     expect((view.container.querySelector('[data-workflow-param="model"]') as HTMLInputElement).tagName).toBe('INPUT')
   })
@@ -745,7 +760,7 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
         api={fakeApi({ image: 'img-a' })}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     const select = await waitFor(() => {
       const element = view.container.querySelector('[data-workflow-param="model"]')
       if (element === null) throw new Error('模型下拉没出现')
@@ -772,7 +787,7 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
         api={fakeApi()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     const select = await waitFor(() => {
       const element = view.container.querySelector('[data-workflow-param="model"]')
       if (element === null) throw new Error('模型下拉没出现')

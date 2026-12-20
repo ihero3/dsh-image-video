@@ -68,6 +68,18 @@ describe('workbench stylesheet injection', () => {
     expect(body).toContain('max-height:0 !important')
   })
 
+  it('窄容器只收窄节点库、不隐藏功能名（默认不最小化，折叠交给手动开关）', () => {
+    const block = WORKBENCH_STYLE.match(/@container iv-canvas \(max-width:880px\)\{([\s\S]*?)\n\}/)
+    expect(block).not.toBeNull()
+    const body = block?.[1] ?? ''
+    expect(body).toContain('width:132px')
+    // 旧的"隐藏名称 + 收成 40px 图标条"规则不得回归
+    expect(body).not.toContain('width:40px')
+    expect(body).not.toMatch(/\.iv-wf-lib-item-name\{display:none\}/)
+    // 手动折叠仍由显式状态控制，不能被容器查询顶掉
+    expect(WORKBENCH_STYLE).toContain('[data-workflow-library-collapsed=true] .iv-wf-lib-item-name,')
+  })
+
   it('根容器 .iv 自己撑满宽度（否则宿主 flex 包装会把它收缩成一条竖线）', () => {
     // 回归：宿主把 tab 内容挂进 display:flex;column 的容器，中间包装是 display:contents，
     // 于是 .iv 成为 flex item。只写 height:100% 时宽度会被收缩到内容最小宽（实测 8px），

@@ -403,6 +403,9 @@ export type WorkbenchLocaleKey =
   | 'runRetry'
   | 'runCancel'
   | 'runStart'
+  | 'runDisabledBusy'
+  | 'runDisabledEmpty'
+  | 'runDisabledIssues'
   | 'issuePlanned'
   | 'issueCycle'
   | 'issueDangling'
@@ -2435,6 +2438,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   runRetry: 'Retry failed nodes',
   runCancel: 'Cancel run',
   runStart: 'Run workflow',
+  runDisabledBusy: 'A run is already in progress',
+  runDisabledEmpty: 'Add nodes from the library on the left first',
+  runDisabledIssues: 'Fix the {count} workflow issue(s) before running',
   issuePlanned: 'planned node cannot run',
   issueCycle: 'graph has a cycle',
   issueDangling: 'edge points at a missing node',
@@ -4427,6 +4433,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   runRetry: '重试失败节点',
   runCancel: '取消运行',
   runStart: '运行流程',
+  runDisabledBusy: '流程正在运行中，请等待本次结束',
+  runDisabledEmpty: '先从左侧节点库添加节点，再运行流程',
+  runDisabledIssues: '还有 {count} 个流程问题，修好后再运行',
   issuePlanned: '预留节点不可运行',
   issueCycle: '图里有环',
   issueDangling: '连线指向不存在的节点',

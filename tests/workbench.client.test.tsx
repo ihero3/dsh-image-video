@@ -734,9 +734,18 @@ describe('workbench project and asset flow', () => {
     fireEvent.click(await screen.findByRole('button', { name: en.modeWorkflow }))
     await waitFor(() => { expect(view.container.querySelector('[data-workflow-canvas]')).toBeTruthy() })
 
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    // 禁用原因要挂在包装层上：disabled 按钮本身不触发 hover，用户得看得到为什么灰
+    const runWrap = () => view.container.querySelector('[data-workflow-run-disabled]') as HTMLElement
+    expect((runWrap()).getAttribute('data-workflow-run-disabled')).toBe('true')
+    expect(runWrap().getAttribute('title')).toBe(en.runDisabledEmpty)
+
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     await waitFor(() => {
       expect(view.container.querySelector('[data-workflow-run-action="start"]')).toBeTruthy()
+    })
+    // 加入节点但必填为空 → 原因变成校验问题，不再是"先加节点"
+    await waitFor(() => {
+      expect(runWrap().getAttribute('title')).toBe(en.runDisabledIssues.replace('{count}', '1'))
     })
     // F2：画布唯一 CTA 必须落在真实的主按钮类上（`iv-btn--primary` 全仓无定义）
     expect((view.container.querySelector('[data-workflow-run-action="start"]') as HTMLElement).classList.contains('iv-btn--acc')).toBe(true)
@@ -749,6 +758,8 @@ describe('workbench project and asset flow', () => {
     await waitFor(() => {
       expect((view.container.querySelector('[data-workflow-run-action="start"]') as HTMLButtonElement).disabled).toBe(false)
     })
+    expect(runWrap().getAttribute('data-workflow-run-disabled')).toBe('false')
+    expect(runWrap().getAttribute('title')).toBe(en.runStart)
     fireEvent.click(view.container.querySelector('[data-workflow-run-action="start"]') as HTMLElement)
 
     await waitFor(() => { expect(host.calls).toContain('workflows/run') })
@@ -801,7 +812,7 @@ describe('workbench project and asset flow', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-workflow-canvas]')).toBeTruthy() })
 
     // 节点库精简后 `script` 已隐藏（libraryHidden），改用仍在节点库里的 `image-generate`
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} image-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeImageGenerate}` }))
     await waitFor(() => { expect(host.calls).toContain('workflows/save') }, { timeout: 4000 })
     expect(host.workflows[0]?.nodes).toHaveLength(1)
     await waitFor(() => {

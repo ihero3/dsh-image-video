@@ -229,24 +229,39 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     //「一键生成图片」禁用且解释原因
     const plan = view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLButtonElement
     const genImages = view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    // disabled 按钮不触发原生 hover，原因挂包装层上（按钮自身不再有 title）
+    const planWrap = view.container.querySelector('[data-segment-plan-wrap="seg-1"]') as HTMLElement
+    const genWrap = view.container.querySelector('[data-segment-gen-images-wrap="seg-1"]') as HTMLElement
     expect(plan.disabled).toBe(false)
-    expect(plan.getAttribute('title')).toBeNull()
+    expect(planWrap.getAttribute('title')).toBeNull()
     expect(genImages.disabled).toBe(true)
-    expect(genImages.getAttribute('title')).toBeTruthy()
+    expect(genWrap.getAttribute('title')).toBeTruthy()
     view.unmount()
 
     // 造出分镜后「一键生成图片」可用，title 撤掉
     const withShots = await renderWorkspace({ storyboards: [storyboard('seg-1', [shot('shot-1', 1)])] })
     const genEnabled = withShots.view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLButtonElement
+    const genEnabledWrap = withShots.view.container.querySelector('[data-segment-gen-images-wrap="seg-1"]') as HTMLElement
     await waitFor(() => { expect(genEnabled.disabled).toBe(false) })
-    expect(genEnabled.getAttribute('title')).toBeNull()
+    expect(genEnabledWrap.getAttribute('title')).toBeNull()
     withShots.view.unmount()
 
     // 提示词为空的段：「生成分镜脚本」禁用且解释原因
     const noPrompt = await renderWorkspace({ segments: [segment('seg-empty', 1, { promptText: '' })] })
     const planDisabled = noPrompt.view.container.querySelector('[data-segment-plan="seg-empty"]') as HTMLButtonElement
+    const planDisabledWrap = noPrompt.view.container.querySelector('[data-segment-plan-wrap="seg-empty"]') as HTMLElement
     expect(planDisabled.disabled).toBe(true)
-    expect(planDisabled.getAttribute('title')).toBeTruthy()
+    expect(planDisabledWrap.getAttribute('title')).toBeTruthy()
+  })
+
+  it('autoSplit 在缺文本模型时把禁用原因挂包装层（按钮自身无 title）', async () => {
+    const { view } = await renderWorkspace()
+    const auto = view.container.querySelector('[data-segment-auto]') as HTMLButtonElement
+    const autoWrap = view.container.querySelector('[data-segment-auto-wrap]') as HTMLElement
+    expect(autoWrap).toBeTruthy()
+    expect(auto.getAttribute('title')).toBeNull()
+    // 默认夹具走 scriptSplitHint（模型模式关），包装层恒有说明；按钮自身不挂 title
+    expect(autoWrap.getAttribute('title')).toBeTruthy()
   })
 
   it('总时长只累加有镜头的段，新增的空段不计入', async () => {

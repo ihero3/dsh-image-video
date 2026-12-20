@@ -35,7 +35,7 @@ describe('B13 keyboard shortcuts', () => {
   it('undoes the last edit with Cmd/Ctrl+Z', async () => {
     let latest = makeRecord()
     const view = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={k => en[k]} />)
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     await waitFor(() => { expect(canvasNodes(view)).toBe('1') })
 
     // 撤销：mac (metaKey) 与 win (ctrlKey) 都走同一条分支
@@ -50,7 +50,7 @@ describe('B13 keyboard shortcuts', () => {
   it('redoes with Cmd/Ctrl+Shift+Z after undo', async () => {
     let latest = makeRecord()
     const view = render(<WorkflowCanvas record={latest} onChange={next => { latest = next }} t={k => en[k]} />)
-    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} video-generate` }))
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
     await waitFor(() => { expect(canvasNodes(view)).toBe('1') })
 
     fireEvent.keyDown(window, { key: 'z', metaKey: true }) // 撤销 → 0

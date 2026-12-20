@@ -1951,31 +1951,36 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           </div>
         </details>
         <div className="iv-sb-actions">
-          <button
-            type="button"
-            className={`iv-btn iv-btn--action iv-btn--action--${planEmphasis}${planningId === segment.id ? ' iv-btn--busy' : ''}`}
-            data-segment-plan={segment.id}
-            aria-busy={planningId === segment.id ? 'true' : undefined}
-            title={cleanPrompt.trim() === '' ? t('segmentPlanDisabledHint') : undefined}
-            disabled={planningId === segment.id || busy || cleanPrompt.trim() === ''}
-            onClick={() => { void planSegment(segment) }}
-          >
-            <Icon name="sparkles" size={11} />
-            {planningId === segment.id ? t('storyboardPlanning') : t('segmentStoryboardPlan')}
-          </button>
-          <button
-            type="button"
-            className="iv-btn iv-btn--action iv-btn--action--soft"
-            data-segment-generate-all-images={segment.id}
-            title={storyboard === undefined || storyboard.shots.length === 0 ? t('segmentGenImagesDisabledHint') : undefined}
-            disabled={busy || generatingAll !== undefined || storyboard === undefined || storyboard.shots.length === 0}
-            onClick={() => { void generateAllShots(segment, 'image') }}
-          >
-            <Icon name="image" size={11} />
-            {generatingAll?.segmentId === segment.id && generatingAll.mode === 'image'
-              ? t('shotGenerating')
-              : t('segmentGenerateAllImages')}
-          </button>
+          {/* disabled 按钮不触发原生 hover，禁用原因挂包装层上才弹得出；data 属性供测试定位 */}
+          <span className="iv-tip-wrap" data-segment-plan-wrap={segment.id}
+            title={cleanPrompt.trim() === '' ? t('segmentPlanDisabledHint') : undefined}>
+            <button
+              type="button"
+              className={`iv-btn iv-btn--action iv-btn--action--${planEmphasis}${planningId === segment.id ? ' iv-btn--busy' : ''}`}
+              data-segment-plan={segment.id}
+              aria-busy={planningId === segment.id ? 'true' : undefined}
+              disabled={planningId === segment.id || busy || cleanPrompt.trim() === ''}
+              onClick={() => { void planSegment(segment) }}
+            >
+              <Icon name="sparkles" size={11} />
+              {planningId === segment.id ? t('storyboardPlanning') : t('segmentStoryboardPlan')}
+            </button>
+          </span>
+          <span className="iv-tip-wrap" data-segment-gen-images-wrap={segment.id}
+            title={storyboard === undefined || storyboard.shots.length === 0 ? t('segmentGenImagesDisabledHint') : undefined}>
+            <button
+              type="button"
+              className="iv-btn iv-btn--action iv-btn--action--soft"
+              data-segment-generate-all-images={segment.id}
+              disabled={busy || generatingAll !== undefined || storyboard === undefined || storyboard.shots.length === 0}
+              onClick={() => { void generateAllShots(segment, 'image') }}
+            >
+              <Icon name="image" size={11} />
+              {generatingAll?.segmentId === segment.id && generatingAll.mode === 'image'
+                ? t('shotGenerating')
+                : t('segmentGenerateAllImages')}
+            </button>
+          </span>
         </div>
         {/* 收尾后仍保留一行：成功场景下「本批由谁跑」是唯一的服务商信息，
             行一收起就再也看不到（失败时还留着重试入口）。 */}
@@ -3024,16 +3029,18 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         </label>
         {/* 文本模型 / 分段技能 / 段数 / 分段按钮同处一行，按钮贴最右 */}
         <span className="iv-sb-count iv-sb-selector-actions">
-          <button
-            type="button"
-            className={`iv-btn iv-btn--action iv-btn--action--${splitEmphasis}`}
-            data-segment-auto="true"
-            disabled={busy || splitting || cleanScript.trim() === '' || (modelMode && activeTextModel === undefined)}
-            title={modelMode && activeTextModel === undefined ? t('scriptSplitNeedsModel') : t('scriptSplitHint')}
-            onClick={() => { void autoSplit() }}
-          >
-            <Icon name="sparkles" size={12} />{splitting ? t('scriptSplitting') : t('scriptSplit')}
-          </button>
+          <span className="iv-tip-wrap" data-segment-auto-wrap="true"
+            title={modelMode && activeTextModel === undefined ? t('scriptSplitNeedsModel') : t('scriptSplitHint')}>
+            <button
+              type="button"
+              className={`iv-btn iv-btn--action iv-btn--action--${splitEmphasis}`}
+              data-segment-auto="true"
+              disabled={busy || splitting || cleanScript.trim() === '' || (modelMode && activeTextModel === undefined)}
+              onClick={() => { void autoSplit() }}
+            >
+              <Icon name="sparkles" size={12} />{splitting ? t('scriptSplitting') : t('scriptSplit')}
+            </button>
+          </span>
           <button
             type="button"
             className="iv-btn iv-btn--action"
