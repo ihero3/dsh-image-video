@@ -34,32 +34,15 @@ const REGISTRY = 'https://registry.npmjs.org'
 const OFFICIAL = 'https://www.npmjs.com/package/dsh-image-video'
 
 /**
- * Alternate npm names kept in sync with dsh-image-video.
- *
- * Unscoped names already taken by other publishers are intentionally absent
- * (dsh-video, videogen, dsh-video-gen, dsh-image, dsh-media, dsh-image-generation,
- * dsh-video-editor ...). npm also rejects four near-miss names as "too similar
- * to existing package" (dshvideo → dsh-video, dsh-videogen → dsh-video-gen,
- * dsh-imagevideo / dshimagevideo → dsh-image); those get a scoped twin under
- * the publisher's own `@threerouter` scope instead.
+ * Only these three alias names are maintained (user decision 2026-12-21).
+ * Earlier broader aliases were retired after 1.1.6: they remain on npm at that
+ * version but are never published again, and must not be re-added here without
+ * an explicit user request.
  */
 export const ALIAS_PACKAGES = Object.freeze([
-  'dsh-image-video-gen',
-  'dsh-generate-video',
-  'dsh-video-workbench',
-  'dsh-media-workbench',
-  'dsh-image-video-ai',
-  'dsh-video-maker',
-  'dsh-videogenerator',
-  'image-video',
   'video-gen',
-  '@threerouter/dsh-video',
-  '@threerouter/videogen',
-  '@threerouter/dsh-video-gen',
-  '@threerouter/dshvideo',
-  '@threerouter/dsh-videogen',
-  '@threerouter/dsh-imagevideo',
-  '@threerouter/dshimagevideo',
+  'image-video',
+  'dsh-generate-video',
 ])
 
 const { values: args } = parseArgs({
