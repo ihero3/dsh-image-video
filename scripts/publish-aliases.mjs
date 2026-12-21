@@ -11,12 +11,18 @@
  * version next to the main one.
  *
  * Usage:
- *   node scripts/publish-aliases.mjs                 # publish all aliases
+ *   node scripts/publish-aliases.mjs                 # direct publish all aliases (needs a direct-publish token)
+ *   node scripts/publish-aliases.mjs --stage         # stage all aliases for a 2FA batch approval
  *   node scripts/publish-aliases.mjs --dry-run       # check registry state only
  *   node scripts/publish-aliases.mjs --emit <dir>    # write packages locally, don't publish
  *   node scripts/publish-aliases.mjs --only dshvideo,video-gen
+ *
+ * Since 2026, a bypass-2FA granular access token can only stage (`E_STAGE_REQUIRED`).
+ * `--stage` uses npm@11.21.3 (npm >= 11.15 is required for `npm stage`) through npx and
+ * prints the stage ids; an owner then approves them with 2FA on npmjs.com → Settings →
+ * Staged Packages (batch approval covers all of them in one challenge).
  */
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -59,6 +65,7 @@ export const ALIAS_PACKAGES = Object.freeze([
 const { values: args } = parseArgs({
   options: {
     'dry-run': { type: 'boolean', default: false },
+    stage: { type: 'boolean', default: false },
     emit: { type: 'string' },
     only: { type: 'string' },
     registry: { type: 'string', default: REGISTRY },
@@ -134,15 +141,16 @@ async function writePackage(dir, alias) {
 }
 
 /** Extract the actionable npm error line from a failed publish. */
-function shortError(error) {
-  const text = `${error?.stderr?.toString?.() ?? ''}\n${error?.stdout?.toString?.() ?? ''}`.trim()
+function shortError(result) {
+  const text = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`.trim()
   const lines = text.split('\n').map(line => line.trim()).filter(Boolean)
-  return lines.find(line => /Package name too similar|previously staged|previously published|E40[34]|Forbidden|Conflict/i.test(line))
+  return lines.find(line => /Package name too similar|previously staged|previously published|E40[34]|Forbidden|Conflict|stage/i.test(line))
     ?? lines.slice(-3).join(' | ')
 }
 
 const results = new Map()
 const pending = new Set()
+const npxCache = args.stage ? await mkdtemp(join(tmpdir(), 'dsh-alias-npx-')) : undefined
 
 for (const alias of aliases) {
   const existing = await registryPackage(alias)
@@ -166,16 +174,28 @@ for (const alias of aliases) {
   const work = await mkdtemp(join(tmpdir(), 'dsh-alias-'))
   const cache = await mkdtemp(join(tmpdir(), 'dsh-alias-npm-'))
   let failure
+  let stageId
   try {
     await writePackage(work, alias)
-    const cliArgs = ['publish', `--registry=${args.registry}`, `--cache=${cache}`, '--no-fund', '--no-audit']
+    const cliArgs = args.stage
+      ? ['--yes', `--cache=${npxCache}`, 'npm@11.21.3', 'stage', 'publish', `--registry=${args.registry}`, `--cache=${cache}`, '--no-fund', '--no-audit']
+      : ['publish', `--registry=${args.registry}`, `--cache=${cache}`, '--no-fund', '--no-audit']
     if (alias.startsWith('@')) cliArgs.push('--access', 'public')
-    execFileSync('npm', cliArgs, { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch (error) {
-    failure = shortError(error)
+    const result = spawnSync(args.stage ? 'npx' : 'npm', cliArgs, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    if (result.status !== 0) {
+      failure = shortError(result)
+    } else if (args.stage) {
+      stageId = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.match(/staged with id ([0-9a-f-]{36})/i)?.[1]
+    }
   } finally {
     await rm(work, { recursive: true, force: true })
     await rm(cache, { recursive: true, force: true })
+  }
+  if (args.stage) {
+    if (failure === undefined) results.set(alias, stageId === undefined ? 'staged' : `staged id ${stageId}`)
+    else if (/previously staged/i.test(failure)) results.set(alias, 'already staged')
+    else results.set(alias, `FAILED: ${failure}`)
+    continue
   }
   if (failure !== undefined && !/previously staged/i.test(failure)) {
     results.set(alias, `FAILED: ${failure}`)
@@ -210,3 +230,5 @@ if (pending.size > 0) {
 }
 
 for (const alias of aliases) console.log(`${alias}: ${results.get(alias) ?? 'no result'}`)
+if (npxCache !== undefined) await rm(npxCache, { recursive: true, force: true })
+if (args.stage) console.log('\nStaged versions still need a 2FA approval: npmjs.com → Settings → Staged Packages (batch approval), or `npx npm@11.21.3 stage approve <id>`.')
