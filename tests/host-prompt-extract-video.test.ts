@@ -146,6 +146,78 @@ describe.skipIf(!hasFfmpeg)('prompts/extract 视频多帧', () => {
     expect(text).toContain('第 2 帧 1.5 秒')
     expect(text).toContain('第 3 帧 2.5 秒')
   })
+  it('提取时关闭模型的思考，避免推理模型只输出思考、正文为空', async () => {
+    const directory = await tempDir('dsh-extract-reasoning-')
+    const source = await makeClip(directory)
+    let selectedReasoning: unknown
+
+    const llm = {
+      prepareCall: async (config: unknown, _signal: unknown, configure?: (controls: Record<string, unknown>, model: unknown) => Record<string, unknown>) => {
+        // 模拟 deepseek-flash 这类可关闭思考的模型：交给宿主的选择器应选 off。
+        const selected = configure?.({}, {
+          reasoning: {
+            efforts: [
+              { id: 'off', name: 'Off' },
+              { id: 'high', name: 'High' },
+            ],
+          },
+        })
+        selectedReasoning = selected?.reasoningEffort
+        return {
+          config,
+          stream: async function* () {
+            const text = 'REASONING-OFF-OK'
+            yield { type: 'text-delta', index: 0, text }
+            yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+          },
+        }
+      },
+    }
+    const handler = createWorkbenchHandler({
+      skills: new SkillLibrary({ directory }),
+      llm,
+      attachments: { saveImage: async (input: { name: string }) => ({ id: `att-${input.name}`, mediaType: 'image/jpeg', name: input.name }) },
+    } as unknown as Parameters<typeof createWorkbenchHandler>[0])
+
+    const result = await handler('prompts/extract', {
+      path: source, provider: 'fake', model: 'deepseek-flash',
+    }, new AbortController().signal, {} as never)
+
+    expect(result.ok).toBe(true)
+    expect(selectedReasoning).toBe('off')
+  })
+
+  it('模型只返回思考时，报错带 finish 原因和思考字数', async () => {
+    const directory = await tempDir('dsh-extract-empty-')
+    const image = join(directory, 'frame.jpg')
+    await writeFile(image, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+    const llm = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          yield { type: 'block-start', index: 0, blockType: 'reasoning' }
+          yield { type: 'reasoning-delta', index: 0, text: 'THINKING-ONLY' }
+          yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'THINKING-ONLY' } }
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+        },
+      }),
+    }
+    const handler = createWorkbenchHandler({
+      skills: new SkillLibrary({ directory }),
+      llm,
+      attachments: { saveImage: async (input: { name: string }) => ({ id: `att-${input.name}`, mediaType: 'image/jpeg', name: input.name }) },
+    } as unknown as Parameters<typeof createWorkbenchHandler>[0])
+
+    const result = await handler('prompts/extract', {
+      path: image, provider: 'fake', model: 'deepseek-flash',
+    }, new AbortController().signal, {} as never)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.message).toContain('输出达到上限')
+    expect(result.error.message).toContain('思考内容 13 字')
+  })
+
   it('深度逆向：跑 rea-video CLI，把取证喂给模型，并回传报告链接', async () => {
     const directory = await tempDir('dsh-extract-deep-')
     const source = await makeClip(directory)

@@ -50,6 +50,7 @@ reaVideo:
 - 关键文件：`report.html`（完整报告）、`report.md`、`VIDEO.md`、`video/timeline.md`、`breakdown.json`、`shots/`。
 - 结果文本尾部会附 `rea-video 工具取证摘要`（`rea-video summary`）和报告 Markdown 链接。
 - CLI 退出码非 0、超时（20 分钟）或找不到命令，都只影响这次取证，不影响其他引用；结果会注明确切原因。
+- 模型调用优先关闭思考（`reasoningEffort=off`，不支持时退到最低档），避免 `deepseek-flash` 这类推理模型把输出预算耗在思考上、正文为空；深度模式输出预算 16,384 tokens。若仍为空，错误会带 finish 原因和思考字数。
 - 取消按钮会中止当前在飞的模型调用，并通过 RPC `AbortSignal` 杀掉 rea-video 子进程（POSIX 上按进程组杀，连同 ffmpeg 等子进程）。
 
 ## 本轮边界

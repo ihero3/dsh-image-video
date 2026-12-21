@@ -2732,7 +2732,7 @@ const MAX_EXTRACT_VIDEO_FRAMES = 6
 /** 深度逆向模式多给几帧：要和 rea-video 的逐镜取证对齐。 */
 const MAX_DEEP_EXTRACT_VIDEO_FRAMES = 12
 /** 深度逆向比普通提取多留输出预算（报告 + 逐镜提示词）。 */
-const PROMPT_EXTRACT_DEEP_MAX_TOKENS = 8192
+const PROMPT_EXTRACT_DEEP_MAX_TOKENS = 16_384
 
 /** 没给提取要点时使用的中性口径。 */
 const PROMPT_EXTRACT_DEFAULT_POINTS = '提取可直接用于生图或生视频的中文提示词：主体、风格、材质与光线、构图与镜头细节。'
@@ -3037,6 +3037,12 @@ async function extractPromptByPath(
         maxTokens: deepMode ? PROMPT_EXTRACT_DEEP_MAX_TOKENS : PROMPT_EXTRACT_MAX_TOKENS,
       },
       signal,
+      // 逆向提取只要最终正文：优先关掉思考，避免推理把输出预算吃光后正文为空。
+      (controls, model) => {
+        const efforts = model.reasoning?.efforts ?? []
+        const target = efforts.find(effort => String(effort.id) === 'off') ?? efforts[0]
+        return target === undefined ? controls : { ...controls, reasoningEffort: target.id }
+      },
     )
     const options: GenerateOptions = {
       ...prepared.config,
@@ -3049,12 +3055,27 @@ async function extractPromptByPath(
     }
     const assembler = new BlockAssembler()
     for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const raw = assembler.blocks()
+    const blocks = assembler.blocks()
+    const raw = blocks
       .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
       .map(block => block.text)
       .join('')
       .trim()
-    if (raw === '') throw new Error('模型没有返回提示词结果')
+    if (raw === '') {
+      const finish = assembler.finish
+      let reason: string
+      if (finish.kind === 'max-tokens') reason = '输出达到上限（思考可能占满了预算）'
+      else if (finish.kind === 'tool-calls') reason = '模型返回了工具调用而不是正文'
+      else if (finish.kind === 'error') reason = `模型调用报错（${finish.failure.message}）`
+      else if (finish.kind === 'aborted') reason = '模型调用被取消'
+      else reason = '模型返回了空内容'
+      const reasoningChars = blocks
+        .filter((block): block is Extract<typeof block, { type: 'reasoning' }> => block.type === 'reasoning')
+        .map(block => block.text)
+        .join('')
+        .trim().length
+      throw new Error(`模型没有返回提示词结果：${reason}${reasoningChars === 0 ? '' : `；思考内容 ${reasoningChars} 字`}`)
+    }
     const warnings = [
       ...skill.warnings,
       ...deepWarning === '' ? [] : [deepWarning],

@@ -1,3 +1,10 @@
+## 修复：深度逆向在 deepseek-flash 下「模型没有返回提示词结果」（2026-12-21）
+
+- **现场证据**：`outputs/rea-video/1797843391113-______-mxx22n4k-vy7w/` 里 `report.md` / `report.html` / 52 个镜头与 `VIDEO.md` 都已生成，说明视频下载和 rea-video CLI 取证成功；失败点在文本模型返回空正文，不是 URL/ffmpeg/CLI。
+- **根因判断**：用户选的是 `Threevideo · deepseek-flash`，这是带思考的模型；提取调用此前没有指定 `reasoningEffort`，深度模式输出上限只有 8192 tokens，容易全部耗在思考上、正文为空。旧代码只过滤 text block，空正文直接报「模型没有返回提示词结果」，把真正的 reasoning/finish 原因藏掉了。
+- **改法**：提取调用通过 `prepareCall` 的 configure 回调优先选 `off`（做不到时退到最低档）；深度模式输出预算 8192 → 16384；空正文报错现在带 finish 原因（输出达到上限 / 模型调用报错 / 返回工具调用 / 空内容）和思考字数，便于现场判断。
+- **验证**：`host-prompt-extract-video` 8/8（新增「提取时请求关思考，选择器返回 off」与「只返回思考时报错带 finish 原因/思考字数」用例）、`client-prompt-library` 14/14、`typecheck` 通过、`pnpm build` 与 `check:bundle` 通过。
+
 ## 发版工具：npm 别名清单收敛为 3 个（2026-12-21）
 
 - 按用户决定，别名只保留 `video-gen`、`image-video`、`dsh-generate-video`（加主包 `dsh-image-video`）；其余早期别名停用、不再随版本发布（已发布的 1.1.6 版本仍留在 npm）。
