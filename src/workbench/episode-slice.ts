@@ -170,17 +170,26 @@ export function hasValidEpisodeMarkers(script: string): boolean {
  *   判定复用 {@link inspectEpisodeMarkers}，与客户端分流同一口径，避免"客户端以为有标记、
  *   宿主却切不动"的错位。
  */
-export function sliceScriptByEpisodes(script: string): readonly EpisodeSlice[] | undefined {
+export function sliceScriptByEpisodes(
+  script: string,
+  /** 可选：收集因正文为空而被跳过的集，供调用方给用户提示（不传则行为不变）。 */
+  onSkipped?: (skipped: readonly { readonly no: number, readonly title: string }[]) => void,
+): readonly EpisodeSlice[] | undefined {
   const inspection = inspectEpisodeMarkers(script)
   if (!inspection.valid) return undefined
   const lines = script.split(/\r?\n/u)
   const { kept: heads } = collectEpisodeHeads(lines)
-  return heads.map((head, index) => {
+  const sliced = heads.map((head, index) => {
     const nextStart = index + 1 < heads.length ? heads[index + 1]!.line : -1
     const end = nextStart < 0 ? lines.length : nextStart
     const text = lines.slice(head.line + 1, end).join('\n').trim()
     return { no: head.no, title: head.title, script: text, highlights: extractHighlights(text) }
-  }).filter(slice => slice.script !== '')
+  })
+  const skipped = sliced.filter(slice => slice.script === '')
+  if (skipped.length > 0) {
+    onSkipped?.(skipped.map(slice => ({ no: slice.no, title: slice.title })))
+  }
+  return sliced.filter(slice => slice.script !== '')
 }
 
 const CN_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const

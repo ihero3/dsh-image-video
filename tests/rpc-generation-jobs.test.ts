@@ -370,4 +370,195 @@ describe('批量生成任务端点', () => {
     // 过薄输出触发重试，最终落库不是 1 镜
     expect(shots).toBeGreaterThan(1)
   })
+
+  it('重生成到已有集：先清空旧分段，不出现分镜翻倍', async () => {
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          const plan = JSON.stringify({ episodes: [{ title: '起', script: '正文', segments: [{
+            promptText: '段', shots: [{ shot: '镜', imagePrompt: '画面', videoPrompt: '动', durationSec: 5 }],
+          }] }] })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: plan }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: plan } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const s1 = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'p', model: 'm',
+    })
+    await call('jobs/step', { jobId: s1.job.id })
+    const first = await store.listEpisodes(project.id)
+    const seg1 = first[0]!.segments.length
+    // 换指纹再生成到同一批集号
+    const s2 = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT + '\n补充', provider: 'p', model: 'm',
+    })
+    await call('jobs/step', { jobId: s2.job.id })
+    const second = await store.listEpisodes(project.id)
+    // 复用集必须清空旧分段，段数不翻倍
+    expect(second[0]!.segments.length).toBe(seg1)
+  })
+
+  it('选中非首集空壳时，不覆盖其他集里用户已写的内容', async () => {
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          const plan = JSON.stringify({ episodes: [{ title: '起', script: '正文', segments: [{
+            promptText: '段', shots: [{ shot: '镜', imagePrompt: '画面', videoPrompt: '动', durationSec: 5 }],
+          }] }] })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: plan }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: plan } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const ep0 = await store.createEpisode(project.id)
+    const ep1 = await store.createEpisode(project.id)
+    // no=0 的集有用户手写内容
+    await store.updateEpisode(ep0.id, {
+      script: { text: '用户珍贵正文', updatedAt: new Date().toISOString() },
+    })
+    // 用户选中 no=1 的空壳
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, episodeId: ep1.id, provider: 'p', model: 'm',
+    })
+    await call('jobs/step', { jobId: started.job.id })
+    const after0 = await store.getEpisode(ep0.id)
+    // no=0 的用户内容必须原样保留
+    expect(after0!.script.text).toContain('用户珍贵正文')
+    expect(after0!.segments.length).toBe(0)
+  })
+
+  it('Bug3确认: 残留 running 项且该集号有旧集时，收敛如何判定', async () => {
+    const { call, project, store } = await harness()
+    // 造一个 no=0 的旧集（模拟"本次失败但旧集还在"）
+    const oldEpisode = await store.createEpisode(project.id)
+    // 直接造一个 job：status=running，第一集 item=残留 running，没有 pending
+    const now = new Date().toISOString()
+    const jobId = 'job-stuck-test'
+    await store.saveGenerationJob({
+      schemaVersion: 1 as never,
+      id: jobId,
+      projectId: project.id,
+      createdAt: now,
+      updatedAt: now,
+      scriptHash: 'stuck',
+      status: 'running',
+      slices: [{ no: 1, title: '起', script: '正文', highlights: [] }],
+      items: [{ no: 1, status: 'running', attempts: 1 }],
+    })
+    // 触发 worker：无 pending → 直接进入收敛段
+    await call('jobs/run-worker', { jobId })
+    // 等收敛完成
+    for (let i = 0; i < 100; i += 1) {
+      const j = await store.getGenerationJob(jobId)
+      if (j?.status === 'completed') break
+      await new Promise<void>(resolve => { setTimeout(resolve, 10) })
+    }
+    const done = await store.getGenerationJob(jobId)
+    const item = done!.items[0]!
+    console.log('收敛后 status:', item.status, '| episodeId:', item.episodeId ?? '无', '| error:', item.error ?? '无')
+    console.log('旧集 id:', oldEpisode.id)
+    // 该集号有旧集但本次没回写 episodeId → 必须判失败，不能挂到旧集上
+    expect(item.episodeId).toBeUndefined()
+    expect(item.status).toBe('failed')
+  })
+
+  it('Bug新1: step 生成中点取消，job 不应被回滚成 running', async () => {
+    // 模型调用故意慢，制造"step 读 job 后、mark 写回前"取消的窗口
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          await gate
+          const plan = JSON.stringify({ episodes: [{ title: '起', script: '正文', segments: [{
+            promptText: '段', shots: [{ shot: '镜', imagePrompt: '画面', videoPrompt: '动', durationSec: 5 }],
+          }] }] })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: plan }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: plan } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'p', model: 'm',
+    })
+    const jobId = started.job.id
+    // step 在跑（卡在 gate），此时取消
+    const stepPromise = call('jobs/step', { jobId })
+    await new Promise<void>(resolve => { setTimeout(resolve, 30) })
+    await call('jobs/stop', { jobId })
+    release()
+    await stepPromise.catch(() => undefined)
+    const after = await store.getGenerationJob(jobId)
+    console.log('取消后 job status:', after?.status)
+    // 期望：取消后保持 cancelled，不被 step 的 mark 覆盖回 running
+    expect(after?.status).toBe('cancelled')
+  })
+
+  it('Bug新2: worker 生成中途取消，取消后是否仍落库', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    const fake = {
+      prepareCall: async () => ({
+        config: {},
+        stream: async function* () {
+          calls += 1
+          await gate
+          const plan = JSON.stringify({ episodes: [{ title: '起', script: '正文', segments: [{
+            promptText: '段', shots: [{ shot: '镜', imagePrompt: '画面', videoPrompt: '动', durationSec: 5 }],
+          }] }] })
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: plan }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: plan } }
+        },
+      }),
+    }
+    const { call, project, store } = await harness(fake)
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script: SCRIPT, provider: 'p', model: 'm',
+    })
+    const jobId = started.job.id
+    const before = (await store.listEpisodes(project.id)).length
+    void call('jobs/run-worker', { jobId }).catch(() => undefined)
+    await new Promise<void>(resolve => { setTimeout(resolve, 50) })
+    await call('jobs/stop', { jobId })
+    release()
+    await new Promise<void>(resolve => { setTimeout(resolve, 100) })
+    const after = await store.getGenerationJob(jobId)
+    const episodes = await store.listEpisodes(project.id)
+    console.log('取消后 job status:', after?.status, '| start前集数:', before, '| 取消后集数:', episodes.length,
+      '| 模型调用:', calls)
+    // 期望：取消后不该比 start 时多落库新集
+    expect(episodes.length).toBe(before)
+  })
+
+  it('空正文集被跳过时，job.warnings 告知用户少了几集', async () => {
+    const { call, project, store } = await harness()
+    // 3 个标记，第 2 集无正文
+    const script = [
+      '**第 1 集：起**', '第一段正文。',
+      '**第 2 集：承**', '',
+      '**第 3 集：转**', '第三段正文。',
+    ].join('\n')
+    const started = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: project.id, script,
+    })
+    const job = await store.getGenerationJob(started.job.id)
+    console.log('job warnings:', job?.warnings?.join(' | ') ?? '无')
+    // 只切出 2 集
+    expect(job?.slices).toHaveLength(2)
+    // 且有明确提示哪集被跳过
+    expect(job?.warnings?.join('')).toContain('第2集')
+    expect(job?.warnings?.join('')).toContain('没有正文')
+  })
 })

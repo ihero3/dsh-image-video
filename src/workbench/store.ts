@@ -519,10 +519,23 @@ export class WorkbenchStore {
     roleCard?: unknown
     keyframes?: unknown
     scope?: unknown
+    /**
+     * 并发幂等：同项目 + 同 kind + 同名已存在时返回已有资源，不再新建。
+     * 供富化等可能并发调用的方使用；默认 false 保持原有"总能新建"语义。
+     */
+    skipDuplicate?: boolean
   }): Promise<ResourceRecord> {
     const document = await this.load()
     const project = document.projects.find(candidate => candidate.id === input.projectId)
     if (project === undefined) throw new Error(`unknown project: ${input.projectId}`)
+    if (input.skipDuplicate === true) {
+      const wantedName = normalizeResourceName(input.name)
+      const wantedKind = normalizeResourceKind(input.kind)
+      const found = document.resources.find(resource => (
+        resource.projectId === project.id && resource.kind === wantedKind && resource.name === wantedName
+      ))
+      if (found !== undefined) return found
+    }
     const stamp = this.now().toISOString()
     const resource: ResourceRecord = {
       schemaVersion: WORKBENCH_SCHEMA_VERSION,

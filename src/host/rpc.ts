@@ -1064,7 +1064,7 @@ const WORKER_CONCURRENCY = 2
  * 后台生成任务的在跑集合：同一个 job 只允许一个 worker 循环，防止重复点击 / 切 tab 重连
  * 导致同一集被并发跑两次。worker 结束（跑完 / 取消 / 异常）时移除。
  */
-const runningGenerationWorkers = new Set<string>()
+const runningGenerationWorkers = new Map<string, AbortController>()
 
 /**
  * 组装生成请求：三级数量缺省用产品默认值。
@@ -1459,7 +1459,9 @@ async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Pro
   const projectId = text(payload, 'projectId')
   const script = text(payload, 'script')
   // 有「第 N 集」标记走代码切片；无标记时用 AI 确认过的分集表按句边界切原文。
-  const marked = sliceScriptByEpisodes(script)
+  // 收集因正文为空被跳过的集，写进 job.warnings 让用户知道少了几集（不静默丢弃）。
+  const skippedEpisodes: Array<{ no: number, title: string }> = []
+  const marked = sliceScriptByEpisodes(script, skipped => { skippedEpisodes.push(...skipped) })
   const outlines = field(payload, 'outlines')
   const slices = marked !== undefined && marked.length >= 2
     ? marked
@@ -1509,6 +1511,10 @@ async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Pro
     ...chosenProvider === undefined || chosenProvider === '' ? {} : { provider: chosenProvider },
     ...chosenModel === undefined || chosenModel === '' ? {} : { model: chosenModel },
     ...reusableEpisodeId === undefined ? {} : { targetEpisodeId: reusableEpisodeId },
+    ...skippedEpisodes.length === 0 ? {} : {
+      warnings: [`以下分集标记下没有正文，已跳过未生成：${skippedEpisodes
+        .map(slice => `第${slice.no}集${slice.title === '' ? '' : `「${slice.title}」`}`).join('、')}。补上正文后可重新生成。`],
+    },
     slices: slices.map(slice => ({
       no: slice.no, title: slice.title, script: slice.script, highlights: slice.highlights,
     })),
@@ -1538,11 +1544,17 @@ async function runGenerationJobStep(
   if (slice === undefined) throw new Error(`任务里没有第 ${next.no} 集的切片`)
 
   const mark = async (patch: Partial<GenerationJobItem>): Promise<GenerationJobItem> => {
-    const updatedItem: GenerationJobItem = { ...next, ...patch }
-    const items = job.items.map(item => item.no === next.no ? updatedItem : item)
-    const updated: GenerationJob = { ...job, items, updatedAt: new Date().toISOString() }
-    await deps.store.saveGenerationJob(updated)
-    return updatedItem
+    // 每次写回前重读最新 job：生成期间用户可能点了取消（jobs/stop 把 status 改成 cancelled）。
+    // 用入口旧快照整体替换会把 cancelled 覆盖回 running，且这集明明取消了还落库。
+    const current = await deps.store.getGenerationJob(jobId)
+    if (current === undefined || current.status === 'cancelled') {
+      return { ...next, status: 'failed', error: '任务已取消' }
+    }
+    // 用 CAS 只改这一个 item，不整体替换 job——避免覆盖并发写入（取消、其他集回写）。
+    const updatedItem = await deps.store.patchGenerationJobItem(
+      jobId, next.no, patch, undefined,
+    )
+    return updatedItem ?? { ...next, ...patch }
   }
 
   await mark({ status: 'running', attempts: next.attempts + 1 })
@@ -1595,6 +1607,7 @@ async function generateClaimedEpisode(
   slice: GenerationJobSlice,
   item: GenerationJobItem,
   payload: unknown,
+  signal?: AbortSignal,
 ): Promise<void> {
   const rawPayload = payload as Record<string, unknown>
   const stepProvider = optionalText(rawPayload, 'provider') ?? job.provider
@@ -1614,8 +1627,12 @@ async function generateClaimedEpisode(
   }
   try {
     const warnings: string[] = []
-    const plan = await draftEpisodePlan(deps, singlePayload, undefined, warnings)
+    const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
     if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    // 模型返回后、落库前再查一次：取消可能发生在模型调用期间（signal 只中断请求，
+    // 已经返回的这一步不能再写库，否则用户取消后仍冒出新集）。
+    const latest = await deps.store.getGenerationJob(job.id)
+    if (latest === undefined || latest.status !== 'running' || signal?.aborted === true) return
     const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!])
     const episodeId = records[0]?.id
     if (episodeId === undefined) throw new Error('本集落库失败')
@@ -1642,11 +1659,13 @@ async function generateClaimedEpisode(
  */
 export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, payload: unknown): boolean {
   if (runningGenerationWorkers.has(jobId)) return false
-  runningGenerationWorkers.add(jobId)
+  const controller = new AbortController()
+  runningGenerationWorkers.set(jobId, controller)
   void (async () => {
     try {
       // 每批 claim 最多 WORKER_CONCURRENCY 个 pending 集并发跑；失败集是死信，不自动重试。
       for (let guard = 0; guard < 1000; guard += 1) {
+        if (controller.signal.aborted) break
         const job = await deps.store.getGenerationJob(jobId)
         if (job === undefined || job.status !== 'running') break
         const pending = job.items.filter(item => item.status === 'pending')
@@ -1662,9 +1681,9 @@ export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, paylo
           if (slice !== undefined) claimed.push({ slice, item: got })
         }
         if (claimed.length === 0) continue
-        // 这批并发跑，全部结束再 claim 下一批。
+        // 这批并发跑，全部结束再 claim 下一批。取消时 signal 会中断在途模型调用。
         await Promise.all(claimed.map(({ slice, item }) =>
-          generateClaimedEpisode(deps, job, slice, item, payload)))
+          generateClaimedEpisode(deps, job, slice, item, payload, controller.signal)))
       }
       // 全部结束：把 running 收敛成 completed（失败集保留，界面照实显示）。
       // 并发下个别集可能出现"内容已落库但状态没回写"而卡在 running：
@@ -1675,11 +1694,15 @@ export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, paylo
         const settledItems: GenerationJobItem[] = []
         for (const item of final.items) {
           if (item.status !== 'running') { settledItems.push(item); continue }
-          // 查该集号实际有没有落库内容：有则判成功，没有则判失败，绝不残留 running。
-          const episode = await deps.store.getEpisodeByNo(final.projectId, item.no - 1)
-          settledItems.push(episode === undefined
-            ? { ...item, status: 'failed' as const, error: '生成未完成（无落库结果）' }
-            : { ...item, status: 'succeeded' as const, episodeId: item.episodeId ?? episode.id })
+          // 只信本次成功回写的 episodeId——generateClaimedEpisode 落库后才写它。
+          // 不能按集号猜：重生成场景下该集号早有旧集，会把"本次失败"误判成功并挂到旧集上。
+          let landed = false
+          if (item.episodeId !== undefined) {
+            landed = await deps.store.getEpisode(item.episodeId).then(() => true).catch(() => false)
+          }
+          settledItems.push(landed
+            ? { ...item, status: 'succeeded' as const }
+            : { ...item, status: 'failed' as const, error: '生成未完成（无落库结果）' })
         }
         await deps.store.saveGenerationJob({
           ...final, items: settledItems, status: 'completed', updatedAt: new Date().toISOString(),
@@ -2056,17 +2079,24 @@ async function materializeEpisodePlan(
         let episode: EpisodeRecord
         // 逐集队列（lockedNo 存在）：集号按原文分集序号锁定，不靠创建先后——
         // 并发下两集同时建，谁先落库谁拿小号的错位就不会发生。
-        // 该集号已有集就复用更新（重生成不新建重复集），否则显式建在指定集号上。
+        // 复用优先级：用户选中的 target（第一集）> 该集号已有集 > 新建在指定集号。
+        // target 必须优先——用户选了某一集重做，就不能按集号去覆盖另一集的内容。
         if (lockedNo !== undefined) {
           const no = lockedNo - 1
-          const existing = await deps.store.getEpisodeByNo(projectId, no)
-          // 优先按集号复用；该集号还没有集时，第一集可落在传入的空壳 target 上（兼容旧行为），
-          // 否则显式建在指定集号——全程不靠创建先后，并发也不会错位或多建。
-          const reuse = existing ?? (target === undefined || target === '' ? undefined
-            : await deps.store.getEpisode(target).catch(() => undefined))
-          episode = reuse === undefined
-            ? await deps.store.createEpisode(projectId, { ...entry.title === '' ? {} : { title: entry.title }, no })
-            : await deps.store.updateEpisode(reuse.id, entry.title === '' ? {} : { title: entry.title })
+          // 第一集优先落在用户选中的 target 上（重做用户指定的那一集）
+          const targetEpisode = index === 0 && target !== undefined && target !== ''
+            ? await deps.store.getEpisode(target).catch(() => undefined)
+            : undefined
+          const existing = targetEpisode === undefined ? await deps.store.getEpisodeByNo(projectId, no) : undefined
+          const reuse = targetEpisode ?? existing
+          if (reuse === undefined) {
+            episode = await deps.store.createEpisode(projectId, { ...entry.title === '' ? {} : { title: entry.title }, no })
+          } else {
+            // 复用前清空旧分段（连带分镜）——否则重生成会把新内容追加到旧内容后面，集里新旧混杂、段数翻倍。
+            const oldSegments = await deps.store.listSegments(reuse.id)
+            for (const old of oldSegments) await deps.store.deleteSegment(old.id)
+            episode = await deps.store.updateEpisode(reuse.id, entry.title === '' ? {} : { title: entry.title })
+          }
         } else {
           episode = target === undefined || target === ''
             ? await deps.store.createEpisode(projectId, entry.title === '' ? {} : { title: entry.title })
@@ -2294,10 +2324,16 @@ async function createEpisodeAssetsFromScript(
         projectId,
         kind: entry.kind,
         name: entry.item.name,
+        // 并发富化（双标签页 / 重复点击）时同项目同 kind 同名只建一条，
+        // 后来的调用拿已有资源 id，引用照样能挂上。
+        skipDuplicate: true,
         ...note.trim() === '' ? {} : { note },
       })
       existing.push(resource)
-      created.push({ id: resource.id, name: resource.name, kind: entry.kind, prompt: note })
+      // 并发富化时 skipDuplicate 可能返回别的调用刚建的资源；那不算本次新建，不重复上报。
+      if (!created.some(item => item.id === resource.id)) {
+        created.push({ id: resource.id, name: resource.name, kind: entry.kind, prompt: note })
+      }
     }
   })
   return { resources: created, warnings }
@@ -3646,8 +3682,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'jobs/list':
       return { jobs: await deps.store.listGenerationJobs(text(payload, 'projectId')) }
     case 'jobs/stop': {
-      const job = await deps.store.getGenerationJob(text(payload, 'jobId'))
+      const jobId = text(payload, 'jobId')
+      const job = await deps.store.getGenerationJob(jobId)
       if (job === undefined) throw new Error('任务不存在')
+      // 中断在途 worker 的模型调用，避免取消后本批仍落库。
+      runningGenerationWorkers.get(jobId)?.abort()
       const stopped: GenerationJob = { ...job, status: 'cancelled', updatedAt: new Date().toISOString() }
       return { job: await deps.store.saveGenerationJob(stopped) }
     }

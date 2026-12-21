@@ -274,6 +274,24 @@ describe('episodes/enrich-assets', () => {
     if (!refused.ok) expect(refused.error.message).toContain('role / scene / costume / prop')
   })
 
+  it('并发富化同一集不应建出同名重复资源', async () => {
+    const fake = fakeLlm()
+    const { ok, store, project } = await harness({ llm: fake.llm })
+    const episodeId = await seedEpisode(store, project.id)
+    const payload = { projectId: project.id, episodeIds: [episodeId], provider: 'deepseek', model: 'deepseek-chat' }
+    // 两个调用同时发起，模拟双标签页/重复点击
+    const [a, b] = await Promise.all([
+      ok<EnrichResult>('episodes/enrich-assets', payload),
+      ok<EnrichResult>('episodes/enrich-assets', payload),
+    ])
+    const resources = await store.listResources(project.id)
+    const names = resources.map(r => `${r.kind}:${r.name}`)
+    const dupes = names.filter((n, i) => names.indexOf(n) !== i)
+    console.log('并发后资源数:', resources.length, '| 重复:', dupes.join(',') || '无',
+      '| 两次新建:', a.resources.length, '+', b.resources.length)
+    expect(dupes).toEqual([])
+  })
+
   it('没选模型时不猜模型，如实报错', async () => {
     const fake = fakeLlm()
     const { call, store, project } = await harness({ llm: fake.llm })

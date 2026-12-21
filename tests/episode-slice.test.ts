@@ -89,6 +89,20 @@ describe('episode slice', () => {
     expect(sliceScriptByEpisodes('第 1 集\n只有一集的剧本。')).toBeUndefined()
   })
 
+  it('空正文集被跳过时，回调能收集到被跳过的集', () => {
+    const script = [
+      '**第 1 集：起**', '第一段正文。',
+      '**第 2 集：承**', '',
+      '**第 3 集：转**', '第三段正文。',
+    ].join('\n')
+    const skipped: Array<{ no: number, title: string }> = []
+    const slices = sliceScriptByEpisodes(script, rows => { skipped.push(...rows) })
+    // 切片仍跳过空集
+    expect(slices?.map(slice => slice.no)).toEqual([1, 3])
+    // 但被跳过的集通过回调告知调用方，供界面提示
+    expect(skipped).toEqual([{ no: 2, title: '承' }])
+  })
+
   it('集号重复或倒序时不切片，避免错切', () => {
     expect(sliceScriptByEpisodes([
       '第 2 集', '乙', '第 1 集', '甲',
