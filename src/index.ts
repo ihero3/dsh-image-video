@@ -45,7 +45,7 @@ import type { Provider } from './config.ts'
 import { registerOutputsRoute, type MediaWebServer } from './media-route.ts'
 import { resolveOutputsDir } from './media.ts'
 import { extractPersistedDefaults, registerDefaultsRoute, VIDEO_MODEL_DEFAULT_RESOLUTION } from './runtime-defaults.ts'
-import { createRuntimeDefaultsStore, resolveDefaultsSources, resolveDefaultsView } from './runtime-defaults.ts'
+import { createRuntimeDefaultsStore, resolveDefaultsSources, resolveDefaultsView, resolveEffectiveWatermark } from './runtime-defaults.ts'
 import { registerMediaModeInjection } from './media-mode-injection.ts'
 import { registerWorkbenchRpc, workbenchOptions } from './host/rpc.ts'
 import { resolveEffectiveModel } from './media/builtin-models.ts'
@@ -78,7 +78,7 @@ export { applyImageWatermark, buildWatermarkSvg, fitFontSize } from './watermark
 export type { WatermarkResult } from './watermark.ts'
 export { TaskManager } from './task-manager.ts'
 export type { TaskQueryFn } from './task-manager.ts'
-export { GenerationError, isAsyncImageUnavailableError, isUnknownSubmitStateError, isModelNotAcceptedError } from './http-client.ts'
+export { GenerationError, isAsyncImageUnavailableError, isUnknownSubmitStateError, isModelNotAcceptedError, isQuotaExhaustedError } from './http-client.ts'
 export type { ErrorKind, RequestOptions, RequestResult } from './http-client.ts'
 export {
   AsyncTransportUnavailableError,
@@ -122,6 +122,7 @@ export {
   registerDefaultsRoute,
   resolveDefaultsSources,
   resolveDefaultsView,
+  resolveEffectiveWatermark,
 } from './runtime-defaults.ts'
 export type { MediaMode, PersistedDefaultsView, RuntimeDefaults, RuntimeDefaultsPatch, RuntimeDefaultsSources, RuntimeDefaultsSource, RuntimeDefaultsStore, RuntimeDefaultsView } from './runtime-defaults.ts'
 export { registerMediaModeInjection, renderMediaModeInstruction } from './media-mode-injection.ts'
@@ -311,7 +312,14 @@ export function apply(ctx: Context, rawConfig: Config): void {
     if (!attachments) return
     // 传入插件根 ctx 供 generate_image 在 execute 内解析 llm 服务以判定图片能力门。
     const imageTool = withTaskLedger(
-      createGenerateImageTool({ config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, promptSkills }),
+      createGenerateImageTool({
+        config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, promptSkills,
+        // 水印开关/文字走运行时覆盖：每次交付现算，工作台改了立即生效。
+        watermarkConfig: () => resolveEffectiveWatermark(
+          config.watermark,
+          resolveDefaultsView(runtimeDefaults, persistedDefaults),
+        ),
+      }),
       { store: workbenchStore, registry: generationRegistry, kind: 'image', log: logEntry },
     )
     imageCtx.tools.register(imageTool)

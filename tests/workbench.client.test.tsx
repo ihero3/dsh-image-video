@@ -464,8 +464,8 @@ describe('workbench project and asset flow', () => {
       expect(view.container.querySelector('[data-workbench-defaults]')).toBeTruthy()
     })
     const rows = [...view.container.querySelectorAll('[data-workbench-default]')]
-    // mediaMode 不展示；原六项 + 图片模型 / 视频模型 / 分辨率三项 = 九项
-    expect(rows).toHaveLength(9)
+    // mediaMode 不展示；原六项 + 图片模型 / 视频模型 / 分辨率三项 + 两项水印默认 = 十一项
+    expect(rows).toHaveLength(11)
     expect(view.container.querySelector('[data-workbench-default="defaultMediaMode"]')).toBeNull()
     // 尺寸存协议串 1024*1024，展示要反查成 1:1；风格存 id 要显示中文「摄影」
     expect(view.container.textContent).toContain('1:1')

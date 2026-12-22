@@ -23,7 +23,7 @@ import { toRequestOpts, normalizeImageSize, aliImageSize } from './types.ts'
 /** Threevideo 默认文生图模型（千问图像 3.0，服务端模态注册表收录；旧默认 wan2.1-image 未收录会按文本派发）。 */
 export const DEFAULT_IMAGE_MODEL = 'qwen-image-3.0'
 /** Threevideo 图生图默认模型（千问图像 3.0 Pro，支持 image 参考图入参，文档快速上手示例同款）。 */
-const DEFAULT_IMAGE_EDIT_MODEL = 'qwen-image-3.0-pro'
+export const DEFAULT_IMAGE_EDIT_MODEL = 'qwen-image-3.0-pro'
 /** Threevideo 默认文生视频模型（HappyWan：全能参考视频模型，支持首尾帧/参考视频与有声输出）。账号可用模型见 threevideo.com 控制台。 */
 export const DEFAULT_VIDEO_MODEL = 'happywan'
 
@@ -260,7 +260,7 @@ async function findByRequestImageTask(requestId: string, opts: HttpOpts): Promis
  * 提交视频任务（media_kind=video）。存在 image 时为首帧驱动的图生视频，
  * 请求携带 image 字段（服务端按此字段路由到图生视频通道），此时构图由首帧决定，不再传 ratio；
  * 纯文生时保持 ratio。resolution 为可选分辨率档位，MiniMax 系要求显式携带（缺失时上游 400），
- * 未指定时注入模型默认档位；wan 系模型不支持自定义时长，命中能力表时丢弃 duration
+ * 未指定时注入模型默认档位；命中能力表时丢弃 duration（不支持自定义时长）
  * （SubmitResult.droppedDuration 标记，结果层在 notes 注明）。
  */
 async function submitVideo(params: VideoGenParams, opts: HttpOpts): Promise<SubmitResult> {

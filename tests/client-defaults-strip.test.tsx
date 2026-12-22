@@ -17,7 +17,10 @@ describe('生效参数条 · 排版结构', () => {
     const host = fakeApi({
       defaults: {
         mediaMode: null, imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: 'photo',
-        videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 5,
+        imageModel: 'qwen-image-3.0',
+        videoProvider: 'threevideo', videoModel: 'minimax-h3', videoResolution: '768P',
+        videoAspectRatio: '16:9', videoDuration: 5,
+        watermarkEnabled: false, watermarkText: 'Threevideo',
       },
       defaultsSources: {
         imageProvider: 'none', imageSize: 'settings', imageStyle: 'none',
@@ -41,9 +44,11 @@ describe('生效参数条 · 排版结构', () => {
     const groups = [...body.querySelectorAll('[data-defaults-group]')]
       .map(element => element.getAttribute('data-defaults-group'))
     expect(groups.slice(0, 2)).toEqual(['defaultsGroupImage', 'defaultsGroupVideo'])
-    expect(body.querySelectorAll('[data-workbench-default]')).toHaveLength(6)
+    // 6 个生成参数 + 3 个模型/分辨率默认 + 2 个水印参数（水印是 R-CFG-2 默认参数的一员）
+    expect(body.querySelectorAll('[data-workbench-default]')).toHaveLength(11)
     expect(body.querySelector('[data-defaults-group="defaultsGroupImage"] [data-workbench-default]')).toBeTruthy()
     expect(body.querySelector('[data-defaults-group="defaultsGroupVideo"] [data-workbench-default]')).toBeTruthy()
+    expect(body.querySelector('[data-workbench-default="defaultWatermarkEnabled"]')?.textContent).toContain(en.watermarkOff)
 
     // 两个入口互相相邻、都不在参数区里；模型详情仍保留 marginLeft:auto 的既有契约
     expect(actions.contains(strip.querySelector('[data-workbench-defaults-edit]'))).toBe(true)

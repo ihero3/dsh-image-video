@@ -22,7 +22,7 @@
  */
 
 import type { MediaWebServer } from './media-route.ts'
-import type { Config, Provider } from './config.ts'
+import type { Config, Provider, WatermarkConfig, WatermarkPosition } from './config.ts'
 
 /**
  * 运行时覆盖值集合。字段语义与 generate_image / generate_video 工具的
@@ -64,6 +64,14 @@ export interface RuntimeDefaults {
   videoAspectRatio?: string
   /** 视频时长覆盖（秒，1-30）；undefined 跟随 settings，再缺省用内置兜底。 */
   videoDuration?: number
+  /**
+   * 图片品牌水印开关覆盖；undefined 跟随 settings（config.watermark.enabled），
+   * 再缺省用内置兜底。与其余默认值同属一个运行时覆盖体系：工作台改了立即生效，
+   * 重载后回落 settings 持久层，不触发宿主重启。
+   */
+  watermarkEnabled?: boolean
+  /** 水印文字覆盖（trim 后 1-40 字）；undefined / '' 跟随 settings 文字。 */
+  watermarkText?: string
 }
 
 /** POST /image-video/defaults 接受的单字段写入：null 清除覆盖，否则为合法值。 */
@@ -161,6 +169,11 @@ export const MIN_VIDEO_DURATION = 1
 /** 视频时长上限。 */
 export const MAX_VIDEO_DURATION = 30
 
+/** 水印文字最大长度（trim 后）：工作台输入框与协议层校验共用同一上限。 */
+export const MAX_WATERMARK_TEXT_LENGTH = 40
+/** 水印文字内置兜底：未配置 settings 且无运行时覆盖时使用。 */
+export const BUILT_IN_WATERMARK_TEXT = 'Threevideo'
+
 /** 合法服务商清单（与 config.ts 的 Provider 联合一一对应），供协议层白名单校验（导出供 workbench 下拉选项复用）。 */
 export const PROVIDERS: ReadonlyArray<Provider> = ['threevideo', 'wanx', 'minimax', 'seedance'] as const
 
@@ -239,14 +252,10 @@ export const MODEL_FAMILY_RULES: ReadonlyArray<{
 /**
  * 不支持自定义时长的视频模型集合：上游按模型内置档位出片，请求携带 duration 会被
  * 原样拒绝（"duration customization is not supported"）。工具层对命中模型丢弃
- * duration，并在结果 notes 中透明注明。列表按上游实测维护（2026-09 实测
- * wan2.2-t2v-plus 与 wan2.7-t2v 均拒绝；wan3.0-video / wan2.2-i2v-plus 尚未验证，
- * 暂保持透传，验证后再入表）。
+ * duration，并在结果 notes 中透明注明。列表按上游实测维护；当前已接入的视频模型
+ * 均未登记为不支持自定义时长，后续实测到则追加。
  */
-export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set([
-  'wan2.2-t2v-plus',
-  'wan2.7-t2v',
-])
+export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set()
 
 /**
  * 视频分辨率档位的并集（兼容旧调用方与兜底；界面按 {@link VIDEO_MODEL_RESOLUTIONS}
@@ -373,6 +382,15 @@ export type PersistedDefaultsView = Partial<RuntimeDefaults>
  */
 export function extractPersistedDefaults(config: Config): PersistedDefaultsView {
   const persisted: PersistedDefaultsView = {}
+  // 水印的 settings 层：cordis.patch.yml 里 config.watermark.enabled / text。
+  // 工作台运行时覆盖优先于这一层；重载后回落到它（不会再触发宿主重启）。
+  if (typeof config.watermark?.enabled === 'boolean') {
+    persisted.watermarkEnabled = config.watermark.enabled
+  }
+  const watermarkText = config.watermark?.text?.trim() ?? ''
+  if (watermarkText !== '' && watermarkText.length <= MAX_WATERMARK_TEXT_LENGTH) {
+    persisted.watermarkText = watermarkText
+  }
   if (isProvider(config.defaultImageProvider)) {
     persisted.imageProvider = config.defaultImageProvider
   }
@@ -420,6 +438,10 @@ function toView(defaults: Readonly<RuntimeDefaults>, persisted: PersistedDefault
     videoResolution: defaults.videoResolution ?? persisted.videoResolution ?? null,
     videoAspectRatio: defaults.videoAspectRatio ?? persisted.videoAspectRatio ?? BUILT_IN_DEFAULTS.videoAspectRatio,
     videoDuration: defaults.videoDuration ?? persisted.videoDuration ?? BUILT_IN_DEFAULTS.videoDuration,
+    // 水印两字段：覆盖 > settings > 内置兜底。文字兜底与 schema 默认一致（Threevideo），
+    // 这样即使旧配置没有 watermark 块，界面也有确定值、不会显示「未设置」。
+    watermarkEnabled: defaults.watermarkEnabled ?? persisted.watermarkEnabled ?? false,
+    watermarkText: defaults.watermarkText ?? persisted.watermarkText ?? BUILT_IN_WATERMARK_TEXT,
   }
 }
 
@@ -449,13 +471,13 @@ export function parseDefaultsPatch(body: unknown): { ok: true; patch: RuntimeDef
     return { ok: false, error: '请求体必须是 JSON 对象' }
   }
   const record = body as Record<string, unknown>
-  const KNOWN_KEYS: ReadonlyArray<keyof RuntimeDefaults> = ['mediaMode', 'imageProvider', 'imageSize', 'imageStyle', 'imageModel', 'videoProvider', 'videoModel', 'videoResolution', 'videoAspectRatio', 'videoDuration']
+  const KNOWN_KEYS: ReadonlyArray<keyof RuntimeDefaults> = ['mediaMode', 'imageProvider', 'imageSize', 'imageStyle', 'imageModel', 'videoProvider', 'videoModel', 'videoResolution', 'videoAspectRatio', 'videoDuration', 'watermarkEnabled', 'watermarkText']
   for (const key of Object.keys(record)) {
     if (!KNOWN_KEYS.includes(key as keyof RuntimeDefaults)) {
       return { ok: false, error: `未知字段: ${key}` }
     }
   }
-  const patch: Record<string, string | number | null> = {}
+  const patch: Record<string, string | number | boolean | null> = {}
   for (const key of KNOWN_KEYS) {
     const value = record[key]
     // 键缺失 = 不修改该字段（undefined 跳过）
@@ -505,6 +527,26 @@ export function parseDefaultsPatch(body: unknown): { ok: true; patch: RuntimeDef
         return { ok: false, error: `videoAspectRatio 必须是 ${VIDEO_ASPECT_RATIOS.join(' / ')} 之一` }
       }
       patch[key] = value
+      continue
+    }
+    // 水印开关：只接受布尔（'' 已在上面按「清除覆盖」处理）；null 回落 settings。
+    if (key === 'watermarkEnabled') {
+      if (typeof value !== 'boolean') {
+        return { ok: false, error: 'watermarkEnabled 必须是 true / false' }
+      }
+      patch[key] = value
+      continue
+    }
+    // 水印文字：trim 后 1-40 字；'' / 空白 = 清除覆盖回落 settings 文字。
+    if (key === 'watermarkText') {
+      if (typeof value !== 'string') {
+        return { ok: false, error: 'watermarkText 必须是字符串' }
+      }
+      const trimmed = value.trim()
+      if (trimmed.length > MAX_WATERMARK_TEXT_LENGTH) {
+        return { ok: false, error: `watermarkText 最多 ${MAX_WATERMARK_TEXT_LENGTH} 字` }
+      }
+      patch[key] = trimmed === '' ? null : trimmed
       continue
     }
     // videoDuration：1-30 整数
@@ -629,5 +671,28 @@ export function resolveDefaultsSources(
     videoResolution: sourceOf('videoResolution'),
     videoAspectRatio: sourceOf('videoAspectRatio'),
     videoDuration: sourceOf('videoDuration'),
+    watermarkEnabled: sourceOf('watermarkEnabled'),
+    watermarkText: sourceOf('watermarkText'),
   }
 }
+
+/**
+ * 生成工具执行时使用的最终水印配置：以 settings 里的完整 watermark 块为底
+ * （位置/字号/透明度/柔光等仍来自持久配置），只把**开关与文字**两字段替换为
+ * 运行时覆盖值。这样工作台改水印立即生效，且无需重启、无需写 cordis 配置。
+ *
+ * 纯函数，便于单测钉住「覆盖只动两字段、其余保持 settings」的边界。
+ * @param settings - 插件持久配置里的 watermark 块。
+ * @param view - resolveDefaultsView 的当前生效视图（含 watermarkEnabled/watermarkText）。
+ * @returns 交给 applyImageWatermark 的完整配置。
+ */
+export function resolveEffectiveWatermark(settings: WatermarkConfig, view: RuntimeDefaultsView): WatermarkConfig {
+  return {
+    ...settings,
+    enabled: view.watermarkEnabled ?? settings.enabled,
+    text: view.watermarkText ?? settings.text,
+  }
+}
+
+/** 水印位置白名单（配置 schema 四角之一，导出供文档/测试对齐）。 */
+export const WATERMARK_POSITIONS: ReadonlyArray<WatermarkPosition> = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const

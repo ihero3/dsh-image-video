@@ -317,6 +317,14 @@ export type WorkbenchLocaleKey =
   | 'defaultsGroupImage'
   | 'defaultsGroupVideo'
   | 'defaultsGroupText'
+  | 'defaultsGroupWatermark'
+  | 'watermarkEnabled'
+  | 'watermarkText'
+  | 'watermarkTextHint'
+  | 'watermarkOn'
+  | 'watermarkOff'
+  | 'defaultWatermarkEnabled'
+  | 'defaultWatermarkText'
   | 'defaultsTextModelHint'
   | 'defaultTextModel'
   | 'optModeText'
@@ -2173,6 +2181,14 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   defaultsGroupImage: 'Image',
   defaultsGroupVideo: 'Video',
   defaultsGroupText: 'Text',
+  defaultsGroupWatermark: 'Watermark',
+  watermarkEnabled: 'Enable watermark',
+  watermarkText: 'Watermark text',
+  watermarkTextHint: 'Leave blank to follow settings (up to 40 characters). Applies to the next generated image.',
+  watermarkOn: 'On',
+  watermarkOff: 'Off',
+  defaultWatermarkEnabled: 'Watermark',
+  defaultWatermarkText: 'Watermark text',
   defaultsTextModelHint: 'Applies immediately; not part of saved defaults.',
   defaultTextModel: 'Text model',
   optModeText: 'Text',
@@ -4023,6 +4039,14 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   defaultsGroupImage: '图像',
   defaultsGroupVideo: '视频',
   defaultsGroupText: '文本',
+  defaultsGroupWatermark: '水印',
+  watermarkEnabled: '启用水印',
+  watermarkText: '水印文字',
+  watermarkTextHint: '留空跟随设置（最多 40 字）；改动从下一张生成的图片开始生效。',
+  watermarkOn: '开',
+  watermarkOff: '关',
+  defaultWatermarkEnabled: '水印',
+  defaultWatermarkText: '水印文字',
   defaultsTextModelHint: '选择后立即生效，保存默认值无需包含此项。',
   defaultTextModel: '文本模型',
   optModeText: '文本',

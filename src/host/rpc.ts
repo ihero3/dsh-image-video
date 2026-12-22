@@ -29,7 +29,7 @@ import {
 import type { ReviewManifest, ReviewShare } from '../workbench/review-package.ts'
 import { DEFAULT_REVIEW_BASE_URL, uploadReviewPackage } from '../workbench/review-upload.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
-import { catalogConsistencyIssues, cardsForProviderCatalog, isTextModelEntry, providerModelsFromIds } from '../media/model-catalog.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, providerModelsFromIds } from '../media/model-catalog.ts'
 import { compareCardsAgainstRegistry, type ModelRegistryProbe } from '../media/model-health.ts'
 import { assertPromptAllowed, scanPrompt } from '../media/prompt-safety.ts'
 import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRequest, type TtsService } from '../media/tts.ts'
@@ -917,6 +917,11 @@ async function probeModelCatalog(deps: WorkbenchRpcDeps, refresh: boolean): Prom
     probe = { attemptedAt: new Date().toISOString(), ok: false, ids: [], reason: '宿主未装配模型目录探测' }
   } else {
     probe = await deps.probeModels()
+  }
+  // 已下线模型不进入任何响应（卡片、模型选择器、目录详情都基于这份探测结果）。
+  if (probe.ok) {
+    const ids = probe.ids.filter(id => !isRetiredModel(id))
+    if (ids.length !== probe.ids.length) probe = { ...probe, ids }
   }
   modelProbeCache.set(deps, { at: now, probe })
   return probe
@@ -4628,6 +4633,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             // 拿不到回执就不传，别把账本写成猜测。
             ...outcome.provider === undefined ? {} : { provider: outcome.provider },
             ...outcome.model === undefined ? {} : { model: outcome.model },
+            // 模型自动切换 / 降级说明随任务账本留存，快速创作轮询完成后也能告知用户。
+            ...outcome.notes === undefined ? {} : { notes: outcome.notes },
           })
         }
         return {

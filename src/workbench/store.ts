@@ -132,6 +132,8 @@ export interface TaskInput {
   readonly segmentId?: string
   readonly shotId?: string
   readonly error?: string
+  /** 宿主自述的降级 / 自动切换说明。 */
+  readonly notes?: readonly string[]
   /** When the call started (defaults to now). */
   readonly startedAt?: string
 }
@@ -152,6 +154,8 @@ export interface TaskPatch {
    */
   readonly provider?: string
   readonly model?: string
+  /** 宿主自述的降级 / 自动切换说明（如模型额度不足切换到备选模型）。 */
+  readonly notes?: readonly string[]
 }
 
 /** What the client may register as an asset. */
@@ -1265,6 +1269,7 @@ export class WorkbenchStore {
       ...input.segmentId === undefined ? {} : { segmentId: input.segmentId },
       ...input.shotId === undefined ? {} : { shotId: input.shotId },
       ...input.error === undefined ? {} : { error: input.error },
+      ...input.notes === undefined || input.notes.length === 0 ? {} : { notes: [...input.notes] },
     }
     document.tasks.push(task)
     if (document.tasks.length > MAX_TASKS) document.tasks = document.tasks.slice(-MAX_TASKS)
@@ -1294,6 +1299,7 @@ export class WorkbenchStore {
       ...patch.error === undefined ? {} : { error: patch.error },
       ...patch.provider === undefined || patch.provider === '' ? {} : { provider: patch.provider },
       ...patch.model === undefined || patch.model === '' ? {} : { model: patch.model },
+      ...patch.notes === undefined ? {} : { notes: [...patch.notes] },
       updatedAt: this.now().toISOString(),
     }
     document.tasks = document.tasks.map(task => (task.id === id ? updated : task))

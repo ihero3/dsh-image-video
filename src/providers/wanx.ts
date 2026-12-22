@@ -13,11 +13,11 @@ import { toRequestOpts, aliImageSize } from './types.ts'
 /** 万象默认文生图模型（通义万相）。 */
 export const DEFAULT_IMAGE_MODEL = 'wanx2.1-t2i-turbo'
 /** 万象图生图默认模型（image2image 图编辑：按 prompt 描述编辑参考图）。 */
-const DEFAULT_IMAGE_EDIT_MODEL = 'wanx2.1-imageedit'
+export const DEFAULT_IMAGE_EDIT_MODEL = 'wanx2.1-imageedit'
 /** 万象默认文生视频模型。 */
-export const DEFAULT_VIDEO_MODEL = 'wan2.2-t2v-plus'
+export const DEFAULT_VIDEO_MODEL = 'wanx2.1-t2v-turbo'
 /** 万象默认图生视频模型（首帧驱动）。 */
-const DEFAULT_IMAGE_TO_VIDEO_MODEL = 'wan2.2-i2v-plus'
+export const DEFAULT_IMAGE_TO_VIDEO_MODEL = 'wan2.2-i2v-plus'
 
 /** DashScope 请求头。 */
 function dashscopeHeaders(apiKey: string, requestId?: string): Record<string, string> {
@@ -73,8 +73,8 @@ async function submitImage(params: ImageGenParams, opts: HttpOpts): Promise<Subm
  * 提交视频任务。存在 image 时为首帧驱动的图生视频：img_url 携带首帧引用
  * （公网 URL 或 base64 data URL），模型默认取图生视频模型，构图由首帧决定，
  * 不传 aspect_ratio；纯文生保持原有参数。resolution 为可选分辨率档位，按模型支持透传。
- * wan 系模型（wan2.2-t2v-plus / wan2.7-t2v 等）不支持自定义时长：命中能力表时
- * 丢弃 duration（SubmitResult.droppedDuration 标记，结果层在 notes 注明）。
+ * 命中能力表（VIDEO_DURATION_UNSUPPORTED）的模型不支持自定义时长：此时丢弃
+ * duration（SubmitResult.droppedDuration 标记，结果层在 notes 注明）。
  */
 async function submitVideo(params: VideoGenParams, opts: HttpOpts): Promise<SubmitResult> {
   const url = `${opts.baseURL}/services/aigc/video-generation/video-synthesis`

@@ -126,6 +126,8 @@ export interface WorkbenchPreviewTarget {
    */
   readonly provider?: string
   readonly model?: string
+  /** 宿主自述的降级 / 自动切换说明（如原模型额度不足改用备选模型）。 */
+  readonly notes?: readonly string[]
 }
 
 /** 跨挂载存活的状态字段。 */

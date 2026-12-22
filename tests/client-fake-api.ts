@@ -202,7 +202,7 @@ export function fakeApi(options: {
   let renderPolls = 0
   /** `renderTimeline` 最近一次收到的导出选项（B6 测试断言用）。 */
   let lastExportOptions: import('../src/client/api.ts').TimelineExportOptions | undefined
-  const savedDefaults: Array<Record<string, string | number | null>> = []
+  const savedDefaults: Array<Record<string, string | number | boolean | null>> = []
   const calls: string[] = []
   /** `assets/probe` 收到的路径（断言入轨前确实探测过）。 */
   const probePaths: string[] = []

@@ -1,7 +1,78 @@
-## 发版：1.1.7（2026-12-22）
+## 新增：工作台水印开关与自定义文字（2026-12-22）
 
-- 同步 `package.json` / `src/version.ts` 至 1.1.7，供宿主 CI 以明确 tag 打包，避免 exe 继续嵌入 1.1.5 旧插件。
-- 含本轮之前的中文界面本地化（技能下拉、字幕位置、分镜版本）、断链体检、提示词提取与剧本生成链路修复。
+- 用户诉求：右下角 Threevideo 水印要能在工作台里点一下开关，且水印文字允许自定义。
+- 定位：水印此前只有 `cordis.patch.yml` 的静态配置开关（schema 9 项），工作台零入口；`R-CFG-2` 需求明明写了「水印…在工作台可见可改」，一直没落地。
+- 改法：把水印纳入既有 `runtimeDefaults`（与模型/尺寸/时长同一套「默认参数」体系），零新增 RPC 端点——`POST /image-video/defaults` 扩 `watermarkEnabled`（布尔）与 `watermarkText`（1-40 字）；工作台「当前生效参数」条新增水印组，编辑器里复选框 + 文字输入，保存时只下发真改动字段；`generate_image` 交付时经 `resolveEffectiveWatermark` 现取两字段覆盖 settings 的开关与文字，其余（位置/字号/透明度/柔光）仍来自持久配置。改动立即生效、重载回落 settings，不触发宿主重启。
+- 默认口径：`config.ts` schema 与 `cordis.patch.yml` 的 `watermark.enabled` 均改为 `false`；用户安装版 `~/.dsh/profiles/desktop/cordis.patch.yml` 同步补 image-video 覆盖（该 patch 按 id 替换整份 config，故写全量字段）。
+- 验证：`typecheck` 0 错；定向 `runtime-defaults` 57 例 + `client-watermark-defaults` 3 例 + `client-defaults-strip` 1 例 + `watermark` 13 例全过。按纪律未跑全量、未跑 tsdown/check:bundle（攒到发版）。
+
+## [1.1.7] - 2026-12-22
+
+本版汇总 1.1.6 之后的改动：默认模型额度不足时自动切换同服务商备选模型并告知用户；下线两款 wan 文生视频模型；模型能力卡新增按分辨率的输出/输入价格并对齐分辨率档位；剧本生成链路并发与数据一致性收口；功能衔接断链体检 F1–F5 / N1–N3 收口；中文界面本地化（提示词技能下拉、字幕位置、分镜版本）；以及发版工具调整（别名只保留 3 个、npm staged publishing 支持）。并同步 package.json / src/version.ts 至 1.1.7。逐条明细见下方各条（按日期倒序排列）。
+
+## 下线：不再提供两款 wan 文生视频模型（2026-12-22）
+
+- 按用户要求，两款 wan 文生视频模型从产品中下线：删除能力卡（不再出现在快速创作/工作流模型下拉），从视频兜底候选、wanx 候选与内置默认中移除，并清掉「不支持自定义时长」的能力表登记。
+- 上游 `/v1/models` 若仍返回这两个 id，能力卡、模型选择器与目录详情都会过滤；调用工具显式指定会报「已下线、不再提供」，旧配置里残留的默认模型视为未指定并回落到服务商内置默认（界面默认模型同步忽略）。
+- `wanx` 适配器文生视频默认改为 `wanx2.1-t2v-turbo`；视频仍固定走 threevideo。
+- 文档与历史记录中的相关型号名已改为「已下线的 wan 文生视频模型」；新增回归用例覆盖能力卡过滤、兜底候选、显式拒绝与旧默认回落。
+
+## 新增：默认模型额度不足自动切换备选模型并告知用户（2026-12-22）
+
+- **用户问题**：视频默认模型是 HappyWan；要求默认模型上游没额度时自动切换其它模型，并告诉用户可以用别的模型（各类模型都有 2 个以上可选）。
+- **错误识别**：`http-client.ts` 新增 `isQuotaExhaustedError`；HTTP 402 → quota，400/403 带 `insufficient_quota` / 余额不足等文案也归为额度不足；429 继续按 quota 处理（但在创建任务前已拒绝才可切换）。
+- **备选模型**：新增 `src/model-fallback.ts` 与 `fallbackModelCandidates`：
+  - 视频（固定 threevideo 提交，不跨服务商）：happywan → wan3.0-video → minimax-h3 → MiniMax-H3-Highspeed；参考视频只列支持参考视频的模型，多关键帧/首帧/分辨率/宽高比/时长约束都先过滤；
+  - 图片：threevideo 先尝试 qwen-image-3.0 → minimax-image-01（带参考图时 qwen-image-3.0-pro → qwen-image-3.0 → minimax-image-01），再按原有候选服务商回退；
+  - `canTryNextModel` 只在明确「模型不接受」或 4xx 额度不足（未创建任务）时允许切换；超时/网络/5xx/提交状态未知、拿到 taskId 之后一律不换，防止重复扣费。
+- **两个工具**：`generate_video` / `generate_image` 在提交失败且可安全回退时自动切换备选模型（图片换模型使用新的幂等键，避免同键异体冲突）；实际模型写入结果 `model`，`notes` 写明原模型失败原因、已切换到哪个模型、其它可用模型与「调用参数指定 model / 修改默认模型」的提示；全部失败时报错也列出已尝试模型并给出可换用模型建议。
+- **界面告知**：快速创作生成结果卡与 `TaskCard` 显示 `notes`；`media/generate` 的 `TaskPatch` / `TaskRecord` 增加可选 `notes` 并随任务账本持久化，快速创作轮询完成后提示「模型自动切换…」。结果卡仍展示实际 provider · model。
+- **默认模型**：视频默认仍为 threevideo 内置 `happywan`（`src/providers/threevideo.ts` 的 `DEFAULT_VIDEO_MODEL`）；不改变默认值，只在其额度不足时兜底。图片默认仍为 `qwen-image-3.0`（带参考图 `qwen-image-3.0-pro`）。
+- **测试**：新增 `tests/model-fallback.test.ts`（候选过滤、参考视频/多帧/分辨率/宽高比、安全性判定）；`http-client` / `image-transaction` / `tools-generate-image` / `tools-generate-video` / `host-media-generate` / `workbench-store` / `client-last-result` 补额度切换、notes 落库与界面展示用例；`pnpm run typecheck` 通过。
+
+## 新增：模型能力卡显示分辨率价格、档位与价格表对齐（2026-12-22）
+
+- 能力卡新增 `resolutionPricing` 字段，展示按分辨率的输出/输入单价。
+- MiniMax H3 / Highspeed / Wan 3.0 / HappyWan 四款模型填入价格。
+- 价格表三列布局（价格标签移到表外，表头留空），分辨率行跟随价格表。
+- 运行时分辨率档位表按价格表对齐：H3=768P/2K，Highspeed=480P/768P。
+- 下拉与生成共用同一档位表，选模型即显示对应档位。
+- 新增回归测试覆盖价格表渲染与档位一致性。
+
+## 复核：断链报告 N3 孤儿 API（2026-12-22）
+
+逐条验真 `docs/功能衔接断链体检报告.md` N3 的 22 个 UI 零调用方法：F1/F2/F3/N1/N2 已处理 5 个，剩 17 个经复核**全是"有意保留"**——4 个明文可逆（`replanStoryboard` / `generateEpisodes` / `rewriteMediaPrompt` / `runPipeline`，后两个有 host 测试 + 文档登记，报告归为"残留"是误判）、13 个通用 CRUD / 认证 API 面（宿主端点 + host 测试 + API-SURFACE 齐全，删客户端封装只是把孤儿从一张清单挪到另一张，零净收益；`removeResource` / `listResourceUsage` 的 store 能力还被 `package.ts` 内部使用）。删任何一个都会破坏契约测试或通用 API 面，不做。
+
+- `tests/rpc-contract-drift.test.ts` 加 `KNOWN_ORPHANS` 白名单（17 条逐条带理由）：F4 清单从"17 个孤儿刷屏"改为"17 个已知保留 + 新增孤儿单独 ⚠️ 告警"，真断链冒出来能一眼看到（`suggestEpisodeCounts` 曾因噪音隐身）。白名单不 fail，另钉"键都在接口里"防陈旧。
+- 验证：typecheck 0 错；`rpc-contract-drift`(2) 全过，清单显示 17 已知 / 0 新增。
+
+## 修复：功能衔接断链第二期 F1–F5（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 第二期清单收口五条断点（F1/F2/F3 经产品确认为「清理残留 / 接进 UI / 删干净」）：
+
+- **F1 清理 `episodes/expand` 残留**：删宿主 case、`expandEpisode` / `readEpisodeOutlineItem`、客户端 `api.expandEpisode` 与类型、宿主测试、假 API 替身；分集表统一为一步流程（outline 出卡直接建集），设计文档标注现状。纯函数 `buildEpisodeExpandPrompt` 因有独立测试保留。
+- **F2 接通 `episodes/suggestCounts`**：分集表工具条加「建议集数」按钮，按当前剧本让文本模型估集 / 段 / 镜数，回填集数输入框并把段 / 镜建议进提示；补 API 映射（假 rpc 钉 endpoint/payload）与真界面用例。
+- **F3 删净 `resources/plan-redraw`**：删宿主 case、客户端封装与类型、locales 整套 `redrawPlan*`、假 API 替身与宿主用例；功能清单 / 快速创建文档统一到「已删除」。
+- **F4 修 `rpc-contract-drift` 两个洞**：正则放宽覆盖驼峰端点（此前漏 `episodes/suggestCounts`）；加两条**信息级**清单（不 fail）——「仅宿主实现、无客户端封装」与「api.ts 暴露但 UI 零调用」，让孤儿端点每次跑测试都浮出水面。
+- **F5 「取消全部」不再制造假象**：图片走同步 RPC，在飞时拿不到可中断的 taskId，原「取消全部」把 running 标取消却让宿主照计费、结果还被丢弃。改为 running 时按钮显示「取消排队中（N）」+ title 明示无法中断，只取消真正未发出的 queued 任务；在飞结果正常登记。纯函数 `cancelQueuedTasks` + 界面用例钉住。
+- 验证：typecheck 0 错；`rpc-contract-drift`(2) + `client-suggest-counts`(3) + `client-episode-workspace`(71) + `generation-queue`(14) + `resource-folder`(3) 定向全过。按纪律未跑全量。
+
+## 修复：断点续跑 jobs/list 接线（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 新发现 N1 收口：`jobs/list` 后端齐全但 UI 从未接线，刷新 / 重开页面后看不到仍在进行中的批量生成任务。
+
+- `PipelineCard` 挂载时（projectId 就绪后）调 `api.listGenerationJobs`，找回首个「进行中」的 job（`status=running` 且有 pending/running 集），复用 `runBatchScript` 的 resume 分支接回：幂等重启宿主 worker（`runGenerationWorker` 有 `runningGenerationWorkers` 幂等集合，同 jobId 不重复生成）+ 轮询进度 + 完成收尾。无需本地剧本；已收敛成 completed / cancelled 的 job 不接回，旧回执不弹。
+- 只在首次挂载恢复一次；切项目来回维持现状，不 abort 宿主任务。恢复失败静默降级（列表刷新仍能看到已落库的集）。
+- 补 host 用例钉 `jobs/list`（此前零测试）：按项目隔离、最新在后、反映 stop 后的状态；补 3 个客户端用例（挂载接回进行中任务并跑到完成 / 不接回已完成 job / jobs/list 报错静默降级）。
+- 验证：typecheck 0 错；`rpc-generation-jobs`(12) + `client-pipeline-card`(24) 定向全过（其中一条并发度用例 `maxInFlight===2` 在 HEAD 基线即失败，属既有环境时序问题，本改动未触及）。
+
+## 清理：提示词风控客户端残留（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 新发现 N2 复核：原判"值得补线"有误——快速路径风控 UI 是 2026-11-05 按产品要求删除的（`client-prompt-risk.test.tsx` 记有用户原话「删了吧，也不需要这个」），不是断链，不能接回。与 F1/F3 同类，改做残留清理。
+
+- 删客户端残留：`api.checkPrompt` + `PromptRiskView` 类型、locales 7 条 `promptRisk*`（中英各 7）、`.iv-risk` 样式、fake api 替身与 `riskPayloads`；`client-prompt-risk.test.tsx` 改为断言 api 无该方法 + 界面无风控条 + 按钮不受风控影响。
+- **保留**宿主 `prompts/check` 端点与 `scanPrompt` / `assertPromptAllowed`：`media/generate` 提交前的真实安全网，有 `model-catalog-safety.test.ts` 契约测试，删它等于拆安全网。`WORKBENCH_STYLE_VERSION` bump 到 2026-12-22.1。
+- 验证：typecheck 0 错；`client-prompt-risk`(2) + `model-catalog-safety`(12) + `rpc-contract-drift`(2) 全过。F4 清单如实反映：`prompts/check` 进「仅宿主实现无封装」(26)、出「UI 零调用方法」(17)。
 
 ## 修复：中文界面下提示词技能下拉显示英文 slug（2026-12-22）
 
@@ -16,6 +87,17 @@
 - 改法：新增 `subtitlePositionLabel` / `shotTakeKindLabel` 按枚举取本地化展示名，`option.value` 仍是内部枚举（top / image 等），文档值与宿主契约不变。服务商 id、模型 id、分辨率、服务端返回的 imageStyles 是数据驱动的技术标识，保留原文；字幕预设/场景内外日夜/速度曲线/转场/画布节点库已本地化，不动。
 - `PipelinePlanPanel` 的 `MODES` 也直显英文 slug，但该组件只在测试里 import、生产未挂载，属死代码，不在界面露馅，未改。
 - 验证：`client-enum-labels` 6/6（含渲染点接线守卫，防改回裸枚举）、`typecheck` 通过；`tsdown` + `check:bundle` 通过（总产物 2_478_149 / 578_669，仍在既有基线内，本轮不抬）。
+
+## 修复：剧本生成链路并发与数据一致性收口（2026-12-21）
+
+- 重生成复用集时先清空旧分段，避免分镜翻倍。
+- 复用优先级改为用户选中的 target 优先，避免覆盖其他集的用户内容。
+- worker 收尾只信本次回写的 `episodeId`，不再按集号猜判成功。
+- 单集重放取消时不回滚 cancelled，改用单条 CAS 写回。
+- worker 取消透传 `AbortController`，落库前复查状态，取消后不再写入。
+- 并发富化的同名资源只建一条（`createResource` 加可选 `skipDuplicate`）。
+- 空正文集被跳过时写入 `job.warnings`，界面如实提示用户。
+- 新增回归测试覆盖以上场景。
 
 ## 修复：深度逆向在 deepseek-flash 下「模型没有返回提示词结果」（2026-12-21）
 
@@ -57,41 +139,6 @@
 
 - 快速把素材加入时间轴时，clip id 由毫秒时间戳 + `-quick` 组成；同一毫秒内两次 quick-add 会生成重复 id，保存时间轴时报 `duplicate timeline clip id`。
 - 改用统一的 `newWorkbenchId('clip')`（时间戳 + 随机段），每次生成唯一 id。全量测试中的 `quick-add fills real asset duration` 竞态用例修复后稳定通过。
-
-## 复核：断链报告 N3 孤儿 API（2026-12-22）
-
-逐条验真 `docs/功能衔接断链体检报告.md` N3 的 22 个 UI 零调用方法：F1/F2/F3/N1/N2 已处理 5 个，剩 17 个经复核**全是"有意保留"**——4 个明文可逆（`replanStoryboard` / `generateEpisodes` / `rewriteMediaPrompt` / `runPipeline`，后两个有 host 测试 + 文档登记，报告归为"残留"是误判）、13 个通用 CRUD / 认证 API 面（宿主端点 + host 测试 + API-SURFACE 齐全，删客户端封装只是把孤儿从一张清单挪到另一张，零净收益；`removeResource` / `listResourceUsage` 的 store 能力还被 `package.ts` 内部使用）。删任何一个都会破坏契约测试或通用 API 面，不做。
-
-- `tests/rpc-contract-drift.test.ts` 加 `KNOWN_ORPHANS` 白名单（17 条逐条带理由）：F4 清单从"17 个孤儿刷屏"改为"17 个已知保留 + 新增孤儿单独 ⚠️ 告警"，真断链冒出来能一眼看到（`suggestEpisodeCounts` 曾因噪音隐身）。白名单不 fail，另钉"键都在接口里"防陈旧。
-- 验证：typecheck 0 错；`rpc-contract-drift`(2) 全过，清单显示 17 已知 / 0 新增。
-
-## 修复：功能衔接断链第二期 F1–F5（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 第二期清单收口五条断点（F1/F2/F3 经产品确认为「清理残留 / 接进 UI / 删干净」）：
-
-- **F1 清理 `episodes/expand` 残留**：删宿主 case、`expandEpisode` / `readEpisodeOutlineItem`、客户端 `api.expandEpisode` 与类型、宿主测试、假 API 替身；分集表统一为一步流程（outline 出卡直接建集），设计文档标注现状。纯函数 `buildEpisodeExpandPrompt` 因有独立测试保留。
-- **F2 接通 `episodes/suggestCounts`**：分集表工具条加「建议集数」按钮，按当前剧本让文本模型估集 / 段 / 镜数，回填集数输入框并把段 / 镜建议进提示；补 API 映射（假 rpc 钉 endpoint/payload）与真界面用例。
-- **F3 删净 `resources/plan-redraw`**：删宿主 case、客户端封装与类型、locales 整套 `redrawPlan*`、假 API 替身与宿主用例；功能清单 / 快速创建文档统一到「已删除」。
-- **F4 修 `rpc-contract-drift` 两个洞**：正则放宽覆盖驼峰端点（此前漏 `episodes/suggestCounts`）；加两条**信息级**清单（不 fail）——「仅宿主实现、无客户端封装」与「api.ts 暴露但 UI 零调用」，让孤儿端点每次跑测试都浮出水面。
-- **F5 「取消全部」不再制造假象**：图片走同步 RPC，在飞时拿不到可中断的 taskId，原「取消全部」把 running 标取消却让宿主照计费、结果还被丢弃。改为 running 时按钮显示「取消排队中（N）」+ title 明示无法中断，只取消真正未发出的 queued 任务；在飞结果正常登记。纯函数 `cancelQueuedTasks` + 界面用例钉住。
-- 验证：typecheck 0 错；`rpc-contract-drift`(2) + `client-suggest-counts`(3) + `client-episode-workspace`(71) + `generation-queue`(14) + `resource-folder`(3) 定向全过。按纪律未跑全量。
-
-## 修复：断点续跑 jobs/list 接线（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 新发现 N1 收口：`jobs/list` 后端齐全但 UI 从未接线，刷新 / 重开页面后看不到仍在进行中的批量生成任务。
-
-- `PipelineCard` 挂载时（projectId 就绪后）调 `api.listGenerationJobs`，找回首个「进行中」的 job（`status=running` 且有 pending/running 集），复用 `runBatchScript` 的 resume 分支接回：幂等重启宿主 worker（`runGenerationWorker` 有 `runningGenerationWorkers` 幂等集合，同 jobId 不重复生成）+ 轮询进度 + 完成收尾。无需本地剧本；已收敛成 completed / cancelled 的 job 不接回，旧回执不弹。
-- 只在首次挂载恢复一次；切项目来回维持现状，不 abort 宿主任务。恢复失败静默降级（列表刷新仍能看到已落库的集）。
-- 补 host 用例钉 `jobs/list`（此前零测试）：按项目隔离、最新在后、反映 stop 后的状态；补 3 个客户端用例（挂载接回进行中任务并跑到完成 / 不接回已完成 job / jobs/list 报错静默降级）。
-- 验证：typecheck 0 错；`rpc-generation-jobs`(12) + `client-pipeline-card`(24) 定向全过（其中一条并发度用例 `maxInFlight===2` 在 HEAD 基线即失败，属既有环境时序问题，本改动未触及）。
-
-## 清理：提示词风控客户端残留（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 新发现 N2 复核：原判"值得补线"有误——快速路径风控 UI 是 2026-11-05 按产品要求删除的（`client-prompt-risk.test.tsx` 记有用户原话「删了吧，也不需要这个」），不是断链，不能接回。与 F1/F3 同类，改做残留清理。
-
-- 删客户端残留：`api.checkPrompt` + `PromptRiskView` 类型、locales 7 条 `promptRisk*`（中英各 7）、`.iv-risk` 样式、fake api 替身与 `riskPayloads`；`client-prompt-risk.test.tsx` 改为断言 api 无该方法 + 界面无风控条 + 按钮不受风控影响。
-- **保留**宿主 `prompts/check` 端点与 `scanPrompt` / `assertPromptAllowed`：`media/generate` 提交前的真实安全网，有 `model-catalog-safety.test.ts` 契约测试，删它等于拆安全网。`WORKBENCH_STYLE_VERSION` bump 到 2026-12-22.1。
-- 验证：typecheck 0 错；`client-prompt-risk`(2) + `model-catalog-safety`(12) + `rpc-contract-drift`(2) 全过。F4 清单如实反映：`prompts/check` 进「仅宿主实现无封装」(26)、出「UI 零调用方法」(17)。
 
 ## 修复：分集脚本三处禁用原因按钮补可见提示（2026-12-20）
 
@@ -751,12 +798,12 @@ owner 决定「三家独立 provider Key / 界面点验可忽略」，N-01 据�
 owner 授权小额预算并提供 threevideo 网关测试 Key（一次性、不落盘）。按 `docs/真机付费验收清单.md` 真机实跑，先 `GET /v1/models` 确认该分组可用模型再开跑：
 
 - **生图**：`qwen-image-3.0` 同步出图成功，1117.3 KB PNG 可下载；异步端点 404 `async image tasks are not enabled`（未开对象存储），异步幂等用例自动跳过。**坑**：空 body 默认落 `gpt-image-2`，该分组不支持，须显式指定 `model`。
-- **文生视频**：`wan2.2-t2v-plus` → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；`wan2.2-t2v-plus`/`wan2.7-t2v` 在 `VIDEO_DURATION_UNSUPPORTED`，不传 duration。）
+- **文生视频**：已下线的 wan 文生视频模型 → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；该模型不支持自定义时长，当时不传 duration。）
 - **TTS 网关绕行**：`speech-2.8-hd` → 62 KB / 3.8s MP3，内含 `MiniMax` AIGC 水印 + `ProduceID`，证明经 threevideo 网关正确路由到 MiniMax 后端。
 - **未跑（如实）**：三家独立 provider Key 切换、三视图连跑对账（单价已知，预期 $0.402）、预算上限超额拦截（需后台设额）、克隆音色、界面点验（重拍一镜 / N17 / 一致性评审）。台账 `N-01` 由 ⛔ 升 🟡（部分跑通，不冒充全部完成）。
-- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、`wan2.2-t2v-plus` 实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
-- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是 `wan2.2-t2v-plus` 不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
-- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型 `wan2.2-t2v-plus`、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
+- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、已下线的 wan 文生视频模型实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
+- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是该已下线模型不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
+- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型（一款已下线的 wan 文生视频模型）、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
 
 ## 决策收口 + ASR 502 明确报错（插件，2026-12-13）
 
@@ -1064,7 +1111,7 @@ B5 的服务端三条边（submit → pending、review → approved/rejected、p
 - **做了什么**：快速创建的生视频参数区新增「分辨率」下拉（`data-generate-resolution="true"`），档位为自动 / 480P / 768P / 2K，选中后随 `media/generate` 的 `resolution` 字段下发；空档位不发送，跟随模型默认。后端链路（协议→宿主→生成工具→四个适配器）本就支持 `resolution`，本轮补齐前端入口。
 - **按模型显隐**：下拉只在「当前生效视频模型」命中宿主下发的 `videoResolutionModels` 名单时显示。名单取 `VIDEO_MODEL_DEFAULT_RESOLUTION` 的键（当前仅 threevideo 的 minimax-h3 系必须显式携带 resolution），因此本次只对 minimax-h3 生效；模型名不在浏览器包硬编码（守 T2-11）。自动模式下用 `models/catalog` 的 `defaults.video` 判断，名单或默认缺失时一律不显示，不猜。
 - **档位单一事实源**：`runtime-defaults.ts` 新增 `VIDEO_RESOLUTIONS = ['480P','768P','2K']`；`workflow.ts` 的工作流视频节点档位与之同源（该文件刻意零依赖，重述一份并注明同步要求）。只列上游接受的三档——现场曾传 `720P` 被 minimax-h3 以 HTTP 400 拒绝。
-- **能力卡补登记**：`model-catalog.ts` 给 wan2.2-t2v-plus 与 wan2.7-t2v 补上 `resolutions`；这两张卡按用户选定口径登记，但快速创建 UI 本轮不向 wan 系开放（名单仍只含 minimax-h3），避免无谓的 400 风险。
+- **能力卡补登记**：`model-catalog.ts` 曾给两款已下线的 wan 文生视频模型补上 `resolutions`；这两张卡按用户选定口径登记，但快速创建 UI 本轮不向 wan 系开放（名单仍只含 minimax-h3），避免无谓的 400 风险。
 - **改动面**：`src/runtime-defaults.ts`、`src/media/model-catalog.ts`、`src/workbench/workflow.ts`、`src/host/rpc.ts`、`src/workbench-contract.ts`、`src/client/Workbench.tsx`、`src/client/workbench-store.ts`、`src/client/locales.ts`；`tests/client-fake-api.ts` 补替身，`docs/API-SURFACE.md` 同步。
 - **测试**：新增 `tests/client-video-resolution.test.tsx`（三例：自动模式下命中名单显示且首项为自动、选中档位进 `resolution` 载荷、名单外模型隐藏且不下发）。`typecheck` 通过、定向 16/16 通过。全量测试与真机付费调用另记。
 
@@ -3023,7 +3070,7 @@ R5 的等值比较方案整段回滚：`来自设置` 依旧每行出现（视�
   → 已改为 **600000**（两个 profile 同步），15 秒/图生视频不再被 5 分钟卡死。
 - **station minimax 通道故障（上游侧）**：同 key、同参数（2s / 480P）对照实验——
   `minimax-h3` 与 `MiniMax-H3` 均**瞬时 failed**（`Upstream request failed`），
-  `wan3.0-video` 正常 `processing`，`wan2.2-t2v-plus` 报 `duration customization is not supported`（已知）。
+  `wan3.0-video` 正常 `processing`，已下线的 wan 文生视频模型报 `duration customization is not supported`（已知）。
   任务 JSON 的 `model` 字段**忠实回显请求值**，证明插件确实传了 `minimax-h3`：
   `{"status":"failed","model":"minimax-h3","error":"Upstream request failed"}`。
   控制台「媒体生产资源」显示 wan3 的原因：station 把 `minimax-h3` 请求**路由到 wan3 后端**
