@@ -13,17 +13,21 @@
  * @module dsh-image-video/media/builtin-models
  */
 import {
-  DEFAULT_IMAGE_MODEL as THREEVIDEO_IMAGE, DEFAULT_VIDEO_MODEL as THREEVIDEO_VIDEO,
+  DEFAULT_IMAGE_MODEL as THREEVIDEO_IMAGE, DEFAULT_IMAGE_EDIT_MODEL as THREEVIDEO_IMAGE_EDIT,
+  DEFAULT_VIDEO_MODEL as THREEVIDEO_VIDEO,
 } from '../providers/threevideo.ts'
 import {
-  DEFAULT_IMAGE_MODEL as WANX_IMAGE, DEFAULT_VIDEO_MODEL as WANX_VIDEO,
+  DEFAULT_IMAGE_MODEL as WANX_IMAGE, DEFAULT_IMAGE_EDIT_MODEL as WANX_IMAGE_EDIT,
+  DEFAULT_VIDEO_MODEL as WANX_VIDEO, DEFAULT_IMAGE_TO_VIDEO_MODEL as WANX_VIDEO_I2V,
 } from '../providers/wanx.ts'
 import {
   DEFAULT_IMAGE_MODEL as MINIMAX_IMAGE, DEFAULT_VIDEO_MODEL as MINIMAX_VIDEO,
 } from '../providers/minimax.ts'
 import {
-  DEFAULT_IMAGE_MODEL as SEEDANCE_IMAGE, DEFAULT_VIDEO_MODEL as SEEDANCE_VIDEO,
+  DEFAULT_IMAGE_MODEL as SEEDANCE_IMAGE, DEFAULT_IMAGE_EDIT_MODEL as SEEDANCE_IMAGE_EDIT,
+  DEFAULT_VIDEO_MODEL as SEEDANCE_VIDEO,
 } from '../providers/seedance.ts'
+import { isRetiredModel } from './model-catalog.ts'
 
 /** 某个服务商的内置默认模型（缺项 = 该服务商没有这类生成能力）。 */
 export interface BuiltinModels {
@@ -56,6 +60,54 @@ export function builtinModels(provider: string | null | undefined): BuiltinModel
 }
 
 /**
+ * 服务商「图生图」内置默认模型（带参考图时适配器实际会用的那一档）。
+ * 没有单独图生图默认的服务商回落到普通图片默认（如 MiniMax 的 image-01）。
+ */
+const IMAGE_REFERENCE_DEFAULTS: Readonly<Record<string, string>> = {
+  threevideo: THREEVIDEO_IMAGE_EDIT,
+  threerouter: THREEVIDEO_IMAGE_EDIT,
+  wanx: WANX_IMAGE_EDIT,
+  seedance: SEEDANCE_IMAGE_EDIT,
+}
+
+/**
+ * 某服务商在「带 / 不带参考图」两种情况下的内置默认图片模型。
+ * @param provider - 服务商 id。
+ * @param hasReferenceImage - 是否带参考图。
+ * @returns 默认模型；未知服务商返回 `undefined`。
+ */
+export function builtinImageModel(
+  provider: string | null | undefined,
+  hasReferenceImage = false,
+): string | undefined {
+  if (provider === null || provider === undefined) return undefined
+  const key = provider.trim().toLowerCase()
+  if (hasReferenceImage) return IMAGE_REFERENCE_DEFAULTS[key] ?? TABLE[key]?.image
+  return TABLE[key]?.image
+}
+
+/** 服务商「图生视频」内置默认模型（首帧驱动时实际会用的那一档）。 */
+const VIDEO_IMAGE_DEFAULTS: Readonly<Record<string, string>> = {
+  wanx: WANX_VIDEO_I2V,
+}
+
+/**
+ * 某服务商在「是否带首帧图」两种情况下的内置默认视频模型。
+ * @param provider - 服务商 id。
+ * @param hasFirstFrame - 是否带首帧图（image 字段）。
+ * @returns 默认模型；未知服务商返回 `undefined`。
+ */
+export function builtinVideoModel(
+  provider: string | null | undefined,
+  hasFirstFrame = false,
+): string | undefined {
+  if (provider === null || provider === undefined) return undefined
+  const key = provider.trim().toLowerCase()
+  if (hasFirstFrame) return VIDEO_IMAGE_DEFAULTS[key] ?? TABLE[key]?.video
+  return TABLE[key]?.video
+}
+
+/**
  * 合并「配置里显式指定的默认模型」与「服务商内置默认」，得到界面该显示的默认值。
  * @param provider - 生效服务商（已解析过 defaultImageProvider / defaultVideoProvider）。
  * @param explicit - 配置里的 defaultImageModel / defaultVideoModel（空串 = 未指定）。
@@ -68,6 +120,7 @@ export function resolveEffectiveModel(
   kind: 'image' | 'video',
 ): string | undefined {
   const configured = explicit.trim()
-  if (configured !== '') return configured
+  // 已下线模型可能还留在旧配置里：视为未指定，回落到服务商内置默认，界面不显示失效默认值。
+  if (configured !== '' && !isRetiredModel(configured)) return configured
   return builtinModels(provider)?.[kind]
 }

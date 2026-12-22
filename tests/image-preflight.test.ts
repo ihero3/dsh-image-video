@@ -50,7 +50,7 @@ describe('预检查：模型', () => {
 
   it('命中视频模型命名规则（t2v / i2v / video 词段）被拦下', () => {
     const config = defaultConfig()
-    for (const model of ['wan2.7-t2v', 'wan2.2-i2v-plus', 'doubao-seedance-1-0-pro-i2v', 'kling-video']) {
+    for (const model of ['wanx2.1-t2v-turbo', 'wan2.2-i2v-plus', 'doubao-seedance-1-0-pro-i2v', 'kling-video']) {
       expect(looksLikeVideoModel(model, config)).toBe(true)
     }
   })

@@ -14,8 +14,9 @@
  *   2. **未知状态绝不重提、绝不换模型**：超时/网络/5xx 一律先凭 requestId
  *      反查原任务（`findByRequest`），查到就继续等它；查不到按策略处理
  *      （默认响亮失败，把决定权交回用户）。
- *   3. **换家只在「服务端明确没建任务」时发生**：400/401/403/404/413 类
- *      「模型/分组不被接受」才允许回退下一候选服务商。
+ *   3. **换候选只在「服务端明确没建任务」时发生**：400/401/403/404/413 类
+ *      「模型/分组不被接受」或上游明确返回的额度不足才允许回退下一候选模型；
+ *      一旦拿到 taskId（任务已存在），绝不换模型 / 换服务商。
  *   4. **同步传输没有找回通道**：因此同步路径遇到未知状态直接失败，
  *      永远不自动重提（这是 async 传输存在的根本理由）。
  *
@@ -33,6 +34,7 @@ import {
   isIdempotencyConflictError,
   isIdempotencyInProgressError,
   isModelNotAcceptedError,
+  isQuotaExhaustedError,
   isUnknownSubmitStateError,
 } from './http-client.ts'
 import type { HttpOpts, ImageGenParams, ProviderAdapter, SubmitResult } from './providers/types.ts'
@@ -139,23 +141,27 @@ function finishSubmit(tx: ImageTransaction): void {
 }
 
 /**
- * 判定当前失败是否允许回退到**下一个候选服务商**。
+ * 判定当前失败是否允许回退到**下一个候选模型 / 候选服务商**。
  *
  * 与 `isModelNotAcceptedError` 的区别在于多了一层事务状态门：
  * - 状态必须停在 `failed`——即服务端明确表示「没有创建任务」；
- *   状态为 `unknown` 时绝不换家（否则可能两家各生成一张、各扣一次费）。
+ *   状态为 `unknown` 时绝不换候选（否则可能两家各生成一张、各扣一次费）。
+ * - 已经拿到 taskId 时任务已存在，后续任何失败都不换候选。
  * - 提交次数必须恰好为 1（未被同键重提污染）。
- * - 5xx 只有实证的「无可用渠道」形态才允许换家：网关按模型查渠道发生在调用上游
+ * - 5xx 只有实证的「无可用渠道」形态才允许换候选：网关按模型查渠道发生在调用上游
  *   之前，无渠道即无任务；其余 5xx 一律视为未知状态。
+ * - 额度不足（402/429 或明确余额不足文案）也允许换候选：服务端在创建任务前已拒绝。
  * @param err - 提交抛出的错误。
  * @param tx - 当前事务账本。
- * @returns 是否允许换下一个候选服务商。
+ * @returns 是否允许换下一个候选模型 / 服务商。
  */
 export function canFallbackToNextProvider(err: unknown, tx: ImageTransaction): boolean {
   if (tx.status !== 'failed') return false
+  if (tx.taskId !== undefined) return false
   if (tx.submitAttempts !== 1) return false
   if (isCancelledError(err)) return false
   if (isIdempotencyConflictError(err)) return false
+  if (isQuotaExhaustedError(err)) return true
   if (!isModelNotAcceptedError(err)) return false
   if (err instanceof GenerationError && err.status !== undefined && err.status >= 500) {
     // 唯一例外：无可用渠道（渠道查找先于上游调用，无渠道 = 无任务）。

@@ -233,14 +233,10 @@ export const MODEL_FAMILY_RULES: ReadonlyArray<{
 /**
  * 不支持自定义时长的视频模型集合：上游按模型内置档位出片，请求携带 duration 会被
  * 原样拒绝（"duration customization is not supported"）。工具层对命中模型丢弃
- * duration，并在结果 notes 中透明注明。列表按上游实测维护（2026-09 实测
- * wan2.2-t2v-plus 与 wan2.7-t2v 均拒绝；wan3.0-video / wan2.2-i2v-plus 尚未验证，
- * 暂保持透传，验证后再入表）。
+ * duration，并在结果 notes 中透明注明。列表按上游实测维护；当前已接入的视频模型
+ * 均未登记为不支持自定义时长，后续实测到则追加。
  */
-export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set([
-  'wan2.2-t2v-plus',
-  'wan2.7-t2v',
-])
+export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set()
 
 /**
  * 视频分辨率档位的并集（兼容旧调用方与兜底；界面按 {@link VIDEO_MODEL_RESOLUTIONS}

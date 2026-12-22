@@ -25,10 +25,22 @@ const { adapters, media, renderComparison } = vi.hoisted(() => ({
   },
   renderComparison: vi.fn(),
 }))
-vi.mock('../src/providers/threevideo.ts', () => ({ threevideoAdapter: adapters.threevideo }))
-vi.mock('../src/providers/wanx.ts', () => ({ wanxAdapter: adapters.wanx }))
-vi.mock('../src/providers/minimax.ts', () => ({ minimaxAdapter: adapters.minimax }))
-vi.mock('../src/providers/seedance.ts', () => ({ seedanceAdapter: adapters.seedance }))
+vi.mock('../src/providers/threevideo.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/threevideo.ts')>(),
+  threevideoAdapter: adapters.threevideo,
+}))
+vi.mock('../src/providers/wanx.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/wanx.ts')>(),
+  wanxAdapter: adapters.wanx,
+}))
+vi.mock('../src/providers/minimax.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/minimax.ts')>(),
+  minimaxAdapter: adapters.minimax,
+}))
+vi.mock('../src/providers/seedance.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/seedance.ts')>(),
+  seedanceAdapter: adapters.seedance,
+}))
 vi.mock('../src/media.ts', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/media.ts')>(),
   ...media,
@@ -36,6 +48,7 @@ vi.mock('../src/media.ts', async (importOriginal) => ({
 vi.mock('../src/compare.ts', () => ({ renderComparison }))
 
 import { createGenerateVideoTool } from '../src/tools/generate-video.ts'
+import { GenerationError } from '../src/http-client.ts'
 import type { NormalizedConfig } from '../src/config.ts'
 import type { RuntimeDefaultsStore } from '../src/runtime-defaults.ts'
 import type { TaskManager } from '../src/task-manager.ts'
@@ -153,6 +166,18 @@ describe('generate_video 参数与编排', () => {
     })
   })
 
+  it('已下线模型不再提供：显式指定直接报错，旧默认配置回落到内置默认', async () => {
+    reset()
+    const { tool } = harness()
+    await expect(tool.execute({ prompt: '猫', model: 'wan2.7-t2v' }, exec)).rejects.toThrow('已下线')
+    expect(adapters.threevideo.submitVideo).not.toHaveBeenCalled()
+
+    const stale = harness({ config: { defaultVideoModel: 'wan2.2-t2v-plus' } })
+    await stale.tool.execute({ prompt: '猫' }, exec)
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(1)
+    expect((adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>).model).toBeUndefined()
+  })
+
   it('视频固定只走 threevideo：即使配了其他家 key 也不回退', async () => {
     reset()
     // 项目约定（resolveModelCandidates kind=video）：视频固定 threevideo，禁止直连回退。
@@ -173,6 +198,50 @@ describe('generate_video 参数与编排', () => {
     adapters.threevideo.submitVideo.mockRejectedValueOnce(new Error('quota exceeded'))
     await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow('quota exceeded')
     expect(adapters.minimax.submitVideo).not.toHaveBeenCalled()
+  })
+
+  it('默认模型额度不足（4xx）时自动切换同服务商备选模型，并在 notes 告知', async () => {
+    reset()
+    const { tool } = harness()
+    adapters.threevideo.submitVideo
+      .mockRejectedValueOnce(new GenerationError('quota', '配额耗尽（HTTP 429）：余额不足', true, 429))
+      .mockResolvedValueOnce(okSubmit({ model: 'wan3.0-video' }))
+    const value = await tool.execute({ prompt: '猫' }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(2)
+    expect((adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>).model).toBeUndefined()
+    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('wan3.0-video')
+    expect(value.model).toBe('wan3.0-video')
+    const joined = (value.notes as string[]).join(' ')
+    expect(joined).toContain('模型自动切换')
+    expect(joined).toContain('happywan')
+    expect(joined).toContain('wan3.0-video')
+    expect(joined).toContain('调用参数指定 model')
+    expect(joined).toContain('其它可用模型')
+  })
+
+  it('所有兼容模型都额度不足时，报错说明已尝试模型并提示可改用其它模型', async () => {
+    reset()
+    const { tool } = harness()
+    const quota = new GenerationError('quota', '额度不足（HTTP 402）', false, 402)
+    adapters.threevideo.submitVideo.mockRejectedValue(quota)
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/已依次尝试模型：happywan、wan3\.0-video/)
+    expect(adapters.threevideo.submitVideo.mock.calls.length).toBeGreaterThan(1)
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/可改用其它可用模型/)
+  })
+
+  it('参考视频请求额度不足时只切到支持参考视频的 wan3.0-video', async () => {
+    reset()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const { tool } = harness()
+    adapters.threevideo.submitVideo
+      .mockRejectedValueOnce(new GenerationError('quota', '额度不足（HTTP 402）', false, 402))
+      .mockResolvedValueOnce(okSubmit({ model: 'wan3.0-video' }))
+    const value = await tool.execute({
+      prompt: '接着拍', media: [{ video: '/out/src.mp4', type: 'reference_video' }], compare: false,
+    }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(2)
+    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('wan3.0-video')
+    expect(value.model).toBe('wan3.0-video')
   })
 
   it('提交未返回 task_id 时响亮失败，不轮询', async () => {

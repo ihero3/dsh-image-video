@@ -199,29 +199,18 @@ describe('Wanx adapter', () => {
     expect(body().model).toBe('wan2.5-i2v-preview')
   })
 
-  it('文生视频：wan 系默认模型丢弃 duration（能力表），resolution 可选透传', async () => {
+  it('文生视频：默认 wanx 模型，duration 透传，resolution 可选透传', async () => {
     const { body } = captureSubmitBody()
     const r = await wanxAdapter.submitVideo(videoParams, wanxOpts())
-    expect(r.droppedDuration).toBe(true)
+    expect(r.droppedDuration).toBeUndefined()
     const b = body()
-    expect(b.model).toBe('wan2.2-t2v-plus')
-    expect(b.parameters.duration).toBeUndefined()
+    expect(b.model).toBe('wanx2.1-t2v-turbo')
+    expect(b.parameters.duration).toBe(5)
     expect(b.parameters.aspect_ratio).toBe('16:9')
     expect(b.parameters.resolution).toBeUndefined()
     const { body: body2 } = captureSubmitBody()
     await wanxAdapter.submitVideo({ ...videoParams, resolution: '480P' }, wanxOpts())
     expect(body2().parameters.resolution).toBe('480P')
-  })
-
-  it('文生视频：显式 wan2.7-t2v 同样命中能力表丢弃 duration', async () => {
-    const { body } = captureSubmitBody()
-    const params: VideoGenParams = { ...videoParams, model: 'wan2.7-t2v' }
-    const r = await wanxAdapter.submitVideo(params, wanxOpts())
-    expect(r.droppedDuration).toBe(true)
-    const b = body()
-    expect(b.model).toBe('wan2.7-t2v')
-    expect(b.parameters.duration).toBeUndefined()
-    expect(b.parameters.aspect_ratio).toBe('16:9')
   })
 
   it('文生视频：非 wan 系模型保留 duration', async () => {
@@ -542,23 +531,6 @@ describe('threevideo 适配器', () => {
       const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)
       expect(body.resolution, model).toBe(expected)
     }
-  })
-
-  it('submitVideo 显式 wan 系模型：丢弃 duration，不注入默认 resolution', async () => {
-    const fetchMock = vi.fn(async () => new Response(
-      JSON.stringify({ id: 'mt-vid-wan', status: 'processing' }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    ))
-    vi.stubGlobal('fetch', fetchMock)
-    const params: VideoGenParams = { ...videoParams, model: 'wan2.7-t2v', resolution: undefined }
-    const r = await threevideoAdapter.submitVideo(params, threevideoOpts())
-    expect(r.droppedDuration).toBe(true)
-    expect(r.model).toBe('wan2.7-t2v')
-    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
-    expect(body.model).toBe('wan2.7-t2v')
-    expect(body.duration).toBeUndefined()
-    expect(body.resolution).toBeUndefined()
-    expect(body.ratio).toBe('16:9')
   })
 
   it('submitVideo 图生视频：body 携带 image + resolution，不再传 ratio', async () => {

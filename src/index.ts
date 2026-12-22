@@ -78,7 +78,7 @@ export { applyImageWatermark, buildWatermarkSvg, fitFontSize } from './watermark
 export type { WatermarkResult } from './watermark.ts'
 export { TaskManager } from './task-manager.ts'
 export type { TaskQueryFn } from './task-manager.ts'
-export { GenerationError, isAsyncImageUnavailableError, isUnknownSubmitStateError, isModelNotAcceptedError } from './http-client.ts'
+export { GenerationError, isAsyncImageUnavailableError, isUnknownSubmitStateError, isModelNotAcceptedError, isQuotaExhaustedError } from './http-client.ts'
 export type { ErrorKind, RequestOptions, RequestResult } from './http-client.ts'
 export {
   AsyncTransportUnavailableError,

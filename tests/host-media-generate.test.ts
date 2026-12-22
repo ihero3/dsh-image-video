@@ -94,10 +94,11 @@ describe('media/generate (A145)', () => {
     expect(result.provider).toBe('wanx')
     expect(result.model).toBe('wan2.5-t2i')
     expect(result.notes?.[0]).toContain('最终由 wanx 提交')
-    // 账本同步补上实际服务商（开跑时只能写激活服务商 threevideo）
-    const tasks = await ok<{ tasks: Array<{ id: string; provider?: string; model?: string }> }>('tasks/list', {})
+    // 账本同步补上实际服务商（开跑时只能写激活服务商 threevideo）与回退说明
+    const tasks = await ok<{ tasks: Array<{ id: string; provider?: string; model?: string; notes?: string[] }> }>('tasks/list', {})
     const row = tasks.tasks.find(task => task.id === result.taskId)
     expect(row).toMatchObject({ provider: 'wanx', model: 'wan2.5-t2i' })
+    expect(row?.notes?.[0]).toContain('最终由 wanx 提交')
   })
 
   it('host tool without a provider report keeps the response free of guesses', async () => {

@@ -50,6 +50,27 @@ describe('本次结果就地展示（T3）', () => {
     expect(card.querySelector('[data-generate-result-as-ref]')).toBeTruthy()
   })
 
+  it('模型自动切换的 notes 会显示在结果卡上', async () => {
+    const host = fakeApi({})
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '结果项目',
+      createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
+    })
+    const note = '模型自动切换：qwen-image-3.0 额度不足，已改用 minimax-image-01；可在调用参数指定 model'
+    const spy = vi.fn(async () => ({
+      mediaMode: 'image' as const, path: '/tmp/outputs/fallback.png', bytes: 1024,
+      provider: 'threevideo', model: 'minimax-image-01', notes: [note],
+    }))
+    ;(host.api as unknown as { generateMedia: typeof spy }).generateMedia = spy
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    const box = await screen.findByPlaceholderText(en.generatePromptPlaceholder)
+    fireEvent.change(box, { target: { value: '窗台上的橘猫' } })
+    fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
+    await waitFor(() => { expect(view.container.querySelector('[data-generate-result]')).toBeTruthy() })
+    const notes = view.container.querySelector('[data-generate-result-notes="true"]')
+    expect(notes?.textContent).toContain(note)
+  })
+
   it('「设为参考」把结果加进参考图；「关闭」收掉结果卡', async () => {
     const { host, view } = renderQuick()
     await generateOnce(host, view)
@@ -75,6 +96,7 @@ describe('本次结果就地展示（T3）', () => {
       schemaVersion: 4, id: 'tsk-v1', kind: 'video', status: 'succeeded',
       provider: 'threevideo', prompt: '海面日落', projectId: 'prj-1',
       outputPath: '/tmp/outputs/last.mp4',
+      notes: ['模型自动切换：happywan 额度不足，已改用 wan3.0-video 生成'],
       startedAt: '2026-10-30T00:00:00.000Z',
     } as never)
     const spy = vi.fn(async () => ({ mediaMode: 'video' as const, pending: true, taskId: 'tsk-v1' }))
@@ -88,6 +110,8 @@ describe('本次结果就地展示（T3）', () => {
       const card = view.container.querySelector('[data-generate-result]')
       expect(card?.getAttribute('data-generate-result')).toBe('/tmp/outputs/last.mp4')
       expect(card?.querySelector('[data-generate-result-media="video"]')).toBeTruthy()
+      expect(card?.querySelector('[data-generate-result-notes="true"]')?.textContent)
+        .toContain('模型自动切换：happywan 额度不足，已改用 wan3.0-video 生成')
     })
   })
 })

@@ -1,4 +1,24 @@
-## 发版：1.1.7（2026-12-22）
+## 下线：不再提供两款 wan 文生视频模型（2026-12-22）
+
+- 按用户要求，两款 wan 文生视频模型从产品中下线：删除能力卡（不再出现在快速创作/工作流模型下拉），从视频兜底候选、wanx 候选与内置默认中移除，并清掉「不支持自定义时长」的能力表登记。
+- 上游 `/v1/models` 若仍返回这两个 id，能力卡、模型选择器与目录详情都会过滤；调用工具显式指定会报「已下线、不再提供」，旧配置里残留的默认模型视为未指定并回落到服务商内置默认（界面默认模型同步忽略）。
+- `wanx` 适配器文生视频默认改为 `wanx2.1-t2v-turbo`；视频仍固定走 threevideo。
+- 文档与历史记录中的相关型号名已改为「已下线的 wan 文生视频模型」；新增回归用例覆盖能力卡过滤、兜底候选、显式拒绝与旧默认回落。
+
+## 新增：默认模型额度不足自动切换备选模型并告知用户（2026-12-22）
+
+- **用户问题**：视频默认模型是 HappyWan；要求默认模型上游没额度时自动切换其它模型，并告诉用户可以用别的模型（各类模型都有 2 个以上可选）。
+- **错误识别**：`http-client.ts` 新增 `isQuotaExhaustedError`；HTTP 402 → quota，400/403 带 `insufficient_quota` / 余额不足等文案也归为额度不足；429 继续按 quota 处理（但在创建任务前已拒绝才可切换）。
+- **备选模型**：新增 `src/model-fallback.ts` 与 `fallbackModelCandidates`：
+  - 视频（固定 threevideo 提交，不跨服务商）：happywan → wan3.0-video → minimax-h3 → MiniMax-H3-Highspeed；参考视频只列支持参考视频的模型，多关键帧/首帧/分辨率/宽高比/时长约束都先过滤；
+  - 图片：threevideo 先尝试 qwen-image-3.0 → minimax-image-01（带参考图时 qwen-image-3.0-pro → qwen-image-3.0 → minimax-image-01），再按原有候选服务商回退；
+  - `canTryNextModel` 只在明确「模型不接受」或 4xx 额度不足（未创建任务）时允许切换；超时/网络/5xx/提交状态未知、拿到 taskId 之后一律不换，防止重复扣费。
+- **两个工具**：`generate_video` / `generate_image` 在提交失败且可安全回退时自动切换备选模型（图片换模型使用新的幂等键，避免同键异体冲突）；实际模型写入结果 `model`，`notes` 写明原模型失败原因、已切换到哪个模型、其它可用模型与「调用参数指定 model / 修改默认模型」的提示；全部失败时报错也列出已尝试模型并给出可换用模型建议。
+- **界面告知**：快速创作生成结果卡与 `TaskCard` 显示 `notes`；`media/generate` 的 `TaskPatch` / `TaskRecord` 增加可选 `notes` 并随任务账本持久化，快速创作轮询完成后提示「模型自动切换…」。结果卡仍展示实际 provider · model。
+- **默认模型**：视频默认仍为 threevideo 内置 `happywan`（`src/providers/threevideo.ts` 的 `DEFAULT_VIDEO_MODEL`）；不改变默认值，只在其额度不足时兜底。图片默认仍为 `qwen-image-3.0`（带参考图 `qwen-image-3.0-pro`）。
+- **测试**：新增 `tests/model-fallback.test.ts`（候选过滤、参考视频/多帧/分辨率/宽高比、安全性判定）；`http-client` / `image-transaction` / `tools-generate-image` / `tools-generate-video` / `host-media-generate` / `workbench-store` / `client-last-result` 补额度切换、notes 落库与界面展示用例；`pnpm run typecheck` 通过。
+
+## [1.1.7] - 2026-12-22
 
 - 同步 `package.json` / `src/version.ts` 至 1.1.7，供宿主 CI 以明确 tag 打包，避免 exe 继续嵌入 1.1.5 旧插件。
 - 含本轮之前的中文界面本地化（技能下拉、字幕位置、分镜版本）、断链体检、提示词提取与剧本生成链路修复。
@@ -751,12 +771,12 @@ owner 决定「三家独立 provider Key / 界面点验可忽略」，N-01 据�
 owner 授权小额预算并提供 threevideo 网关测试 Key（一次性、不落盘）。按 `docs/真机付费验收清单.md` 真机实跑，先 `GET /v1/models` 确认该分组可用模型再开跑：
 
 - **生图**：`qwen-image-3.0` 同步出图成功，1117.3 KB PNG 可下载；异步端点 404 `async image tasks are not enabled`（未开对象存储），异步幂等用例自动跳过。**坑**：空 body 默认落 `gpt-image-2`，该分组不支持，须显式指定 `model`。
-- **文生视频**：`wan2.2-t2v-plus` → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；`wan2.2-t2v-plus`/`wan2.7-t2v` 在 `VIDEO_DURATION_UNSUPPORTED`，不传 duration。）
+- **文生视频**：已下线的 wan 文生视频模型 → `vid_0b5f…`，约 80s 完成，ffprobe 实测 **1080p h264 / 5.0s / 150 帧 / 4.25MB** 真 MP4。（wan 系默认出高分辨率，成本不低；该模型不支持自定义时长，当时不传 duration。）
 - **TTS 网关绕行**：`speech-2.8-hd` → 62 KB / 3.8s MP3，内含 `MiniMax` AIGC 水印 + `ProduceID`，证明经 threevideo 网关正确路由到 MiniMax 后端。
 - **未跑（如实）**：三家独立 provider Key 切换、三视图连跑对账（单价已知，预期 $0.402）、预算上限超额拦截（需后台设额）、克隆音色、界面点验（重拍一镜 / N17 / 一致性评审）。台账 `N-01` 由 ⛔ 升 🟡（部分跑通，不冒充全部完成）。
-- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、`wan2.2-t2v-plus` 实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
-- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是 `wan2.2-t2v-plus` 不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
-- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型 `wan2.2-t2v-plus`、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
+- **账单已核对（服务商后台）**：`qwen-image-3.0` 实扣 **$0.134/张（1K）**、已下线的 wan 文生视频模型实扣 **$1.005/条（5s）**，两行时间戳与实测记录一致，合计 **$1.139** 无异常。折合视频 **约 $0.201/秒、$12.06/分钟**，10 镜×5s 成片仅视频 ≈ **$10.05**——这就是 N-08「逐秒自动出图/多条候选」坚持不做的财务依据。TTS 在账单中无对应行，可能低于出账精度或在免费额度内，**不据此认定免费**。
+- **实测纠偏（重要）**：网关账单把视频记成「5s · **480p**」，但 ffprobe 实测产物为 **1920×1080 / 30fps / 150 帧**。原因是该已下线模型不在 `src/runtime-defaults.ts` 的 `VIDEO_MODEL_DEFAULT_RESOLUTION` 映射内，`src/providers/threevideo.ts` 因而不注入 `resolution`，网关按自身默认档计费。两条衍生结论：① 分辨率验收一律以本地 `ffprobe` 为准，账单档位标签不能当证据；② N-02「低清两段式」的省钱前提**未获任何证据**。
+- **N-02 判死实验（owner 授权 ~$1）**：控制变量跑第二条——同模型（一款已下线的 wan 文生视频模型）、同 prompt、同 `ratio:16:9`、同 5s，唯一差异显式传 `resolution:"480P"`。结果产物**仍是 1920×1080 / 30fps / 150 帧**，耗时 88s 与 A 组（87s）持平；体积 4.46MB→2.76MB 但同 prompt 不同种子本就会波动，不足为据；**后台实扣同为 $1.005000**。结论：**本网关「降档」分辨率不变、价格不变、耗时不变**，两段式的「更糊 / 更便宜 / 更快」三个预设收益全部落空 → N-02 由「卡外部」改为「实验后判死、不再排期」（`docs/真机付费验收清单.md` §5.3）。
 
 ## 决策收口 + ASR 502 明确报错（插件，2026-12-13）
 
@@ -1064,7 +1084,7 @@ B5 的服务端三条边（submit → pending、review → approved/rejected、p
 - **做了什么**：快速创建的生视频参数区新增「分辨率」下拉（`data-generate-resolution="true"`），档位为自动 / 480P / 768P / 2K，选中后随 `media/generate` 的 `resolution` 字段下发；空档位不发送，跟随模型默认。后端链路（协议→宿主→生成工具→四个适配器）本就支持 `resolution`，本轮补齐前端入口。
 - **按模型显隐**：下拉只在「当前生效视频模型」命中宿主下发的 `videoResolutionModels` 名单时显示。名单取 `VIDEO_MODEL_DEFAULT_RESOLUTION` 的键（当前仅 threevideo 的 minimax-h3 系必须显式携带 resolution），因此本次只对 minimax-h3 生效；模型名不在浏览器包硬编码（守 T2-11）。自动模式下用 `models/catalog` 的 `defaults.video` 判断，名单或默认缺失时一律不显示，不猜。
 - **档位单一事实源**：`runtime-defaults.ts` 新增 `VIDEO_RESOLUTIONS = ['480P','768P','2K']`；`workflow.ts` 的工作流视频节点档位与之同源（该文件刻意零依赖，重述一份并注明同步要求）。只列上游接受的三档——现场曾传 `720P` 被 minimax-h3 以 HTTP 400 拒绝。
-- **能力卡补登记**：`model-catalog.ts` 给 wan2.2-t2v-plus 与 wan2.7-t2v 补上 `resolutions`；这两张卡按用户选定口径登记，但快速创建 UI 本轮不向 wan 系开放（名单仍只含 minimax-h3），避免无谓的 400 风险。
+- **能力卡补登记**：`model-catalog.ts` 曾给两款已下线的 wan 文生视频模型补上 `resolutions`；这两张卡按用户选定口径登记，但快速创建 UI 本轮不向 wan 系开放（名单仍只含 minimax-h3），避免无谓的 400 风险。
 - **改动面**：`src/runtime-defaults.ts`、`src/media/model-catalog.ts`、`src/workbench/workflow.ts`、`src/host/rpc.ts`、`src/workbench-contract.ts`、`src/client/Workbench.tsx`、`src/client/workbench-store.ts`、`src/client/locales.ts`；`tests/client-fake-api.ts` 补替身，`docs/API-SURFACE.md` 同步。
 - **测试**：新增 `tests/client-video-resolution.test.tsx`（三例：自动模式下命中名单显示且首项为自动、选中档位进 `resolution` 载荷、名单外模型隐藏且不下发）。`typecheck` 通过、定向 16/16 通过。全量测试与真机付费调用另记。
 
@@ -3023,7 +3043,7 @@ R5 的等值比较方案整段回滚：`来自设置` 依旧每行出现（视�
   → 已改为 **600000**（两个 profile 同步），15 秒/图生视频不再被 5 分钟卡死。
 - **station minimax 通道故障（上游侧）**：同 key、同参数（2s / 480P）对照实验——
   `minimax-h3` 与 `MiniMax-H3` 均**瞬时 failed**（`Upstream request failed`），
-  `wan3.0-video` 正常 `processing`，`wan2.2-t2v-plus` 报 `duration customization is not supported`（已知）。
+  `wan3.0-video` 正常 `processing`，已下线的 wan 文生视频模型报 `duration customization is not supported`（已知）。
   任务 JSON 的 `model` 字段**忠实回显请求值**，证明插件确实传了 `minimax-h3`：
   `{"status":"failed","model":"minimax-h3","error":"Upstream request failed"}`。
   控制台「媒体生产资源」显示 wan3 的原因：station 把 `minimax-h3` 请求**路由到 wan3 后端**

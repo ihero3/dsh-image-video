@@ -1775,16 +1775,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * @param provider - 实际提交的服务商（`#6` 来源展示）；宿主没回报就留空，界面显示「未知」。
    * @param model - 实际提交的模型 id（同上），不拿激活服务商/选中模型顶替。
    */
-  const finishGenerate = (kind: GenerateKind, path: string, provider?: string, model?: string): void => {
+  const finishGenerate = (kind: GenerateKind, path: string, provider?: string, model?: string, notes?: readonly string[]): void => {
+    const resultNotes = notes !== undefined && notes.length > 0 ? notes : undefined
     if (kind === 'video') {
-      setLastResultVideo({ path, kind, provider, model })
+      setLastResultVideo({ path, kind, provider, model, ...(resultNotes === undefined ? {} : { notes: resultNotes }) })
       setGenerateVideoPrompt('')
     } else {
-      setLastResultImage({ path, kind, provider, model })
+      setLastResultImage({ path, kind, provider, model, ...(resultNotes === undefined ? {} : { notes: resultNotes }) })
       setGenerateImagePrompt('')
     }
     void refreshAssetsAfterGenerate()
-    setNotice({ text: t('generateDone'), tone: 'info' })
+    setNotice({
+      text: resultNotes === undefined ? t('generateDone') : `${t('generateDone')}：${resultNotes.join(' ')}`,
+      tone: 'info',
+    })
   }
 
   /** 结束某个页签的在飞状态（成功/失败/取消都走这里，只动这一种）。 */
@@ -1882,7 +1886,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (result.path === undefined) {
         setNotice({ text: t('generateFailed'), tone: 'error' })
       } else {
-        finishGenerate(mediaMode, result.path, result.provider, result.model)
+        finishGenerate(mediaMode, result.path, result.provider, result.model, result.notes)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -1952,7 +1956,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (row.status === 'succeeded') {
         // `T3`：非阻塞返回的产物路径从任务账本拿，同样就地展示到对应页签
         if (row.outputPath !== undefined) {
-          finishGenerate(kind, row.outputPath, row.provider, row.model)
+          finishGenerate(kind, row.outputPath, row.provider, row.model, row.notes)
         } else {
           void refreshAssetsAfterGenerate()
           clearGeneratePrompt(kind)
@@ -6358,6 +6362,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   : t('generateResultSource').replace('{value}', parts.join(' · '))
                               })()}
                             </span>
+                            {activeLastResult.notes === undefined || activeLastResult.notes.length === 0
+                              ? null
+                              : (
+                                <span className="iv-meta" data-generate-result-notes="true" title={activeLastResult.notes.join(' ')}>
+                                  {activeLastResult.notes.join(' ')}
+                                </span>
+                              )}
                             <button
                               type="button"
                               className="iv-last-result-thumb"

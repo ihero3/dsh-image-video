@@ -96,6 +96,8 @@ export interface TaskRecord {
   readonly episodeId?: string
   readonly segmentId?: string
   readonly shotId?: string
+  /** 宿主自述的降级 / 自动切换说明（如模型额度不足切换到备选模型）。 */
+  readonly notes?: readonly string[]
   /** Failure message for `failed` (and the reason for `cancelled`). */
   readonly error?: string
   /** When the call started / last changed. */

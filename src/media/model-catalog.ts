@@ -257,46 +257,6 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     ],
     verified: true,
   },
-  {
-    id: 'wan2.2-t2v-plus',
-    name: 'Wan 2.2 T2V Plus',
-    family: 'wan',
-    kinds: ['video'],
-    strength: '纯文生视频，画风扎实',
-    costTier: 'low',
-    duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片：传 duration 会被拒绝（工具会自动丢弃）' },
-    aspectRatios: VIDEO_RATIOS,
-    resolutions: ['480P', '768P', '2K'],
-    features: {
-      imageToVideo: false,
-      firstLastFrame: { supported: false },
-      multiFrame: { supported: false },
-      referenceVideo: { supported: false },
-      audio: { supported: false },
-    },
-    promptTips: ['不支持图生视频：别传 image/media', '时长交给上游档位，不要纠结秒数'],
-    verified: true,
-  },
-  {
-    id: 'wan2.7-t2v',
-    name: 'Wan 2.7 T2V',
-    family: 'wan',
-    kinds: ['video'],
-    strength: '纯文生视频，提示词遵循度高',
-    costTier: 'medium',
-    duration: { minSec: 1, maxSec: 30, customizable: false, note: '上游按内置档位出片（工具会自动丢弃 duration）' },
-    aspectRatios: VIDEO_RATIOS,
-    resolutions: ['480P', '768P', '2K'],
-    features: {
-      imageToVideo: false,
-      firstLastFrame: { supported: false },
-      multiFrame: { supported: false },
-      referenceVideo: { supported: false },
-      audio: { supported: false },
-    },
-    promptTips: ['不支持图生视频', '把"运镜 + 主体动作 + 光线"写清楚，胜过多写形容词'],
-    verified: true,
-  },
 ] as const
 
 /**
@@ -316,6 +276,21 @@ function compactModelId(id: string): string {
 
 /** 已登记卡片按归一化 id 查表；用于给目录里的已知模型补能力信息。 */
 const CARD_BY_COMPACT_ID = new Map(MODEL_CARDS.map(card => [compactModelId(card.id), card]))
+
+/**
+ * 已下线模型：用户确认不再提供。上游目录（`/v1/models`）可能仍会返回这些 id，
+ * 因此能力卡、模型选择器与详情目录统一过滤；工具层也会拒绝显式指定。
+ * 比较口径与能力卡一致（大小写 / 连接符不敏感）。
+ */
+const RETIRED_MODEL_IDS = new Set([
+  'wan2.7-t2v',
+  'wan2.2-t2v-plus',
+].map(compactModelId))
+
+/** 模型是否已下线（不再提供）。 */
+export function isRetiredModel(id: string): boolean {
+  return RETIRED_MODEL_IDS.has(compactModelId(id))
+}
 
 /** 明确知道类型、但尚未登记成完整能力卡的模型。 */
 const PROVIDER_KIND_BY_ID: Readonly<Record<string, ProviderModelKind>> = {
@@ -383,6 +358,7 @@ export function cardsForProviderCatalog(
   const seen = new Set<string>()
   const cards: ModelCapabilityCard[] = []
   for (const id of probe.ids) {
+    if (isRetiredModel(id)) continue
     const key = compactModelId(id)
     if (key === '' || seen.has(key)) continue
     seen.add(key)
@@ -403,6 +379,7 @@ export function providerModelsFromIds(ids: readonly string[]): readonly Provider
   const seen = new Set<string>()
   const models: ProviderModelView[] = []
   for (const id of ids) {
+    if (isRetiredModel(id)) continue
     const key = compactModelId(id)
     if (key === '' || seen.has(key)) continue
     seen.add(key)

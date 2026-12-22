@@ -176,8 +176,8 @@ describe('模型家族候选构建（resolveModelCandidates）', () => {
   it('视频固定只走 threevideo，配置链与家族直连商都不参与', () => {
     // 项目约定：视频生成强制 Threevideo，禁止 OpenArt 及其他直连服务商回退。
     expect(resolveModelCandidates('video', 'minimax-h3', 'threevideo', allKeys)).toEqual(['threevideo'])
-    expect(resolveModelCandidates('video', 'wan2.7-t2v', 'threevideo', allKeys)).toEqual(['threevideo'])
-    expect(resolveModelCandidates('video', 'wan2.7-t2v', 'wanx', allKeys)).toEqual(['threevideo'])
+    expect(resolveModelCandidates('video', 'wan2.2-i2v-plus', 'threevideo', allKeys)).toEqual(['threevideo'])
+    expect(resolveModelCandidates('video', 'wan2.2-i2v-plus', 'wanx', allKeys)).toEqual(['threevideo'])
     expect(resolveModelCandidates('video', 'doubao-seedance-1-0-pro-250428', 'minimax', allKeys)).toEqual(['threevideo'])
     // 图片仍保留家族候选逻辑，不受视频锁定影响。
     expect(resolveModelCandidates('image', 'minimax-image-01', 'wanx', allKeys)).toEqual(['wanx', 'minimax', 'threevideo'])
@@ -202,7 +202,7 @@ describe('模型家族候选构建（resolveModelCandidates）', () => {
     // 只有 threevideo 有 key：minimax 模型的家族直连商（无 key）被过滤
     expect(resolveModelCandidates('video', 'minimax-h3', 'threevideo', keysOf('threevideo'))).toEqual(['threevideo'])
     // 视频锁定 threevideo：即使只有 wanx 有 key，也没有可用的视频候选
-    expect(resolveModelCandidates('video', 'wan2.7-t2v', 'wanx', keysOf('wanx'))).toEqual([])
+    expect(resolveModelCandidates('video', 'wan2.2-i2v-plus', 'wanx', keysOf('wanx'))).toEqual([])
   })
 
   it('自定义模型无家族命中：仅配置链 + 聚合器兜底', () => {

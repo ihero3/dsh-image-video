@@ -27,15 +27,28 @@ const { adapters, media, watermark, preflight } = vi.hoisted(() => ({
   watermark: { applyImageWatermark: vi.fn() },
   preflight: { resolveImagePreflight: vi.fn(), formatPreflightNote: vi.fn() },
 }))
-vi.mock('../src/providers/threevideo.ts', () => ({ threevideoAdapter: adapters.threevideo }))
-vi.mock('../src/providers/wanx.ts', () => ({ wanxAdapter: adapters.wanx }))
-vi.mock('../src/providers/minimax.ts', () => ({ minimaxAdapter: adapters.minimax }))
-vi.mock('../src/providers/seedance.ts', () => ({ seedanceAdapter: adapters.seedance }))
+vi.mock('../src/providers/threevideo.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/threevideo.ts')>(),
+  threevideoAdapter: adapters.threevideo,
+}))
+vi.mock('../src/providers/wanx.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/wanx.ts')>(),
+  wanxAdapter: adapters.wanx,
+}))
+vi.mock('../src/providers/minimax.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/minimax.ts')>(),
+  minimaxAdapter: adapters.minimax,
+}))
+vi.mock('../src/providers/seedance.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/providers/seedance.ts')>(),
+  seedanceAdapter: adapters.seedance,
+}))
 vi.mock('../src/media.ts', async (importOriginal) => ({ ...await importOriginal<typeof import('../src/media.ts')>(), ...media }))
 vi.mock('../src/watermark.ts', () => watermark)
 vi.mock('../src/image-preflight.ts', () => preflight)
 
 import { createGenerateImageTool } from '../src/tools/generate-image.ts'
+import { GenerationError } from '../src/http-client.ts'
 import type { NormalizedConfig } from '../src/config.ts'
 import type { TaskManager } from '../src/task-manager.ts'
 import type { RuntimeDefaultsStore } from '../src/runtime-defaults.ts'
@@ -174,6 +187,25 @@ describe('generate_image 参数与编排', () => {
     const rendered = tool.output.render({}, value) as Array<{ type: string }>
     expect(rendered.some(b => b.type === 'image')).toBe(true)
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/img.png' })
+  })
+
+  it('默认图片模型额度不足时自动切到同服务商备选模型，并在 notes 告知', async () => {
+    reset()
+    const { tool, execWithAgent } = harness()
+    adapters.threevideo.submitImage
+      .mockRejectedValueOnce(new GenerationError('quota', '额度不足（HTTP 402）：余额不足', false, 402))
+      .mockResolvedValueOnce({ taskId: '', async: false, mediaType: 'image', mediaUrl: 'https://cdn/img.png', model: 'minimax-image-01' })
+    const value = await tool.execute({ prompt: '一只猫' }, execWithAgent) as Record<string, unknown>
+    expect(adapters.threevideo.submitImage).toHaveBeenCalledTimes(2)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].model).toBeUndefined()
+    expect(adapters.threevideo.submitImage.mock.calls[1]![0].model).toBe('minimax-image-01')
+    expect(value.model).toBe('minimax-image-01')
+    expect(value.submitAttempts).toBe(1)
+    const joined = (value.notes as string[]).join(' ')
+    expect(joined).toContain('模型自动切换')
+    expect(joined).toContain('qwen-image-3.0')
+    expect(joined).toContain('minimax-image-01')
+    expect(joined).toContain('调用参数指定 model')
   })
 
   it('生图统一走提示词辅助 skill：未显式选择时由管道默认兜底，输出回报实际 skill', async () => {

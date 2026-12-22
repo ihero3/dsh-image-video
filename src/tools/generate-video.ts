@@ -13,7 +13,9 @@ import type { ApiKeyResolver, NormalizedConfig, Provider } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
 import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
-import { isModelNotAcceptedError } from '../http-client.ts'
+import { builtinVideoModel } from '../media/builtin-models.ts'
+import { isRetiredModel } from '../media/model-catalog.ts'
+import { canTryNextModel, fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
 import type { TaskManager } from '../task-manager.ts'
 import { wanxAdapter } from '../providers/wanx.ts'
 import { seedanceAdapter } from '../providers/seedance.ts'
@@ -68,8 +70,9 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '视频生成固定通过 Threevideo 提交（项目约定，禁止切换到 OpenArt 或其他直连服务商），'
       + '不使用任何其他服务商回退。'
       + '模型取值：调用参数 model > 配置 defaultVideoModel > 多关键帧自动路由 > 服务商内置默认模型（threevideo 默认 happywan）。'
+      + '若当前模型被上游明确拒绝或额度 / 余额不足（4xx 且未创建任务），会自动切换同一服务商下能力兼容的其它模型，并在结果 notes 说明实际模型与可换用的模型；也可显式传 model 指定其它模型。'
       + '不要自行编写脚本或直接调用服务商 API。'
-      + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，wan 系模型不支持自定义时长时会在结果 notes 注明。`
+      + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，命中不支持自定义时长的模型时会在结果 notes 注明。`
       + '生成完成后视频保存到本地 outputs/ 目录。'
       + '提示词辅助 skill：生成视频时默认加载 video-prompt-assist，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
       + '可通过 promptSkill 参数显式指定其它 skill（不叠加默认 skill）。'
@@ -268,6 +271,15 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         || (hasRefVideo ? REFERENCE_VIDEO_CAPABLE_MODELS[0] : config.defaultVideoModel)
         || undefined
 
+      // 已下线模型不再提供：显式指定直接报错；旧的默认配置值视为失效，回落到
+      // 服务商内置默认（界面 defaultModels 同样会忽略它，见 builtin-models.ts）。
+      if (model !== undefined && isRetiredModel(model)) {
+        if (typedArgs.model !== undefined && typedArgs.model.trim() !== '') {
+          throw new Error(`模型「${model}」已下线、不再提供，请改用其它视频模型，或留空使用默认模型。`)
+        }
+        model = undefined
+      }
+
       // 参考素材能力校验：参考视频与多关键帧要求不同，分别响亮报错，不静默失败。
       if (hasRefVideo) {
         if (model && !REFERENCE_VIDEO_CAPABLE_MODELS.includes(model)) {
@@ -336,29 +348,46 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const finalPrompt = settings === undefined || /(^|\n)Generation Settings\s*(\n|$)/u.test(composedPrompt)
         ? composedPrompt
         : `${composedPrompt.trim()}\n\n${settings}`
-      const videoParams: VideoGenParams = {
-        prompt: finalPrompt,
+      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio。
+      const videoAspectRatio = hasRefVideo
+        ? (typedArgs.aspectRatio || 'adaptive')
+        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
+      /** 换模型重试时，Generation Settings 里的 Model 同步改成实际要用的模型。 */
+      const promptForModel = (attemptModel: string | undefined): string => {
+        if (attemptModel === model) return finalPrompt
+        const attemptComposed = composeVideoPrompt({ prompt: basePrompt, continuation })
+        if (promptParameters === undefined) return attemptComposed
+        const attemptSettings = formatGenerationSettings({
+          ...promptParameters,
+          ...(attemptModel === undefined ? { model: undefined } : { model: attemptModel }),
+        })
+        return /(^|\n)Generation Settings\s*(\n|$)/u.test(attemptComposed)
+          ? attemptComposed
+          : `${attemptComposed.trim()}\n\n${attemptSettings}`
+      }
+      const buildVideoParams = (attemptModel: string | undefined): VideoGenParams => ({
+        prompt: promptForModel(attemptModel),
         duration,
-        model,
-        // 文档承诺「留空使用 16:9」在此落地：MiniMax 等上游纯文生场景要求显式 ratio；
-        // 参考视频按官方建议用 adaptive 保持原片宽高比；多关键帧构图由素材决定，不传 ratio
-        aspectRatio: hasRefVideo
-          ? (typedArgs.aspectRatio || 'adaptive')
-          : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9'),
+        model: attemptModel,
+        aspectRatio: videoAspectRatio,
         // media 存在时 image 忽略（适配器以 media 为准）
         image: hasMedia ? undefined : imageRef,
         media: mediaRef,
         resolution: typedArgs.resolution,
-      }
+      })
 
-      // 按候选序提交：仅在「模型不被该服务商接受」类提交错误时回退下一候选
-      // （鉴权/配额/网络/超时立即响亮失败，不掩盖配置错误；拿到 taskId 之后的
-      // 任何失败一律不回退，绝不重复生成、双重扣费）。回退链写入 notes 透明告知。
+      // 按候选序提交：模型不被接受或上游明确额度不足（4xx，未创建任务）时，
+      // 先在同一服务商内换能力兼容的备选模型，再换下一个候选服务商（视频固定
+      // threevideo，实际只在同一服务商内换模型）。鉴权/网络/超时、以及任何
+      // 「提交状态未知」的失败一律立即结束，绝不重复生成、双重扣费。
+      // 切换链写入 notes 透明告知用户「已自动改用哪个模型、还能选哪些模型」。
       let provider: Provider | undefined
       let adapter: ProviderAdapter | undefined
       let httpOpts: HttpOpts | undefined
       let submitResult: SubmitResult | undefined
+      let submittedModel: string | undefined
       const fallbackNotes: string[] = []
+      const triedModels: string[] = []
       let lastError: unknown
       for (const candidate of candidates) {
         const creds = await resolveProviderCredentials(config, candidate, resolveApiKey)
@@ -370,28 +399,61 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           retryTimes: config.retryTimes,
           signal: exec.signal,
         }
-        try {
-          submitResult = await candidateAdapter.submitVideo(videoParams, candidateOpts)
-          provider = candidate
-          adapter = candidateAdapter
-          httpOpts = candidateOpts
-          break
-        } catch (err) {
-          if (!isModelNotAcceptedError(err)) throw err
-          lastError = err
-          fallbackNotes.push(`${candidate} 不接受该模型（${err instanceof Error ? err.message.slice(0, 120) : String(err)}）`)
+        const initialModel = model ?? builtinVideoModel(candidate, hasFirstFrame)
+        const fallbackModels = fallbackModelCandidates({
+          kind: 'video',
+          provider: candidate,
+          tried: initialModel,
+          hasReferenceVideo: hasRefVideo,
+          hasMedia,
+          hasImage: !hasMedia && imageRef !== undefined,
+          aspectRatio: videoAspectRatio,
+          resolution: typedArgs.resolution,
+          duration,
+        })
+        const modelsToTry: Array<string | undefined> = [model, ...fallbackModels]
+        for (let index = 0; index < modelsToTry.length; index += 1) {
+          const attemptModel = modelsToTry[index]
+          const attemptLabel = attemptModel ?? initialModel ?? '服务商默认模型'
+          if (!triedModels.includes(attemptLabel)) triedModels.push(attemptLabel)
+          try {
+            const attemptResult = await candidateAdapter.submitVideo(buildVideoParams(attemptModel), candidateOpts)
+            submitResult = attemptResult
+            provider = candidate
+            adapter = candidateAdapter
+            httpOpts = candidateOpts
+            submittedModel = attemptModel
+            break
+          } catch (err) {
+            lastError = err
+            if (!canTryNextModel(err)) throw err
+            const nextModel = modelsToTry[index + 1]
+            const nextLabel = nextModel === undefined ? '其它服务商' : nextModel
+            fallbackNotes.push(
+              `${attemptLabel} ${fallbackReasonLabel(err)}（${fallbackErrorSummary(err)}），`
+              + (nextModel === undefined ? '已尝试完可用备选模型' : `切换 ${nextLabel} 重试`),
+            )
+          }
         }
+        if (submitResult !== undefined) break
       }
       if (!submitResult || !provider || !adapter || !httpOpts) {
+        if (lastError instanceof Error && triedModels.length > 1) {
+          const original = lastError.message
+          throw new Error(
+            `${original}；已依次尝试模型：${triedModels.join('、')}。`
+            + '可改用其它可用模型（调用参数指定 model，或修改默认视频模型 defaultVideoModel），或检查账户余额 / 额度',
+          )
+        }
         throw lastError instanceof Error ? lastError : new Error(`视频提交失败：所有候选服务商均不接受模型 ${model ?? '（服务商默认）'}`)
       }
       if (!submitResult.taskId) {
         throw new Error('视频任务提交失败：未返回 task_id')
       }
 
-      // 透明告知 notes：wan 系 duration 丢弃 + 候选回退链（无降级时为空数组，不输出）
+      // 透明告知 notes：模型能力导致的 duration 丢弃 + 候选回退链（无降级时为空数组，不输出）
       // 实际模型以适配器回报为准（含服务商内置默认兜底），避免用配置推断模型。
-      const actualModel = submitResult.model ?? model ?? ''
+      const actualModel = submitResult.model ?? submittedModel ?? model ?? ''
       const notes: string[] = []
       if (continuation) notes.push('续写：基于参考视频继续生成，保持人物/场景/镜头/画风一致（时长 -1 = 沿用原片时长）')
       if (hasRefVideo) {
@@ -408,7 +470,24 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         notes.push(`当前模型 ${actualModel || '（服务商内置默认）'} 不支持自定义时长，已忽略 duration=${duration} 秒，实际时长由上游模型默认决定`)
       }
       if (fallbackNotes.length > 0) {
-        notes.push(`模型自动路由回退：${fallbackNotes.join('；')}；最终由 ${provider} 提交`)
+        const triedKeys = new Set(triedModels.map(item => item.toLowerCase()))
+        const alternatives = fallbackModelCandidates({
+          kind: 'video',
+          provider,
+          tried: actualModel,
+          hasReferenceVideo: hasRefVideo,
+          hasMedia,
+          hasImage: !hasMedia && imageRef !== undefined,
+          aspectRatio: videoAspectRatio,
+          resolution: typedArgs.resolution,
+          duration,
+        }).filter(model => !triedKeys.has(model.toLowerCase())).slice(0, 4)
+        notes.push(
+          `模型自动切换（原模型额度不足或不可用）：${fallbackNotes.join('；')}；`
+          + `本次实际使用 ${actualModel || '（服务商内置默认）'}。`
+          + (alternatives.length > 0 ? `其它可用模型：${alternatives.join('、')}；` : '')
+          + '可在调用参数指定 model 或修改默认视频模型来使用其它模型',
+        )
       }
 
       // 后台轮询直到完成——轮询过程不产生中间输出，仅最终结果返回模型
@@ -496,6 +575,6 @@ interface GenerateVideoOutput {
   comparePath?: string
   /** 对比片拼接方向：原片竖屏左右并排、原片横屏上下堆叠。 */
   compareLayout?: CompareLayout
-  /** 透明告知：模型能力导致的参数降级说明（如 wan 系模型丢弃自定义时长）；无降级时缺省。 */
+  /** 透明告知：模型能力导致的参数降级说明（如模型丢弃自定义时长）；无降级时缺省。 */
   notes?: string[]
 }
