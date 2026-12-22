@@ -5,6 +5,13 @@
 - **改法**：新增 `promptSkillLabel(name, t)`，按 slug 取中英文本地化功能名（`promptSkillExpand` / `promptSkillOptimize` / `promptSkillVisualize` / `promptSkillVideoAssist`），非内置技能原样返回；快速创建两处与工作流共用的 `PromptSkillPicker` 都改用它显示。`option.value` 仍是 slug，透传给宿主的契约不变。默认项文案里的英文名也一并本地化。
 - **验证**：`client-quick-skill` 5/5（新增中英界面显示功能名与 value 仍为 slug 的用例）、`client-i18n` + `workflow-canvas.client` 50/50、`typecheck` 通过；`tsdown` + `check:bundle` 通过（按实测抬总产物基线到 raw 2_075_000 / gzip 485_000）。
 
+## 修复：中文界面另两处内部枚举直显英文（2026-12-22）
+
+- 承接上一条做了全局排查，又找到两处同类：字幕位置下拉的 `top`/`middle`/`bottom` 硬编码英文（同组 `bottom-safe` 却已本地化，属遗漏），分镜版本下拉把 `image`/`video` 直接显示。
+- 改法：新增 `subtitlePositionLabel` / `shotTakeKindLabel` 按枚举取本地化展示名，`option.value` 仍是内部枚举（top / image 等），文档值与宿主契约不变。服务商 id、模型 id、分辨率、服务端返回的 imageStyles 是数据驱动的技术标识，保留原文；字幕预设/场景内外日夜/速度曲线/转场/画布节点库已本地化，不动。
+- `PipelinePlanPanel` 的 `MODES` 也直显英文 slug，但该组件只在测试里 import、生产未挂载，属死代码，不在界面露馅，未改。
+- 验证：`client-enum-labels` 6/6（含渲染点接线守卫，防改回裸枚举）、`typecheck` 通过；`tsdown` + `check:bundle` 通过（总产物 2_478_149 / 578_669，仍在既有基线内，本轮不抬）。
+
 ## 修复：深度逆向在 deepseek-flash 下「模型没有返回提示词结果」（2026-12-21）
 
 - **现场证据**：`outputs/rea-video/1797843391113-______-mxx22n4k-vy7w/` 里 `report.md` / `report.html` / 52 个镜头与 `VIDEO.md` 都已生成，说明视频下载和 rea-video CLI 取证成功；失败点在文本模型返回空正文，不是 URL/ffmpeg/CLI。

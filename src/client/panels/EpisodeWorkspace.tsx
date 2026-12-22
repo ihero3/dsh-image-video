@@ -17,7 +17,7 @@ import { bytesToBase64 } from '../script-import-shared.ts'
 import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
 import type { WorkflowRecord } from '../../workbench/workflow.ts'
-import type { WorkbenchLocaleKey } from '../locales.ts'
+import { shotTakeKindLabel, type WorkbenchLocaleKey } from '../locales.ts'
 import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
@@ -2310,7 +2310,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                           }}
                         >
                           {shot.takes.map((item, takeIndex) => (
-                            <option key={item.id} value={item.id}>{takeIndex + 1} · {item.kind}</option>
+                            <option key={item.id} value={item.id}>{takeIndex + 1} · {shotTakeKindLabel(item.kind, t)}</option>
                           ))}
                         </select>
                       </label>

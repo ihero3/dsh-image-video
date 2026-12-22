@@ -359,6 +359,9 @@ export type WorkbenchLocaleKey =
   | 'ffmpegRecheck'
   | 'ffmpegOk'
   | 'stylePosition'
+  | 'stylePositionTop'
+  | 'stylePositionMiddle'
+  | 'stylePositionBottom'
   | 'stylePositionBottomSafe'
   | 'styleColor'
   | 'styleFontSize'
@@ -1024,6 +1027,8 @@ export type WorkbenchLocaleKey =
   | 'shotName'
   | 'shotGenerateImage'
   | 'shotTakeLabel'
+  | 'shotTakeImage'
+  | 'shotTakeVideo'
   | 'shotGenerateVideo'
   | 'shotGenerating'
   | 'shotQueuePosition'
@@ -2208,6 +2213,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: 'Re-check ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: 'Position',
+  stylePositionTop: 'Top',
+  stylePositionMiddle: 'Middle',
+  stylePositionBottom: 'Bottom',
   stylePositionBottomSafe: 'Bottom safe area',
   styleColor: 'Color',
   styleFontSize: 'Size',
@@ -2880,6 +2888,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotName: 'Shot {n}',
   shotGenerateImage: 'Generate image',
   shotTakeLabel: 'Take',
+  shotTakeImage: 'Image',
+  shotTakeVideo: 'Video',
   shotGenerateVideo: 'Generate video',
   shotGenerating: 'Generating…',
   shotQueuePosition: 'Queued #{n}',
@@ -4044,6 +4054,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   ffmpegRecheck: '重新检查 ffmpeg',
   ffmpegOk: 'ffmpeg',
   stylePosition: '位置',
+  stylePositionTop: '顶部',
+  stylePositionMiddle: '居中',
+  stylePositionBottom: '底部',
   stylePositionBottomSafe: '底部安全区（竖屏）',
   styleColor: '颜色',
   styleFontSize: '字号',
@@ -4715,6 +4728,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotName: '镜头 {n}',
   shotGenerateImage: '生成图片',
   shotTakeLabel: '版本',
+  shotTakeImage: '图片',
+  shotTakeVideo: '视频',
   shotGenerateVideo: '生成视频',
   shotGenerating: '生成中…',
   shotQueuePosition: '排队 #{n}',
@@ -5196,4 +5211,22 @@ const BUILTIN_PROMPT_SKILL_LABELS: Readonly<Record<string, WorkbenchLocaleKey>> 
 export function promptSkillLabel(name: string, t: (key: WorkbenchLocaleKey) => string): string {
   const key = BUILTIN_PROMPT_SKILL_LABELS[name]
   return key === undefined ? name : t(key)
+}
+
+/** 字幕位置枚举的本地化展示名；`value` 仍是内部枚举。 */
+const SUBTITLE_POSITION_LABELS: Readonly<Record<string, WorkbenchLocaleKey>> = {
+  top: 'stylePositionTop',
+  middle: 'stylePositionMiddle',
+  bottom: 'stylePositionBottom',
+  'bottom-safe': 'stylePositionBottomSafe',
+}
+
+export function subtitlePositionLabel(position: string, t: (key: WorkbenchLocaleKey) => string): string {
+  const key = SUBTITLE_POSITION_LABELS[position]
+  return key === undefined ? position : t(key)
+}
+
+/** 分镜版本的生成类型（内部是 image / video）的本地化展示名。 */
+export function shotTakeKindLabel(kind: string, t: (key: WorkbenchLocaleKey) => string): string {
+  return kind === 'image' ? t('shotTakeImage') : kind === 'video' ? t('shotTakeVideo') : kind
 }

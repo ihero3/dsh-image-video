@@ -87,7 +87,7 @@ import {
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
 import type { ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
-import { en, zh, promptSkillLabel, type WorkbenchLocaleKey } from './locales.ts'
+import { en, zh, promptSkillLabel, subtitlePositionLabel, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
@@ -7872,10 +7872,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                         clips: current.clips.map(item => (item.id === inspClip.id ? { ...item, style: { ...item.style, position } } : item)),
                                       }))
                                     }}>
-                                    <option value="top">top</option>
-                                    <option value="middle">middle</option>
-                                    <option value="bottom">bottom</option>
-                                    <option value="bottom-safe">{t('stylePositionBottomSafe')}</option>
+                                    {(['top', 'middle', 'bottom', 'bottom-safe'] as const).map(position => (
+                                      <option key={position} value={position}>{subtitlePositionLabel(position, t)}</option>
+                                    ))}
                                   </select>
                                 </label>
                                 <SubtitleStylePresets
