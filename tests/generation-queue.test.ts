@@ -3,6 +3,7 @@ import {
   DEFAULT_GENERATION_LIMIT,
   MAX_GENERATION_LIMIT,
   cancelAllTasks,
+  cancelQueuedTasks,
   cancelTask,
   createGenerationQueue,
   enqueueTask,
@@ -133,6 +134,22 @@ describe('生成队列（P2-1）', () => {
     queue = cancelAllTasks(queue)
     expect(summarizeQueue(queue)).toEqual({ queued: 0, running: 0, succeeded: 1, failed: 0, cancelled: 2, total: 3 })
     expect(isQueueIdle(queue)).toBe(true)
+  })
+
+  it('只取消排队中（F5）：在跑的不动，结果照常登记而不是被丢弃', () => {
+    let queue = createGenerationQueue(2)
+    for (const id of ['a', 'b', 'c', 'd']) queue = enqueueTask(queue, item(id)).queue
+    queue = runTo(queue, ['a', 'b']) // a/b 在跑，c/d 排队
+    queue = cancelQueuedTasks(queue)
+    expect(taskById(queue, 'a')?.status).toBe('running')
+    expect(taskById(queue, 'b')?.status).toBe('running')
+    expect(taskById(queue, 'c')?.status).toBe('cancelled')
+    expect(taskById(queue, 'd')?.status).toBe('cancelled')
+    // 关键：在飞任务的结果不再被 cancel 丢弃（同步 RPC 已计费，图必须留下来）
+    const settled = finishTask(queue, 'a', { ok: true })
+    expect(taskById(settled, 'a')?.status).toBe('succeeded')
+    // 取消排队中后队列仍忙（还有 a/b 在跑），不会被误判为空闲
+    expect(isQueueIdle(queue)).toBe(false)
   })
 
   it('汇总与空闲判断：还有排队或在跑就不算结束', () => {

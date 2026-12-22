@@ -1452,6 +1452,36 @@ describe('生成队列（P2-1）', () => {
       .toContain(en.segmentQueueRetry.replace('{n}', '1'))
   })
 
+  it('F5：在跑时「取消排队中」只停未发出的，已发出的结果照常登记', async () => {
+    const { host, view } = await renderWorkspace({
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2), shot('shot-3', 3)])],
+    })
+    const gate = gateGenerate(host)
+    fireEvent.click(view.container.querySelector('[data-segment-generate-all-images="seg-1"]') as HTMLElement)
+    await waitFor(() => { expect(gate.started).toHaveLength(2) })
+
+    // running 时按钮改文案为「取消排队中（1）」，title 明示在飞任务无法中断
+    const cancel = view.container.querySelector('[data-segment-queue-cancel="seg-1"]') as HTMLElement
+    expect(cancel.textContent).toContain(en.segmentQueueCancelQueued.replace('{n}', '1'))
+    expect(cancel.getAttribute('title')).toContain(en.segmentQueueCancelQueuedHint.replace('{n}', '2'))
+
+    fireEvent.click(cancel)
+    // 第三镜（排队）被取消，不会发出
+    await waitFor(() => {
+      const queued = view.container.querySelector('[data-shot-generate-image="shot-3"]') as HTMLElement
+      expect(queued.getAttribute('data-shot-generate-state')).toBe('cancelled')
+    })
+    // 在飞的两条不被取消：放行后结果照常登记（图不会被丢弃）
+    await gate.release()
+    await gate.release()
+    await waitFor(() => { expect(gate.started).toEqual(['shot-1', 'shot-2']) })
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(
+        en.segmentGenerateAllImagesDone.replace('{done}', '2').replace('{total}', '3'),
+      )
+    })
+  })
+
   it('单条失败只报该镜，失败的任务可重试且计数按累计口径', async () => {
     const { host, view } = await renderWorkspace({
       storyboards: [storyboard('seg-1', [shot('shot-1', 1), shot('shot-2', 2)])],

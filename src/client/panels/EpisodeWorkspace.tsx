@@ -643,6 +643,8 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const [outlineWarnings, setOutlineWarnings] = useState<readonly string[]>([])
   const [outlineBusy, setOutlineBusy] = useState(false)
   const [outlineCount, setOutlineCount] = useState('')
+  /** 「建议集数」在飞：与「生成并建集」分开，互不阻塞彼此的 busy 文案。 */
+  const [outlineSuggesting, setOutlineSuggesting] = useState(false)
   /** 节奏体检结果：null = 还没跑过；纯规则、零模型。 */
   const [rhythmReport, setRhythmReport] = useState<RhythmReport | null>(null)
   const [rhythmBusy, setRhythmBusy] = useState(false)
@@ -855,6 +857,38 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     onNotice(t('episodeOutlineNoModel'), 'error')
     onNeedAuth?.()
     return undefined
+  }
+
+  /**
+   * 建议集数（`F2`）：按当前剧本 / 创意让文本模型估集 / 段 / 镜数量，只回填界面，不落库。
+   * 集数写进上方输入框（用户仍可手改），段 / 镜建议进提示；正文为空但有 brief 也能估。
+   */
+  const suggestCounts = (): void => {
+    const model = requireTextModel()
+    if (model === undefined) return
+    if (scriptDraft.trim() === '') {
+      onNotice(`${t('episodeOutlineFailed')}：${t('episodeOutlineNoScript')}`, 'error')
+      return
+    }
+    setOutlineSuggesting(true)
+    void (async () => {
+      try {
+        const suggestion = await api.suggestEpisodeCounts({
+          script: scriptDraft,
+          provider: model.provider,
+          model: model.model,
+        })
+        setOutlineCount(String(suggestion.episodes))
+        onNotice(t('episodeOutlineSuggested')
+          .replace('{episodes}', String(suggestion.episodes))
+          .replace('{segments}', String(suggestion.segments))
+          .replace('{shots}', String(suggestion.shots)), 'info')
+      } catch (error) {
+        onNotice(`${t('episodeOutlineFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
+      } finally {
+        setOutlineSuggesting(false)
+      }
+    })()
   }
 
   /**
@@ -2066,9 +2100,18 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
                     type="button"
                     className="iv-btn iv-btn--sm iv-btn--ghost"
                     data-segment-queue-cancel={segment.id}
-                    onClick={() => { generationQueue.cancelAll(); setGeneratingAll(undefined) }}
+                    title={generationQueue.summary.running > 0
+                      ? t('segmentQueueCancelQueuedHint').replace('{n}', String(generationQueue.summary.running))
+                      : undefined}
+                    onClick={() => {
+                      generationQueue.cancelQueued()
+                      // 还有在飞的任务：留着 generatingAll，让收尾 effect 在真正 idle 时正常汇总。
+                      if (generationQueue.queue.tasks.every(task => task.status !== 'running')) setGeneratingAll(undefined)
+                    }}
                   >
-                    {t('segmentQueueCancel')}
+                    {generationQueue.summary.running > 0
+                      ? t('segmentQueueCancelQueued').replace('{n}', String(generationQueue.summary.queued))
+                      : t('segmentQueueCancel')}
                   </button>
                 )}
               {generationQueue.isIdle && generationQueue.summary.failed + generationQueue.summary.cancelled > 0
@@ -2871,9 +2914,19 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             />
             <button
               type="button"
+              className="iv-btn iv-btn--ghost iv-btn--sm"
+              data-episode-outline-suggest="true"
+              disabled={outlineBusy || outlineSuggesting || scriptDraft.trim() === ''}
+              title={t('episodeOutlineSuggest')}
+              onClick={() => { suggestCounts() }}
+            >
+              {outlineSuggesting ? t('episodeOutlineSuggesting') : t('episodeOutlineSuggest')}
+            </button>
+            <button
+              type="button"
               className="iv-btn iv-btn--sm"
               data-episode-outline-generate="true"
-              disabled={outlineBusy || scriptDraft.trim() === ''}
+              disabled={outlineBusy || outlineSuggesting || scriptDraft.trim() === ''}
               onClick={() => { generateOutline() }}
             >
               {outlineBusy ? t('episodeOutlineGenerating') : t('episodeOutlineGenerate')}

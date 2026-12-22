@@ -145,7 +145,7 @@ import {
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion,
   parseEpisodePlan, planEpisodesByRules, type EpisodePlanEpisode,
   type EpisodePlanRequest, type EpisodePlanShot, MAX_PLAN_EPISODES,
-  autoCountsForScript, buildEpisodeExpandPrompt, buildOutlinePrompt,
+  autoCountsForScript, buildOutlinePrompt,
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
   sliceScriptByOutline, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
@@ -1851,123 +1851,6 @@ async function outlineEpisodes(
     warnings.push(`分集表模型输出不可用（${messageOf(error)}），已按原文规则切分`)
     return { episodes: ruleOutline(), warnings, source: 'rules', ...skillFields }
   }
-}
-
-/**
- * 读步二的分集表行：标题 + 卡片；卡片必须能通过归一化（至少一句话梗概）。
- * @param payload - RPC 载荷。
- * @returns 分集表一行。
- * @throws {Error} 缺 `outline` 或卡片不合法时。
- */
-function readEpisodeOutlineItem(payload: unknown): EpisodeOutlineItem {
-  const raw = typeof payload === 'object' && payload !== null
-    ? (payload as Record<string, unknown>)['outline']
-    : undefined
-  if (typeof raw !== 'object' || raw === null) throw new Error('请先填写本集分集表（至少一句话梗概）')
-  const record = raw as Record<string, unknown>
-  const title = typeof record['title'] === 'string' ? record['title'].trim() : ''
-  let card
-  try {
-    card = normalizeEpisodeCard(record['card'])
-  } catch (error) {
-    throw new Error(`分集表不合法：${messageOf(error)}`)
-  }
-  if (card === undefined) throw new Error('请先填写本集分集表（至少一句话梗概）')
-  return { title, card }
-}
-
-/**
- * 步二：按已确认的分集表展开一集（正文 + 分段 + 分镜），落库。
- *
- * 必须选模型：展开是创作，规则兜底只会写出与分集表无关的流水账，所以这里不支持回落，
- * 模型不可用 / 输出不可用一律如实报错。卡片原样落库，顶层骨架从卡片回填。
- * @param deps - RPC 依赖（store / llm）。
- * @param payload - 载荷：projectId / episodeId / outline / script / 段镜数量 / 模型 / 技能。
- * @param signal - 取消信号，透传给模型调用。
- * @returns 落库后的集与提示。
- * @throws {Error} 缺剧集 id、分集表不合法、没选模型、模型不可用或输出不可解析时。
- */
-async function expandEpisode(
-  deps: WorkbenchRpcDeps,
-  payload: unknown,
-  signal?: AbortSignal,
-): Promise<{
-  episode: EpisodeRecord
-  warnings: readonly string[]
-  usedSkillIds?: readonly string[]
-  skillDigest?: string
-}> {
-  const projectId = optionalText(payload, 'projectId')
-  if (projectId === undefined) throw new Error('缺少剧集 id')
-  const outline = readEpisodeOutlineItem(payload)
-  const choice = optionalModelChoice(payload)
-  const llm = deps.llm
-  if (choice === undefined || llm === undefined) throw new Error('请先选择一个文本模型')
-  const warnings: string[] = []
-  const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
-  const roleCards = describeRoleCards(await deps.store.listResources(projectId))
-  const segments = optionalNumber(payload, 'segments')
-  const shots = optionalNumber(payload, 'shots')
-  const shotDurationSec = optionalNumber(payload, 'shotDurationSec')
-  // 单集目标时长：与生成剧本同一口径，只约束总时长，不改变手填的段 / 镜数量。
-  const episodeTargetSec = normalizeEpisodeTargetSec(optionalNumber(payload, 'episodeTargetSec'))
-  const request: EpisodePlanRequest = {
-    script: optionalText(payload, 'script') ?? '',
-    brief: '',
-    episodes: 1,
-    segments: segments ?? DEFAULT_PLAN_SEGMENTS,
-    shots: shots ?? DEFAULT_PLAN_SHOTS,
-    shotDurationSec: shotDurationSec ?? DEFAULT_PLAN_SHOT_SEC,
-    ...episodeTargetSec === undefined ? {} : { episodeTargetSec },
-    // 只有用户真的填了段 / 镜 / 时长才算手填；否则段数与时长的节奏交给模型。
-    manualOverride: segments !== undefined || shots !== undefined || shotDurationSec !== undefined,
-    minEpisodes: 1,
-  }
-  let parsed: EpisodePlanEpisode | undefined
-  try {
-    const prepared = await llm.prepareCall(
-      { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
-      signal,
-    )
-    const options: GenerateOptions = {
-      ...prepared.config,
-      messages: [createUserMessage({
-        content: [{ type: 'text', text: buildEpisodeExpandPrompt(outline, request, skillStack.prompt, roleCards) }],
-        source: { kind: 'user' },
-      })],
-      ...signal === undefined ? {} : { signal },
-    }
-    const assembler = new BlockAssembler()
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const raw = assembler.blocks()
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
-    ;[parsed] = parseEpisodePlan(raw, request)
-  } catch (error) {
-    // 展开不回落规则：宁可报错，也不把一集写成与分集表无关的流水账。
-    throw new Error(`本集展开失败：${messageOf(error)}`)
-  }
-  if (parsed === undefined) throw new Error('本集展开失败：模型没有返回这一集的内容')
-  warnTargetDeviation(parsed, episodeTargetSec, warnings, '本集')
-  const planItem: EpisodePlanEpisode = {
-    // 标题用用户确认过的分集表标题（空的才用模型标题），避免展开后与分集表对不上。
-    title: outline.title === '' ? parsed.title : outline.title,
-    script: parsed.script,
-    segments: parsed.segments,
-    card: outline.card,
-    hook: outline.card.hook,
-    conflict: outline.card.conflict,
-    payoff: outline.card.payoff,
-  }
-  const episodes = await materializeEpisodePlan(deps, payload, [planItem], skillStack)
-  const episode = episodes[0]
-  if (episode === undefined) throw new Error('本集展开失败：没有落库的集')
-  const skillFields = skillStack.skills.length === 0 ? {} : {
-    usedSkillIds: skillStack.skills.map(skill => skill.id),
-    ...skillStack.digest === undefined ? {} : { skillDigest: skillStack.digest },
-  }
-  return { episode, warnings, ...skillFields }
 }
 
 /**
@@ -3719,12 +3602,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 自动取数：按剧本内容让模型推荐集 / 段 / 镜三级数量，不落库。
     case 'episodes/suggestCounts':
       return await suggestEpisodeCounts(deps, payload, signal)
-    // 步一：剧本 / 一句话创意 → 分集表（标题 + 卡片），不落库，界面改完再逐集展开。
+    // 分集表：剧本 / 一句话创意 → 分集表（标题 + 卡片），界面据此直接建集（一步）。
     case 'episodes/outline':
       return await outlineEpisodes(deps, payload, signal)
-    // 步二：按分集表展开一集（正文 + 分段 + 分镜），落库；不回落规则。
-    case 'episodes/expand':
-      return await expandEpisode(deps, payload, signal)
     // 节奏体检：纯规则、零模型，只读 store。
     case 'episodes/rhythm-check':
       return await rhythmCheck(deps, payload)
@@ -4499,26 +4379,6 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           },
         },
         errors: deps.diagnostics?.snapshot() ?? { errors: [], errorCount: 0 },
-      }
-    }
-    // ---- `B-7` 资源闭环：从「参考图」到「重绘」的零花费计划（不调模型）-------------------
-    case 'resources/plan-redraw': {
-      const id = text(payload, 'resourceId')
-      const resource = await deps.store.findResource(id)
-      if (resource === undefined) throw new Error(`unknown resource: ${id}`)
-      const images = resource.assetPaths ?? (resource.assetPath === undefined ? [] : [resource.assetPath])
-      const prompt = (resource.note ?? '').trim() !== '' ? (resource.note as string).trim() : `${resource.name}（${resource.kind}）`
-      const warnings: string[] = []
-      if (images.length === 0) warnings.push('这个资源还没有参考图：先给它挂一张定妆照/参考图，重绘才有视觉锚点')
-      if ((resource.note ?? '').trim() === '') warnings.push('这个资源没有备注/提示词：已用「名称（类型）」兜底，建议补一句外观描述')
-      return {
-        resource,
-        prompt,
-        images,
-        referenceCount: images.length,
-        // 建议参数（界面可直接带进生成表单；不替用户决定模型）
-        suggestions: { aspectRatio: '3:4', count: Math.max(1, images.length) },
-        warnings,
       }
     }
     // 资源使用记录（`R-QCK-3`）

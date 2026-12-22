@@ -261,10 +261,6 @@ export function fakeApi(options: {
   const renderRequests: Array<{ timelineId: string; options?: Parameters<typeof api.renderTimeline>[2] }> = []
   /** `F-64`：`preflightTimeline` 收到的入参（断言「导出前检查」确实带了 qc）。 */
   const preflightRequests: Array<{ timelineId: string; qc?: boolean }> = []
-  /** `B-7`：`planResourceRedraw` 收到的入参（测试断言用）。 */
-  const redrawPayloads: Array<{ resourceId: string }> = []
-  /** `B-6`：`checkPrompt` 收到的入参（测试断言用）。 */
-  const riskPayloads: Array<{ text: string }> = []
   /** `B-18`：`composePipeline`/`runPipeline` 收到的入参（测试断言用）。 */
   const pipelinePayloads: Array<{ projectId: string; script: string; resourceIds?: readonly string[] }> = []
   /** `B-10`：提示词库（内存态，`savePrompt`/`removePrompt` 会改它）。 */
@@ -767,18 +763,6 @@ export function fakeApi(options: {
       if (found === undefined) throw new Error(`未知的集：${id}`)
       return found
     },
-    // 步二夹具：真实展开由宿主调模型完成，这里只把分集表卡片贴到目标集上。
-    expandEpisode: async input => {
-      const found = input.episodeId === undefined
-        ? undefined
-        : episodeRecords.find(episode => episode.id === input.episodeId)
-      const target = found ?? episodeRecords.find(episode => episode.projectId === input.projectId)
-      if (target === undefined) throw new Error('没有可展开的集')
-      const expanded: EpisodeRecord = { ...target, card: input.outline.card }
-      const index = episodeRecords.indexOf(target)
-      if (index >= 0) episodeRecords[index] = expanded
-      return { episode: expanded, warnings: [] }
-    },
     rhythmCheck: async () => ({
       findings: [],
       checkedEpisodes: 0,
@@ -1007,6 +991,8 @@ export function fakeApi(options: {
     },
     // 资产富化夹具：真实提取 / 建资源 / 补引用由宿主完成，这里只满足契约。
     enrichEpisodeAssets: async () => ({ resources: [], prompts: 0, linkedShots: 0, warnings: [] }),
+    // 建议集数夹具（F2）：按固定三级数量回，真实估算由宿主调模型完成。
+    suggestEpisodeCounts: async () => ({ episodes: 5, segments: 4, shots: 6 }),
     // 步一分集表夹具：按请求集数出几行标题 + 梗概（真实切分由宿主完成）。
     outlineEpisodes: async input => {
       const count = Math.max(1, Math.min(12, Math.round(input.episodes ?? 3)))
@@ -1906,18 +1892,6 @@ export function fakeApi(options: {
         videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
             }
     },
-    // `B-6`：提示词风控（测试替身）：含 'block' 判拦截，含 'warn' 判提醒，否则 ok。
-    checkPrompt: async text => {
-      calls.push('prompts/check')
-      riskPayloads.push({ text })
-      if (text.includes('block')) {
-        return { level: 'block', hits: [{ category: 'politics', term: 'x', severity: 'block', advice: 'remove blocked content' }], advice: ['remove blocked content'] }
-      }
-      if (text.includes('warn')) {
-        return { level: 'warn', hits: [{ category: 'copyright', term: 'y', severity: 'warn', advice: 'verify ownership' }], advice: ['verify ownership'] }
-      }
-      return { level: 'ok', hits: [], advice: [] }
-    },
     // `B-5`：多比例切片（测试替身）。短边不变：9:16=720×1280、1:1=720×720、4:3=960×720。
     renderRatioSlices: async input => {
       calls.push('timelines/render-ratios')
@@ -1941,17 +1915,6 @@ export function fakeApi(options: {
       const filtered = resources.filter(resource => resource.projectId === projectId && (kind === undefined || resource.kind === kind))
       const folders = Array.from(new Set(filtered.map(resource => resource.folder).filter((folder): folder is string => folder !== undefined && folder !== '')))
       return { resources: filtered, folders }
-    },
-    // `B-7`：零花费重绘计划（测试替身）。
-    planResourceRedraw: async resourceId => {
-      calls.push('resources/plan-redraw')
-      redrawPayloads.push({ resourceId })
-      const found = resources.find(resource => resource.id === resourceId)
-      return {
-        resource: found ?? { schemaVersion: 1, id: resourceId, projectId: 'prj-1', kind: 'role', name: 'r', createdAt: '', updatedAt: '' },
-        prompt: 'redraw prompt', images: [], referenceCount: 0,
-        suggestions: { aspectRatio: '1:1', count: 1 }, warnings: [],
-      }
     },
     // `P0-2`/`B-18`：一键流水线编排与起跑（测试替身）。记录入参（含手动挑的 resourceIds）。
     composePipeline: async input => {
@@ -1983,7 +1946,7 @@ export function fakeApi(options: {
   if ((options.initialCreateTab ?? 'image') !== 'app-default') {
     setWorkbenchField(api, 'createTab', options.initialCreateTab ?? 'image')
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, redrawPayloads, riskPayloads, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

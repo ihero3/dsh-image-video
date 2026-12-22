@@ -68,8 +68,10 @@ function queueApi(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
     })),
     startGenerationJob: vi.fn(async () => snapshot()),
     getGenerationJob: vi.fn(async () => snapshot()),
+    // 断点续跑：挂载会查一次进行中的 job；默认没有可续任务
+    listGenerationJobs: vi.fn(async () => []),
     // 取消按钮会通知宿主停后台 worker；假宿主也必须提供这个端点，否则点击取消会抛 TypeError
-    stopGenerationJob: vi.fn(async () => snapshot()),
+    stopGenerationJob: vi.fn(async jobId => ({ ...snapshot(), id: jobId, status: 'cancelled' as const })),
     runGenerationJobStep: vi.fn(async () => {
       const idx = statuses.findIndex(status => status === 'pending')
       if (idx >= 0) statuses[idx] = 'succeeded'
@@ -608,5 +610,74 @@ describe('PipelineCard · 只生成剧本', () => {
       expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
     }, { timeout: 5000 })
     expect(container.querySelector('[data-pipeline-error]')?.textContent ?? '').not.toContain('Failed to fetch')
+  })
+
+  it('挂载时把宿主仍在跑的批量任务接回进度（无需输入剧本），并继续轮询到完成', async () => {
+    // 刷新后：本地剧本空、用户没点生成，但宿主有一个进行中的 job 在后台跑。
+    const runningJob = () => ({
+      id: 'job-resume', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }],
+      items: [{ no: 1, status: 'pending' as const, attempts: 0 }],
+    })
+    const listGenerationJobs = vi.fn(async () => [runningJob()])
+    let done = false
+    const getGenerationJob = vi.fn(async () => done
+      ? { ...runningJob(), items: [{ no: 1, status: 'succeeded' as const, attempts: 1, episodeId: 'ep-1' }] }
+      : runningJob())
+    const runGenerationWorkerJob = vi.fn(async () => {
+      // 宿主 worker 幂等重启：模拟它把这一集跑完
+      done = true
+      return { started: true, jobId: 'job-resume' }
+    })
+    const api = queueApi({
+      listGenerationJobs: listGenerationJobs as never,
+      getGenerationJob: getGenerationJob as never,
+      runGenerationWorkerJob: runGenerationWorkerJob as never,
+    })
+    // 关键：不输入任何剧本，直接渲染
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    // 挂载即查 jobs/list，进度条出现，说明接回了后台任务
+    await waitFor(() => { expect(listGenerationJobs).toHaveBeenCalledWith('prj-1') })
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-batch-progress]')).not.toBeNull()
+    })
+    // 继续轮询到完成：宿主 worker 幂等重启后集跑完，界面显示批量完成回执
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+    }, { timeout: 5000 })
+    // 未因「剧本为空」报错（resume 分支跳过剧本检查）
+    expect(container.querySelector('[data-pipeline-error]')).toBeNull()
+  })
+
+  it('挂载时不接回已完成的 job（worker 已停，旧回执不弹），也不重复启动 worker', async () => {
+    const completedJob = {
+      id: 'job-old', projectId: 'prj-1', scriptHash: 'h', status: 'completed' as const,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }],
+      items: [{ no: 1, status: 'succeeded' as const, attempts: 1, episodeId: 'ep-1' }],
+    }
+    const runGenerationWorkerJob = vi.fn(async () => ({ started: true, jobId: 'job-old' }))
+    const api = queueApi({
+      listGenerationJobs: vi.fn(async () => [completedJob]) as never,
+      runGenerationWorkerJob: runGenerationWorkerJob as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    // 给恢复 effect 一点时间跑完（jobs/list resolve + 判定）
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-batch-progress]')).toBeNull()
+      expect(runGenerationWorkerJob).not.toHaveBeenCalled()
+    })
+  })
+
+  it('挂载时 jobs/list 报错静默降级，不打扰用户（列表刷新仍能看到已落库的集）', async () => {
+    const api = queueApi({
+      listGenerationJobs: vi.fn(async () => { throw new Error('Failed to fetch') }) as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-error]')).toBeNull()
+      expect(container.querySelector('[data-pipeline-batch-progress]')).toBeNull()
+    })
   })
 })

@@ -1,10 +1,9 @@
 /**
- * 资源库闭环（`B-7`）：扁平分类（folder）+ 参考图→提示词→重绘 的零花费计划。
+ * 资源库闭环（`B-7`）：扁平分类（folder）。
  *
  * 断言：
  * 1. 分类可建/可改/可清/可过滤，且**旧数据（无 folder）自动归为未分类**；
- * 2. 旧版本数据文件（v≠当前 schema）整份留证后以空工作台重开，不做字段猜测式迁移；
- * 3. `resources/plan-redraw` 只做计划：不调模型、缺参考图/缺备注都如实提醒。
+ * 2. 旧版本数据文件（v≠当前 schema）整份留证后以空工作台重开，不做字段猜测式迁移。
  */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -90,40 +89,5 @@ describe('旧版本数据文件', () => {
     expect(await store.listProjects()).toEqual([])
     expect(await readFile(join(directory, 'workbench.json.legacy-v4'), 'utf8')).toContain('旧项目')
     expect(WORKBENCH_SCHEMA_VERSION).toBe(1)
-  })
-})
-
-describe('resources/plan-redraw（零花费计划）', () => {
-  it('返回提示词/参考图/建议，并如实提醒缺失', async () => {
-    const { call, store, project } = await harness()
-    const withRefs = await store.createResource({
-      projectId: project.id, kind: 'role', name: '林夏', note: '短发，米色风衣，冷静',
-      assetPaths: ['/tmp/ref-1.png', '/tmp/ref-2.png'],
-    })
-    const planed = await call('resources/plan-redraw', { resourceId: withRefs.id }, new AbortController().signal, {} as never)
-    expect(planed.ok).toBe(true)
-    if (!planed.ok) return
-    const value = planed.value as { prompt: string; images: string[]; referenceCount: number; warnings: string[] }
-    expect(value.prompt).toBe('短发，米色风衣，冷静')
-    expect(value.images).toHaveLength(2)
-    expect(value.referenceCount).toBe(2)
-    expect(value.warnings).toEqual([])
-
-    const bare = await store.createResource({ projectId: project.id, kind: 'scene', name: '雨夜街头' })
-    const barePlan = await call('resources/plan-redraw', { resourceId: bare.id }, new AbortController().signal, {} as never)
-    expect(barePlan.ok).toBe(true)
-    if (!barePlan.ok) return
-    const bareValue = barePlan.value as { prompt: string; images: string[]; warnings: string[] }
-    expect(bareValue.prompt).toContain('雨夜街头')
-    expect(bareValue.images).toEqual([])
-    expect(bareValue.warnings.join('\n')).toContain('参考图')
-    expect(bareValue.warnings.join('\n')).toContain('备注')
-  })
-
-  it('未知资源报错', async () => {
-    const { call } = await harness()
-    const result = await call('resources/plan-redraw', { resourceId: 'res-x' }, new AbortController().signal, {} as never)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error.message).toContain('unknown resource')
   })
 })

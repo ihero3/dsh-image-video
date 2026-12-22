@@ -388,6 +388,42 @@ export function PipelineCard(props: PipelineCardProps) {
   }
 
   /**
+   * 断点续跑：刷新 / 重开页面后把宿主仍在后台跑的批量任务接回进度。
+   *
+   * 宿主 worker 是秒回 ack 的异步循环（切 tab / 关页面也不中断），但刷新后前端不知道
+   * 有这条 job——看不到进度、没有停止 / 重试入口。这里挂载时用 `jobs/list` 找回进行中的
+   * job，复用 `runBatchScript` 的 resume 分支（幂等重启 worker + 轮询 + 收尾），不重复生成。
+   *
+   * 只在首次挂载恢复一次：切项目来回维持现状（旧轮询继续后台跑，不 abort 宿主任务），
+   * 避免 abort 旧轮询闪「已取消」提示。已收敛成 completed 的 job 不接回——worker 已停，
+   * 旧回执不该再弹出来。
+   */
+  const runBatchScriptRef = useRef(runBatchScript)
+  runBatchScriptRef.current = runBatchScript
+  const restoredOnMount = useRef(false)
+  useEffect(() => {
+    if (restoredOnMount.current || projectId === undefined || projectId === '') return
+    let stale = false
+    void (async () => {
+      try {
+        const jobs = await api.listGenerationJobs(projectId)
+        if (stale) return
+        const active = jobs.find(job =>
+          job.status === 'running'
+          && job.items.some(item => item.status === 'pending' || item.status === 'running'))
+        if (active === undefined || stale) return
+        // 用户已经在这场里点了生成（自己那次会接管），别抢。
+        if (generateAbort.current !== undefined) return
+        restoredOnMount.current = true
+        await runBatchScriptRef.current(active.id)
+      } catch {
+        // 恢复失败只当没有可续任务：列表刷新仍能看到已落库的集，不打扰用户。
+      }
+    })()
+    return () => { stale = true }
+  }, [api, projectId])
+
+  /**
    * 生成设置常驻展开；摘要里数量带括号：自动时写「（自动）」，手填时写「（6）」。
    * 自动模式不回显推算出来的数字——那只是执行时的估算，不是用户选的档位。
    */

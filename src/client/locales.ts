@@ -716,12 +716,16 @@ export type WorkbenchLocaleKey =
   | 'episodeOutlineTitle'
   | 'episodeOutlineHint'
   | 'episodeOutlineCount'
+  | 'episodeOutlineSuggest'
+  | 'episodeOutlineSuggesting'
+  | 'episodeOutlineSuggested'
   | 'episodeOutlineGenerate'
   | 'episodeOutlineGenerating'
   | 'episodeOutlineGenerated'
   | 'episodeOutlineEmptyRows'
   | 'episodeOutlineFailed'
   | 'episodeOutlineNoModel'
+  | 'episodeOutlineNoScript'
   | 'rhythmTitle'
   | 'rhythmRun'
   | 'rhythmRunning'
@@ -1022,6 +1026,8 @@ export type WorkbenchLocaleKey =
   | 'shotQueueCancelHint'
   | 'segmentQueueStatus'
   | 'segmentQueueCancel'
+  | 'segmentQueueCancelQueued'
+  | 'segmentQueueCancelQueuedHint'
   | 'segmentQueueRetry'
   | 'segmentQueueProviders'
   | 'segmentQueueStalling'
@@ -1611,13 +1617,6 @@ export type WorkbenchLocaleKey =
   | 'resourceFolderAll'
   | 'resourceFolderUncategorized'
   | 'resourceFolderNone'
-  | 'redrawPlanRun'
-  | 'redrawPlanPromptLabel'
-  | 'redrawPlanRefs'
-  | 'redrawPlanSuggestions'
-  | 'redrawPlanWarnings'
-  | 'redrawPlanToForm'
-  | 'redrawPlanApplied'
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   | 'pipelineManualPick'
   // ---- 剧本生成：四个分区共享输入 + 角色提取 / 角色卡片 ----
@@ -2562,6 +2561,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   episodeOutlineTitle: 'Outline',
   episodeOutlineHint: 'Turn the script or a one-line idea into an outline and create the episodes in one go (title + card). They show up in the episode dropdown right away; write each episode afterward.',
   episodeOutlineCount: 'Episodes (blank = auto)',
+  episodeOutlineSuggest: 'Suggest count',
+  episodeOutlineSuggesting: 'Suggesting…',
+  episodeOutlineSuggested: 'Suggested: {episodes} episode(s), {segments} segments each, {shots} shots each — edit the count above before generating',
   episodeOutlineGenerate: 'Generate & create',
   episodeOutlineGenerating: 'Generating…',
   episodeOutlineGenerated: 'Created {n} episode(s) from the outline — switch in the dropdown above',
@@ -2569,6 +2571,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   episodeOutlineFailed: 'Outline step failed',
   episodeOutlineNoModel: 'Pick a text model first',
+  episodeOutlineNoScript: 'Write the script first — the count is estimated from it',
   rhythmTitle: 'Rhythm check',
   rhythmRun: 'Run rhythm check',
   rhythmRunning: 'Checking…',
@@ -2875,6 +2878,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotQueueCancelHint: 'Click to drop this queued task (already-sent requests keep running)',
   segmentQueueStatus: 'Running {running} · queued {queued} · done {done}/{total}',
   segmentQueueCancel: 'Cancel all',
+  segmentQueueCancelQueued: 'Cancel queued ({n})',
+  segmentQueueCancelQueuedHint: '{n} already generating — submitted requests cannot be stopped and will still be billed',
   segmentQueueRetry: 'Retry {n} failed',
   segmentQueueProviders: 'Served by {list}',
   segmentQueueStalling: 'Last {n} runs failed in a row — check the provider (quota / rate limit / network) before retrying.',
@@ -3351,13 +3356,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resourceFolderAll: 'All',
   resourceFolderUncategorized: 'Uncategorized',
   resourceFolderNone: 'No folder',
-  redrawPlanRun: 'Plan redraw',
-  redrawPlanPromptLabel: 'Suggested prompt',
-  redrawPlanRefs: 'Reference images',
-  redrawPlanSuggestions: 'Suggestions',
-  redrawPlanWarnings: 'Warnings',
-  redrawPlanToForm: 'Send to compose',
-  redrawPlanApplied: 'Applied to compose form.',
 
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   pipelineManualPick: 'Materials',
@@ -3547,13 +3545,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resourceFolderAll: '全部',
   resourceFolderUncategorized: '未分类',
   resourceFolderNone: '无分类',
-  redrawPlanRun: '生成重绘计划',
-  redrawPlanPromptLabel: '建议提示词',
-  redrawPlanRefs: '参考图',
-  redrawPlanSuggestions: '建议',
-  redrawPlanWarnings: '提醒',
-  redrawPlanToForm: '填入融合表单',
-  redrawPlanApplied: '已填入融合表单。',
 
   // ---- B-18 物料手动挑选 + 匹配回显 ----
   pipelineManualPick: '指定物料',
@@ -4402,12 +4393,16 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   episodeOutlineTitle: '分集表',
   episodeOutlineHint: '把剧本或一句创意变成分集表，一次建好对应各集（标题 + 梗概等卡片），建完就出现在顶部下拉框，可逐集继续写正文。',
   episodeOutlineCount: '集数（留空按剧情自动）',
+  episodeOutlineSuggest: '建议集数',
+  episodeOutlineSuggesting: '估算中…',
+  episodeOutlineSuggested: '建议 {episodes} 集、每集 {segments} 段、每段 {shots} 镜——生成前可手改上方集数',
   episodeOutlineGenerate: '生成并建集',
   episodeOutlineGenerating: '生成中…',
   episodeOutlineGenerated: '已按分集表建好 {n} 集，可在顶部下拉框切换',
   episodeOutlineEmptyRows: '分集表没有可用行，未建集',
   episodeOutlineFailed: '分集表操作失败',
   episodeOutlineNoModel: '请先选择一个文本模型',
+  episodeOutlineNoScript: '请先写剧本——集数按剧本内容估算',
   rhythmTitle: '节奏体检',
   rhythmRun: '跑节奏体检',
   rhythmRunning: '体检中…',
@@ -4714,6 +4709,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotQueueCancelHint: '点击取消这条排队任务（已发出的请求仍会跑完）',
   segmentQueueStatus: '在跑 {running} · 排队 {queued} · 完成 {done}/{total}',
   segmentQueueCancel: '全部取消',
+  segmentQueueCancelQueued: '取消排队中（{n}）',
+  segmentQueueCancelQueuedHint: '已有 {n} 条在生成——已发出的请求无法中断，仍会完成并计费',
   segmentQueueRetry: '重试失败 {n} 条',
   segmentQueueProviders: '本批由 {list} 跑',
   segmentQueueStalling: '已连续失败 {n} 条：先核对服务商额度 / 限流 / 网络，再点重试。',

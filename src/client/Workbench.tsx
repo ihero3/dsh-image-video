@@ -5633,16 +5633,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           <label className="iv-qc-field-label" htmlFor="iv-quick-prompt">{t('generatePromptLabel')}</label>
                           <div className="iv-qc-field-actions">
                             <span className="iv-qc-field-hint">{t('quickGenShortcut')}</span>
-                            <button
-                              type="button"
-                              className="iv-btn iv-btn--ghost iv-btn--sm"
-                              data-generate-prompt-save-library="true"
-                              title={t('generatePromptAddLibrary')}
-                              disabled={imageJob !== undefined || generateImagePrompt.trim() === '' || activeId === undefined}
-                              onClick={() => { addPromptToLibrary(generateImagePrompt) }}
+                            {/* disabled 按钮不触发原生 hover，原因挂外层包装才弹得出；可按原因给不同文案 */}
+                            <span
+                              className="iv-tip-wrap"
+                              data-generate-prompt-save-wrap="true"
+                              title={imageJob !== undefined
+                                ? t('generating')
+                                : activeId === undefined
+                                  ? t('generateBlockNoEpisode')
+                                  : generateImagePrompt.trim() === ''
+                                    ? t('generateBlockNoPrompt')
+                                    : t('generatePromptAddLibrary')}
                             >
-                              {t('generatePromptAddLibrary')}
-                            </button>
+                              <button
+                                type="button"
+                                className="iv-btn iv-btn--ghost iv-btn--sm"
+                                data-generate-prompt-save-library="true"
+                                disabled={imageJob !== undefined || generateImagePrompt.trim() === '' || activeId === undefined}
+                                onClick={() => { addPromptToLibrary(generateImagePrompt) }}
+                              >
+                                {t('generatePromptAddLibrary')}
+                              </button>
+                            </span>
                           </div>
                         </div>
                         <textarea

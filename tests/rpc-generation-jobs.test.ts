@@ -94,6 +94,33 @@ describe('批量生成任务端点', () => {
     expect(stopped.job.status).toBe('cancelled')
   })
 
+  it('jobs/list 按项目列出任务（最新在后），跨项目隔离，且反映 stop 后的状态', async () => {
+    const { call, store } = await harness()
+    const projectA = await store.createProject('列表项目 A')
+    const projectB = await store.createProject('列表项目 B')
+    const first = await call<{ job: { id: string } }>('jobs/start', { projectId: projectA.id, script: SCRIPT })
+    const second = await call<{ job: { id: string } }>('jobs/start', {
+      projectId: projectA.id, script: SCRIPT + '\n补充情节。',
+    })
+    await call('jobs/start', { projectId: projectB.id, script: SCRIPT })
+
+    const listA = await call<{ jobs: readonly { id: string; status: string }[] }>(
+      'jobs/list', { projectId: projectA.id },
+    )
+    // 只列本项目，且最新在后（断点续跑取最后一条进行中的即可）
+    expect(listA.jobs.map(job => job.id)).toEqual([first.job.id, second.job.id])
+    const listB = await call<{ jobs: readonly { id: string }[] }>('jobs/list', { projectId: projectB.id })
+    expect(listB.jobs).toHaveLength(1)
+    expect(listB.jobs[0]!.id).not.toBe(first.job.id)
+
+    // stop 之后 list 读到的是 cancelled，前端据此不会把已停任务接回
+    await call('jobs/stop', { jobId: second.job.id })
+    const afterStop = await call<{ jobs: readonly { id: string; status: string }[] }>(
+      'jobs/list', { projectId: projectA.id },
+    )
+    expect(afterStop.jobs.find(job => job.id === second.job.id)?.status).toBe('cancelled')
+  })
+
   it('少于两集标记时明确报错，并给出可操作的 AI 分集提示', async () => {
     const { call, project } = await harness()
     await expect(call('jobs/start', {

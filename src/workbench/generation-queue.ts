@@ -200,6 +200,21 @@ export function cancelAllTasks(queue: GenerationQueue): GenerationQueue {
 }
 
 /**
+ * 只取消还**没发出**的 `queued` 任务，`running` 一律不动（`F5`）。
+ *
+ * 为什么不全取消：图片生成走同步 RPC，`run()` 阻塞期间宿主已经开始计费，客户端拿不到
+ * 可中断的 taskId；把 `running` 标成 `cancelled` 只会让结果回来时被 `finishTask` 丢掉，
+ * 造成「界面说已取消、钱照扣、图还丢了」的三重假象。排队中的请求还没发出，取消它们
+ * 是真的不花钱——所以只做这部分，在飞的如实让它跑完并登记产物。
+ */
+export function cancelQueuedTasks(queue: GenerationQueue): GenerationQueue {
+  return {
+    ...queue,
+    tasks: queue.tasks.map(task => task.status === 'queued' ? { ...task, status: 'cancelled' } : task),
+  }
+}
+
+/**
  * 重试：失败/取消的任务回到队列，沿用原 `seq` 所以排在尚未开始的任务前面。
  * 上一次的失败原因与 provider 结论一起清掉——它们不属于这一次尝试。
  */

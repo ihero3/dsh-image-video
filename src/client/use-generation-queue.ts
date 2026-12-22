@@ -8,7 +8,7 @@
  */
 import { useCallback, useRef, useState } from 'react'
 import {
-  cancelAllTasks, cancelTask, createGenerationQueue, enqueueTask, finishTask, isQueueIdle,
+  cancelAllTasks, cancelQueuedTasks, cancelTask, createGenerationQueue, enqueueTask, finishTask, isQueueIdle,
   nextRunnableTasks, queuePositions, resetQueue, retryFailedTasks, retryTask, startTask,
   summarizeQueue,
 } from '../workbench/generation-queue.ts'
@@ -43,6 +43,8 @@ export interface GenerationQueueController {
   readonly submit: (items: readonly GenerationQueueItem[]) => readonly string[]
   readonly cancel: (id: string) => void
   readonly cancelAll: () => void
+  /** 只取消还没发出的排队任务；在飞的不动（`F5`：同步 RPC 无法中断，别制造假象）。 */
+  readonly cancelQueued: () => void
   readonly retry: (id: string) => void
   readonly retryFailed: () => void
   /** 清空任务表（新一轮批量开始前调用，避免上一轮的成功/失败计数串进来）。 */
@@ -139,6 +141,10 @@ export function useGenerationQueue(options: {
     apply(cancelAllTasks(queueRef.current))
   }, [apply])
 
+  const cancelQueued = useCallback((): void => {
+    apply(cancelQueuedTasks(queueRef.current))
+  }, [apply])
+
   const retry = useCallback((id: string): void => {
     apply(retryTask(queueRef.current, id))
     pumpRef.current()
@@ -161,6 +167,7 @@ export function useGenerationQueue(options: {
     submit,
     cancel,
     cancelAll,
+    cancelQueued,
     retry,
     retryFailed,
     reset,

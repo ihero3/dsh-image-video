@@ -552,23 +552,6 @@ export interface ModelCardView {
   readonly unregistered?: boolean
 }
 
-/** 提示词风险报告（`B-6`，`prompts/check`）。 */
-export interface PromptRiskView {
-  readonly level: 'ok' | 'warn' | 'block'
-  readonly hits: ReadonlyArray<{ readonly category: string; readonly term: string; readonly severity: 'warn' | 'block'; readonly advice: string }>
-  readonly advice: readonly string[]
-}
-
-/** 资源重绘计划（`B-7`，`resources/plan-redraw`；零花费，不调模型）。 */
-export interface ResourceRedrawPlan {
-  readonly resource: ResourceRecord
-  readonly prompt: string
-  readonly images: readonly string[]
-  readonly referenceCount: number
-  readonly suggestions: { readonly aspectRatio: string; readonly count: number }
-  readonly warnings: readonly string[]
-}
-
 /** 多比例切片的一条结果（`B-5`，`timelines/render-ratios`）：比例与实导尺寸。 */
 export interface RatioSlice {
   readonly ratio: string
@@ -895,36 +878,6 @@ export interface OutlineEpisodesResult {
   readonly skillDigest?: string
 }
 
-/** 步二：按已确认的分集表展开一集（写正文 + 分段 + 分镜，落库）。 */
-export interface ExpandEpisodeInput {
-  readonly projectId: string
-  /** 目标集；缺省由宿主新建一集。 */
-  readonly episodeId?: string
-  /** 已确认的分集表一行（标题 + 卡片，`logline` 必填）。 */
-  readonly outline: EpisodeOutlineItem
-  /** 本集原稿（可选）：有就按它整理，不另起炉灶。 */
-  readonly script?: string
-  readonly segments?: number
-  readonly shots?: number
-  readonly shotDurationSec?: number
-  /** 单集目标时长（秒）：与生成剧本同一口径，约束本集合计镜头时长。 */
-  readonly episodeTargetSec?: number
-  readonly imageModel?: string
-  readonly videoModel?: string
-  readonly provider?: string
-  readonly model?: string
-  readonly skillId?: string
-  readonly skillIds?: readonly string[]
-}
-
-/** 步二结果：落库后的集与提示。 */
-export interface ExpandEpisodeResult {
-  readonly episode: EpisodeRecord
-  readonly warnings: readonly string[]
-  readonly usedSkillIds?: readonly string[]
-  readonly skillDigest?: string
-}
-
 /** 节奏体检入参：`episodeId` 缺省检查整个项目。 */
 export interface RhythmCheckInput {
   readonly projectId: string
@@ -1227,8 +1180,6 @@ export interface WorkbenchApi {
   /** 资源 + 分类清单（`B-7`）：界面做分类侧栏时用；`folder` 过滤空=未分类。 */
   listResourcesWithFolders: (projectId: string, kind?: ResourceKind, folder?: string) =>
     Promise<{ readonly resources: readonly ResourceRecord[]; readonly folders: readonly string[] }>
-  /** 从参考图生成重绘计划（`B-7`，零花费）：不调模型，只给提示词/参考图/建议与提醒。 */
-  planResourceRedraw: (resourceId: string) => Promise<ResourceRedrawPlan>
   /** Create a resource inside a project. */
   createResource: (input: {
     projectId: string
@@ -1328,10 +1279,8 @@ export interface WorkbenchApi {
   enrichEpisodeAssets: (input: EnrichEpisodeAssetsInput, signal?: AbortSignal) => Promise<EnrichEpisodeAssetsResult>
   /** 自动取数：让文本模型按剧本推荐集 / 每集段 / 每段分镜数（不落库）。 */
   suggestEpisodeCounts: (input: SuggestEpisodeCountsInput) => Promise<EpisodeCountSuggestion>
-  /** 步一：剧本 / 一句话创意 → 分集表（标题 + 卡片，不落库）。 */
+  /** 分集表：剧本 / 一句话创意 → 分集表（标题 + 卡片，不落库；界面据此直接建集）。 */
   outlineEpisodes: (input: OutlineEpisodesInput) => Promise<OutlineEpisodesResult>
-  /** 步二：按分集表展开一集（写正文 + 分段 + 分镜，落库）。 */
-  expandEpisode: (input: ExpandEpisodeInput) => Promise<ExpandEpisodeResult>
   /** 节奏体检：纯规则、零模型；`episodeId` 缺省检查整个项目。 */
   rhythmCheck: (input: RhythmCheckInput) => Promise<RhythmReport>
   /** 从剧本提取实体（角色 / 场景 / 道具·服装）：只返回候选，入库逐条走 `createResource`。 */
@@ -1482,8 +1431,6 @@ export interface WorkbenchApi {
   modelsCatalog: (options?: { readonly refresh?: boolean }) => Promise<ModelCatalogView>
   /** 默认值编辑器的白名单：编辑弹层打开时现取，避免只靠 health 那一次快照。 */
   defaultsOptions: () => Promise<WorkbenchOptions>
-  /** 提示词风险校验（`B-6`）：`block` 不要提交，`warn` 可提交但要把提醒展示给用户。 */
-  checkPrompt: (text: string) => Promise<PromptRiskView>
   /** 多比例切片（`B-5`）：一条成片按多种画幅各导出一次（只编码，不重新生成）。 */
   renderRatioSlices: (input: {
     readonly timelineId: string
@@ -1991,10 +1938,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         ...kind === undefined ? {} : { kind },
         ...folder === undefined || folder === '' ? {} : { folder },
       }),
-    planResourceRedraw: resourceId => call<ResourceRedrawPlan>('resources/plan-redraw', { resourceId }),
     modelsCatalog: async options => call<ModelCatalogView>('models/catalog', options?.refresh === true ? { refresh: true } : {}),
     defaultsOptions: async () => (await call<{ options: WorkbenchOptions }>('defaults/options')).options,
-    checkPrompt: async text => (await call<{ report: PromptRiskView }>('prompts/check', { text })).report,
     renderRatioSlices: input => call<{
       slices: Array<{ ratio: string; width: number; height: number }>
       jobs: RenderJob[]
@@ -2055,7 +2000,6 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       call<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
     suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
     outlineEpisodes: input => call<OutlineEpisodesResult>('episodes/outline', { ...input }),
-    expandEpisode: input => call<ExpandEpisodeResult>('episodes/expand', { ...input }),
     rhythmCheck: input => call<RhythmReport>('episodes/rhythm-check', { ...input }),
     extractEntities: input => call<ExtractEntitiesResult>('entities/extract', { ...input }),
     listStoryboards: async episodeId =>

@@ -11,6 +11,7 @@ import { Workbench } from '../src/client/Workbench.tsx'
 import type { PromptRecord } from '../src/client/api.ts'
 import type { EpisodeRecord } from '../src/workbench/episodes.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -106,6 +107,25 @@ describe('提示词库面板', () => {
     }))
     await waitFor(() => { expect(host.prompts).toHaveLength(0) })
     await waitFor(() => { expect(rowIds(view)).toEqual([]) })
+  })
+
+  it('save-to-library button explains why it is disabled (disabled buttons cannot show their own title)', async () => {
+    const { view } = renderLibrary()
+    await waitFor(() => { expect(view.container.querySelector('[data-generate-prompt-save-library="true"]')).toBeTruthy() })
+
+    const wrap = view.container.querySelector('[data-generate-prompt-save-wrap="true"]') as HTMLElement
+    const btn = view.container.querySelector('[data-generate-prompt-save-library="true"]') as HTMLButtonElement
+    // 空提示词：按钮禁用，原因挂在包装层上（按钮自身无 title，hover 弹不出）
+    expect(btn.disabled).toBe(true)
+    expect(btn.title).toBe('')
+    expect(wrap.title).toBe(en.generateBlockNoPrompt)
+
+    // 填入提示词后解锁，包装层 title 回到功能说明
+    fireEvent.change(view.container.querySelector('[data-generate-prompt="true"]') as HTMLTextAreaElement, {
+      target: { value: 'a quiet courtyard' },
+    })
+    await waitFor(() => { expect(btn.disabled).toBe(false) })
+    expect(wrap.title).toBe(en.generatePromptAddLibrary)
   })
 
   it('sends a chosen prompt to the generation box', async () => {
