@@ -87,7 +87,7 @@ import {
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
 import type { ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
-import { en, zh, type WorkbenchLocaleKey } from './locales.ts'
+import { en, zh, promptSkillLabel, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
@@ -5689,7 +5689,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           <option value="">{t('quickSkillDefault')}</option>
                           {promptSkills.filter(skill => skill.mediaMode === 'image').map(skill => (
                             <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
-                              {skill.name}
+                              {promptSkillLabel(skill.name, t)}
                             </option>
                           ))}
                           {directorSkills.map(skill => (
@@ -5909,7 +5909,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           <option value="">{t('quickVideoSkillDefault')}</option>
                           {promptSkills.filter(skill => skill.mediaMode === 'video').map(skill => (
                             <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
-                              {skill.name}
+                              {promptSkillLabel(skill.name, t)}
                             </option>
                           ))}
                           {directorSkills.map(skill => (

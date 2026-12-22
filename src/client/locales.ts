@@ -878,6 +878,10 @@ export type WorkbenchLocaleKey =
   | 'quickSkillNone'
   | 'quickSkillDefault'
   | 'quickVideoSkillDefault'
+  | 'promptSkillExpand'
+  | 'promptSkillOptimize'
+  | 'promptSkillVisualize'
+  | 'promptSkillVideoAssist'
   | 'generateRewriteFailed'
   | 'generateRewriteEmpty'
   | 'generateRewriting'
@@ -2722,8 +2726,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: 'Skill',
   quickSkillNone: 'None (use prompt as is)',
-  quickSkillDefault: 'Default skill (Prompt-expand)',
-  quickVideoSkillDefault: 'Default skill (video-prompt-assist)',
+  quickSkillDefault: 'Default skill (Prompt expansion)',
+  quickVideoSkillDefault: 'Default skill (Video prompt assist)',
+  promptSkillExpand: 'Prompt expansion',
+  promptSkillOptimize: 'Prompt optimization',
+  promptSkillVisualize: 'Visual description',
+  promptSkillVideoAssist: 'Video prompt assist',
   generateRewriteFailed: 'Skill rewrite failed',
   generateRewriteEmpty: 'The rewritten prompt is empty',
   generateRewriting: 'Rewriting...',
@@ -4553,8 +4561,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: '技能选择',
   quickSkillNone: '不使用（直接生成）',
-  quickSkillDefault: '默认技能（Prompt-expand）',
-  quickVideoSkillDefault: '默认技能（video-prompt-assist）',
+  quickSkillDefault: '默认技能（提示词扩写）',
+  quickVideoSkillDefault: '默认技能（视频提示词助手）',
+  promptSkillExpand: '提示词扩写',
+  promptSkillOptimize: '提示词优化',
+  promptSkillVisualize: '画面化描述',
+  promptSkillVideoAssist: '视频提示词助手',
   generateRewriteFailed: '技能改写失败',
   generateRewriteEmpty: '改写后的提示词为空',
   generateRewriting: '改写中…',
@@ -5167,4 +5179,21 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: '已复制到剪贴板',
   shotCopyFailed: '剪贴板不可用',
   shotTableActions: '操作',
+}
+
+/**
+ * 内置提示词辅助 skill 的 `name` 是英文 slug（提示词文案在 `description` 里）。
+ * 下拉原本直接渲染 `name`，中文界面因此显示英文。这里按 slug 取本地化功能名；
+ * 技能库里的制作/云端 skill 的 `name` 本就是用户命名的展示名，原样返回。
+ */
+const BUILTIN_PROMPT_SKILL_LABELS: Readonly<Record<string, WorkbenchLocaleKey>> = {
+  'prompt-expand': 'promptSkillExpand',
+  'prompt-optimize': 'promptSkillOptimize',
+  'prompt-visualize': 'promptSkillVisualize',
+  'video-prompt-assist': 'promptSkillVideoAssist',
+}
+
+export function promptSkillLabel(name: string, t: (key: WorkbenchLocaleKey) => string): string {
+  const key = BUILTIN_PROMPT_SKILL_LABELS[name]
+  return key === undefined ? name : t(key)
 }

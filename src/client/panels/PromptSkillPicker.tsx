@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import type { PromptSkillOption, WorkbenchApi } from '../api.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
-import type { WorkbenchLocaleKey } from '../locales.ts'
+import { promptSkillLabel, type WorkbenchLocaleKey } from '../locales.ts'
 
 interface PromptSkillPickerProps {
   readonly api: WorkbenchApi
@@ -71,7 +71,7 @@ export function PromptSkillPicker({ api, t, value, onChange, disabled = false, m
       <option value="">{t(mediaMode === 'video' ? 'quickVideoSkillDefault' : 'quickSkillDefault')}</option>
       {promptSkills.map(skill => (
         <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
-          {skill.name}
+          {promptSkillLabel(skill.name, t)}
         </option>
       ))}
       {librarySkills.map(skill => (

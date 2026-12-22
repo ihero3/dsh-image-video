@@ -1,3 +1,10 @@
+## 修复：中文界面下提示词技能下拉显示英文 slug（2026-12-22）
+
+- **用户反馈**：中文环境下，快速创建和工作流的「技能选择」下拉里生图 / 生视频的内置提示词技能显示 `prompt-expand` / `video-prompt-assist` 等英文。
+- **根因**：四个内置提示词技能的 `name` 是英文 slug（中文功能名只写在 `description` 里，当 title 提示），下拉直接渲染 `skill.name`；技能库里的制作技能 `name` 是用户命名，本就正常。
+- **改法**：新增 `promptSkillLabel(name, t)`，按 slug 取中英文本地化功能名（`promptSkillExpand` / `promptSkillOptimize` / `promptSkillVisualize` / `promptSkillVideoAssist`），非内置技能原样返回；快速创建两处与工作流共用的 `PromptSkillPicker` 都改用它显示。`option.value` 仍是 slug，透传给宿主的契约不变。默认项文案里的英文名也一并本地化。
+- **验证**：`client-quick-skill` 5/5（新增中英界面显示功能名与 value 仍为 slug 的用例）、`client-i18n` + `workflow-canvas.client` 50/50、`typecheck` 通过；`tsdown` + `check:bundle` 通过（按实测抬总产物基线到 raw 2_075_000 / gzip 485_000）。
+
 ## 修复：深度逆向在 deepseek-flash 下「模型没有返回提示词结果」（2026-12-21）
 
 - **现场证据**：`outputs/rea-video/1797843391113-______-mxx22n4k-vy7w/` 里 `report.md` / `report.html` / 52 个镜头与 `VIDEO.md` 都已生成，说明视频下载和 rea-video CLI 取证成功；失败点在文本模型返回空正文，不是 URL/ffmpeg/CLI。

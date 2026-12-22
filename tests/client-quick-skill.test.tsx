@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { en } from '../src/client/locales.ts'
+import { en, promptSkillLabel, zh } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, openCreateTab, render } from './client-fake-api.ts'
 import type { SkillRecord } from '../src/workbench/skills.ts'
 
@@ -35,6 +35,54 @@ function renderQuick(skills: readonly SkillRecord[]) {
 const IMAGE_OPTIONS = ['', 'prompt-expand', 'prompt-optimize', 'prompt-visualize', 'dir-a']
 
 describe('quick create skill selection', () => {
+  it('内置提示词技能展示本地化功能名，slug 保留为 value；技能库技能沿用原名', () => {
+    const enT = (key: keyof typeof en) => en[key]
+    const zhT = (key: keyof typeof zh) => zh[key]
+    // 中文界面读功能名，不再暴露英文 slug
+    expect(promptSkillLabel('prompt-expand', zhT)).toBe(zh.promptSkillExpand)
+    expect(promptSkillLabel('prompt-optimize', zhT)).toBe(zh.promptSkillOptimize)
+    expect(promptSkillLabel('prompt-visualize', zhT)).toBe(zh.promptSkillVisualize)
+    expect(promptSkillLabel('video-prompt-assist', zhT)).toBe(zh.promptSkillVideoAssist)
+    // 英文界面同样读功能名
+    expect(promptSkillLabel('prompt-expand', enT)).toBe(en.promptSkillExpand)
+    // 技能库技能的用户命名原样保留（含中文名或未登记 slug 的自定义技能）
+    expect(promptSkillLabel('电影感技能', zhT)).toBe('电影感技能')
+    expect(promptSkillLabel('custom-skill', zhT)).toBe('custom-skill')
+  })
+
+  it('中文界面下生图/生视频的下拉显示功能名而非英文 slug', async () => {
+    const host = fakeApi({ skills: [] })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '技能项目',
+      createdAt: STAMP, updatedAt: STAMP,
+    })
+    const props = clientProps({ api: host.api })
+    const zhT = (key: keyof typeof zh) => zh[key]
+    const view = render(<Workbench {...props} t={zhT} />)
+
+    const imageSelect = await waitFor(() => {
+      const select = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
+      expect([...select.options].map(option => option.value)).toEqual(IMAGE_OPTIONS.slice(0, 4))
+      return select
+    })
+    expect([...imageSelect.options].map(option => option.textContent)).toEqual([
+      zh.quickSkillDefault, zh.promptSkillExpand, zh.promptSkillOptimize, zh.promptSkillVisualize,
+    ])
+    // value 仍是 slug，透传宿主的契约不变
+    fireEvent.change(imageSelect, { target: { value: 'prompt-optimize' } })
+    expect(imageSelect.value).toBe('prompt-optimize')
+
+    await openCreateTab(view, 'video')
+    const videoSelect = await waitFor(() => {
+      const select = view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
+      expect([...select.options].map(option => option.value)).toEqual(['', 'video-prompt-assist'])
+      return select
+    })
+    expect([...videoSelect.options].map(option => option.textContent)).toEqual([
+      zh.quickVideoSkillDefault, zh.promptSkillVideoAssist,
+    ])
+  })
+
   it('生图列出提示词辅助 skill 与启用中的制作技能，并把显式选择透传给宿主', async () => {
     const { host, view } = renderQuick([
       skill('dir-a', '电影感技能'),

@@ -176,7 +176,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
 // 「音频设置」开关 + 空轨居中虚线提示 + 一组中英文案）落在懒加载 chunk，实测总产物
 // 2_467_833 / 576_106，对上一条预算 raw 占 99.8%、gzip 超 106 B。没有新增依赖，
 // 入口 39_210 B 未变，属可解释的界面增量；按既有「实测 + 约 1% 余量」口径抬基线。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_060_000, gzip: 481_000 })
+// 2026-12-22 抬总产物基线（raw 2_060_000 → 2_075_000，gzip 481_000 → 485_000）：
+// 12-20 之后合流的断链体检 F1–F5 / N1–N3、深度逆向空正文报错细化，与本轮内置提示词技能
+// 本地化（四个功能名中英文案 + 下拉映射）叠加后实测 2_477_605 / 578_377，对上一条预算
+// 超 raw 5_605 B / gzip 1_177 B。没有新增依赖，入口 38_989 B 未变，增长全在懒加载
+// client.Workbench.js；按既有「实测 + 约 1% 余量」口径抬基线。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_075_000, gzip: 485_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
