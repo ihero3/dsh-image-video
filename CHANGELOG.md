@@ -1,3 +1,11 @@
+## 新增：工作台水印开关与自定义文字（2026-12-22）
+
+- 用户诉求：右下角 Threevideo 水印要能在工作台里点一下开关，且水印文字允许自定义。
+- 定位：水印此前只有 `cordis.patch.yml` 的静态配置开关（schema 9 项），工作台零入口；`R-CFG-2` 需求明明写了「水印…在工作台可见可改」，一直没落地。
+- 改法：把水印纳入既有 `runtimeDefaults`（与模型/尺寸/时长同一套「默认参数」体系），零新增 RPC 端点——`POST /image-video/defaults` 扩 `watermarkEnabled`（布尔）与 `watermarkText`（1-40 字）；工作台「当前生效参数」条新增水印组，编辑器里复选框 + 文字输入，保存时只下发真改动字段；`generate_image` 交付时经 `resolveEffectiveWatermark` 现取两字段覆盖 settings 的开关与文字，其余（位置/字号/透明度/柔光）仍来自持久配置。改动立即生效、重载回落 settings，不触发宿主重启。
+- 默认口径：`config.ts` schema 与 `cordis.patch.yml` 的 `watermark.enabled` 均改为 `false`；用户安装版 `~/.dsh/profiles/desktop/cordis.patch.yml` 同步补 image-video 覆盖（该 patch 按 id 替换整份 config，故写全量字段）。
+- 验证：`typecheck` 0 错；定向 `runtime-defaults` 57 例 + `client-watermark-defaults` 3 例 + `client-defaults-strip` 1 例 + `watermark` 13 例全过。按纪律未跑全量、未跑 tsdown/check:bundle（攒到发版）。
+
 ## 发版：1.1.7（2026-12-22）
 
 - 同步 `package.json` / `src/version.ts` 至 1.1.7，供宿主 CI 以明确 tag 打包，避免 exe 继续嵌入 1.1.5 旧插件。

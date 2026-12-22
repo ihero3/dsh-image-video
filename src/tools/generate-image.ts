@@ -33,6 +33,7 @@ import { applyImageWatermark } from '../watermark.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
 import { applyImageStyle, BUILT_IN_DEFAULTS, IMAGE_STYLE_OPTIONS, resolveModelCandidates } from '../runtime-defaults.ts'
+import type { WatermarkConfig } from '../config.ts'
 import {
   AsyncTransportUnavailableError,
   DEFAULT_RECOVERY_BUDGET,
@@ -76,6 +77,11 @@ export interface GenerateImageDeps {
   ctx: Context
   /** 运行时默认值存储：composer 热更新覆盖值优先于 settings 持久值。 */
   runtimeDefaults: RuntimeDefaultsStore
+  /**
+   * 最终水印配置解析器：宿主每次执行时从 runtimeDefaults + settings 现算。
+   * 缺省时回落到 config.watermark（兼容旧宿主/测试构造），保证水印行为不变。
+   */
+  watermarkConfig?: () => WatermarkConfig
   /** 已解析为绝对路径的 outputsDir（插件唯一解析点，见 index.apply）。 */
   outputsDir: string
   /** API Key 的凭证引用解析器（插件经 `ctx.credentials` 构造）。 */
@@ -157,7 +163,7 @@ async function resolveConversationImages(exec: ToolExecution, attachments: Attac
  * 工具参数：prompt（必填，找回模式除外）、image（单图）、images（多参考图）、size、model、recoverRequestId。
  */
 export function createGenerateImageTool(deps: GenerateImageDeps) {
-  const { config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey } = deps
+  const { config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, watermarkConfig } = deps
   /**
    * 异步传输能力探测缓存（按服务商）：某个服务商的异步端点被判为不可用后，
    * 在 TTL（10 分钟）内直接走同步，省掉每次调用一次的 404 往返；TTL 过后自动
@@ -292,7 +298,9 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         signal: exec.signal,
       })
     // 后处理在内存内完成：磁盘上只可能出现一份文件，且内容就是最终结果。
-    const watermark = await applyImageWatermark(media.data, media.contentType, config.watermark)
+    // 水印配置每次交付时现取：工作台改开关/文字后立即生效，无需重启宿主。
+    const watermarkSettings = watermarkConfig?.() ?? config.watermark
+    const watermark = await applyImageWatermark(media.data, media.contentType, watermarkSettings)
     if (watermark.note !== undefined) notes.push(watermark.note)
     const saved = await writeOutputFile(
       watermark.data,
@@ -301,7 +309,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       '.png',
       source.mediaUrl ?? '',
     )
-    const postprocess = watermark.applied ? [`品牌水印 ${config.watermark.text}（${config.watermark.position}）`] : []
+    const postprocess = watermark.applied ? [`品牌水印 ${watermarkSettings.text}（${watermarkSettings.position}）`] : []
     return { saved, postprocess }
   }
 

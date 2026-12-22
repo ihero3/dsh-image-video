@@ -190,8 +190,8 @@ export const Config: z<Config> = z.object({
   }).default({ script: '', python: 'python3', quality: '1080p' })
     .description('video-downloader Skill：提取提示词页的视频 URL 下载（只下载，不开 ASR/VLM）'),
   watermark: z.object({
-    enabled: z.boolean().default(true).description('是否对最终图片合成品牌水印'),
-    text: z.string().default('Threevideo').description('水印文字'),
+    enabled: z.boolean().default(false).description('是否对最终图片合成品牌水印；工作台「默认参数」可运行时覆盖，无需重启'),
+    text: z.string().default('Threevideo').description('水印文字；工作台「默认参数」可运行时覆盖（1-40 字）'),
     opacity: z.number().default(0.68).min(0).max(1).description('主文字不透明度'),
     position: z.union(['bottom-right', 'bottom-left', 'top-right', 'top-left']).default('bottom-right').description('水印位置'),
     fontSizeRatio: z.number().default(0.032).min(0.005).max(0.2).description('字号占图片宽度比例'),
@@ -201,7 +201,7 @@ export const Config: z<Config> = z.object({
     glowColor: z.string().default('#ffffff').description('柔光颜色'),
     glowBlurRatio: z.number().default(0.18).min(0).max(1).description('柔光半径占字号比例'),
   }).default({
-    enabled: true,
+    enabled: false,
     text: 'Threevideo',
     opacity: 0.68,
     position: 'bottom-right',

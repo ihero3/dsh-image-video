@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-22.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-22.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -510,6 +510,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-pop-grid label{display:flex;flex-direction:column;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx3);min-width:0}
 .iv-pop-grid label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .iv-pop-grid .iv-select{width:100%;min-width:0;height:24px;font-size:var(--iv-fs-body);background:var(--iv-surface)}
+/* 水印组：文字输入与下拉同宽同高；复选框贴行首，避免被 flex 列拉伸成一整条 */
+.iv-pop-grid .iv-input{width:100%;min-width:0;height:24px;font-size:var(--iv-fs-body);background:var(--iv-surface)}
+.iv-pop-grid input[type="checkbox"]{width:16px;height:16px;accent-color:var(--iv-acc);margin:4px 0 0}
 /* 底部动作区：提示在左、按钮在右；吸底且不透明，滚动时字段不会从按钮缝里透出来 */
 .iv-pop-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-4);padding:8px 14px;
   border-top:1px solid var(--iv-line);background:color-mix(in srgb,var(--iv-surface) 94%,var(--iv-tx));

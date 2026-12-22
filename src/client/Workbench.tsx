@@ -193,7 +193,7 @@ type HealthState =
     provider: string
     /** 宿主启动配置里的输出目录绝对路径；缺失时按未设置处理。 */
     outputsDir?: string
-    defaults?: Record<string, string | number | null>
+    defaults?: Record<string, string | number | boolean | null>
     /** 每个默认值字段的来源：只有「已覆盖」会挂徽章（宿主未下发时不标注）。 */
     defaultsSources?: Record<string, 'override' | 'settings' | 'none'>
     options?: WorkbenchOptions
@@ -989,6 +989,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [ffmpeg, setFfmpeg] = useState<FfmpegProbe | undefined>(undefined)
   // 默认值编辑草稿（`R-CFG-2`）：undefined = 不在编辑态
   const [defaultsDraft, setDefaultsDraft] = useState<Record<string, string> | undefined>(undefined)
+  // 水印草稿：开关是布尔、文字可空，独立于下拉草稿；进入编辑态时一起初始化。
+  const [watermarkDraft, setWatermarkDraft] = useState<{ enabled: boolean; text: string } | undefined>(undefined)
   /**
    * 模型详情（2026-11-29）：入口在「当前生效参数」条最右侧，内容走**弹窗 + 内部滚动**。
    * 早先是参数条下方整块展开（`flex:none`），12 张卡片加文本/语音模型远超一屏，
@@ -1626,7 +1628,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const modelDetailsRef = useRef<HTMLDivElement>(null)
   const outputDirPanelRef = useRef<HTMLDivElement>(null)
   const closeHelp = useCallback(() => { setHelpOpen(false) }, [])
-  const closeDefaults = useCallback(() => { setDefaultsDraft(undefined) }, [])
+  const closeDefaults = useCallback(() => { setDefaultsDraft(undefined); setWatermarkDraft(undefined) }, [])
   const closeModelDetails = useCallback(() => { setModelDetailsOpen(false) }, [])
   const closeOutputDir = useCallback(() => { setOutputDirOpen(false) }, [])
   useDialogFocus(helpOpen, helpPanelRef, closeHelp)
@@ -4524,6 +4526,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       const labelKey = styleLabelKeys[raw]
       return labelKey === undefined ? raw : t(labelKey)
     }
+    if (field === 'watermarkEnabled') return t(raw === 'true' ? 'watermarkOn' : 'watermarkOff')
     return raw
   }
 
@@ -5359,6 +5362,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   </div>
                 )
               })}
+              {health.status === 'ok' && health.defaults !== undefined
+                ? (
+                  <div className="iv-def-group" data-defaults-group="defaultsGroupWatermark">
+                    <span className="iv-def-group-label">{t('defaultsGroupWatermark')}</span>
+                    <div className="iv-def-group-items">
+                      <span className="iv-def" data-workbench-default="defaultWatermarkEnabled" data-default-source={health.defaultsSources?.watermarkEnabled ?? 'none'}>
+                        <i>{t('defaultWatermarkEnabled')}</i><b>{t(health.defaults.watermarkEnabled === true ? 'watermarkOn' : 'watermarkOff')}</b>
+                      </span>
+                      <span className="iv-def" data-workbench-default="defaultWatermarkText" data-default-source={health.defaultsSources?.watermarkText ?? 'none'}>
+                        <i>{t('defaultWatermarkText')}</i><b>{typeof health.defaults.watermarkText === 'string' && health.defaults.watermarkText !== '' ? health.defaults.watermarkText : t('none')}</b>
+                      </span>
+                    </div>
+                  </div>
+                )
+                : null}
               {scriptModels.length === 0
                 ? null
                 : (
@@ -5393,6 +5411,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 data-workbench-defaults-edit="true"
                 onClick={() => {
                   setDefaultsDraft(Object.fromEntries(defaultRows.map(row => [row.field, row.value])))
+                  setWatermarkDraft({
+                    enabled: health.status === 'ok' && health.defaults?.watermarkEnabled === true,
+                    text: health.status === 'ok' && typeof health.defaults?.watermarkText === 'string'
+                      ? health.defaults.watermarkText : '',
+                  })
                   // 白名单只靠 health 那次快照时可能为空（旧宿主/慢启动）：打开编辑器时补取一次，
                   // 拿不到就由编辑器里的提示条说明，而不是让每个下拉只剩「未设置」。
                   if (health.status === 'ok' && health.options === undefined) {
@@ -5458,6 +5481,39 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </div>
                     )
                   })}
+                  {watermarkDraft === undefined
+                    ? null
+                    : (
+                      <div className="iv-pop-group" data-workbench-defaults-watermark="true">
+                        <span className="iv-micro iv-pop-group-title">{t('defaultsGroupWatermark')}</span>
+                        <div className="iv-pop-grid">
+                          <label>
+                            <span>{t('watermarkEnabled')}</span>
+                            <input
+                              type="checkbox"
+                              aria-label={t('watermarkEnabled')}
+                              data-workbench-watermark-enabled="true"
+                              checked={watermarkDraft.enabled}
+                              onChange={event => { setWatermarkDraft({ ...watermarkDraft, enabled: event.target.checked }) }}
+                            />
+                          </label>
+                          <label>
+                            <span>{t('watermarkText')}</span>
+                            <input
+                              type="text"
+                              className="iv-input"
+                              aria-label={t('watermarkText')}
+                              data-workbench-watermark-text="true"
+                              maxLength={40}
+                              value={watermarkDraft.text}
+                              placeholder={t('watermarkTextHint')}
+                              onChange={event => { setWatermarkDraft({ ...watermarkDraft, text: event.target.value }) }}
+                            />
+                          </label>
+                        </div>
+                        <span className="iv-meta">{t('watermarkTextHint')}</span>
+                      </div>
+                    )}
                   {scriptModels.length === 0
                     ? null
                     : (
@@ -5493,15 +5549,27 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       disabled={busy}
                       onClick={() => {
                         void run(async () => {
-                          const patch: Record<string, string | number | null> = {}
+                          const patch: Record<string, string | number | boolean | null> = {}
                           for (const row of defaultRows) {
+                            // 水印两项走 watermarkDraft（布尔开关 + 可空文字），不按字符串下拉处理。
+                            if (row.field === 'watermarkEnabled' || row.field === 'watermarkText') continue
                             const next = (defaultsDraft[row.field] ?? '').trim()
                             const current = row.value
                             if (next === current) continue
                             patch[row.field] = next === '' ? null : /duration/i.test(row.field) ? Number(next) : next
                           }
+                          // 水印只在真的改动时下发：开关跟 health 现值比，文字 trim 后比。
+                          if (watermarkDraft !== undefined) {
+                            const enabledNow = health.status === 'ok' && health.defaults?.watermarkEnabled === true
+                            const textNow = health.status === 'ok' && typeof health.defaults?.watermarkText === 'string'
+                              ? health.defaults.watermarkText : ''
+                            if (watermarkDraft.enabled !== enabledNow) patch.watermarkEnabled = watermarkDraft.enabled
+                            const textNext = watermarkDraft.text.trim()
+                            if (textNext !== textNow) patch.watermarkText = textNext === '' ? null : textNext
+                          }
                           if (Object.keys(patch).length > 0) await apiRef.current.saveDefaults(patch)
                           setDefaultsDraft(undefined)
+                          setWatermarkDraft(undefined)
                           const facts = await apiRef.current.health()
                           setHealth(healthStateFromFacts(facts))
                           setNotice({ text: t('defaultsSaved'), tone: 'info' })
@@ -5514,7 +5582,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       type="button"
                       className="iv-btn iv-btn--ghost iv-btn--sm"
                       data-workbench-defaults-cancel="true"
-                      onClick={() => { setDefaultsDraft(undefined) }}
+                      onClick={() => { setDefaultsDraft(undefined); setWatermarkDraft(undefined) }}
                     >
                       {t('defaultsCancel')}
                     </button>

@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   applyImageStyle,
   BUILT_IN_DEFAULTS,
+  BUILT_IN_WATERMARK_TEXT,
   createDefaultsRouteHandler,
   createRuntimeDefaultsStore,
   DEFAULTS_ROUTE_PATH,
@@ -21,6 +22,7 @@ import {
   IMAGE_SIZE_OPTIONS,
   IMAGE_STYLE_OPTIONS,
   MAX_VIDEO_DURATION,
+  MAX_WATERMARK_TEXT_LENGTH,
   MIN_VIDEO_DURATION,
   MODEL_FAMILY_RULES,
   MULTI_FRAME_CAPABLE_MODELS,
@@ -30,6 +32,7 @@ import {
   registerDefaultsRoute,
   resolveDefaultsSources,
   resolveDefaultsView,
+  resolveEffectiveWatermark,
   resolveModelCandidates,
   VIDEO_ASPECT_RATIOS,
   VIDEO_MODEL_DEFAULT_RESOLUTION,
@@ -245,14 +248,19 @@ describe('settings 持久默认提取（extractPersistedDefaults）', () => {
       pollTimeoutMs: 300_000,
       retryTimes: 3,
       outputsDir: './outputs',
+      watermark: { enabled: false, text: 'Threevideo', opacity: 0.68, position: 'bottom-right',
+        fontSizeRatio: 0.032, marginXRatio: 0.028, marginYRatio: 0.012,
+        glowEnabled: true, glowColor: '#ffffff', glowBlurRatio: 0.18 },
       ...overrides,
     }
   }
 
-  it('schema 默认 config：仅提取合法尺寸与时长，空服务商不提取', () => {
+  it('schema 默认 config：仅提取合法尺寸/时长与水印开关文字，空服务商不提取', () => {
     expect(extractPersistedDefaults(makeConfig())).toEqual({
       imageSize: '1024*1024',
       videoDuration: 5,
+      watermarkEnabled: false,
+      watermarkText: 'Threevideo',
     })
   })
 
@@ -402,6 +410,8 @@ describe('defaults 路由 handler', () => {
       videoProvider: 'threevideo',
       videoAspectRatio: '9:16',
       videoDuration: 10,
+      watermarkEnabled: false,
+      watermarkText: 'Threevideo',
     })
   })
 
@@ -420,6 +430,8 @@ describe('defaults 路由 handler', () => {
       videoProvider: 'threevideo',
       videoAspectRatio: '9:16',
       videoDuration: 8,
+      watermarkEnabled: false,
+      watermarkText: 'Threevideo',
     })
   })
 
@@ -496,6 +508,8 @@ describe('defaults 路由合并视图（override ?? settings 持久默认 ?? 内
       videoProvider: 'threevideo',
       videoAspectRatio: '9:16',
       videoDuration: 6,
+      watermarkEnabled: false,
+      watermarkText: 'Threevideo',
     })
   })
 
@@ -562,6 +576,8 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
       videoProvider: 'none',
       videoAspectRatio: 'none',
       videoDuration: 'settings',
+      watermarkEnabled: 'none',
+      watermarkText: 'none',
     })
 
     store.patch({ mediaMode: 'video', imageProvider: 'seedance', imageSize: '1152*864', videoDuration: 5 })
@@ -573,6 +589,8 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
       videoProvider: 'none',
       videoAspectRatio: 'none',
       videoDuration: 'override',
+      watermarkEnabled: 'none',
+      watermarkText: 'none',
     })
 
     // 清除覆盖后来源跟着落回 settings，不能停在上一次的"已覆盖"
@@ -615,4 +633,64 @@ describe('视频模型分辨率表', () => {
     }
   })
 })
+})
+
+describe('水印运行时覆盖（R-CFG-2 工作台开关）', () => {
+  const settings = {
+    enabled: false, text: 'Threevideo', opacity: 0.68, position: 'bottom-right' as const,
+    fontSizeRatio: 0.032, marginXRatio: 0.028, marginYRatio: 0.012,
+    glowEnabled: true, glowColor: '#ffffff', glowBlurRatio: 0.18,
+  }
+
+  it('POST 校验接受布尔开关与 1-40 字文字，拒绝非布尔与超长文字', () => {
+    expect(parseDefaultsPatch({ watermarkEnabled: true, watermarkText: '我的水印' })).toEqual({
+      ok: true, patch: { watermarkEnabled: true, watermarkText: '我的水印' },
+    })
+    expect(parseDefaultsPatch({ watermarkEnabled: 'yes' }).ok).toBe(false)
+    expect(parseDefaultsPatch({ watermarkText: 'x'.repeat(MAX_WATERMARK_TEXT_LENGTH + 1) }).ok).toBe(false)
+  })
+
+  it('文字 trim 后写入；空白文字归一化为 null（清除覆盖回落 settings）', () => {
+    expect(parseDefaultsPatch({ watermarkText: '  版权  ' })).toEqual({
+      ok: true, patch: { watermarkText: '版权' },
+    })
+    expect(parseDefaultsPatch({ watermarkText: '   ' })).toEqual({
+      ok: true, patch: { watermarkText: null },
+    })
+  })
+
+  it('视图合并：覆盖 > settings > 内置兜底', () => {
+    const store = createRuntimeDefaultsStore()
+    const persisted = { watermarkEnabled: true, watermarkText: '设置文字' }
+    expect(resolveDefaultsView(store, persisted).watermarkEnabled).toBe(true)
+    expect(resolveDefaultsView(store, persisted).watermarkText).toBe('设置文字')
+    store.patch({ watermarkEnabled: false, watermarkText: '覆盖文字' })
+    expect(resolveDefaultsView(store, persisted).watermarkEnabled).toBe(false)
+    expect(resolveDefaultsView(store, persisted).watermarkText).toBe('覆盖文字')
+    const fresh = createRuntimeDefaultsStore()
+    expect(resolveDefaultsView(fresh).watermarkText).toBe(BUILT_IN_WATERMARK_TEXT)
+    expect(resolveDefaultsView(fresh).watermarkEnabled).toBe(false)
+  })
+
+  it('来源标注：水印两字段按 override / settings / none 三态', () => {
+    const store = createRuntimeDefaultsStore()
+    expect(resolveDefaultsSources(store, { watermarkEnabled: true }).watermarkEnabled).toBe('settings')
+    store.patch({ watermarkEnabled: false })
+    expect(resolveDefaultsSources(store, { watermarkEnabled: true }).watermarkEnabled).toBe('override')
+    expect(resolveDefaultsSources(store).watermarkText).toBe('none')
+  })
+
+  it('最终水印配置只替换开关与文字，其余仍来自 settings', () => {
+    const view = resolveDefaultsView(createRuntimeDefaultsStore(), {})
+    const effective = resolveEffectiveWatermark(settings, view)
+    expect(effective).toEqual(settings)
+    const store = createRuntimeDefaultsStore()
+    store.patch({ watermarkEnabled: true, watermarkText: '自定义' })
+    const changed = resolveEffectiveWatermark(settings, resolveDefaultsView(store, {}))
+    expect(changed.enabled).toBe(true)
+    expect(changed.text).toBe('自定义')
+    expect(changed.position).toBe(settings.position)
+    expect(changed.opacity).toBe(settings.opacity)
+    expect(changed.glowColor).toBe(settings.glowColor)
+  })
 })

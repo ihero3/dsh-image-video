@@ -1577,8 +1577,8 @@ export interface WorkbenchApi {
   probeFfmpeg: (path?: string) => Promise<FfmpegProbe>
   /** `assets/probe`：探测素材真实时长/分辨率，入轨时回填 `durationMs`。 */
   probeAsset: (path: string) => Promise<AssetProbeView>
-  /** 写运行时默认值覆盖（`R-CFG-2`）：与 composer 的 settings 走同一条路（留空 = 清除覆盖）。 */
-  saveDefaults: (patch: Record<string, string | number | null>) => Promise<void>
+  /** 写运行时默认值覆盖（`R-CFG-2`）：与 composer 的 settings 走同一条路（留空 = 清除覆盖，水印开关为布尔）。 */
+  saveDefaults: (patch: Record<string, string | number | boolean | null>) => Promise<void>
   /** 资源使用记录（`R-QCK-3`）：资源库据此显示「被哪些素材用过」。 */
   listResourceUsage: (options?: { resourceId?: string; projectId?: string }) => Promise<ResourceUsageRecord[]>
   /** Start rendering a timeline into an mp4 (returns the job to poll). */

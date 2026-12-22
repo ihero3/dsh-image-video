@@ -364,6 +364,7 @@
 | 路由 | 方法 | 说明 |
 | --- | --- | --- |
 | `/outputs/<文件名>` | GET / HEAD | **只读**返回 outputs 目录里的媒体文件。仅单段文件名、防目录遍历、扩展名白名单（mp4/mov/webm/png/jpg/jpeg/webp/gif）；**支持 `Range`**（206 + `content-range` + `accept-ranges`，视频拖动需要）；只在宿主绑定 `127.0.0.1` 时注册（0.0.0.0 不暴露到局域网）|
+| `/image-video/defaults` | GET / POST | 运行时默认值覆盖（`R-CFG-2`，工作台「当前生效参数」编辑器走这条）。GET 返回「覆盖 ?? settings 持久默认 ?? 内置兜底」合并视图；POST body 为对象，仅收已知键，`null` / `''` 清除覆盖回落，未知键或非法值 400。**水印两字段（2026-12-22）**：`watermarkEnabled`（布尔，工作台开关）、`watermarkText`（字符串，trim 后 1-40 字，空串清除覆盖）；与其余默认值同属内存态，改后立即生效、重载回落 settings，不触发宿主重启。生图工具执行时现取这两字段覆盖 `config.watermark` 的开关与文字（位置/字号/透明度/柔光仍来自持久配置）|
 
 > 真机证据（2026-10-20，`dsh-app://app`）：`HEAD /outputs/<png>` → 200 + `image/png`；
 > `GET` 带 `Range: bytes=0-99` → **206** + `content-range: bytes 0-99/1843275` + `accept-ranges: bytes`。
