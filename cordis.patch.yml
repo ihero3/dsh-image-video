@@ -96,7 +96,8 @@
           asyncThresholdChars: 800
         # 最终图片水印：与模型结果使用同一 outputsDir 和 attachment 流程
         watermark:
-          enabled: true
+          # 默认关闭：水印会被图生视频/成片导出继承，用户不需要的话无法从视频里干净去掉。
+          enabled: false
           text: 'Threevideo'
           opacity: 0.68
           position: bottom-right
