@@ -49,7 +49,7 @@
 | 服务商 | 渠道 | 文生图 | 图生图 | 文生视频 | 备注 |
 |---|---|---|---|---|---|
 | **Threevideo**（默认，聚合器） | threevideo.com Bearer Key | ✅ `/images/generations` 同步（默认 `qwen-image-3.0`） | ✅ 同端点 `image` 参考图字段（默认 `qwen-image-3.0-pro`；2026-09 文档：/images/edits 已移除） | ✅ 已验证（MiniMax-H3 / wan 系） | 生图走 OpenAI Images 标准结构（url/b64_json 双形态 + 顶层 url 兼容）；视频走 `/v1/media/generations` + 轮询 |
-| **万象 wanx**（阿里云百炼） | DashScope `sk-` Key | ✅ 已验证（wanx2.1-t2i-turbo） | ✅ **已实测**（wanx2.1-imageedit，`base_image_url` 字段，参考图宽度须 512–4096px） | ✅ 已验证（wan2.2-t2v-plus） | i2i 为 description_edit 异步任务；图片同步/异步自适应；视频始终异步 |
+| **万象 wanx**（阿里云百炼） | DashScope `sk-` Key | ✅ 已验证（wanx2.1-t2i-turbo） | ✅ **已实测**（wanx2.1-imageedit，`base_image_url` 字段，参考图宽度须 512–4096px） | —（原实测模型已下线；视频统一走 threevideo） | i2i 为 description_edit 异步任务；图片同步/异步自适应；视频始终异步 |
 | **MiniMax 官方平台** | platform.minimaxi.com Key | ✅ `image-01`（待 key 实测） | ✅ `subject_reference` 主体一致性（待 key 实测） | ✅ 适配器已实现（video-generation v2，待 key 实测） | 图片同步返回 **base64**（无 URL），插件直接落盘；i2i 语义为「保留主体换场景」，每次仅 1 张参考图；Hailuo 系视频；缺省注入 `768P` |
 | **Seedance2.5**（火山引擎 Ark） | ARK API Key | ✅ 适配器已实现（即梦 3.0） | ✅ Seedream 4.0 `image` 入参（待 key 实测） | ✅ 适配器已实现 | 图片同步返回 URL（24h 有效立即下载）；i2i 默认模型自动切换 Seedream 4.0（3.0 不支持参考图）；显式关组图与水印；视频走异步任务 |
 
@@ -66,11 +66,12 @@
 
 候选序列 = **配置链服务商**（composer 会话选定 > 配置默认 > 激活服务商，配置优先）→ 家族直连商 → **threevideo 聚合器兜底**（其目录覆盖所有家族的模型）。回退规则：
 
-- 仅在提交阶段的「模型不被该服务商接受」类错误（模型不存在 / 能力缺失，判定见 `isModelNotAcceptedError`）时回退下一候选；
+- 提交阶段「模型不被该服务商接受」类错误（模型不存在 / 能力缺失，判定见 `isModelNotAcceptedError`）会先在同一服务商内换能力兼容的备选模型，再（图片链路）换下一候选服务商；
+- **上游明确额度 / 余额不足**（HTTP 402、429，或 400 / 403 明确返回 `insufficient_quota` / 余额不足文案，判定见 `isQuotaExhaustedError`）且服务端在创建任务前已拒绝（4xx、非 409）时，同样自动切换备选模型：视频固定在同一服务商 threevideo 内按能力兼容顺序换模型（happywan → wan3.0-video → minimax-h3 …，参考视频只换 wan3.0-video，带分辨率/宽高比/多关键帧约束时只换支持该约束的模型）；图片先换同服务商兼容模型，再按候选服务商序列兜底；
 - 403 **分组/模型未开通该能力**（threevideo 实测：`permission_error`「Image generation is not enabled for this group」，文档语义 403=无该分组/模型权限或未开通生图 `allow_image_generation`）视为「该候选无法服务此请求」，同样回退下一候选；
-- 鉴权 Key 无效（401）、无权限语义的 403、配额（429）、网络/超时错误**响亮失败不回退**，不掩盖配置错误；
+- 鉴权 Key 无效（401）、无权限语义的 403、网络 / 超时错误、5xx、提交状态未知**响亮失败不回退**，不掩盖配置错误，也绝不重复扣费；
 - 拿到任务 ID 之后的任何失败**不回退**，绝不重复生成、双重扣费；
-- 回退链写入结果 `notes` 透明告知。
+- 回退链写入结果 `notes` 透明告知：已自动改用哪个模型、原模型失败原因、当前可换用的其它模型，以及「可在调用参数指定 `model` 或修改默认模型」的提示；快速创作结果卡与服务商任务账本也会显示说明。
 
 新模型（wan3.0、qwen-video、minimax 新版本等）无需逐个登记即自动命中家族规则，维护点只按厂商关键词。
 
@@ -326,7 +327,7 @@ dsh --profile <profile>
 
 **图生图（参考图）语义差异**：`image` 入参各家模型行为不同——threevideo `/images/edits`（gpt-image-2 等）按提示词自由编辑；方舟 Seedream 4.0+ 按参考图编辑/组图（默认模型自动切换为 Seedream 4.0，3.0 不支持参考图）；MiniMax `subject_reference` 是**主体一致性**（保留人物/主体特征换场景换动作），且每次仅支持 1 张参考图、官方示例仅网络 URL（本地图转 data URL 传入待实测）。尺寸默认 **3:4**（`config.defaultImageSize`，接受比例写法 `3:4`/`16:9`/`1:1`）：qwen/wan 系自动换算为上游要求的 `宽*高`（长边 1536、32 对齐，如 3:4→1152*1536，实测 `3:4` 原样透传会被千问 400）；threevideo（OpenAI 系）/ 方舟系换算为 `宽x高`；MiniMax 比例写法原样透传。**实测约束**：百炼 `wanx2.1-imageedit` 参考图宽度须 512–4096px（过小先放大再调用）；其文字渲染弱（拼写易错），需要精准文字时建议生成后本地合成（如 ffmpeg drawtext）；千问图像默认开启 prompt_extend+思考模式，出图约 1–5 分钟，超时已按官方建议抬到 600s。
 
-**时长与模型能力**：wan 系模型（`wan2.2-t2v-plus`、`wan2.7-t2v`）不支持自定义时长——调用时传入 `duration` 会被插件丢弃（不发给上游，避免 `duration customization is not supported` 报错），并在结果 `notes` 中透明注明，实际时长由上游模型默认决定；MiniMax 系（`minimax-h3`）支持 4–15 秒。能力表见 `src/runtime-defaults.ts` 的 `VIDEO_DURATION_UNSUPPORTED`，按上游实测维护。
+**时长与模型能力**：调用时传入的 `duration` 会按模型能力表决定是否下发——命中 `VIDEO_DURATION_UNSUPPORTED` 的模型会被丢弃（不发给上游，避免 `duration customization is not supported` 报错），并在结果 `notes` 中透明注明，实际时长由上游模型默认决定。当前已接入模型均未登记为不支持自定义时长（MiniMax 系支持 4–15 秒）；能力表见 `src/runtime-defaults.ts` 的 `VIDEO_DURATION_UNSUPPORTED`，按上游实测维护。
 
 ## 目录结构
 

@@ -45,6 +45,31 @@ export const CODE_IDEMPOTENCY_IN_PROGRESS = 'IDEMPOTENCY_IN_PROGRESS'
 /** 服务端错误码：同一幂等键被用于不同请求体（客户端事务 ID 复用错误）。 */
 export const CODE_IDEMPOTENCY_KEY_CONFLICT = 'IDEMPOTENCY_KEY_CONFLICT'
 
+/** 额度 / 余额不足的文本特征（中英文常见文案）。 */
+const QUOTA_MESSAGE_PATTERN = /(?:insufficient[_\s-]*(?:quota|balance|credits?|funds|billing)|quota[_\s-]*(?:exceeded|exhausted|limit)|billing[_\s-]*(?:hard[_\s-]*limit|limit)|credit[_\s-]*balance|payment[_\s-]*required|out[_\s-]*of[_\s-]*credits?|no[_\s-]*credit|余额不足|额度不足|额度已用尽|额度用尽|额度已用完|配额耗尽|配额不足|配额用尽|配额已用尽|欠费|(?:配额|额度|余额)[^，。；\n]{0,8}(?:不足|用完|用尽|耗尽|超限|超出|不够))/iu
+/** 额度 / 余额不足的机器错误码。 */
+const QUOTA_CODE_PATTERN = /^(?:insufficient[_-]?(?:quota|balance|credits?|funds)|quota[_-]?(?:exceeded|exhausted)|billing[_-]?hard[_-]?limit|payment[_-]?required)$/iu
+
+/**
+ * 判定错误是否为「上游额度 / 余额不足」。
+ *
+ * 成因包括 HTTP 402、HTTP 429（网关同时承载限流与额度两种语义）、以及 400/403
+ * 返回体里的余额不足文案/错误码。工具层只有在确认「未创建任务」时才用这个判定
+ * 切换模型，避免重复扣费；状态未知（超时/断连/5xx）时绝不进入模型回退。
+ * @param err - 抛出的错误。
+ * @returns 是否属于额度 / 余额不足类错误。
+ */
+export function isQuotaExhaustedError(err: unknown): boolean {
+  if (err instanceof GenerationError) {
+    if (err.kind === 'quota' || err.status === 402) return true
+    if (err.code !== undefined && QUOTA_CODE_PATTERN.test(err.code)) return true
+    if (QUOTA_MESSAGE_PATTERN.test(err.message)) return true
+    return false
+  }
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return QUOTA_MESSAGE_PATTERN.test(message)
+}
+
 /**
  * 判定错误是否为「异步图片端点在本环境不可用」：功能未开启（未配对象存储）或
  * 该分组平台不支持 Images API。两者都在创建任务前返回 404，因此降级到同步
@@ -227,9 +252,8 @@ function classifyHttpError(status: number, data: unknown, url: string, retryAfte
   if (status === 401) {
     return new GenerationError('auth', `鉴权失败（HTTP 401）：API Key 无效。${errMsg}`, false, status, undefined, code, rid)
   }
-  if (status === 403) {
-    // threevideo 文档语义：403=分组未开通该能力（permission_error），401 才是 Key 无效
-    return new GenerationError('auth', `权限失败（HTTP 403）：分组/模型未开通该能力，请联系服务方开通。${errMsg}`, false, status, undefined, code, rid)
+  if (status === 402) {
+    return new GenerationError('quota', `额度不足（HTTP 402）：账户余额或配额已耗尽，请充值或改用其它模型 / 服务商。${errMsg}`, false, status, undefined, code, rid)
   }
   if (status === 429) {
     const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
@@ -242,6 +266,13 @@ function classifyHttpError(status: number, data: unknown, url: string, retryAfte
   }
   if (status >= 500) {
     return new GenerationError('network', `服务端错误（HTTP ${status}）。${errMsg}`, true, status, undefined, code, rid)
+  }
+  if (QUOTA_MESSAGE_PATTERN.test(errMsg) || (code !== undefined && QUOTA_CODE_PATTERN.test(code))) {
+    return new GenerationError('quota', `额度不足（HTTP ${status}）：账户余额或配额已耗尽，请充值或改用其它模型 / 服务商。${errMsg}`, false, status, undefined, code, rid)
+  }
+  if (status === 403) {
+    // threevideo 文档语义：403=分组未开通该能力（permission_error），401 才是 Key 无效
+    return new GenerationError('auth', `权限失败（HTTP 403）：分组/模型未开通该能力，请联系服务方开通。${errMsg}`, false, status, undefined, code, rid)
   }
   if (isModelUnavailableMessage(errMsg)) {
     return new GenerationError(

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * B-12 生成结果卡片：任务列表的一行，带缩略图与产物操作。
  *
  * 状态文案/圆点/摘要由调用方算好传入，避免与 Workbench 里的同名辅助函数重复。
@@ -188,6 +188,13 @@ export function TaskCard(props: TaskCardProps) {
           <pre className="iv-task-error" data-task-error={task.id}>{task.error}</pre>
         )
         : null}
+      {task.notes === undefined || task.notes.length === 0
+        ? null
+        : (
+          <div className="iv-row-detail iv-meta" data-task-notes={task.id} title={task.notes.join(' ')}>
+            {task.notes.join(' ')}
+          </div>
+        )}
     </li>
   )
 }

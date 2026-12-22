@@ -166,18 +166,18 @@ describe('media 扩展名与类型推断', () => {
         {
           prompt: '女子腾空飞向高空，穿越蓝天白云',
           provider: 'threevideo',
-          model: 'wan2.7-t2v',
+          model: 'wan3.0-video',
           mode: 'image-to-video',
           duration: 5,
           resolution: '1080P',
-          notes: ['当前模型 wan2.7-t2v 不支持自定义时长，已忽略 duration=5 秒，实际时长由上游模型默认决定'],
+          notes: ['当前模型 wan3.0-video 不支持自定义时长，已忽略 duration=5 秒，实际时长由上游模型默认决定'],
         },
       )
       expect(blocks).toHaveLength(1)
       const text = (blocks[0] as { text: string }).text
       expect(text).toContain('- 提示词：女子腾空飞向高空，穿越蓝天白云')
       expect(text).toContain('- 服务商：threevideo')
-      expect(text).toContain('- 模型：wan2.7-t2v')
+      expect(text).toContain('- 模型：wan3.0-video')
       expect(text).toContain('- 生成模式：image-to-video')
       expect(text).toContain('- 时长参数：5 秒')
       expect(text).toContain('- 分辨率：1080P')

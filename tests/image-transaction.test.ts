@@ -293,6 +293,17 @@ describe('图片生成事务：409 与端点能力的语义', () => {
     const generic = new GenerationError('network', '服务端错误（HTTP 503），将重试。service unavailable', true, 503)
     expect(canFallbackToNextProvider(generic, tx)).toBe(false)
   })
+
+  it('额度不足（4xx）允许换模型；拿到 taskId 后即使失败信息含额度字样也不换', () => {
+    const tx = createImageTransaction({ requestId: 'r', provider: 'threevideo', model: undefined, transport: 'sync' })
+    consumeSubmitBudget(tx)
+    tx.status = 'failed'
+    const quota = new GenerationError('quota', '额度不足（HTTP 402）', false, 402)
+    expect(canFallbackToNextProvider(quota, tx)).toBe(true)
+    tx.taskId = 'imgtask_1'
+    const taskFailure = new GenerationError('task', '图片任务执行失败：quota exceeded', false)
+    expect(canFallbackToNextProvider(taskFailure, tx)).toBe(false)
+  })
 })
 
 describe('图片生成事务：同步传输', () => {

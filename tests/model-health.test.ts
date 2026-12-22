@@ -39,7 +39,7 @@ function probe(overrides: Partial<ModelRegistryProbe> = {}): ModelRegistryProbe 
 describe('服务商目录解析（extractModelIds）', () => {
   it('接受 OpenAI 标准、models、ids 三种形状并去重', () => {
     expect(extractModelIds({ data: [{ id: 'qwen-image-3.0' }, { id: 'minimax-h3' }] })).toEqual(['qwen-image-3.0', 'minimax-h3'])
-    expect(extractModelIds({ models: ['wan3.0-video', { id: 'wan2.2-t2v-plus' }] })).toEqual(['wan3.0-video', 'wan2.2-t2v-plus'])
+    expect(extractModelIds({ models: ['wan3.0-video', { id: 'wan2.2-i2v-plus' }] })).toEqual(['wan3.0-video', 'wan2.2-i2v-plus'])
     expect(extractModelIds({ ids: ['minimax-image-01', 'minimax-image-01'] })).toEqual(['minimax-image-01'])
   })
 

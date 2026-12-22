@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { GenerationError, classifyErrorForTest, isModelNotAcceptedError } from '../src/http-client.ts'
+import { GenerationError, classifyErrorForTest, isModelNotAcceptedError, isQuotaExhaustedError } from '../src/http-client.ts'
+import { canTryNextModel } from '../src/model-fallback.ts'
 
 describe('GenerationError 异常分类', () => {
   it('401 → auth, 不可重试', () => {
@@ -21,6 +22,28 @@ describe('GenerationError 异常分类', () => {
     expect(e.kind).toBe('quota')
     expect(e.retryable).toBe(true)
     expect(e.message).toContain('配额耗尽')
+  })
+
+  it('402 与 400/403 的余额不足文案都识别为额度不足', () => {
+    const payment = classifyErrorForTest(402, { error: { message: 'payment required' } }, '/x')
+    expect(payment.kind).toBe('quota')
+    expect(isQuotaExhaustedError(payment)).toBe(true)
+
+    const balance = classifyErrorForTest(400, { error: { message: 'insufficient_quota' } }, '/x')
+    expect(balance.kind).toBe('quota')
+    expect(isQuotaExhaustedError(balance)).toBe(true)
+
+    const chinese = classifyErrorForTest(403, { error: { message: '账户余额不足，请充值' } }, '/x')
+    expect(chinese.kind).toBe('quota')
+    expect(isQuotaExhaustedError(chinese)).toBe(true)
+  })
+
+  it('isQuotaExhaustedError 按文案识别；状态未知的 5xx 不允许换模型', () => {
+    expect(isQuotaExhaustedError(new Error('quota exceeded'))).toBe(true)
+    const network = classifyErrorForTest(503, { message: 'insufficient balance' }, '/x')
+    expect(network.kind).toBe('network')
+    expect(canTryNextModel(network)).toBe(false)
+    expect(isQuotaExhaustedError(new GenerationError('task', 'bad request', false, 400))).toBe(false)
   })
 
   it('500 / 502 / 503 → network, 可重试', () => {

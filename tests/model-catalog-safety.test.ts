@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createWorkbenchHandler, type WorkbenchRpcDeps } from '../src/host/rpc.ts'
-import { catalogConsistencyIssues, cardsForProviderCatalog, isTextModelEntry, modelCards, providerModelKind, providerModelsFromIds } from '../src/media/model-catalog.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, modelCards, providerModelKind, providerModelsFromIds } from '../src/media/model-catalog.ts'
 import { assertPromptAllowed, scanPrompt } from '../src/media/prompt-safety.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import type { GenerationTool } from '../src/workbench/runner.ts'
@@ -51,6 +51,18 @@ async function harness(llm?: unknown, extra: Partial<WorkbenchRpcDeps> = {}) {
 describe('模型能力卡', () => {
   it('与运行时能力常量逐项一致（改一边忘另一边会立刻红）', () => {
     expect(catalogConsistencyIssues()).toEqual([])
+  })
+
+  it('已下线模型不出现在能力卡与目录详情（即使上游目录仍返回）', () => {
+    const retired = ['wan2.7-t2v', 'wan2.2-t2v-plus']
+    expect(modelCards('video').map(card => card.id)).not.toContain(retired[0])
+    expect(modelCards('video').map(card => card.id)).not.toContain(retired[1])
+    expect(cardsForProviderCatalog({ ok: true, ids: ['wan3.0-video', ...retired, 'happywan'] }).map(card => card.id))
+      .toEqual(['wan3.0-video', 'happywan'])
+    expect(providerModelsFromIds(['wan3.0-video', ...retired, 'deepseek-flash']).map(model => model.id))
+      .toEqual(['wan3.0-video', 'deepseek-flash'])
+    expect(isRetiredModel('Wan2.7-T2V')).toBe(true)
+    expect(isRetiredModel('happywan')).toBe(false)
   })
 
   it('能力卡跟着服务商目录走：目录里有的才展示，未登记的新模型自动补最小卡', () => {
@@ -100,7 +112,7 @@ describe('模型能力卡', () => {
     const textIds = ['deepseek-chat', 'deepseek-v4-pro', 'DeepSeek-V4-Flash', 'qwen3.5']
     const mediaIds = [
       'image-01', 'minimax-image-01', 'qwen-image-3.0', 'minimax-h3', 'MiniMax-H3-Highspeed',
-      'wan2.7-t2v', 'wan2.2-i2v-plus', 'wan3.0-video', 'wanx2.1-t2i-turbo', 'doubao-seedream-1-0',
+      'wanx2.1-t2v-turbo', 'wan2.2-i2v-plus', 'wan3.0-video', 'wanx2.1-t2i-turbo', 'doubao-seedream-1-0',
     ]
     for (const id of textIds) expect(isTextModelEntry({ id }), id).toBe(true)
     for (const id of mediaIds) expect(isTextModelEntry({ id }), id).toBe(false)
@@ -223,6 +235,24 @@ describe('端点装配', () => {
       ['happywan', 'video'],
       ['deepseek-flash', 'text'],
     ])
+  })
+
+  it('models/catalog 的探测结果也不透出已下线模型', async () => {
+    const { call } = await harness(undefined, {
+      probeModels: async () => ({
+        attemptedAt: '2026-12-20T00:00:00.000Z',
+        ok: true,
+        ids: ['wan3.0-video', 'wan2.7-t2v', 'wan2.2-t2v-plus', 'happywan'],
+      }),
+    })
+    const result = await call('models/catalog', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const value = result.value as {
+      live: { probe: { ids: readonly string[] }; models?: readonly { id: string }[] }
+    }
+    expect(value.live.probe.ids).toEqual(['wan3.0-video', 'happywan'])
+    expect(value.live.models?.map(model => model.id)).toEqual(['wan3.0-video', 'happywan'])
   })
 
   it('models/catalog 带上生效默认模型：界面能显示「默认：xxx」而不是一片空白', async () => {

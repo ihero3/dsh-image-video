@@ -27,13 +27,14 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, ImageMediaType, AttachmentStore } from '@deepseek-ai/dsh-attachment'
-import type { ApiKeyResolver, NormalizedConfig, Provider } from '../config.ts'
+import type { ApiKeyResolver, NormalizedConfig, Provider, WatermarkConfig } from '../config.ts'
 import { randomUUID } from 'node:crypto'
 import { applyImageWatermark } from '../watermark.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
 import { applyImageStyle, BUILT_IN_DEFAULTS, IMAGE_STYLE_OPTIONS, resolveModelCandidates } from '../runtime-defaults.ts'
-import type { WatermarkConfig } from '../config.ts'
+import { builtinImageModel } from '../media/builtin-models.ts'
+import { fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
 import {
   AsyncTransportUnavailableError,
   DEFAULT_RECOVERY_BUDGET,
@@ -320,8 +321,10 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       + 'Seedream 参考编辑、MiniMax 保留主体特征换场景——主体一致性）。服务商选择：配置链服务商优先'
       + '（composer 会话选定 > 配置默认服务商 > 激活服务商，默认 threevideo 聚合器）；'
       + '显式指定模型时按模型家族自动路由（wan/wanx→百炼直连，doubao/seedream/seedance→火山方舟，minimax→MiniMax 官方），'
-      + '候选仅在「服务端明确拒绝该模型且未创建任务」时按序回退，threevideo 永远兜底。'
-      + '一次调用只提交一次生成请求：默认走 threevideo 异步图片端点（携带幂等键），'
+      + '候选仅在「服务端明确拒绝该模型」或「上游明确额度 / 余额不足且未创建任务」（4xx）时按序回退：'
+      + '先换同一服务商下能力兼容的其它模型，再按候选服务商回退，threevideo 永远兜底；'
+      + '回退会写进结果 notes，并告知实际模型与可换用的其它模型。'
+      + '默认走 threevideo 异步图片端点（携带幂等键），每个模型最多提交一次；'
       + '提交结果未知时凭同一 request_id 找回原任务，绝不自动重提、绝不自动换模型、不生成多张候选；'
       + '需要多个版本时请分别发起多次调用。'
       + '生成结果经品牌水印后处理（可配置）后保存到客户端统一 outputs 目录（对话内附最终图片附件）。'
@@ -590,42 +593,96 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
         throw new Error('dsh-image-video：没有任何已配置 API Key 的服务商，请至少为一个服务商配置 apiKey 或 apiKeyEnv')
       }
 
-      // 一个调用 = 一个生成事务 = 一个幂等键（换候选服务商也复用同一个键：
-      // 服务端按 API Key 隔离幂等域，键复用不会串任务）。
-      const requestId = randomUUID()
+      const hasReferenceImage = imageReferences.length > 0
       const notes: string[] = []
       const attempts: string[] = []
+      const triedModels: string[] = []
+      const triedModelNames: string[] = []
       let chosen: Extract<CandidateAttempt, { ok: true }> | undefined
+      let chosenModel: string | undefined
       let lastError: unknown
-      for (const candidate of candidates) {
-        const attempt = await attemptCandidate(candidate, {
-          requestId,
-          model,
-          size,
-          imageReference,
-          imageReferences,
-          prompt,
-          exec,
-          notes,
+      providerLoop: for (const candidate of candidates) {
+        const initialModel = model ?? builtinImageModel(candidate, hasReferenceImage)
+        const fallbackModels = fallbackModelCandidates({
+          kind: 'image',
+          provider: candidate,
+          tried: initialModel,
+          hasReferenceImage,
         })
-        if (attempt.ok) {
-          chosen = attempt
-          break
+        // 显式模型只在「当前服务商/聚合器能接」时作为首个尝试；换到另一家直连服务商时
+        // 先走该家自己的默认模型，避免把别家的模型名硬塞过去。
+        const explicitModelInProvider = model !== undefined && (
+          candidate === 'threevideo'
+          || initialModel?.toLowerCase() === model.toLowerCase()
+          || fallbackModels.some(item => item.toLowerCase() === model.toLowerCase())
+        )
+        const modelsToTry: Array<string | undefined> = explicitModelInProvider
+          ? [model, ...fallbackModels.filter(item => item.toLowerCase() !== model.toLowerCase())]
+          : [undefined, ...fallbackModels]
+        for (let index = 0; index < modelsToTry.length; index += 1) {
+          const attemptModel = modelsToTry[index]
+          const attemptLabel = attemptModel ?? initialModel ?? '服务商默认模型'
+          if (!triedModels.includes(`${candidate} · ${attemptLabel}`)) {
+            triedModels.push(`${candidate} · ${attemptLabel}`)
+          }
+          if (!triedModelNames.includes(attemptLabel.toLowerCase())) triedModelNames.push(attemptLabel.toLowerCase())
+          const attemptNotes: string[] = []
+          const attempt = await attemptCandidate(candidate, {
+            // 每次换模型都用新的幂等键：上一个失败的 4xx 明确没有任务，不能把同一个键
+            // 复用到不同请求体上（会撞 IDEMPOTENCY_KEY_CONFLICT）。
+            requestId: randomUUID(),
+            model: attemptModel,
+            size,
+            imageReference,
+            imageReferences,
+            prompt,
+            exec,
+            notes: attemptNotes,
+          })
+          if (attempt.ok) {
+            notes.push(...attemptNotes)
+            chosen = attempt
+            chosenModel = attemptModel
+            break providerLoop
+          }
+          lastError = attempt.error
+          if (canFallbackToNextProvider(attempt.error, attempt.tx)) {
+            const nextModel = modelsToTry[index + 1]
+            attempts.push(
+              `${candidate} · ${attemptLabel} ${fallbackReasonLabel(attempt.error)}（${fallbackErrorSummary(attempt.error)}）`
+              + (nextModel === undefined && index + 1 >= modelsToTry.length ? '，已尝试完可用备选模型' : `，切换 ${nextModel ?? '下一服务商默认模型'} 重试`),
+            )
+            continue
+          }
+          throw attempt.error
         }
-        lastError = attempt.error
-        if (canFallbackToNextProvider(attempt.error, attempt.tx)) {
-          attempts.push(`${candidate} 不接受该模型（${attempt.error instanceof Error ? attempt.error.message.slice(0, 120) : String(attempt.error)}）`)
-          continue
-        }
-        throw attempt.error
       }
       if (chosen === undefined) {
+        if (lastError instanceof Error && triedModels.length > 1) {
+          const original = lastError.message
+          throw new Error(
+            `${original}；已依次尝试：${triedModels.join('、')}。`
+            + '可改用其它可用模型（调用参数指定 model，或修改默认图片模型 defaultImageModel / 默认服务商），或检查账户余额 / 额度',
+          )
+        }
         throw lastError instanceof Error
           ? lastError
           : new Error(`图片提交失败：所有候选服务商均不接受模型 ${model ?? '（服务商默认）'}`)
       }
+      const actualModel = chosen.result.model ?? chosenModel ?? model ?? ''
       if (attempts.length > 0) {
-        notes.unshift(`模型自动路由回退：${attempts.join('；')}；最终由 ${chosen.tx.provider} 提交`)
+        const alternatives = fallbackModelCandidates({
+          kind: 'image',
+          provider: chosen.tx.provider,
+          tried: actualModel,
+          hasReferenceImage,
+        }).filter(model => !triedModelNames.includes(model.toLowerCase())).slice(0, 4)
+        notes.unshift(
+          `模型自动切换（原模型额度不足或不可用）：${attempts.join('；')}；`
+          + `最终由 ${chosen.tx.provider} · ${actualModel || '（服务商默认模型）'} 生成。`
+          + (alternatives.length > 0 ? `其它可用模型：${alternatives.join('、')}；` : '')
+          + '可在调用参数指定 model 或修改默认图片模型来使用其它模型',
+        )
       }
 
       // ── 交付：内存下载 → 水印后处理 → 只落盘最终图 → 写最终字节附件 ──
@@ -637,7 +694,6 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       // 判定调用路由是否声明图片输入：支持才注入 image 块（前端内嵌显示），否则仅文本摘要。
       const imageInline = await routeAcceptsImages(ctx, exec)
       // 实际模型以适配器回报为准（含服务商内置默认兜底），避免用配置推断模型。
-      const actualModel = chosen.result.model ?? model ?? ''
       const txReport = reportTransaction(chosen.tx)
       const output: GenerateImageOutput = {
         provider: chosen.tx.provider,
