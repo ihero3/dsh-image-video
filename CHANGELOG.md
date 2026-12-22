@@ -1,3 +1,7 @@
+## [1.1.7] - 2026-12-22
+
+本版汇总 1.1.6 之后的改动：默认模型额度不足时自动切换同服务商备选模型并告知用户；下线两款 wan 文生视频模型；模型能力卡新增按分辨率的输出/输入价格并对齐分辨率档位；剧本生成链路并发与数据一致性收口；功能衔接断链体检 F1–F5 / N1–N3 收口；中文界面本地化（提示词技能下拉、字幕位置、分镜版本）；以及发版工具调整（别名只保留 3 个、npm staged publishing 支持）。并同步 package.json / src/version.ts 至 1.1.7。逐条明细见下方各条（按日期倒序排列）。
+
 ## 下线：不再提供两款 wan 文生视频模型（2026-12-22）
 
 - 按用户要求，两款 wan 文生视频模型从产品中下线：删除能力卡（不再出现在快速创作/工作流模型下拉），从视频兜底候选、wanx 候选与内置默认中移除，并清掉「不支持自定义时长」的能力表登记。
@@ -18,10 +22,49 @@
 - **默认模型**：视频默认仍为 threevideo 内置 `happywan`（`src/providers/threevideo.ts` 的 `DEFAULT_VIDEO_MODEL`）；不改变默认值，只在其额度不足时兜底。图片默认仍为 `qwen-image-3.0`（带参考图 `qwen-image-3.0-pro`）。
 - **测试**：新增 `tests/model-fallback.test.ts`（候选过滤、参考视频/多帧/分辨率/宽高比、安全性判定）；`http-client` / `image-transaction` / `tools-generate-image` / `tools-generate-video` / `host-media-generate` / `workbench-store` / `client-last-result` 补额度切换、notes 落库与界面展示用例；`pnpm run typecheck` 通过。
 
-## [1.1.7] - 2026-12-22
+## 新增：模型能力卡显示分辨率价格、档位与价格表对齐（2026-12-22）
 
-- 同步 `package.json` / `src/version.ts` 至 1.1.7，供宿主 CI 以明确 tag 打包，避免 exe 继续嵌入 1.1.5 旧插件。
-- 含本轮之前的中文界面本地化（技能下拉、字幕位置、分镜版本）、断链体检、提示词提取与剧本生成链路修复。
+- 能力卡新增 `resolutionPricing` 字段，展示按分辨率的输出/输入单价。
+- MiniMax H3 / Highspeed / Wan 3.0 / HappyWan 四款模型填入价格。
+- 价格表三列布局（价格标签移到表外，表头留空），分辨率行跟随价格表。
+- 运行时分辨率档位表按价格表对齐：H3=768P/2K，Highspeed=480P/768P。
+- 下拉与生成共用同一档位表，选模型即显示对应档位。
+- 新增回归测试覆盖价格表渲染与档位一致性。
+
+## 复核：断链报告 N3 孤儿 API（2026-12-22）
+
+逐条验真 `docs/功能衔接断链体检报告.md` N3 的 22 个 UI 零调用方法：F1/F2/F3/N1/N2 已处理 5 个，剩 17 个经复核**全是"有意保留"**——4 个明文可逆（`replanStoryboard` / `generateEpisodes` / `rewriteMediaPrompt` / `runPipeline`，后两个有 host 测试 + 文档登记，报告归为"残留"是误判）、13 个通用 CRUD / 认证 API 面（宿主端点 + host 测试 + API-SURFACE 齐全，删客户端封装只是把孤儿从一张清单挪到另一张，零净收益；`removeResource` / `listResourceUsage` 的 store 能力还被 `package.ts` 内部使用）。删任何一个都会破坏契约测试或通用 API 面，不做。
+
+- `tests/rpc-contract-drift.test.ts` 加 `KNOWN_ORPHANS` 白名单（17 条逐条带理由）：F4 清单从"17 个孤儿刷屏"改为"17 个已知保留 + 新增孤儿单独 ⚠️ 告警"，真断链冒出来能一眼看到（`suggestEpisodeCounts` 曾因噪音隐身）。白名单不 fail，另钉"键都在接口里"防陈旧。
+- 验证：typecheck 0 错；`rpc-contract-drift`(2) 全过，清单显示 17 已知 / 0 新增。
+
+## 修复：功能衔接断链第二期 F1–F5（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 第二期清单收口五条断点（F1/F2/F3 经产品确认为「清理残留 / 接进 UI / 删干净」）：
+
+- **F1 清理 `episodes/expand` 残留**：删宿主 case、`expandEpisode` / `readEpisodeOutlineItem`、客户端 `api.expandEpisode` 与类型、宿主测试、假 API 替身；分集表统一为一步流程（outline 出卡直接建集），设计文档标注现状。纯函数 `buildEpisodeExpandPrompt` 因有独立测试保留。
+- **F2 接通 `episodes/suggestCounts`**：分集表工具条加「建议集数」按钮，按当前剧本让文本模型估集 / 段 / 镜数，回填集数输入框并把段 / 镜建议进提示；补 API 映射（假 rpc 钉 endpoint/payload）与真界面用例。
+- **F3 删净 `resources/plan-redraw`**：删宿主 case、客户端封装与类型、locales 整套 `redrawPlan*`、假 API 替身与宿主用例；功能清单 / 快速创建文档统一到「已删除」。
+- **F4 修 `rpc-contract-drift` 两个洞**：正则放宽覆盖驼峰端点（此前漏 `episodes/suggestCounts`）；加两条**信息级**清单（不 fail）——「仅宿主实现、无客户端封装」与「api.ts 暴露但 UI 零调用」，让孤儿端点每次跑测试都浮出水面。
+- **F5 「取消全部」不再制造假象**：图片走同步 RPC，在飞时拿不到可中断的 taskId，原「取消全部」把 running 标取消却让宿主照计费、结果还被丢弃。改为 running 时按钮显示「取消排队中（N）」+ title 明示无法中断，只取消真正未发出的 queued 任务；在飞结果正常登记。纯函数 `cancelQueuedTasks` + 界面用例钉住。
+- 验证：typecheck 0 错；`rpc-contract-drift`(2) + `client-suggest-counts`(3) + `client-episode-workspace`(71) + `generation-queue`(14) + `resource-folder`(3) 定向全过。按纪律未跑全量。
+
+## 修复：断点续跑 jobs/list 接线（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 新发现 N1 收口：`jobs/list` 后端齐全但 UI 从未接线，刷新 / 重开页面后看不到仍在进行中的批量生成任务。
+
+- `PipelineCard` 挂载时（projectId 就绪后）调 `api.listGenerationJobs`，找回首个「进行中」的 job（`status=running` 且有 pending/running 集），复用 `runBatchScript` 的 resume 分支接回：幂等重启宿主 worker（`runGenerationWorker` 有 `runningGenerationWorkers` 幂等集合，同 jobId 不重复生成）+ 轮询进度 + 完成收尾。无需本地剧本；已收敛成 completed / cancelled 的 job 不接回，旧回执不弹。
+- 只在首次挂载恢复一次；切项目来回维持现状，不 abort 宿主任务。恢复失败静默降级（列表刷新仍能看到已落库的集）。
+- 补 host 用例钉 `jobs/list`（此前零测试）：按项目隔离、最新在后、反映 stop 后的状态；补 3 个客户端用例（挂载接回进行中任务并跑到完成 / 不接回已完成 job / jobs/list 报错静默降级）。
+- 验证：typecheck 0 错；`rpc-generation-jobs`(12) + `client-pipeline-card`(24) 定向全过（其中一条并发度用例 `maxInFlight===2` 在 HEAD 基线即失败，属既有环境时序问题，本改动未触及）。
+
+## 清理：提示词风控客户端残留（2026-12-22）
+
+按 `docs/功能衔接断链体检报告.md` 新发现 N2 复核：原判"值得补线"有误——快速路径风控 UI 是 2026-11-05 按产品要求删除的（`client-prompt-risk.test.tsx` 记有用户原话「删了吧，也不需要这个」），不是断链，不能接回。与 F1/F3 同类，改做残留清理。
+
+- 删客户端残留：`api.checkPrompt` + `PromptRiskView` 类型、locales 7 条 `promptRisk*`（中英各 7）、`.iv-risk` 样式、fake api 替身与 `riskPayloads`；`client-prompt-risk.test.tsx` 改为断言 api 无该方法 + 界面无风控条 + 按钮不受风控影响。
+- **保留**宿主 `prompts/check` 端点与 `scanPrompt` / `assertPromptAllowed`：`media/generate` 提交前的真实安全网，有 `model-catalog-safety.test.ts` 契约测试，删它等于拆安全网。`WORKBENCH_STYLE_VERSION` bump 到 2026-12-22.1。
+- 验证：typecheck 0 错；`client-prompt-risk`(2) + `model-catalog-safety`(12) + `rpc-contract-drift`(2) 全过。F4 清单如实反映：`prompts/check` 进「仅宿主实现无封装」(26)、出「UI 零调用方法」(17)。
 
 ## 修复：中文界面下提示词技能下拉显示英文 slug（2026-12-22）
 
@@ -36,6 +79,17 @@
 - 改法：新增 `subtitlePositionLabel` / `shotTakeKindLabel` 按枚举取本地化展示名，`option.value` 仍是内部枚举（top / image 等），文档值与宿主契约不变。服务商 id、模型 id、分辨率、服务端返回的 imageStyles 是数据驱动的技术标识，保留原文；字幕预设/场景内外日夜/速度曲线/转场/画布节点库已本地化，不动。
 - `PipelinePlanPanel` 的 `MODES` 也直显英文 slug，但该组件只在测试里 import、生产未挂载，属死代码，不在界面露馅，未改。
 - 验证：`client-enum-labels` 6/6（含渲染点接线守卫，防改回裸枚举）、`typecheck` 通过；`tsdown` + `check:bundle` 通过（总产物 2_478_149 / 578_669，仍在既有基线内，本轮不抬）。
+
+## 修复：剧本生成链路并发与数据一致性收口（2026-12-21）
+
+- 重生成复用集时先清空旧分段，避免分镜翻倍。
+- 复用优先级改为用户选中的 target 优先，避免覆盖其他集的用户内容。
+- worker 收尾只信本次回写的 `episodeId`，不再按集号猜判成功。
+- 单集重放取消时不回滚 cancelled，改用单条 CAS 写回。
+- worker 取消透传 `AbortController`，落库前复查状态，取消后不再写入。
+- 并发富化的同名资源只建一条（`createResource` 加可选 `skipDuplicate`）。
+- 空正文集被跳过时写入 `job.warnings`，界面如实提示用户。
+- 新增回归测试覆盖以上场景。
 
 ## 修复：深度逆向在 deepseek-flash 下「模型没有返回提示词结果」（2026-12-21）
 
@@ -77,41 +131,6 @@
 
 - 快速把素材加入时间轴时，clip id 由毫秒时间戳 + `-quick` 组成；同一毫秒内两次 quick-add 会生成重复 id，保存时间轴时报 `duplicate timeline clip id`。
 - 改用统一的 `newWorkbenchId('clip')`（时间戳 + 随机段），每次生成唯一 id。全量测试中的 `quick-add fills real asset duration` 竞态用例修复后稳定通过。
-
-## 复核：断链报告 N3 孤儿 API（2026-12-22）
-
-逐条验真 `docs/功能衔接断链体检报告.md` N3 的 22 个 UI 零调用方法：F1/F2/F3/N1/N2 已处理 5 个，剩 17 个经复核**全是"有意保留"**——4 个明文可逆（`replanStoryboard` / `generateEpisodes` / `rewriteMediaPrompt` / `runPipeline`，后两个有 host 测试 + 文档登记，报告归为"残留"是误判）、13 个通用 CRUD / 认证 API 面（宿主端点 + host 测试 + API-SURFACE 齐全，删客户端封装只是把孤儿从一张清单挪到另一张，零净收益；`removeResource` / `listResourceUsage` 的 store 能力还被 `package.ts` 内部使用）。删任何一个都会破坏契约测试或通用 API 面，不做。
-
-- `tests/rpc-contract-drift.test.ts` 加 `KNOWN_ORPHANS` 白名单（17 条逐条带理由）：F4 清单从"17 个孤儿刷屏"改为"17 个已知保留 + 新增孤儿单独 ⚠️ 告警"，真断链冒出来能一眼看到（`suggestEpisodeCounts` 曾因噪音隐身）。白名单不 fail，另钉"键都在接口里"防陈旧。
-- 验证：typecheck 0 错；`rpc-contract-drift`(2) 全过，清单显示 17 已知 / 0 新增。
-
-## 修复：功能衔接断链第二期 F1–F5（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 第二期清单收口五条断点（F1/F2/F3 经产品确认为「清理残留 / 接进 UI / 删干净」）：
-
-- **F1 清理 `episodes/expand` 残留**：删宿主 case、`expandEpisode` / `readEpisodeOutlineItem`、客户端 `api.expandEpisode` 与类型、宿主测试、假 API 替身；分集表统一为一步流程（outline 出卡直接建集），设计文档标注现状。纯函数 `buildEpisodeExpandPrompt` 因有独立测试保留。
-- **F2 接通 `episodes/suggestCounts`**：分集表工具条加「建议集数」按钮，按当前剧本让文本模型估集 / 段 / 镜数，回填集数输入框并把段 / 镜建议进提示；补 API 映射（假 rpc 钉 endpoint/payload）与真界面用例。
-- **F3 删净 `resources/plan-redraw`**：删宿主 case、客户端封装与类型、locales 整套 `redrawPlan*`、假 API 替身与宿主用例；功能清单 / 快速创建文档统一到「已删除」。
-- **F4 修 `rpc-contract-drift` 两个洞**：正则放宽覆盖驼峰端点（此前漏 `episodes/suggestCounts`）；加两条**信息级**清单（不 fail）——「仅宿主实现、无客户端封装」与「api.ts 暴露但 UI 零调用」，让孤儿端点每次跑测试都浮出水面。
-- **F5 「取消全部」不再制造假象**：图片走同步 RPC，在飞时拿不到可中断的 taskId，原「取消全部」把 running 标取消却让宿主照计费、结果还被丢弃。改为 running 时按钮显示「取消排队中（N）」+ title 明示无法中断，只取消真正未发出的 queued 任务；在飞结果正常登记。纯函数 `cancelQueuedTasks` + 界面用例钉住。
-- 验证：typecheck 0 错；`rpc-contract-drift`(2) + `client-suggest-counts`(3) + `client-episode-workspace`(71) + `generation-queue`(14) + `resource-folder`(3) 定向全过。按纪律未跑全量。
-
-## 修复：断点续跑 jobs/list 接线（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 新发现 N1 收口：`jobs/list` 后端齐全但 UI 从未接线，刷新 / 重开页面后看不到仍在进行中的批量生成任务。
-
-- `PipelineCard` 挂载时（projectId 就绪后）调 `api.listGenerationJobs`，找回首个「进行中」的 job（`status=running` 且有 pending/running 集），复用 `runBatchScript` 的 resume 分支接回：幂等重启宿主 worker（`runGenerationWorker` 有 `runningGenerationWorkers` 幂等集合，同 jobId 不重复生成）+ 轮询进度 + 完成收尾。无需本地剧本；已收敛成 completed / cancelled 的 job 不接回，旧回执不弹。
-- 只在首次挂载恢复一次；切项目来回维持现状，不 abort 宿主任务。恢复失败静默降级（列表刷新仍能看到已落库的集）。
-- 补 host 用例钉 `jobs/list`（此前零测试）：按项目隔离、最新在后、反映 stop 后的状态；补 3 个客户端用例（挂载接回进行中任务并跑到完成 / 不接回已完成 job / jobs/list 报错静默降级）。
-- 验证：typecheck 0 错；`rpc-generation-jobs`(12) + `client-pipeline-card`(24) 定向全过（其中一条并发度用例 `maxInFlight===2` 在 HEAD 基线即失败，属既有环境时序问题，本改动未触及）。
-
-## 清理：提示词风控客户端残留（2026-12-22）
-
-按 `docs/功能衔接断链体检报告.md` 新发现 N2 复核：原判"值得补线"有误——快速路径风控 UI 是 2026-11-05 按产品要求删除的（`client-prompt-risk.test.tsx` 记有用户原话「删了吧，也不需要这个」），不是断链，不能接回。与 F1/F3 同类，改做残留清理。
-
-- 删客户端残留：`api.checkPrompt` + `PromptRiskView` 类型、locales 7 条 `promptRisk*`（中英各 7）、`.iv-risk` 样式、fake api 替身与 `riskPayloads`；`client-prompt-risk.test.tsx` 改为断言 api 无该方法 + 界面无风控条 + 按钮不受风控影响。
-- **保留**宿主 `prompts/check` 端点与 `scanPrompt` / `assertPromptAllowed`：`media/generate` 提交前的真实安全网，有 `model-catalog-safety.test.ts` 契约测试，删它等于拆安全网。`WORKBENCH_STYLE_VERSION` bump 到 2026-12-22.1。
-- 验证：typecheck 0 错；`client-prompt-risk`(2) + `model-catalog-safety`(12) + `rpc-contract-drift`(2) 全过。F4 清单如实反映：`prompts/check` 进「仅宿主实现无封装」(26)、出「UI 零调用方法」(17)。
 
 ## 修复：分集脚本三处禁用原因按钮补可见提示（2026-12-20）
 
