@@ -157,6 +157,39 @@ describe('ModelCardsPanel (B-6)', () => {
     render(<ModelCardsPanel api={host.api} t={t} />)
     await waitFor(() => expect(screen.getByText(en.modelCardsEmpty)).toBeTruthy())
   })
+
+  it('renders per-resolution pricing as a three-column table', async () => {
+    const host = fakeApi()
+    const priced: ModelCardView = {
+      id: 'MiniMax-H3-Highspeed', name: 'MiniMax-H3-Highspeed', family: 'minimax', kinds: ['video'],
+      strength: '', costTier: 'medium', aspectRatios: [], resolutions: ['480P', '768P'],
+      resolutionPricing: [
+        { resolution: '480P', outputPerSec: 0.26, inputPerSec: 0.26 },
+        { resolution: '768P', outputPerSec: 0.40, inputPerSec: 0.40 },
+      ],
+      features: {
+        imageToVideo: false, firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [priced], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-pricing="MiniMax-H3-Highspeed"]')).toBeTruthy() })
+    const table = view.container.querySelector('[data-model-pricing="MiniMax-H3-Highspeed"]')!
+    // 「价格：」标签在表格外面（跟时长/分辨率同款行样式），表格内只留输出/输入两列表头
+    expect(view.container.textContent).toContain(`${en.modelCardPrice}：`)
+    expect(table.textContent).not.toContain(en.modelCardPrice)
+    expect(table.textContent).toContain(en.modelCardPriceOutput)
+    expect(table.textContent).toContain(en.modelCardPriceInput)
+    expect(table.textContent).toContain('¥0.26')
+    expect(table.textContent).toContain('¥0.40')
+    // 价格表只列有价格的档（2 行）
+    expect(table.querySelectorAll('.iv-model-card-pricing-row')).toHaveLength(2)
+    // 上面的「分辨率」行跟随价格表：只显示 480P/768P，不显示没价格的 2K
+    expect(view.container.textContent).toContain(`Resolution：480P、768P`)
+    expect(view.container.textContent).not.toContain('Resolution：480P、768P、2K')
+  })
 })
 
 describe('ModelCardsPanel 实时可用性（真实校验，不伪造）', () => {

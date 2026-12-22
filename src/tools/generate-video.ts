@@ -77,7 +77,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + 'aspectRatio（宽高比，可选，留空 16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
       + '传 video 即「视频编辑」——把参考视频交给 wan3.0-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
-      + '此时 model 缺省为 HappyWan、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 系列 480P/768P/2K 默认 768P）、'
+      + '此时 model 缺省为 HappyWan、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P）、'
       + 'compare（是否额外产出「原片 / 复刻」对比片，可选，存在参考视频时缺省 true；拼接方向按原片画幅自动选择——竖屏（3:4、9:16）左右并排，横屏（4:3、16:9）上下堆叠）。',
 
     parameters: {
@@ -120,7 +120,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       resolution: {
         type: 'string',
-        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 / MiniMax-H3-Highspeed 可选 480P/768P/2K（默认 768P）。留空使用模型默认。',
+        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 可选 768P/2K（默认 768P）；MiniMax-H3-Highspeed 可选 480P/768P（默认 768P）。留空使用模型默认。',
       },
       compare: {
         type: 'boolean',

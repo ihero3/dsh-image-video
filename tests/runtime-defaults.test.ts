@@ -601,11 +601,12 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
   })
 
 describe('视频模型分辨率表', () => {
-  it('wan3 / HappyWan = 480P/720P/1080P，默认 720P；H3 系列 = 480P/768P/2K，默认 768P', () => {
+  it('分辨率档位与能力卡价格表一致：wan3/HappyWan=480P/720P/1080P，H3=768P/2K，Highspeed=480P/768P', () => {
     expect(VIDEO_MODEL_RESOLUTIONS['wan3.0-video']).toEqual(['480P', '720P', '1080P'])
     expect(VIDEO_MODEL_RESOLUTIONS.happywan).toEqual(['480P', '720P', '1080P'])
-    expect(VIDEO_MODEL_RESOLUTIONS['minimax-h3']).toEqual(['480P', '768P', '2K'])
-    expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3-Highspeed']).toEqual(['480P', '768P', '2K'])
+    expect(VIDEO_MODEL_RESOLUTIONS['minimax-h3']).toEqual(['768P', '2K'])
+    expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3']).toEqual(['768P', '2K'])
+    expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3-Highspeed']).toEqual(['480P', '768P'])
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION['wan3.0-video']).toBe('720P')
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION.happywan).toBe('720P')
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION['MiniMax-H3-Highspeed']).toBe('768P')

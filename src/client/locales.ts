@@ -1599,6 +1599,9 @@ export type WorkbenchLocaleKey =
   | 'modelCardDurationCustom'
   | 'modelCardDurationFixed'
   | 'modelCardRatios'
+  | 'modelCardPrice'
+  | 'modelCardPriceOutput'
+  | 'modelCardPriceInput'
   | 'modelCardCostLow'
   | 'modelCardCostMedium'
   | 'modelCardCostHigh'
@@ -3345,6 +3348,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardDurationCustom: 'Custom',
   modelCardDurationFixed: 'Fixed',
   modelCardRatios: 'Aspect ratios',
+  modelCardPrice: 'Price',
+  modelCardPriceOutput: 'Output / sec',
+  modelCardPriceInput: 'Input / sec',
   modelCardCostLow: 'Low cost',
   modelCardCostMedium: 'Medium cost',
   modelCardCostHigh: 'High cost',
@@ -3534,6 +3540,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardDurationCustom: '可自定义',
   modelCardDurationFixed: '固定',
   modelCardRatios: '支持画幅',
+  modelCardPrice: '价格',
+  modelCardPriceOutput: '输出/秒',
+  modelCardPriceInput: '输入/秒',
   modelCardCostLow: '低成本',
   modelCardCostMedium: '中成本',
   modelCardCostHigh: '高成本',

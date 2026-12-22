@@ -143,7 +143,7 @@ const VIDEO_RATIO_OPTIONS = [
 
 // 分辨率：这里保留 480P / 768P / 2K 作为旧宿主与未登记模型的静态兜底；
 // 画布会按当前模型查宿主下发的 videoResolutionOptions（wan3/HappyWan 三档
-// 480P/720P/1080P，MiniMax H3 系三档 480P/768P/2K）。第一项留空表示
+// 480P/720P/1080P，MiniMax H3 768P/2K，Highspeed 480P/768P）。第一项留空表示
 // "用模型默认"——现场曾因给 minimax-h3 发 720P 被上游 HTTP 400 拒绝。
 // 档位与 `runtime-defaults.ts` 的 VIDEO_MODEL_RESOLUTIONS 同源；本文件刻意零依赖。
 const VIDEO_RESOLUTION_OPTIONS = [

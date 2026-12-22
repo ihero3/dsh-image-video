@@ -83,7 +83,7 @@ describe('模型能力卡', () => {
     // 目录只剩文本模型时生成卡为空；探测失败才退回静态清单（此时会被标“无法校验”）
     expect(cardsForProviderCatalog({ ok: true, ids: ['deepseek-flash'] })).toEqual([])
     expect(cardsForProviderCatalog({ ok: true, ids: ['MiniMax-H3-Highspeed'] })[0]?.resolutions)
-      .toEqual(['480P', '768P', '2K'])
+      .toEqual(['480P', '768P'])
     expect(cardsForProviderCatalog({ ok: false, ids: [] }).map(card => card.id))
       .toEqual(modelCards().map(card => card.id))
 

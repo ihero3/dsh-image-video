@@ -539,6 +539,11 @@ export interface ModelCardView {
   readonly duration?: { readonly minSec: number; readonly maxSec: number; readonly customizable: boolean; readonly note?: string }
   readonly aspectRatios: readonly string[]
   readonly resolutions?: readonly string[]
+  readonly resolutionPricing?: readonly {
+    readonly resolution: string
+    readonly outputPerSec: number
+    readonly inputPerSec: number
+  }[]
   readonly features: {
     readonly imageToVideo: boolean
     readonly firstLastFrame: { readonly supported: boolean; readonly note?: string }

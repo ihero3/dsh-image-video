@@ -52,6 +52,14 @@ export interface ModelCapabilityCard {
   readonly aspectRatios: readonly string[]
   /** 视频类：分辨率档位。 */
   readonly resolutions?: readonly string[]
+  /** 按分辨率列的价格（元/秒），用于能力卡展示；没有就不显示价格表。 */
+  readonly resolutionPricing?: readonly {
+    readonly resolution: string
+    /** 输出视频 元/秒。 */
+    readonly outputPerSec: number
+    /** 输入视频 元/秒。 */
+    readonly inputPerSec: number
+  }[]
   /** 玩法支持矩阵。 */
   readonly features: {
     /** 首帧驱动（图生视频）。 */
@@ -143,7 +151,11 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'medium',
     duration: { minSec: 1, maxSec: 30, customizable: true },
     aspectRatios: VIDEO_RATIOS,
-    resolutions: ['480P', '768P', '2K'],
+    resolutions: ['768P', '2K'],
+    resolutionPricing: [
+      { resolution: '768P', outputPerSec: 0.50, inputPerSec: 0.50 },
+      { resolution: '2K', outputPerSec: 0.80, inputPerSec: 0.80 },
+    ],
     features: {
       imageToVideo: true,
       firstLastFrame: { supported: true },
@@ -167,7 +179,11 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     costTier: 'medium',
     duration: { minSec: 1, maxSec: 30, customizable: true },
     aspectRatios: VIDEO_RATIOS,
-    resolutions: ['480P', '768P', '2K'],
+    resolutions: ['480P', '768P'],
+    resolutionPricing: [
+      { resolution: '480P', outputPerSec: 0.26, inputPerSec: 0.26 },
+      { resolution: '768P', outputPerSec: 0.40, inputPerSec: 0.40 },
+    ],
     features: {
       imageToVideo: true,
       firstLastFrame: { supported: true },
@@ -192,6 +208,11 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     duration: { minSec: 1, maxSec: 30, customizable: true },
     aspectRatios: [...VIDEO_RATIOS, 'adaptive'],
     resolutions: ['480P', '720P', '1080P'],
+    resolutionPricing: [
+      { resolution: '480P', outputPerSec: 0.30, inputPerSec: 0.30 },
+      { resolution: '720P', outputPerSec: 0.60, inputPerSec: 0.60 },
+      { resolution: '1080P', outputPerSec: 1.20, inputPerSec: 1.20 },
+    ],
     features: {
       imageToVideo: true,
       firstLastFrame: { supported: true },
@@ -216,6 +237,11 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     duration: { minSec: 2, maxSec: 30, customizable: true, note: '官方支持 2–45 秒；插件当前单次上限 30 秒' },
     aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive'],
     resolutions: ['480P', '720P', '1080P'],
+    resolutionPricing: [
+      { resolution: '480P', outputPerSec: 0.30, inputPerSec: 0.30 },
+      { resolution: '720P', outputPerSec: 0.60, inputPerSec: 0.60 },
+      { resolution: '1080P', outputPerSec: 1.20, inputPerSec: 1.20 },
+    ],
     features: {
       imageToVideo: true,
       firstLastFrame: { supported: true },

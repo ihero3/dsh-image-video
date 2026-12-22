@@ -328,13 +328,45 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                         <span className="iv-meta">{t('modelCardRatios')}：</span>
                         <span>{card.aspectRatios.join('、') || '—'}</span>
                       </div>
-                      {card.resolutions === undefined || card.resolutions.length === 0
-                        ? null
+                      {/* 分辨率以价格表为准——价格表里的档位来自服务商定价，比静态 resolutions 准 */}
+                      {card.resolutionPricing === undefined || card.resolutionPricing.length === 0
+                        ? card.resolutions === undefined || card.resolutions.length === 0
+                          ? null
+                          : (
+                            <div className="iv-model-card-row">
+                              <span className="iv-meta">{t('paramResolution')}：</span>
+                              <span>{card.resolutions.join('、')}</span>
+                            </div>
+                          )
                         : (
                           <div className="iv-model-card-row">
                             <span className="iv-meta">{t('paramResolution')}：</span>
-                            <span>{card.resolutions.join('、')}</span>
+                            <span>{card.resolutionPricing.map(row => row.resolution).join('、')}</span>
                           </div>
+                        )}
+                      {card.resolutionPricing === undefined || card.resolutionPricing.length === 0
+                        ? null
+                        : (
+                          <>
+                            {/* 标签放到表格外面，跟「时长：」「分辨率：」同一行样式 */}
+                            <div className="iv-model-card-row">
+                              <span className="iv-meta">{t('modelCardPrice')}：</span>
+                            </div>
+                            <div className="iv-model-card-pricing" data-model-pricing={card.id}>
+                              <div className="iv-model-card-pricing-head">
+                                <span />
+                                <span>{t('modelCardPriceOutput')}</span>
+                                <span>{t('modelCardPriceInput')}</span>
+                              </div>
+                              {card.resolutionPricing.map(row => (
+                                <div className="iv-model-card-pricing-row" key={row.resolution}>
+                                  <span>{row.resolution}</span>
+                                  <span>¥{row.outputPerSec.toFixed(2)}</span>
+                                  <span>¥{row.inputPerSec.toFixed(2)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </>
                         )}
                       <div className="iv-model-card-features">
                         <FeatureRow on={card.features.imageToVideo} label={t('modelCardImageToVideo')} t={t} />

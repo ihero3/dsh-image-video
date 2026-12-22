@@ -52,7 +52,7 @@ export interface VideoGenParams {
   * 适配器按文档转换为 type/url；存在时 image 字段忽略。
    */
   media?: Array<{ url: string; type?: string; position?: string }>
-  /** 可选分辨率档位，取值由服务商与模型决定（如 MiniMax-H3 支持 480P/768P/2K）；留空用服务商默认。 */
+  /** 可选分辨率档位，取值由服务商与模型决定（如 MiniMax-H3 支持 768P/2K）；留空用服务商默认。 */
   resolution?: string
 }
 

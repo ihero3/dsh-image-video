@@ -252,17 +252,19 @@ export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set([
 export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K'] as const
 
 /**
- * 每个视频模型可选的 3 档分辨率（界面/工作流按模型取这一段）。
+ * 每个视频模型可选的分辨率档位（界面/工作流按模型取这一段）。
+ * 与各模型能力卡的价格表（model-catalog.ts 的 resolutionPricing）保持一致：
  * - wan3 / HappyWan：480P / 720P / 1080P，默认 720P；
- * - MiniMax H3 系列：480P / 768P / 2K，默认 768P。
+ * - MiniMax H3：768P / 2K，默认 768P；
+ * - MiniMax-H3-Highspeed：480P / 768P，默认 768P。
  */
 export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
   'wan3.0-video': ['480P', '720P', '1080P'],
   happywan: ['480P', '720P', '1080P'],
   'happywan-prime': ['480P', '720P', '1080P'],
-  'minimax-h3': ['480P', '768P', '2K'],
-  'MiniMax-H3': ['480P', '768P', '2K'],
-  'MiniMax-H3-Highspeed': ['480P', '768P', '2K'],
+  'minimax-h3': ['768P', '2K'],
+  'MiniMax-H3': ['768P', '2K'],
+  'MiniMax-H3-Highspeed': ['480P', '768P'],
 }
 
 /**
