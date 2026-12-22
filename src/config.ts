@@ -96,6 +96,8 @@ export interface Config {
   defaultImageModel: string
   /** 默认视频模型；留空使用 adapter 内置默认模型。 */
   defaultVideoModel: string
+  /** 默认视频分辨率档位（如 "768P"）；留空使用当前模型默认档位。 */
+  defaultVideoResolution: string
   /** 默认图片尺寸，形如 "1024*1024"。 */
   defaultImageSize: string
   /** 默认视频时长（秒），上限 30；具体模型能力由上游校验。 */
@@ -169,6 +171,7 @@ export const Config: z<Config> = z.object({
   defaultVideoProvider: z.union(['', 'threevideo', 'threerouter', 'wanx', 'minimax', 'seedance']).default('').description('默认视频服务商，留空跟随激活服务商'),
   defaultImageModel: z.string().default('').description('默认图片模型，留空使用服务商内置默认模型'),
   defaultVideoModel: z.string().default('').description('默认视频模型，留空使用服务商内置默认模型'),
+  defaultVideoResolution: z.string().default('').description('默认视频分辨率档位，如 768P；留空使用当前模型默认档位'),
   defaultImageSize: z.string().default('3:4').description('默认图片尺寸/比例，如 3:4（qwen/wan 系自动换算为宽*高，threevideo/方舟换算为宽x高）'),
   defaultVideoDuration: z.number().default(5).min(1).max(30).description('默认视频时长（秒），上限 30，由上游模型校验具体能力'),
   imageTransport: z.union(['auto', 'async', 'sync']).default('auto').description('图片提交传输：auto 优先异步（幂等+超时找回）并按需降级，async 强制异步，sync 强制同步单次提交'),

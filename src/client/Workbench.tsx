@@ -292,8 +292,8 @@ function trackIdKey(kind: TrackKind): WorkbenchLocaleKey {
  * `fields` 用接口字段名（下发 patch 的口径），与 `defaultRows[].field` 对齐。
  */
 const DEFAULT_GROUPS: ReadonlyArray<{ key: WorkbenchLocaleKey; fields: readonly string[] }> = [
-  { key: 'defaultsGroupImage', fields: ['imageProvider', 'imageSize', 'imageStyle'] },
-  { key: 'defaultsGroupVideo', fields: ['videoProvider', 'videoAspectRatio', 'videoDuration'] },
+  { key: 'defaultsGroupImage', fields: ['imageProvider', 'imageModel', 'imageSize', 'imageStyle'] },
+  { key: 'defaultsGroupVideo', fields: ['videoProvider', 'videoModel', 'videoResolution', 'videoAspectRatio', 'videoDuration'] },
 ]
 
 /**
@@ -1462,11 +1462,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // `L1`：分辨率下拉要按「当前生效视频模型」决定显隐。模型名不在浏览器包里硬编码，
   // 名单由宿主下发；自动模式（generateVideoModel 为空）时用宿主解析出的默认模型名。
   const [defaultVideoModel, setDefaultVideoModel] = useState<string>('')
+  const [defaultImageModel, setDefaultImageModel] = useState<string>('')
+  const [defaultVideoResolution, setDefaultVideoResolution] = useState<string>('')
   useEffect(() => {
     let alive = true
     api.modelsCatalog()
-      .then(view => { if (alive) setDefaultVideoModel(view.defaults?.video ?? '') })
-      .catch(() => { if (alive) setDefaultVideoModel('') })
+      .then(view => {
+        if (alive) {
+          setDefaultVideoModel(view.defaults?.video ?? '')
+          setDefaultImageModel(view.defaults?.image ?? '')
+          setDefaultVideoResolution(view.defaults?.resolution ?? '')
+        }
+      })
+      .catch(() => {
+        if (alive) { setDefaultVideoModel(''); setDefaultImageModel(''); setDefaultVideoResolution('') }
+      })
     return () => { alive = false }
   }, [api])
   /** 剧本分区 tab 的 roving 键盘模型：←/→/Home/End 切换并把焦点跟过去。 */
@@ -1858,17 +1868,25 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ...mediaMode === 'video' && generateRealPerson ? { realPerson: true } : {},
         // `B-4`：续写显式模式——宿主要按"紧接参考视频往后拍"处理（缺参考视频已在上面拦截）。
         ...mediaMode === 'video' && generateContinuation && generateRefVideo !== undefined ? { continuation: true } : {},
-        // `T2`：显式传模型（空则不传，走宿主默认链）
-        ...(mediaMode === 'video' ? generateVideoModel : generateImageModel).trim() === ''
-          ? {}
-          : { model: (mediaMode === 'video' ? generateVideoModel : generateImageModel).trim() },
+        // `T2`：显式模型优先；否则用工作台「当前生效参数」里设的默认模型；再否则走宿主内置默认
+        ...(() => {
+          const explicit = (mediaMode === 'video' ? generateVideoModel : generateImageModel).trim()
+          const fallback = mediaMode === 'video' ? defaultVideoModel : defaultImageModel
+          const model = explicit !== '' ? explicit : fallback.trim()
+          return model === '' ? {} : { model }
+        })(),
         ...mediaMode === 'image'
           ? generateSize.trim() === '' ? {} : { size: generateSize.trim() }
           : {
               ...generateAspect.trim() === '' ? {} : { aspectRatio: generateAspect.trim() },
               ...Number(generateDuration) > 0 ? { duration: Number(generateDuration) } : {},
-              // `L1`：分辨率只在选中档位时下发；空串表示跟随模型默认，不覆盖宿主注入。
-              ...generateVideoResolution.trim() === '' ? {} : { resolution: generateVideoResolution.trim() },
+              // `L1`：显式选中的分辨率优先；否则用工作台「当前生效参数」里设的默认分辨率；
+              // 两者都为空才不下发，交给宿主/模型的默认档位。
+              ...generateVideoResolution.trim() !== ''
+                ? { resolution: generateVideoResolution.trim() }
+                : defaultVideoResolution.trim() === ''
+                  ? {}
+                  : { resolution: defaultVideoResolution.trim() },
             },
         // 图片与视频**都**走非阻塞：只有立刻拿到 `taskId`，「生成中」的取消按钮才有 id 可发。
         // 图片以前是同步等待（wait 缺省 true），取消按钮点了只能空转（2026-11-26 真机反馈）。
@@ -4490,9 +4508,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }> = health.status === 'ok' && health.defaults !== undefined
     ? ([
       ['defaultImageProvider', health.defaults.imageProvider],
+      ['defaultImageModel', health.defaults.imageModel],
       ['defaultImageSize', health.defaults.imageSize],
       ['defaultImageStyle', health.defaults.imageStyle],
       ['defaultVideoProvider', health.defaults.videoProvider],
+      ['defaultVideoModel', health.defaults.videoModel],
+      ['defaultVideoResolution', health.defaults.videoResolution],
       ['defaultVideoAspectRatio', health.defaults.videoAspectRatio],
       ['defaultVideoDuration', health.defaults.videoDuration],
     ] as Array<[WorkbenchLocaleKey, string | number | null | undefined]>)
@@ -4557,6 +4578,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         return [unset, ...(options?.imageSizes ?? []).map(option => ({ value: option.size, label: `${option.label} · ${option.size}` }))]
       case 'imageStyle':
         return [unset, ...(options?.imageStyles ?? []).map(id => ({ value: id, label: t(styleLabelKeys[id] ?? 'optStylePhoto') }))]
+      case 'videoResolution': {
+        // 分辨率档位跟随当前草稿里选中的视频模型；未选模型时用宿主的默认视频模型
+        const model = (defaultsDraft?.videoModel ?? '').trim() === ''
+          ? defaultVideoModel
+          : (defaultsDraft?.videoModel ?? '').trim()
+        const allowed = videoResolutionOptionsFor(model)
+        return [unset, ...(allowed ?? []).map(value => ({ value, label: value }))]
+      }
       case 'videoAspectRatio':
         return [unset, ...(options?.videoAspectRatios ?? []).map(ratio => ({ value: ratio, label: ratio }))]
       case 'videoDuration': {
@@ -4590,7 +4619,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
   const effectiveVideoModel = generateVideoModel.trim() === '' ? defaultVideoModel : generateVideoModel.trim()
   const resolutionOptions = videoResolutionOptionsFor(effectiveVideoModel)
-  const defaultResolution = options?.videoResolutionDefaults?.[effectiveVideoModel]
+  // 工作台「当前生效参数」里设的默认分辨率优先；否则回退模型内置默认档位
+  const defaultResolution = defaultVideoResolution !== ''
+    ? defaultVideoResolution
+    : options?.videoResolutionDefaults?.[effectiveVideoModel]
   const showVideoResolution = effectiveVideoModel !== '' && (resolutionOptions?.length ?? 0) > 0
 
   // 非本机宿主：`/outputs` 只在回环注册，预览会打不开——先告诉用户怎么办（`T2-9`）
@@ -5433,8 +5465,34 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <span className="iv-micro iv-pop-group-title">{t(group.key)}</span>
                         <div className="iv-pop-grid">
                           {rows.map(row => {
-                            const options = defaultsOptions(row.field)
                             const current = defaultsDraft[row.field] ?? ''
+                            // 模型下拉复用生成面板的 ModelPicker：目录动态、与高级参数同一口径。
+                            if (row.field === 'imageModel' || row.field === 'videoModel') {
+                              return (
+                                <label key={row.key}>
+                                  <span>{t(row.key)}</span>
+                                  <ModelPicker
+                                    api={apiRef.current} t={t}
+                                    mediaMode={row.field === 'imageModel' ? 'image' : 'video'}
+                                    value={current}
+                                    onChange={model => {
+                                      const next = { ...defaultsDraft, [row.field]: model }
+                                      // 视频模型变了：已选分辨率不在新模型档位里就清空，避免保存一个非法档位
+                                      if (row.field === 'videoModel') {
+                                        const target = model === '' ? defaultVideoModel : model
+                                        const allowed = videoResolutionOptionsFor(target)
+                                        if ((next.videoResolution ?? '') !== '' && (allowed === undefined || !allowed.includes(next.videoResolution))) {
+                                          next.videoResolution = ''
+                                        }
+                                      }
+                                      setDefaultsDraft(next)
+                                    }}
+                                    selectAttrs={{ 'data-workbench-defaults-model': row.field }}
+                                  />
+                                </label>
+                              )
+                            }
+                            const options = defaultsOptions(row.field)
                             // 防御：当前值不在白名单时补一个原值选项，避免 select 静默漂移到第一项
                             const known = options.some(option => option.value === current)
                             return (

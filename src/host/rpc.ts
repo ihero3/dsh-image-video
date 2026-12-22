@@ -257,7 +257,7 @@ export interface WorkbenchRpcDeps {
    * 界面用它回答"不选模型时到底会用哪个"，而不是只写一个「自动」（`T2-11`：
    * 模型名由宿主下发，客户端不内置）。
    */
-  defaultModels?: () => { readonly image?: string; readonly video?: string }
+  defaultModels?: () => { readonly image?: string; readonly video?: string; readonly resolution?: string }
   /** 在系统文件管理器里打开本地产物目录（人工清理用；缺省时界面只显示路径）。 */
   revealOutputs?: () => Promise<RevealResult>
   /** 在系统文件管理器里定位并选中某个产物文件（缺省时界面退回只显示路径）。 */
@@ -3117,7 +3117,20 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         provider: deps.provider,
         outputsDir: deps.outputsDir,
         at: new Date().toISOString(),
-        ...deps.defaults === undefined ? {} : { defaults: deps.defaults() },
+        ...deps.defaults === undefined ? {} : {
+          defaults: (() => {
+            const view = deps.defaults!()
+            // 模型/分辨率没有覆盖值时，用宿主解析出的实际默认填充，让「当前生效参数」显示真实值
+            // （与高级参数「默认模型：xxx」同一口径），而不是「未设置」。null 仍表示无覆盖。
+            const resolved = deps.defaultModels?.()
+            return {
+              ...view,
+              ...view.imageModel === null && resolved?.image !== undefined ? { imageModel: resolved.image } : {},
+              ...view.videoModel === null && resolved?.video !== undefined ? { videoModel: resolved.video } : {},
+              ...view.videoResolution === null && resolved?.resolution !== undefined ? { videoResolution: resolved.resolution } : {},
+            }
+          })(),
+        },
         ...deps.defaultSources === undefined ? {} : { defaultsSources: deps.defaultSources() },
         ...deps.options === undefined ? {} : { options: deps.options() },
       }

@@ -451,11 +451,12 @@ describe('workbench project and asset flow', () => {
     }, { timeout: 12_000 })
   }, 30_000)
 
-  it('shows the six effective defaults from the host, without mediaMode (A4 2026-11-05)', async () => {
+  it('shows the nine effective defaults from the host, without mediaMode', async () => {
     const host = fakeApi({
       defaults: {
         mediaMode: null, imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: 'photo',
-        videoProvider: 'threevideo', videoAspectRatio: '16:9', videoDuration: 10,
+        imageModel: 'qwen-image-3.0', videoProvider: 'threevideo', videoModel: 'minimax-h3',
+        videoResolution: '768P', videoAspectRatio: '16:9', videoDuration: 10,
       },
     })
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
@@ -463,13 +464,17 @@ describe('workbench project and asset flow', () => {
       expect(view.container.querySelector('[data-workbench-defaults]')).toBeTruthy()
     })
     const rows = [...view.container.querySelectorAll('[data-workbench-default]')]
-    // 用户要求：mediaMode（输入模式）不再展示，其余 6 项常驻
-    expect(rows).toHaveLength(6)
+    // mediaMode 不展示；原六项 + 图片模型 / 视频模型 / 分辨率三项 = 九项
+    expect(rows).toHaveLength(9)
     expect(view.container.querySelector('[data-workbench-default="defaultMediaMode"]')).toBeNull()
     // 尺寸存协议串 1024*1024，展示要反查成 1:1；风格存 id 要显示中文「摄影」
     expect(view.container.textContent).toContain('1:1')
     expect(view.container.textContent).toContain('16:9')
     expect(view.container.querySelector('[data-workbench-default="defaultImageStyle"]')?.textContent).toContain(en.optStylePhoto)
+    // 新增三项默认值也要显示
+    expect(view.container.querySelector('[data-workbench-default="defaultImageModel"]')?.textContent).toContain('qwen-image-3.0')
+    expect(view.container.querySelector('[data-workbench-default="defaultVideoModel"]')?.textContent).toContain('minimax-h3')
+    expect(view.container.querySelector('[data-workbench-default="defaultVideoResolution"]')?.textContent).toContain('768P')
   })
 
   it('只给「已覆盖」挂徽章，来自设置/兜底值都不标（T2-11 修订）', async () => {
@@ -589,6 +594,10 @@ describe('workbench project and asset flow', () => {
       expect(textModelSelect).toBeInstanceOf(HTMLSelectElement)
       expect([...textModelSelect.options].some(option => option.value === 'fake::fake-text')).toBe(true)
       fireEvent.change(textModelSelect, { target: { value: 'fake::fake-text' } })
+      // 新增的默认模型/分辨率下拉：图片模型、视频模型走 ModelPicker，分辨率按视频模型联动
+      expect(view.container.querySelector('[data-workbench-defaults-editor] [data-workbench-defaults-model="imageModel"]')).toBeTruthy()
+      expect(view.container.querySelector('[data-workbench-defaults-editor] [data-workbench-defaults-model="videoModel"]')).toBeTruthy()
+      expect(view.container.querySelector('[data-workbench-defaults-editor] select[aria-label="Resolution"]')).toBeTruthy()
       // 默认值编辑器全部为下拉选择（白名单内），不再提供自由输入
       // 作用域限定在弹层里：模块② 也有一个 aria-label 相同的"本次尺寸"下拉
       const sizeSelect = view.container.querySelector('[data-workbench-defaults-editor] select[aria-label="Image size"]') as HTMLSelectElement

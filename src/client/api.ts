@@ -674,7 +674,7 @@ export interface ModelCatalogView {
    * 界面用它回答"不选模型时会用哪个"，而不是只显示一个「自动」。
    * 宿主未下发时缺省（界面就不显示默认名，也不编造）。
    */
-  readonly defaults?: { readonly image?: string; readonly video?: string }
+  readonly defaults?: { readonly image?: string; readonly video?: string; readonly resolution?: string }
   /** 宿主未装配探测能力时缺省。 */
   readonly live?: {
     readonly probe: ModelRegistryProbeView

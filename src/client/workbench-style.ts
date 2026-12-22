@@ -1748,7 +1748,7 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-model-card-kinds{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap}
 .iv-model-card-row{display:flex;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx2);align-items:baseline}
 /* 模型卡价格表：三列（分辨率 / 输出每秒 / 输入每秒），浅底圆角块，与卡片其它行区分开 */
-.iv-model-card-pricing{display:grid;gap:2px;padding:6px 8px;border-radius:var(--iv-r);background:var(--iv-panel-3);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
+.iv-model-card-pricing{display:grid;gap:var(--iv-sp-1);padding:6px 8px;border-radius:var(--iv-r);background:var(--iv-panel-3);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-model-card-pricing-head,.iv-model-card-pricing-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--iv-sp-2);align-items:center}
 .iv-model-card-pricing-head{color:var(--iv-tx3)}
 .iv-model-card-pricing-row{color:var(--iv-tx)}

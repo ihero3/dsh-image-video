@@ -10,11 +10,11 @@
  * 仅当 webServer 绑定 127.0.0.1 时注册，非本机回环一律不暴露。
  *
  * 请求协议（JSON）：
- *   - GET  → 200，七个字段齐全，值为「运行时覆盖 ?? settings 持久默认 ?? 内置兜底」
+ *   - GET  → 200，十个字段齐全，值为「运行时覆盖 ?? settings 持久默认 ?? 内置兜底」
  *     的合并视图。六个用户可见字段（{@link DISPLAY_DEFAULT_KEYS}）永远有值：
  *     未配置也解析出 {@link BUILT_IN_DEFAULTS}，界面不会出现「未设置」；
  *     只有 `mediaMode` 可以 `null`（null = 文本模式，不是"没配"）。
- *   - POST → body 为对象，仅接受七个已知键；值为 `null`（清除覆盖，回落
+ *   - POST → body 为对象，仅接受十个已知键；值为 `null`（清除覆盖，回落
  *     settings 持久默认 → 内置兜底）或合法值；含未知键 / 非法值 / 不可解析 JSON → 400。
  *   - 其他方法 → 405。
  *
@@ -52,8 +52,14 @@ export interface RuntimeDefaults {
   imageSize?: string
   /** 图片风格 id 覆盖；undefined 跟随 settings，再缺省用内置兜底（不拼接风格后缀）。 */
   imageStyle?: string
+  /** 默认图片模型 id；undefined / '' 跟随服务商内置默认模型。 */
+  imageModel?: string
   /** 视频服务商覆盖；undefined 跟随 settings，再缺省用内置兜底。 */
   videoProvider?: Provider
+  /** 默认视频模型 id；undefined / '' 跟随服务商内置默认模型。 */
+  videoModel?: string
+  /** 默认视频分辨率档位（如 '768P'）；undefined / '' 跟随模型默认档位。 */
+  videoResolution?: string
   /** 视频宽高比覆盖（如 '16:9'）；undefined 跟随 settings，再缺省用内置兜底。 */
   videoAspectRatio?: string
   /** 视频时长覆盖（秒，1-30）；undefined 跟随 settings，再缺省用内置兜底。 */
@@ -345,7 +351,7 @@ export function resolveModelCandidates(
 export const DEFAULTS_ROUTE_PATH = '/image-video/defaults'
 
 /**
- * GET / POST 响应体：七字段齐全，值为「运行时覆盖 ?? settings 持久默认 ?? 内置兜底」。
+ * GET / POST 响应体：十字段齐全，值为「运行时覆盖 ?? settings 持久默认 ?? 内置兜底」。
  * 六个用户可见字段永远非 null（{@link BUILT_IN_DEFAULTS} 兜底）；只有 `mediaMode`
  * 可为 null（null = 文本模式）。
  */
@@ -373,8 +379,17 @@ export function extractPersistedDefaults(config: Config): PersistedDefaultsView 
   if (IMAGE_SIZE_OPTIONS.some((option) => option.size === config.defaultImageSize)) {
     persisted.imageSize = config.defaultImageSize
   }
+  if (typeof config.defaultImageModel === 'string' && config.defaultImageModel.trim() !== '') {
+    persisted.imageModel = config.defaultImageModel.trim()
+  }
   if (isProvider(config.defaultVideoProvider)) {
     persisted.videoProvider = config.defaultVideoProvider
+  }
+  if (typeof config.defaultVideoModel === 'string' && config.defaultVideoModel.trim() !== '') {
+    persisted.videoModel = config.defaultVideoModel.trim()
+  }
+  if (typeof config.defaultVideoResolution === 'string' && config.defaultVideoResolution.trim() !== '') {
+    persisted.videoResolution = config.defaultVideoResolution.trim()
   }
   if (
     Number.isInteger(config.defaultVideoDuration) &&
@@ -398,7 +413,11 @@ function toView(defaults: Readonly<RuntimeDefaults>, persisted: PersistedDefault
     imageProvider: defaults.imageProvider ?? persisted.imageProvider ?? BUILT_IN_DEFAULTS.imageProvider,
     imageSize: defaults.imageSize ?? persisted.imageSize ?? BUILT_IN_DEFAULTS.imageSize,
     imageStyle: defaults.imageStyle ?? persisted.imageStyle ?? BUILT_IN_DEFAULTS.imageStyle,
+    // 模型/分辨率没有固定内置兜底：留空表示跟随服务商/模型默认，返回 null 给界面标「跟随」
+    imageModel: defaults.imageModel ?? persisted.imageModel ?? null,
     videoProvider: defaults.videoProvider ?? persisted.videoProvider ?? BUILT_IN_DEFAULTS.videoProvider,
+    videoModel: defaults.videoModel ?? persisted.videoModel ?? null,
+    videoResolution: defaults.videoResolution ?? persisted.videoResolution ?? null,
     videoAspectRatio: defaults.videoAspectRatio ?? persisted.videoAspectRatio ?? BUILT_IN_DEFAULTS.videoAspectRatio,
     videoDuration: defaults.videoDuration ?? persisted.videoDuration ?? BUILT_IN_DEFAULTS.videoDuration,
   }
@@ -419,7 +438,7 @@ export function resolveDefaultsView(
 }
 
 /**
- * 校验并归一化 POST body 为存储 patch。严格协议：仅接受七个已知键；
+ * 校验并归一化 POST body 为存储 patch。严格协议：仅接受十个已知键；
  * null 清除覆盖；'' 表示「清除覆盖」（归一化为 null，随后回落 settings → 内置兜底）；
  * 其余值按字段白名单/范围校验。
  * @param body - 已 JSON.parse 的请求体（可能是任意值）。
@@ -430,7 +449,7 @@ export function parseDefaultsPatch(body: unknown): { ok: true; patch: RuntimeDef
     return { ok: false, error: '请求体必须是 JSON 对象' }
   }
   const record = body as Record<string, unknown>
-  const KNOWN_KEYS: ReadonlyArray<keyof RuntimeDefaults> = ['mediaMode', 'imageProvider', 'imageSize', 'imageStyle', 'videoProvider', 'videoAspectRatio', 'videoDuration']
+  const KNOWN_KEYS: ReadonlyArray<keyof RuntimeDefaults> = ['mediaMode', 'imageProvider', 'imageSize', 'imageStyle', 'imageModel', 'videoProvider', 'videoModel', 'videoResolution', 'videoAspectRatio', 'videoDuration']
   for (const key of Object.keys(record)) {
     if (!KNOWN_KEYS.includes(key as keyof RuntimeDefaults)) {
       return { ok: false, error: `未知字段: ${key}` }
@@ -471,6 +490,14 @@ export function parseDefaultsPatch(body: unknown): { ok: true; patch: RuntimeDef
         return { ok: false, error: `imageStyle 必须是白名单风格之一: ${IMAGE_STYLE_OPTIONS.filter((o) => o.id !== '').map((o) => o.id).join(' / ')}` }
       }
       patch[key] = value
+      continue
+    }
+    // 模型 id 与分辨率档位由服务商目录动态决定，插件不内置白名单：只校验非空字符串。
+    if (key === 'imageModel' || key === 'videoModel' || key === 'videoResolution') {
+      if (typeof value !== 'string' || value.trim() === '') {
+        return { ok: false, error: `${key} 必须是非空字符串` }
+      }
+      patch[key] = value.trim()
       continue
     }
     if (key === 'videoAspectRatio') {
@@ -571,7 +598,7 @@ export function registerDefaultsRoute(
  */
 export type RuntimeDefaultsSource = 'override' | 'settings' | 'none'
 
-/** 七个字段各自的来源，与 {@link RuntimeDefaultsView} 同形状。 */
+/** 十个字段各自的来源，与 {@link RuntimeDefaultsView} 同形状。 */
 export type RuntimeDefaultsSources = { [K in keyof RuntimeDefaults]: RuntimeDefaultsSource }
 
 /**
@@ -582,7 +609,7 @@ export type RuntimeDefaultsSources = { [K in keyof RuntimeDefaults]: RuntimeDefa
  * 因此只会出现 override 或 none。
  * @param store - 运行时覆盖存储。
  * @param persisted - settings 持久默认回落层；缺省为空。
- * @returns 七个字段各自的来源。
+ * @returns 十个字段各自的来源。
  */
 export function resolveDefaultsSources(
   store: RuntimeDefaultsStore,
@@ -596,7 +623,10 @@ export function resolveDefaultsSources(
     imageProvider: sourceOf('imageProvider'),
     imageSize: sourceOf('imageSize'),
     imageStyle: sourceOf('imageStyle'),
+    imageModel: sourceOf('imageModel'),
     videoProvider: sourceOf('videoProvider'),
+    videoModel: sourceOf('videoModel'),
+    videoResolution: sourceOf('videoResolution'),
     videoAspectRatio: sourceOf('videoAspectRatio'),
     videoDuration: sourceOf('videoDuration'),
   }

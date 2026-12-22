@@ -391,7 +391,7 @@ describe('defaults 路由 handler', () => {
     })
   })
 
-  it('GET 初始返回内置兜底视图：六项非 null，mediaMode 仍为 null', async () => {
+  it('GET 初始返回内置兜底视图：六项非 null，模型/分辨率跟随默认（null），mediaMode 仍为 null', async () => {
     const res = await fetch(`${base}${DEFAULTS_ROUTE_PATH}`)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
@@ -399,7 +399,10 @@ describe('defaults 路由 handler', () => {
       imageProvider: 'threevideo',
       imageSize: '1024*1024',
       imageStyle: 'photo',
+      imageModel: null,
       videoProvider: 'threevideo',
+      videoModel: null,
+      videoResolution: null,
       videoAspectRatio: '9:16',
       videoDuration: 10,
     })
@@ -417,10 +420,37 @@ describe('defaults 路由 handler', () => {
       imageProvider: 'threevideo',
       imageSize: '1024*1024',
       imageStyle: 'anime',
+      imageModel: null,
       videoProvider: 'threevideo',
+      videoModel: null,
+      videoResolution: null,
       videoAspectRatio: '9:16',
       videoDuration: 8,
     })
+  })
+
+  it('POST 模型/分辨率默认写入后 GET 读回，空串清除覆盖', async () => {
+    const post = await fetch(`${base}${DEFAULTS_ROUTE_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageModel: 'qwen-image-3.0', videoModel: 'minimax-h3', videoResolution: '768P' }),
+    })
+    expect(post.status).toBe(200)
+    const view = await (await fetch(`${base}${DEFAULTS_ROUTE_PATH}`)).json() as Record<string, unknown>
+    expect(view.imageModel).toBe('qwen-image-3.0')
+    expect(view.videoModel).toBe('minimax-h3')
+    expect(view.videoResolution).toBe('768P')
+
+    // 空串 = 清除，回落 null（跟随默认）
+    await fetch(`${base}${DEFAULTS_ROUTE_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageModel: '', videoModel: '', videoResolution: '' }),
+    })
+    const cleared = await (await fetch(`${base}${DEFAULTS_ROUTE_PATH}`)).json() as Record<string, unknown>
+    expect(cleared.imageModel).toBeNull()
+    expect(cleared.videoModel).toBeNull()
+    expect(cleared.videoResolution).toBeNull()
   })
 
   it('POST null 清除覆盖后回落内置兜底（不是「未设置」）', async () => {
@@ -493,7 +523,10 @@ describe('defaults 路由合并视图（override ?? settings 持久默认 ?? 内
       imageProvider: 'wanx',
       imageSize: '1024*1024',
       imageStyle: 'photo',
+      imageModel: null,
       videoProvider: 'threevideo',
+      videoModel: null,
+      videoResolution: null,
       videoAspectRatio: '9:16',
       videoDuration: 6,
     })
@@ -559,7 +592,10 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
       imageProvider: 'settings',
       imageSize: 'none',
       imageStyle: 'none',
+      imageModel: 'none',
       videoProvider: 'none',
+      videoModel: 'none',
+      videoResolution: 'none',
       videoAspectRatio: 'none',
       videoDuration: 'settings',
     })
@@ -570,7 +606,10 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
       imageProvider: 'override',
       imageSize: 'override',
       imageStyle: 'none',
+      imageModel: 'none',
       videoProvider: 'none',
+      videoModel: 'none',
+      videoResolution: 'none',
       videoAspectRatio: 'none',
       videoDuration: 'override',
     })
