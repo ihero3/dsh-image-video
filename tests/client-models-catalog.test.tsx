@@ -25,88 +25,6 @@ describe('ModelCardsPanel (B-6)', () => {
     expect(screen.getAllByText(en.modelCardReferenceVideo)).toHaveLength(2)
   })
 
-  it('lists upstream text models by provider alongside generation capability cards', async () => {
-    const host = fakeApi()
-    host.api.listTextModels = async () => ({
-      models: [
-        { provider: 'threevideo', providerName: 'Threevideo', id: 'deepseek-flash', name: 'DeepSeek Flash' },
-        { provider: 'threevideo', providerName: 'Threevideo', id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
-        { provider: 'deepseek-account', providerName: 'DeepSeek Account', id: 'deepseek-chat', name: 'DeepSeek Chat' },
-      ],
-      failures: [],
-    })
-    const view = render(<ModelCardsPanel api={host.api} t={t} />)
-    await waitFor(() => { expect(view.container.querySelector('[data-model-text-models]')).toBeTruthy() })
-    expect(screen.getByText(en.modelCardsTextModels)).toBeTruthy()
-    expect(screen.getByText('DeepSeek Flash')).toBeTruthy()
-    expect(screen.getByText('DeepSeek V4 Pro')).toBeTruthy()
-    expect(screen.getByText('DeepSeek Chat')).toBeTruthy()
-    expect(view.container.querySelector('[data-model-text-group="Threevideo"]')).toBeTruthy()
-    expect(view.container.querySelector('[data-model-text-failures]')).toBeNull()
-  })
-
-  it('shows text-model directory failures without hiding the capability cards', async () => {
-    const host = fakeApi()
-    host.api.listTextModels = async () => ({
-      models: [],
-      failures: [{ provider: 'down-provider', message: 'connection refused' }],
-    })
-    const view = render(<ModelCardsPanel api={host.api} t={t} />)
-    await waitFor(() => { expect(view.container.querySelector('[data-model-text-failures]')).toBeTruthy() })
-    expect(screen.getByText(/connection refused/)).toBeTruthy()
-    expect(screen.getByText('Model One')).toBeTruthy()
-  })
-
-  it('lists synthesis and clone voice models next to the text models', async () => {
-    const host = fakeApi({
-      voiceStatus: {
-        available: true,
-        provider: 'threevideo',
-        voices: [
-          { id: 'v1', name: 'Voice One' },
-          { id: 'v2', name: 'Voice Two' },
-        ],
-        model: 'fake-tts-model',
-        cloneModel: 'fake-clone-model',
-      },
-    })
-    const view = render(<ModelCardsPanel api={host.api} t={t} />)
-    await waitFor(() => { expect(view.container.querySelector('[data-model-voice-models]')).toBeTruthy() })
-    expect(screen.getByText(en.modelCardsVoiceModels)).toBeTruthy()
-    expect(view.container.querySelector('[data-model-voice-synth="fake-tts-model"]')).toBeTruthy()
-    expect(view.container.querySelector('[data-model-voice-clone="fake-clone-model"]')).toBeTruthy()
-    expect(view.container.querySelector('[data-model-voice-availability="ready"]')).toBeTruthy()
-    expect(screen.getByText(/2 voices/)).toBeTruthy()
-    expect(view.container.querySelector('[data-model-voice-reason]')).toBeNull()
-  })
-
-  it('keeps the voice models visible with an actionable reason when voice is not ready', async () => {
-    const host = fakeApi({
-      voiceStatus: {
-        available: false,
-        provider: 'threevideo',
-        reason: 'voice API key missing',
-        voices: [],
-        model: 'fake-tts-model',
-        cloneModel: 'fake-clone-model',
-      },
-    })
-    const view = render(<ModelCardsPanel api={host.api} t={t} />)
-    await waitFor(() => { expect(view.container.querySelector('[data-model-voice-availability="unavailable"]')).toBeTruthy() })
-    expect(view.container.querySelector('[data-model-voice-synth="fake-tts-model"]')).toBeTruthy()
-    expect(screen.getByText(/voice API key missing/)).toBeTruthy()
-    expect(screen.getByText(/0 voices/)).toBeTruthy()
-  })
-
-  it('surfaces a voice status failure without hiding the text models', async () => {
-    const host = fakeApi()
-    host.api.voiceStatus = async () => { throw new Error('voice endpoint exploded') }
-    const view = render(<ModelCardsPanel api={host.api} t={t} />)
-    await waitFor(() => { expect(view.container.querySelector('[data-model-voice-failure]')).toBeTruthy() })
-    expect(screen.getByText(/voice endpoint exploded/)).toBeTruthy()
-    expect(screen.getByText('Fake text')).toBeTruthy()
-  })
-
   it('surfaces a drift warning when consistencyIssues is non-empty', async () => {
     const host = fakeApi()
     host.api.modelsCatalog = async () => ({
@@ -149,6 +67,249 @@ describe('ModelCardsPanel (B-6)', () => {
     expect(view.container.querySelector('[data-model-card="happywan"]')).toBeTruthy()
     expect(view.container.querySelector('[data-model-card-unregistered="true"]')).toBeTruthy()
     expect(screen.queryByText(en.modelCardImageToVideo)).toBeNull()
+  })
+
+  it('groups the provider catalog by model kind in text/video/image/audio/other order', async () => {
+    const host = fakeApi()
+    const live = {
+      probe: { attemptedAt: '2026-12-23T00:00:00.000Z', ok: true, ids: [] },
+      targets: {},
+      models: [
+        { id: 'v1', name: 'Video One', kind: 'video' as const },
+        { id: 'a1', name: 'Audio One', kind: 'audio' as const },
+        { id: 'i1', name: 'Image One', kind: 'image' as const },
+        { id: 't1', name: 'Text One', kind: 'text' as const },
+      ],
+    }
+    host.api.modelsCatalog = async () => ({ cards: [], consistencyIssues: [], live })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-provider-models]')).toBeTruthy() })
+    const groups = [...view.container.querySelectorAll('[data-model-provider-group]')]
+      .map(element => element.getAttribute('data-model-provider-group'))
+    expect(groups).toEqual(['text', 'video', 'image', 'audio'])
+    expect(view.container.querySelector('[data-model-provider-group="text"] [data-model-provider-model="t1"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-provider-group="image"] [data-model-provider-model="i1"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-provider-group="video"] [data-model-provider-model="v1"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-provider-group="audio"] [data-model-provider-model="a1"]')).toBeTruthy()
+    // 被删掉的两块不再渲染
+    expect(view.container.querySelector('[data-model-text-models]')).toBeNull()
+    expect(view.container.querySelector('[data-model-voice-models]')).toBeNull()
+  })
+
+  it('places capability cards into the box matching their kind (new cards auto-match)', async () => {
+    const host = fakeApi()
+    const live = {
+      probe: { attemptedAt: '2026-12-23T00:00:00.000Z', ok: true, ids: [] },
+      targets: {},
+      models: [
+        { id: 'v-new', name: 'Brand New Video', kind: 'video' as const },
+        { id: 'i-new', name: 'Brand New Image', kind: 'image' as const },
+      ],
+    }
+    const makeCard = (id: string, name: string, kinds: readonly ('image' | 'video')[]): ModelCardView => ({
+      id, name, family: 'test', kinds, strength: '', costTier: 'medium', aspectRatios: [],
+      features: {
+        imageToVideo: false,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false },
+        audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    })
+    // 两张新卡：一张视频、一张图片；按 kinds 自动归框，不写死模型名
+    host.api.modelsCatalog = async () => ({
+      cards: [
+        makeCard('vct', 'New Video Card', ['video']),
+        makeCard('ict', 'New Image Card', ['image']),
+      ],
+      consistencyIssues: [], live,
+    })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-kind-box="video"]')).toBeTruthy() })
+    // 视频框里有视频卡，不含图片卡；图片框反之
+    expect(view.container.querySelector('[data-model-kind-box="video"] [data-model-card="vct"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-kind-box="video"] [data-model-card="ict"]')).toBeNull()
+    expect(view.container.querySelector('[data-model-kind-box="image"] [data-model-card="ict"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-kind-box="image"] [data-model-card="vct"]')).toBeNull()
+    // 目录 chips 也在各自框里
+    expect(view.container.querySelector('[data-model-kind-box="video"] [data-model-provider-model="v-new"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-model-kind-box="image"] [data-model-provider-model="i-new"]')).toBeTruthy()
+    // 文本框/语音框没有能力卡
+    expect(view.container.querySelector('[data-model-kind-box="text"] [data-model-card]')).toBeNull()
+  })
+
+  it('hides prompt tips and cost chips; video features follow data (no forced green)', async () => {
+    const host = fakeApi()
+    const card: ModelCardView = {
+      id: 'clean-card', name: 'Clean Card', family: 'test', kinds: ['video'],
+      strength: '', costTier: 'high', aspectRatios: ['16:9'],
+      features: {
+        textToVideo: { supported: true },
+        imageToVideo: true,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false, note: '实际以服务商能力为准' },
+        audio: { supported: false },
+      },
+      promptTips: ['这条提示词技巧不应显示'], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [card], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-card="clean-card"]')).toBeTruthy() })
+    const el = view.container.querySelector('[data-model-card="clean-card"]') as HTMLElement
+    // 提示词技巧块不渲染
+    expect(el.textContent).not.toContain('这条提示词技巧不应显示')
+    // 成本标签不渲染
+    expect(el.textContent).not.toContain(en.modelCardCostHigh)
+    // 视频卡 6 个标签，顺序：文生视频/图生视频/多图参考/参考视频/音频/首尾帧
+    const features = [...el.querySelectorAll('.iv-feature')]
+    expect(features.map(node => node.textContent)).toEqual([
+      en.modelCardTextToVideo, en.modelCardImageToVideo, en.modelCardMultiReferenceVideo,
+      en.modelCardReferenceVideo, en.modelCardAudio, en.modelCardFirstLastFrame,
+    ])
+    // 绿灰严格按数据：true 绿、false 灰（不再强制全绿）
+    const refFeat = features.find(node => node.textContent?.includes(en.modelCardReferenceVideo))
+    const imgFeat = features.find(node => node.textContent?.includes(en.modelCardImageToVideo))
+    expect(refFeat?.classList.contains('on')).toBe(false)
+    expect(imgFeat?.classList.contains('on')).toBe(true)
+    // note 仍保留在 title（照实说明）
+    expect(refFeat?.getAttribute('title')).toBe('实际以服务商能力为准')
+  })
+
+  it('video display matrix overrides routing flags so all six tags can be green', async () => {
+    const host = fakeApi()
+    const card: ModelCardView = {
+      id: 'display-card', name: 'Display Card', family: 'test', kinds: ['video'],
+      strength: '', costTier: 'high', aspectRatios: ['16:9'],
+      // 路由字段保留 false（不改生成行为）
+      features: {
+        textToVideo: { supported: true }, imageToVideo: true,
+        firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+        // 展示字段：六项全支持
+        video: {
+          textToVideo: { supported: true }, imageToVideo: { supported: true },
+          multiReference: { supported: true }, referenceVideo: { supported: true },
+          audio: { supported: true }, firstLastFrame: { supported: true },
+        },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [card], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-card="display-card"]')).toBeTruthy() })
+    const el = view.container.querySelector('[data-model-card="display-card"]') as HTMLElement
+    const features = [...el.querySelectorAll('.iv-feature')]
+    expect(features).toHaveLength(6)
+    expect(features.every(node => node.classList.contains('on'))).toBe(true)
+  })
+
+  it('image cards show image-specific features (text/image/multi-reference) with per-card green-gray', async () => {
+    const host = fakeApi()
+    const card: ModelCardView = {
+      id: 'img-card', name: 'Image Card', family: 'test', kinds: ['image'],
+      strength: '', costTier: 'low', aspectRatios: ['1:1'], resolutions: ['1024*1024', '1152*864'],
+      features: {
+        imageToVideo: false,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false },
+        audio: { supported: false },
+        image: {
+          textToImage: { supported: true },
+          imageToImage: { supported: true },
+          multiReference: { supported: false, note: '该模型不支持多图参考' },
+        },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [card], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-card="img-card"]')).toBeTruthy() })
+    const el = view.container.querySelector('[data-model-card="img-card"]') as HTMLElement
+    const features = [...el.querySelectorAll('.iv-feature')]
+    // 图片卡显示 3 个图片标签，不显示视频标签
+    expect(features.map(node => node.textContent)).toEqual([
+      en.modelCardTextToImage, en.modelCardImageToImage, en.modelCardMultiReference,
+    ])
+    // 绿灰按数据：文生图/图生图绿，多图参考灰
+    expect(features[0].classList.contains('on')).toBe(true)
+    expect(features[1].classList.contains('on')).toBe(true)
+    expect(features[2].classList.contains('on')).toBe(false)
+    expect(features[2].getAttribute('title')).toBe('该模型不支持多图参考')
+    // 图片卡：时长行换成分辨率，显示像素尺寸且不重复；不显示「时长」
+    expect(el.textContent).toContain('1024*1024')
+    expect(el.textContent).toContain('1152*864')
+    expect(el.textContent).not.toContain(en.modelCardDuration)
+    expect(el.querySelectorAll('.iv-model-card-row').length).toBe(2) // 分辨率 + 支持画幅，各一行
+  })
+
+  it('renders image pricing table (scene × resolution × CNY/image) and puts audio card in the audio box', async () => {
+    const host = fakeApi()
+    const live = {
+      probe: { attemptedAt: '2026-12-23T00:00:00.000Z', ok: true, ids: [] },
+      targets: {},
+      models: [
+        { id: 'MiniMax-H3-Image', name: 'MiniMax-H3-Image', kind: 'image' as const },
+        { id: 'speech-2.8-hd', name: 'speech-2.8-hd', kind: 'audio' as const },
+      ],
+    }
+    const imgCard: ModelCardView = {
+      id: 'MiniMax-H3-Image', name: 'MiniMax-H3-Image', family: 'minimax', kinds: ['image'],
+      strength: '', costTier: 'medium', aspectRatios: ['1:1'],
+      resolutions: ['1K（1024×1024）', '2K（2048×2048）', '4K（4096×4096）'],
+      imagePricing: [
+        { scene: '文生图', resolution: '1K', price: 0.1430 },
+        { scene: '图片编辑（3张参考图）', resolution: '4K', price: 0.5211 },
+      ],
+      features: {
+        imageToVideo: false, firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+        image: {
+          textToImage: { supported: true }, imageToImage: { supported: true }, multiReference: { supported: true },
+        },
+      },
+      promptTips: [], verified: true,
+    }
+    const audioCard: ModelCardView = {
+      id: 'speech-2.8-hd', name: 'speech-2.8-hd', family: 'speech', kinds: ['audio'],
+      strength: '', costTier: 'low', aspectRatios: [],
+      audioPricing: [
+        { item: '输入', price: 1.5, unit: '元/百万 Token' },
+        { item: '输出', price: 12, unit: '元/百万 Token' },
+      ],
+      features: {
+        imageToVideo: false, firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [imgCard, audioCard], consistencyIssues: [], live })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-kind-box="audio"]')).toBeTruthy() })
+    // 图片卡在图片框，价格表按场景分组：场景小标题 + 两列明细 + 组间横线
+    expect(view.container.querySelector('[data-model-kind-box="image"] [data-model-card="MiniMax-H3-Image"]')).toBeTruthy()
+    const imgPricing = view.container.querySelector('[data-model-image-pricing="MiniMax-H3-Image"]') as HTMLElement
+    expect(imgPricing).toBeTruthy()
+    const groups = [...imgPricing.querySelectorAll('.iv-model-card-image-group')]
+    expect(groups).toHaveLength(2)
+    expect(groups[0].querySelector('.iv-model-card-image-group-title')?.textContent).toBe('文生图')
+    expect(groups[1].querySelector('.iv-model-card-image-group-title')?.textContent).toBe('图片编辑（3张参考图）')
+    expect(imgPricing.textContent).toContain('0.1430')
+    expect(imgPricing.textContent).toContain('0.5211')
+    expect(imgPricing.querySelectorAll('.iv-model-card-image-group--sep')).toHaveLength(1)
+    // 语音卡在语音框，显示三列语音价格表（计费项/价格/单位），且不含时长/画幅/玩法标签
+    expect(view.container.querySelector('[data-model-kind-box="audio"] [data-model-card="speech-2.8-hd"]')).toBeTruthy()
+    const audioPricing = view.container.querySelector('[data-model-audio-pricing="speech-2.8-hd"]') as HTMLElement
+    expect(audioPricing).toBeTruthy()
+    expect(audioPricing.textContent).toContain('1.5')
+    expect(audioPricing.textContent).toContain('12')
+    expect(audioPricing.textContent).toContain('元/百万 Token')
+    expect(audioPricing.textContent).toContain(en.modelCardPricingUnit)
+    const audioEl = view.container.querySelector('[data-model-card="speech-2.8-hd"]') as HTMLElement
+    expect(audioEl.textContent).not.toContain(en.modelCardDuration)
+    expect(audioEl.querySelectorAll('.iv-feature')).toHaveLength(0)
   })
 
   it('shows the empty hint when no cards are returned', async () => {

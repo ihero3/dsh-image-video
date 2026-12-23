@@ -1737,26 +1737,40 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-ratio-result{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap;align-items:center}
 
 /* ============ B-6 模型能力卡 ============ */
-/* 可用文本模型：与生成能力卡同屏，按服务商分组列芯片 */
+/* 服务商目录：每种类型一个框，框内上方目录芯片、下方同类能力卡 */
 .iv-text-models{display:flex;flex-direction:column;gap:var(--iv-sp-2);padding:var(--iv-sp-3);
   border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel-2)}
-.iv-text-model-groups{display:flex;flex-direction:column;gap:var(--iv-sp-2)}
 .iv-text-model-group{display:flex;align-items:baseline;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-text-model-chips{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap;min-width:0}
 .iv-text-model-chip{cursor:default}
 .iv-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--iv-sp-4)}
-.iv-model-card{display:grid;gap:var(--iv-sp-2);padding:9px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2)}
+.iv-model-card{display:grid;align-content:start;gap:var(--iv-sp-2);padding:9px;border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2)}
 .iv-model-card-head{display:flex;justify-content:space-between;align-items:center;gap:var(--iv-sp-3)}
 .iv-model-card-name{font-weight:var(--iv-fw-medium);font-size:var(--iv-fs-strong);color:var(--iv-tx)}
 .iv-model-card-kinds{display:flex;gap:var(--iv-sp-2);flex-wrap:wrap}
 .iv-model-card-row{display:flex;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx2);align-items:baseline}
+.iv-model-card-row>.iv-meta{flex-shrink:0;white-space:nowrap}
+.iv-model-card-row>span:last-child{min-width:0}
 /* 模型卡价格表：三列（分辨率 / 输出每秒 / 输入每秒），浅底圆角块，与卡片其它行区分开 */
 .iv-model-card-pricing{display:grid;gap:var(--iv-sp-1);padding:6px 8px;border-radius:var(--iv-r);background:var(--iv-panel-3);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-model-card-pricing-head,.iv-model-card-pricing-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--iv-sp-2);align-items:center}
-.iv-model-card-pricing-head{color:var(--iv-tx3)}
+.iv-model-card-pricing-row--2{grid-template-columns:1fr auto}
+.iv-model-card-pricing-head--2{grid-template-columns:1fr auto}
+.iv-model-card-pricing-head{color:var(--iv-tx3);padding-bottom:var(--iv-sp-1);border-bottom:1px solid var(--iv-line)}
 .iv-model-card-pricing-row{color:var(--iv-tx)}
-.iv-model-card-features{display:flex;gap:var(--iv-sp-3);flex-wrap:wrap}
-.iv-feature{display:inline-flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx3);border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);padding:1px 6px}
+.iv-model-card-pricing-row+.iv-model-card-pricing-row{border-top:1px solid var(--iv-line-2)}
+/* 两列价格行：左档位、右金额，金额右对齐 */
+.iv-model-card-pricing-row--2>span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+/* 图片价格表：按场景分组，组标题 + 两列明细 + 组间横线 */
+.iv-model-card-image-pricing{gap:0}
+.iv-model-card-image-group{display:grid;gap:var(--iv-sp-1)}
+.iv-model-card-image-group--sep{margin-top:var(--iv-sp-2);padding-top:var(--iv-sp-2);border-top:1px solid var(--iv-line)}
+.iv-model-card-image-group-title{color:var(--iv-tx3);font-weight:var(--iv-fw-medium);padding-bottom:var(--iv-sp-1)}
+/* 卡片等高时，特性标签行不被拉伸：align-items:flex-start + 标签不伸展 */
+.iv-model-card-features{display:flex;align-items:flex-start;gap:var(--iv-sp-3);flex-wrap:wrap}
+.iv-feature{display:inline-flex;align-items:center;align-self:flex-start;flex:0 0 auto;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx3);border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);padding:1px 6px}
+/* 语音价格表三列（计费项 / 价格 / 单位）：价格列右对齐、单位列左对齐 */
+.iv-model-card-pricing-col-price{text-align:right;font-variant-numeric:tabular-nums}
 .iv-feature.on{color:var(--iv-ok-text);border-color:color-mix(in srgb,var(--iv-ok) 35%,transparent);background:var(--iv-ok-soft)}
 .iv-model-card-tips{font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-model-card-tips ul{margin:2px 0 0;padding-left:16px}

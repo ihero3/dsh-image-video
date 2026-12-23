@@ -533,7 +533,7 @@ export interface ModelCardView {
   readonly id: string
   readonly name: string
   readonly family: string
-  readonly kinds: readonly ('image' | 'video')[]
+  readonly kinds: readonly ('image' | 'video' | 'audio')[]
   readonly strength: string
   readonly costTier: 'low' | 'medium' | 'high'
   readonly duration?: { readonly minSec: number; readonly maxSec: number; readonly customizable: boolean; readonly note?: string }
@@ -544,12 +544,36 @@ export interface ModelCardView {
     readonly outputPerSec: number
     readonly inputPerSec: number
   }[]
+  readonly imagePricing?: readonly {
+    readonly scene: string
+    readonly resolution: string
+    readonly price: number
+  }[]
+  readonly audioPricing?: readonly {
+    readonly item: string
+    readonly price: number
+    readonly unit: string
+  }[]
   readonly features: {
+    readonly textToVideo?: { readonly supported: boolean; readonly note?: string }
     readonly imageToVideo: boolean
     readonly firstLastFrame: { readonly supported: boolean; readonly note?: string }
     readonly multiFrame: { readonly supported: boolean; readonly note?: string }
     readonly referenceVideo: { readonly supported: boolean; readonly note?: string }
     readonly audio: { readonly supported: boolean; readonly note?: string }
+    readonly image?: {
+      readonly textToImage: { readonly supported: boolean; readonly note?: string }
+      readonly imageToImage: { readonly supported: boolean; readonly note?: string }
+      readonly multiReference: { readonly supported: boolean; readonly note?: string }
+    }
+    readonly video?: {
+      readonly textToVideo: { readonly supported: boolean; readonly note?: string }
+      readonly imageToVideo: { readonly supported: boolean; readonly note?: string }
+      readonly multiReference: { readonly supported: boolean; readonly note?: string }
+      readonly referenceVideo: { readonly supported: boolean; readonly note?: string }
+      readonly audio: { readonly supported: boolean; readonly note?: string }
+      readonly firstLastFrame: { readonly supported: boolean; readonly note?: string }
+    }
   }
   readonly promptTips: readonly string[]
   readonly verified: boolean

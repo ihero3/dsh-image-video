@@ -35,7 +35,7 @@ export interface ModelCapabilityCard {
   /** 厂商家族（用于归组展示）。 */
   readonly family: string
   /** 能用于哪些生成类型。 */
-  readonly kinds: ReadonlyArray<'image' | 'video'>
+  readonly kinds: ReadonlyArray<'image' | 'video' | 'audio'>
   /** 一句话擅长。 */
   readonly strength: string
   /** 成本档位（低/中/高，用于粗排）。 */
@@ -60,8 +60,23 @@ export interface ModelCapabilityCard {
     /** 输入视频 元/秒。 */
     readonly inputPerSec: number
   }[]
+  /** 图片类价格（元/张，按场景 × 分辨率），用于能力卡展示；没有就不显示。 */
+  readonly imagePricing?: readonly {
+    readonly scene: string
+    readonly resolution: string
+    /** 参考价格 元/张。 */
+    readonly price: number
+  }[]
+  /** 语音类价格（计费项 / 单价 / 单位），用于能力卡展示；没有就不显示。 */
+  readonly audioPricing?: readonly {
+    readonly item: string
+    readonly price: number
+    readonly unit: string
+  }[]
   /** 玩法支持矩阵。 */
   readonly features: {
+    /** 文生视频（纯文字生成，无输入图）；仅视频卡有，图片卡无。 */
+    readonly textToVideo?: CapabilityFlag
     /** 首帧驱动（图生视频）。 */
     readonly imageToVideo: boolean
     /** 首尾帧。 */
@@ -72,6 +87,28 @@ export interface ModelCapabilityCard {
     readonly referenceVideo: CapabilityFlag
     /** 音频/对口型。 */
     readonly audio: CapabilityFlag
+    /** 图片类玩法支持矩阵（仅图片卡用；视频卡无此字段）。 */
+    readonly image?: {
+      /** 文生图。 */
+      readonly textToImage: CapabilityFlag
+      /** 图生图（参考图编辑/风格迁移）。 */
+      readonly imageToImage: CapabilityFlag
+      /** 多图参考（多张参考图/角色一致性）。 */
+      readonly multiReference: CapabilityFlag
+    }
+    /**
+     * 视频类「展示用」玩法矩阵（仅视频卡用）。与上面的路由字段分离：
+     * 上面 referenceVideo/audio 等字段被 model-fallback 用于选模型，不能为展示好看而改；
+     * 这里按用户定义只影响能力卡上标签的绿/灰。缺省时展示回退到上面的路由字段。
+     */
+    readonly video?: {
+      readonly textToVideo: CapabilityFlag
+      readonly imageToVideo: CapabilityFlag
+      readonly multiReference: CapabilityFlag
+      readonly referenceVideo: CapabilityFlag
+      readonly audio: CapabilityFlag
+      readonly firstLastFrame: CapabilityFlag
+    }
   }
   /** 提示词建议（来自实测与官方文档的经验）。 */
   readonly promptTips: readonly string[]
@@ -95,6 +132,8 @@ export interface ProviderModelView {
 const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
 /** 图片常用比例。 */
 const IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'] as const
+/** 图片输出分辨率档位（像素尺寸，与 IMAGE_SIZE_OPTIONS 一致），用于能力卡展示。 */
+const IMAGE_RESOLUTIONS = ['1024*1024', '1152*864', '1152*1536', '1280*720', '720*1280'] as const
 
 /** 生成能力卡（顺序即推荐展示顺序：先默认/通用，再专项）。 */
 export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
@@ -106,12 +145,24 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     strength: '通用文生图/图生图，中文提示词友好，出图稳定',
     costTier: 'low',
     aspectRatios: IMAGE_RATIOS,
+    resolutions: IMAGE_RESOLUTIONS,
+    imagePricing: [
+      { scene: '图片输入', resolution: '1K', price: 0.02 },
+      { scene: '图片输入', resolution: '2K', price: 0.02 },
+      { scene: '图片生成', resolution: '1K', price: 0.18 },
+      { scene: '图片生成', resolution: '2K', price: 0.18 },
+    ],
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },
       multiFrame: { supported: false, note: '图片模型不谈多关键帧' },
       referenceVideo: { supported: false },
       audio: { supported: false },
+      image: {
+        textToImage: { supported: true },
+        imageToImage: { supported: true },
+        multiReference: { supported: true },
+      },
     },
     promptTips: [
       '主体 + 环境 + 光线 + 风格四段式最容易出好图',
@@ -128,17 +179,61 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     strength: '通用文生图/图生图；画面干净、构图稳，写实与产品图表现好',
     costTier: 'low',
     aspectRatios: IMAGE_RATIOS,
+    resolutions: IMAGE_RESOLUTIONS,
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false },
       multiFrame: { supported: false, note: '图片模型不谈多关键帧' },
       referenceVideo: { supported: false },
       audio: { supported: false },
+      image: {
+        textToImage: { supported: true },
+        imageToImage: { supported: true },
+        multiReference: { supported: true },
+      },
     },
     promptTips: [
       '主体 + 材质 + 光线写清楚，比堆形容词有效',
       '要风格化就点名「摄影 / 插画 / 3D」，否则由模型自由发挥',
       '尺寸选接近目标比例的档位，减少后续裁切',
+    ],
+    verified: true,
+  },
+  {
+    id: 'MiniMax-H3-Image',
+    name: 'MiniMax-H3-Image',
+    family: 'minimax',
+    kinds: ['image'],
+    strength: '文生图与图片编辑，支持 1K / 2K / 4K，可按 1–3 张参考图编辑',
+    costTier: 'medium',
+    aspectRatios: IMAGE_RATIOS,
+    resolutions: ['1K（1024×1024）', '2K（2048×2048）', '4K（4096×4096）'],
+    imagePricing: [
+      { scene: '文生图', resolution: '1K', price: 0.1430 },
+      { scene: '文生图', resolution: '2K', price: 0.1531 },
+      { scene: '文生图', resolution: '4K', price: 0.4522 },
+      { scene: '图片编辑（1张参考图）', resolution: '1K', price: 0.1744 },
+      { scene: '图片编辑（1张参考图）', resolution: '2K', price: 0.1747 },
+      { scene: '图片编辑（1张参考图）', resolution: '4K', price: 0.4809 },
+      { scene: '图片编辑（3张参考图）', resolution: '1K', price: 0.2346 },
+      { scene: '图片编辑（3张参考图）', resolution: '2K', price: 0.2746 },
+      { scene: '图片编辑（3张参考图）', resolution: '4K', price: 0.5211 },
+    ],
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false },
+      multiFrame: { supported: false, note: '图片模型不谈多关键帧' },
+      referenceVideo: { supported: false },
+      audio: { supported: false },
+      image: {
+        textToImage: { supported: true },
+        imageToImage: { supported: true },
+        multiReference: { supported: true },
+      },
+    },
+    promptTips: [
+      '文生图按「主体 + 环境 + 光线 + 风格」描述，先结构后风格',
+      '图片编辑要明确说「改什么、保留什么」，参考图按需选 1 张或 3 张（档位不同价）',
     ],
     verified: true,
   },
@@ -157,11 +252,20 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       { resolution: '2K', outputPerSec: 0.80, inputPerSec: 0.80 },
     ],
     features: {
+      textToVideo: { supported: true },
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
       referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
       audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
+      video: {
+        textToVideo: { supported: true },
+        imageToVideo: { supported: true },
+        multiReference: { supported: true },
+        referenceVideo: { supported: true },
+        audio: { supported: true },
+        firstLastFrame: { supported: true },
+      },
     },
     promptTips: [
       '写"镜头怎么动 + 主体做什么"，不要只写画面内容',
@@ -185,11 +289,20 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       { resolution: '768P', outputPerSec: 0.40, inputPerSec: 0.40 },
     ],
     features: {
+      textToVideo: { supported: true },
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
       referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
       audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
+      video: {
+        textToVideo: { supported: true },
+        imageToVideo: { supported: true },
+        multiReference: { supported: true },
+        referenceVideo: { supported: true },
+        audio: { supported: true },
+        firstLastFrame: { supported: true },
+      },
     },
     promptTips: [
       '写"镜头怎么动 + 主体做什么"，不要只写画面内容',
@@ -214,11 +327,20 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       { resolution: '1080P', outputPerSec: 1.20, inputPerSec: 1.20 },
     ],
     features: {
+      textToVideo: { supported: true },
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true },
       referenceVideo: { supported: true, note: '编辑（改内容）与续写（往后接）都走它' },
       audio: { supported: false },
+      video: {
+        textToVideo: { supported: true },
+        imageToVideo: { supported: true },
+        multiReference: { supported: true },
+        referenceVideo: { supported: true },
+        audio: { supported: true },
+        firstLastFrame: { supported: true },
+      },
     },
     promptTips: [
       '编辑：明确说"替换/改成/去掉"什么，保留原片动作由模型负责',
@@ -243,17 +365,101 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       { resolution: '1080P', outputPerSec: 1.20, inputPerSec: 1.20 },
     ],
     features: {
+      textToVideo: { supported: true },
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '参考图可多张；按时间点排关键帧时以网关路由为准' },
       referenceVideo: { supported: true, note: '视频编辑/延长：media 传 reference_video + 编辑意图' },
       audio: { supported: true, note: '默认输出有声视频（对白/配乐/音效）' },
+      video: {
+        textToVideo: { supported: true },
+        imageToVideo: { supported: true },
+        multiReference: { supported: true },
+        referenceVideo: { supported: true },
+        audio: { supported: true },
+        firstLastFrame: { supported: true },
+      },
     },
     promptTips: [
       '全能参考：用「图1 / 视频1 / 音频1」指代素材，按编号写清每份素材的用途',
       '编辑：明确说「替换/改成/去掉」什么，保留原片动作交给模型；续写用 continuation=true',
       '首帧/尾帧与参考素材（reference_*）互斥，不能在同一请求里混用',
       '官方支持最长 45 秒；当前插件单次上限 30 秒，超长请先分段再拼',
+    ],
+    verified: true,
+  },
+  {
+    id: 'speech-2.8-hd',
+    name: 'speech-2.8-hd',
+    family: 'speech',
+    kinds: ['audio'],
+    strength: '语音合成：同步与异步长文本，按万字符计费',
+    costTier: 'low',
+    aspectRatios: [],
+    audioPricing: [
+      { item: '同步语音合成', price: 3.50, unit: '元/万字符' },
+      { item: '异步长文本语音合成', price: 3.50, unit: '元/万字符' },
+    ],
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false },
+      multiFrame: { supported: false },
+      referenceVideo: { supported: false },
+      audio: { supported: false },
+    },
+    promptTips: [
+      '短文本用同步语音合成，长文本走异步长文本语音合成',
+      '按万字符计费，注意文本长度与标点停顿',
+    ],
+    verified: true,
+  },
+  {
+    id: 'qwen-audio-3.1-tts-flash',
+    name: 'qwen-audio-3.1-tts-flash',
+    family: 'qwen',
+    kinds: ['audio'],
+    strength: '语音合成：按百万 Token 计费，输入 1.5 元、输出 12 元',
+    costTier: 'low',
+    aspectRatios: [],
+    audioPricing: [
+      { item: '输入', price: 1.5, unit: '元/百万 Token' },
+      { item: '输出', price: 12, unit: '元/百万 Token' },
+    ],
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false },
+      multiFrame: { supported: false },
+      referenceVideo: { supported: false },
+      audio: { supported: false },
+    },
+    promptTips: [
+      '输入/输出分别按百万 Token 计费，输出单价高于输入',
+      '长文本注意控制 Token 总量，避免输出费用累积',
+    ],
+    verified: true,
+  },
+  {
+    id: 'qwen-audio-3.1-tts-next',
+    name: 'qwen-audio-3.1-tts-next',
+    family: 'qwen',
+    kinds: ['audio'],
+    strength: '语音合成：按百万 Token 计费，输入 6 元、输出 12 元',
+    costTier: 'low',
+    aspectRatios: [],
+    audioPricing: [
+      { item: '输入', price: 6, unit: '元/百万 Token' },
+      { item: '输出', price: 12, unit: '元/百万 Token' },
+    ],
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false },
+      multiFrame: { supported: false },
+      referenceVideo: { supported: false },
+      audio: { supported: false },
+    },
+    promptTips: [
+      '输入/输出分别按百万 Token 计费，输出单价高于输入',
+      '长文本注意控制 Token 总量，避免输出费用累积',
     ],
     verified: true,
   },
@@ -313,7 +519,10 @@ export function providerModelKind(id: string): ProviderModelKind {
   const lower = id.trim().toLowerCase()
   if (lower === '') return 'other'
   const known = CARD_BY_COMPACT_ID.get(compactModelId(lower))
-  if (known !== undefined) return known.kinds.includes('image') ? 'image' : 'video'
+  if (known !== undefined) {
+    if (known.kinds.includes('audio')) return 'audio'
+    return known.kinds.includes('image') ? 'image' : 'video'
+  }
   const exact = PROVIDER_KIND_BY_ID[lower]
   if (exact !== undefined) return exact
   if (AUDIO_MODEL_PATTERN.test(lower)) return 'audio'

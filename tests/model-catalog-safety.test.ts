@@ -78,8 +78,14 @@ describe('模型能力卡', () => {
       ok: true,
       ids: ['qwen-image-3.0', 'happywan', 'happywan-prime', 'deepseek-flash', 'qwen-audio-3.1-tts-flash'],
     })
-    // 目录里没有的旧卡（MiniMax 等）不再出现；文本/语音不混进生成卡
-    expect(cards.map(card => card.id)).toEqual(['qwen-image-3.0', 'happywan', 'happywan-prime'])
+    // 目录里没有的旧卡（MiniMax 等）不再出现；文本模型不混进生成卡；已登记的语音卡作为正式卡下发
+    expect(cards.map(card => card.id)).toEqual(['qwen-image-3.0', 'happywan', 'happywan-prime', 'qwen-audio-3.1-tts-flash'])
+    const audio = cards.find(card => card.id === 'qwen-audio-3.1-tts-flash')
+    expect(audio?.kinds).toEqual(['audio'])
+    expect(audio?.audioPricing).toEqual([
+      { item: '输入', price: 1.5, unit: '元/百万 Token' },
+      { item: '输出', price: 12, unit: '元/百万 Token' },
+    ])
     // HappyWan 已登记成完整能力卡；同系列的 happywan-prime 尚未登记，自动补最小卡
     const happy = cards.find(card => card.id === 'happywan')
     expect(happy?.kinds).toEqual(['video'])
@@ -181,6 +187,30 @@ describe('模型能力卡', () => {
     }
     expect(modelCards('image').every(card => card.kinds.includes('image'))).toBe(true)
     expect(modelCards('video').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('Qwen Image 3.0 图片价格与两张 qwen-audio 语音卡价格都按实登记', () => {
+    const cards = modelCards()
+    const qwenImage = cards.find(card => card.id === 'qwen-image-3.0')
+    expect(qwenImage?.imagePricing).toEqual([
+      { scene: '图片输入', resolution: '1K', price: 0.02 },
+      { scene: '图片输入', resolution: '2K', price: 0.02 },
+      { scene: '图片生成', resolution: '1K', price: 0.18 },
+      { scene: '图片生成', resolution: '2K', price: 0.18 },
+    ])
+    const flash = cards.find(card => card.id === 'qwen-audio-3.1-tts-flash')
+    expect(flash?.kinds).toEqual(['audio'])
+    expect(flash?.audioPricing).toEqual([
+      { item: '输入', price: 1.5, unit: '元/百万 Token' },
+      { item: '输出', price: 12, unit: '元/百万 Token' },
+    ])
+    const next = cards.find(card => card.id === 'qwen-audio-3.1-tts-next')
+    expect(next?.kinds).toEqual(['audio'])
+    expect(next?.audioPricing).toEqual([
+      { item: '输入', price: 6, unit: '元/百万 Token' },
+      { item: '输出', price: 12, unit: '元/百万 Token' },
+    ])
+    expect(providerModelKind('qwen-audio-3.1-tts-next')).toBe('audio')
   })
 })
 

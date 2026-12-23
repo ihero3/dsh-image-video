@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import type { ModelCardView, ModelLiveStatusView, ModelProviderEntryView, ModelRegistryProbeView, TextModelOption, VoiceStatus, WorkbenchApi } from '../api.ts'
+import type { ModelCardView, ModelLiveStatusView, ModelProviderEntryView, ModelRegistryProbeView, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { PanelState } from './PanelState.tsx'
 import { notifyModelCatalogRefreshed } from './ModelPicker.tsx'
@@ -17,14 +17,6 @@ import { notifyModelCatalogRefreshed } from './ModelPicker.tsx'
 interface ModelCardsPanelProps {
   readonly api: WorkbenchApi
   readonly t: (key: WorkbenchLocaleKey) => string
-}
-
-type CostTier = ModelCardView['costTier']
-
-const COST_KEY: Record<CostTier, WorkbenchLocaleKey> = {
-  low: 'modelCardCostLow',
-  medium: 'modelCardCostMedium',
-  high: 'modelCardCostHigh',
 }
 
 /** 服务商目录里的模型类型 → 展示文案键。 */
@@ -36,10 +28,19 @@ const PROVIDER_KIND_KEY: Record<ModelProviderEntryView['kind'], WorkbenchLocaleK
   other: 'modelCardKindsOther',
 }
 
-/** 能力矩阵里的一行（图标 + 标签 + 支持/不支持）。 */
-function FeatureRow({ on, label, t }: { readonly on: boolean; readonly label: string; readonly t: (key: WorkbenchLocaleKey) => string }) {
+/**
+ * 能力矩阵里的一行（图标 + 标签 + 支持/不支持）。
+ * 绿/灰完全由 `on` 决定；`note` 仅在有说明时作为 title 展示。
+ */
+function FeatureRow({ on, label, t, note }: {
+  readonly on: boolean
+  readonly label: string
+  readonly t: (key: WorkbenchLocaleKey) => string
+  readonly note?: string
+}) {
+  const title = note !== undefined && note !== '' ? note : on ? t('modelFeatureOn') : t('modelFeatureOff')
   return (
-    <span className={`iv-feature${on ? ' on' : ''}`} title={on ? t('modelFeatureOn') : t('modelFeatureOff')}>
+    <span className={`iv-feature${on ? ' on' : ''}`} title={title}>
       <Icon name={on ? 'check' : 'x'} size={11} />
       {label}
     </span>
@@ -56,46 +57,233 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
     targets: Readonly<Record<string, ModelLiveStatusView>>
     models?: readonly ModelProviderEntryView[]
   } | undefined>(undefined)
-  const [textModels, setTextModels] = useState<readonly TextModelOption[] | undefined>(undefined)
-  const [textFailures, setTextFailures] = useState<readonly string[]>([])
-  // 语音模型（合成 / 克隆）也在这里展示：此前只有图/视频卡片与文本模型，语音能力像是"没有"
-  const [voice, setVoice] = useState<VoiceStatus | undefined>(undefined)
-  const [voiceFailure, setVoiceFailure] = useState<string | undefined>(undefined)
-
   // `refresh` = 用户点了刷新：要求宿主**现场重探**服务商模型目录，而不是再读一遍静态清单
   const load = async (refresh = false) => {
     setLoading(true); setError(undefined)
-    await Promise.all([
-      api.modelsCatalog(refresh ? { refresh: true } : undefined)
-        .then(result => {
-          setCards(result.cards)
-          setDrift(result.consistencyIssues)
-          setLive(result.live)
-          // 刷新成功后通知还挂着的模型下拉重拉：面板与下拉必须用同一份目录
-          if (refresh) notifyModelCatalogRefreshed()
-        })
-        .catch(thrown => { setError(thrown instanceof Error ? thrown.message : String(thrown)) }),
-      // 文本模型目录与生成能力卡一起展示：某一路失败不影响另一路
-      api.listTextModels()
-        .then(catalog => {
-          setTextModels(catalog.models)
-          setTextFailures(catalog.failures.map(failure => `${failure.provider}：${failure.message}`))
-        })
-        .catch(thrown => {
-          setTextModels([])
-          setTextFailures([thrown instanceof Error ? thrown.message : String(thrown)])
-        }),
-      // 语音模型与实际可用性一起取：旧宿主没有该端点时整条不渲染，不假装"没有语音模型"
-      typeof api.voiceStatus !== 'function'
-        ? Promise.resolve()
-        : api.voiceStatus()
-          .then(value => { setVoice(value); setVoiceFailure(undefined) })
-          .catch(thrown => { setVoice(undefined); setVoiceFailure(thrown instanceof Error ? thrown.message : String(thrown)) }),
-    ])
+    await api.modelsCatalog(refresh ? { refresh: true } : undefined)
+      .then(result => {
+        setCards(result.cards)
+        setDrift(result.consistencyIssues)
+        setLive(result.live)
+        // 刷新成功后通知还挂着的模型下拉重拉：面板与下拉必须用同一份目录
+        if (refresh) notifyModelCatalogRefreshed()
+      })
+      .catch(thrown => { setError(thrown instanceof Error ? thrown.message : String(thrown)) })
     setLoading(false)
   }
 
   useEffect(() => { void load() }, [])
+
+  /** 图片价格按场景分组，保持数据原有顺序（文生图 → 编辑1张 → 编辑3张）。 */
+  const groupImagePricing = (pricing: NonNullable<ModelCardView['imagePricing']>) => {
+    type PriceRow = NonNullable<ModelCardView['imagePricing']>[number]
+    const groups: Array<{ scene: string; rows: PriceRow[] }> = []
+    for (const row of pricing) {
+      const last = groups[groups.length - 1]
+      if (last !== undefined && last.scene === row.scene) last.rows.push(row)
+      else groups.push({ scene: row.scene, rows: [row] })
+    }
+    return groups
+  }
+
+  /**
+   * 视频卡 6 个标签的「展示」取值：优先用 capabilities.video（按用户定义，仅影响绿灰），
+   * 没有该字段时回退到路由用的底层字段。底层字段被 model-fallback 使用，不能为展示而改。
+   */
+  const videoFeature = (card: ModelCardView, key: keyof NonNullable<ModelCardView['features']['video']>) => {
+    const v = card.features.video
+    if (v !== undefined) return v[key]
+    switch (key) {
+      case 'textToVideo': return card.features.textToVideo ?? { supported: false }
+      case 'imageToVideo': return { supported: card.features.imageToVideo }
+      case 'multiReference': return card.features.multiFrame
+      case 'referenceVideo': return card.features.referenceVideo
+      case 'audio': return card.features.audio
+      case 'firstLastFrame': return card.features.firstLastFrame
+    }
+  }
+
+  // 渲染单张能力卡：抽成函数以便按分类框复用（新增卡按 kinds 自动归框）
+  const renderCard = (card: ModelCardView) => (
+                <div key={card.id} className="iv-model-card" data-model-card={card.id}>
+                  <div className="iv-model-card-head">
+                    <span className="iv-model-card-name">{card.name}</span>
+                    {(() => {
+                      const status = live?.targets[card.id]
+                      // 有实时结论就以实时为准（服务商会随时关模型）；没探测能力才退回静态自述
+                      if (status === undefined) {
+                        return (
+                          <span className={`iv-chip iv-chip--${card.verified ? 'ok' : 'warn'}`}>
+                            {card.verified ? t('modelCardVerified') : t('modelCardUnverified')}
+                          </span>
+                        )
+                      }
+                      const kind = status.status === 'available' ? 'ok' : 'warn'
+                      const label = status.status === 'available'
+                        ? t('modelLiveAvailable')
+                        : status.status === 'missing' ? t('modelLiveMissing') : t('modelLiveUnknown')
+                      return (
+                        <span
+                          className={`iv-chip iv-chip--${kind}`}
+                          data-model-live={status.status}
+                          title={status.detail}
+                        >
+                          {label}
+                        </span>
+                      )
+                    })()}
+                  </div>
+                  <div className="iv-model-card-kinds">
+                    {card.unregistered === true
+                      ? <span className="iv-chip">{t('modelCardUnregistered')}</span>
+                      : null}
+                  </div>
+                  {card.kinds.includes('audio')
+                    ? (
+                      // 语音卡：三列价格表（计费项 / 价格 / 单位），不显示时长/画幅/分辨率/玩法标签
+                      <div className="iv-model-card-pricing" data-model-audio-pricing={card.id}>
+                        <div className="iv-model-card-pricing-head">
+                          <span>{t('modelCardPricingItem')}</span>
+                          <span className="iv-model-card-pricing-col-price">{t('modelCardPricingPrice')}</span>
+                          <span>{t('modelCardPricingUnit')}</span>
+                        </div>
+                        {(card.audioPricing ?? []).map((row, index) => (
+                          <div className="iv-model-card-pricing-row" key={`${row.item}::${index}`}>
+                            <span>{row.item}</span>
+                            <span className="iv-model-card-pricing-col-price">{row.price}</span>
+                            <span>{row.unit}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                    : card.unregistered === true
+                      ? (
+                        <div className="iv-model-card-tips">
+                          <span className="iv-meta" data-model-card-unregistered="true">{t('modelCardUnregisteredHint')}</span>
+                        </div>
+                      )
+                      : (
+                      <>
+                        {/* 图片卡没有时长概念：这一行改显示分辨率档位；视频卡仍显示时长 */}
+                        {card.kinds.includes('image') && !card.kinds.includes('video')
+                          ? (
+                            <div className="iv-model-card-row">
+                              <span className="iv-meta">{t('paramResolution')}：</span>
+                              <span>{card.resolutions === undefined || card.resolutions.length === 0 ? '—' : card.resolutions.join('、')}</span>
+                            </div>
+                          )
+                          : (
+                            <div className="iv-model-card-row" title={card.duration?.note}>
+                              <span className="iv-meta">{t('modelCardDuration')}：</span>
+                              <span>
+                                {card.duration === undefined
+                                  ? '—'
+                                  : `${card.duration.minSec}–${card.duration.maxSec}s${card.duration.customizable ? `（${t('modelCardDurationCustom')}）` : `（${t('modelCardDurationFixed')}）`}`}
+                              </span>
+                            </div>
+                          )}
+                        <div className="iv-model-card-row">
+                          <span className="iv-meta">{t('modelCardRatios')}：</span>
+                          <span>{card.aspectRatios.join('、') || '—'}</span>
+                        </div>
+                        {/* 分辨率以价格表为准——价格表里的档位来自服务商定价，比静态 resolutions 准 */}
+                        {/* 图片卡的分辨率已在上面「时长」行位置显示，这里只给视频卡显示，避免重复 */}
+                        {card.kinds.includes('image') && !card.kinds.includes('video')
+                          ? null
+                          : card.resolutionPricing === undefined || card.resolutionPricing.length === 0
+                            ? card.resolutions === undefined || card.resolutions.length === 0
+                              ? null
+                              : (
+                                <div className="iv-model-card-row">
+                                  <span className="iv-meta">{t('paramResolution')}：</span>
+                                  <span>{card.resolutions.join('、')}</span>
+                                </div>
+                              )
+                            : (
+                              <div className="iv-model-card-row">
+                                <span className="iv-meta">{t('paramResolution')}：</span>
+                                <span>{card.resolutionPricing.map(row => row.resolution).join('、')}</span>
+                              </div>
+                            )}
+                        {/* 图片卡价格表：按场景分组，每组小标题 + 两列（分辨率 / 元每张），组间横线 */}
+                        {card.imagePricing === undefined || card.imagePricing.length === 0
+                          ? null
+                          : (
+                            <>
+                              <div className="iv-model-card-row">
+                                <span className="iv-meta">{t('modelCardPrice')}：</span>
+                              </div>
+                              <div className="iv-model-card-pricing iv-model-card-image-pricing" data-model-image-pricing={card.id}>
+                                {groupImagePricing(card.imagePricing).map((group, groupIndex) => (
+                                  <div
+                                    className={`iv-model-card-image-group${groupIndex > 0 ? ' iv-model-card-image-group--sep' : ''}`}
+                                    key={group.scene}
+                                  >
+                                    <div className="iv-model-card-image-group-title">{group.scene}</div>
+                                    {group.rows.map((row, index) => (
+                                      <div className="iv-model-card-pricing-row iv-model-card-pricing-row--2" key={`${row.resolution}::${index}`}>
+                                        <span>{row.resolution}</span>
+                                        <span>¥{row.price.toFixed(4)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        {card.resolutionPricing === undefined || card.resolutionPricing.length === 0
+                          ? null
+                          : (
+                            <>
+                              {/* 标签放到表格外面，跟「时长：」「分辨率：」同一行样式 */}
+                              <div className="iv-model-card-row">
+                                <span className="iv-meta">{t('modelCardPrice')}：</span>
+                              </div>
+                              <div className="iv-model-card-pricing" data-model-pricing={card.id}>
+                                <div className="iv-model-card-pricing-head">
+                                  <span />
+                                  <span>{t('modelCardPriceOutput')}</span>
+                                  <span>{t('modelCardPriceInput')}</span>
+                                </div>
+                                {card.resolutionPricing.map(row => (
+                                  <div className="iv-model-card-pricing-row" key={row.resolution}>
+                                    <span>{row.resolution}</span>
+                                    <span>¥{row.outputPerSec.toFixed(2)}</span>
+                                    <span>¥{row.inputPerSec.toFixed(2)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        <div className="iv-model-card-features">
+                          {card.kinds.includes('image') && !card.kinds.includes('video')
+                            ? card.features.image === undefined
+                              ? null  // 图片卡未登记图片能力：不显示任何特性，避免空壳标签
+                              : (
+                                // 图片卡：文生图 / 图生图 / 多图参考，绿灰各按卡片数据字段
+                                <>
+                                  <FeatureRow on={card.features.image.textToImage.supported} label={t('modelCardTextToImage')} t={t} note={card.features.image.textToImage.note} />
+                                  <FeatureRow on={card.features.image.imageToImage.supported} label={t('modelCardImageToImage')} t={t} note={card.features.image.imageToImage.note} />
+                                  <FeatureRow on={card.features.image.multiReference.supported} label={t('modelCardMultiReference')} t={t} note={card.features.image.multiReference.note} />
+                                </>
+                              )
+                            : (
+                              // 视频卡：图生视频 / 首尾帧 / 多帧 / 参考视频 / 音频
+                              <>
+                                <FeatureRow on={videoFeature(card, 'textToVideo').supported} label={t('modelCardTextToVideo')} t={t} note={videoFeature(card, 'textToVideo').note} />
+                                <FeatureRow on={videoFeature(card, 'imageToVideo').supported} label={t('modelCardImageToVideo')} t={t} note={videoFeature(card, 'imageToVideo').note} />
+                                {/* 多图参考 = 原 multiFrame（多张参考图/关键帧序列），仅展示文案换了，底层字段不变 */}
+                                <FeatureRow on={videoFeature(card, 'multiReference').supported} label={t('modelCardMultiReferenceVideo')} t={t} note={videoFeature(card, 'multiReference').note} />
+                                <FeatureRow on={videoFeature(card, 'referenceVideo').supported} label={t('modelCardReferenceVideo')} t={t} note={videoFeature(card, 'referenceVideo').note} />
+                                <FeatureRow on={videoFeature(card, 'audio').supported} label={t('modelCardAudio')} t={t} note={videoFeature(card, 'audio').note} />
+                                <FeatureRow on={videoFeature(card, 'firstLastFrame').supported} label={t('modelCardFirstLastFrame')} t={t} note={videoFeature(card, 'firstLastFrame').note} />
+                              </>
+                            )}
+                        </div>
+                      </>
+                    )}
+                </div>
+  )
 
   const retry = () => { void load(true) }
   const errorView = (
@@ -110,13 +298,14 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
     />
   )
 
-  // 文本模型按服务商分组展示，服务商名与模型名全部来自宿主目录，客户端不内置部署事实
-  const textGroups = new Map<string, TextModelOption[]>()
-  for (const model of textModels ?? []) {
-    const name = model.providerName === '' ? model.provider : model.providerName
-    const group = textGroups.get(name) ?? []
+  // 服务商目录按模型类型分组展示，顺序：文本 → 视频 → 图 → 语音 → 其它。
+  // 类型与模型名全部来自宿主目录，客户端不内置部署事实。
+  const KIND_ORDER: ReadonlyArray<ModelProviderEntryView['kind']> = ['text', 'video', 'image', 'audio', 'other']
+  const kindGroups = new Map<ModelProviderEntryView['kind'], ModelProviderEntryView[]>()
+  for (const model of live?.models ?? []) {
+    const group = kindGroups.get(model.kind) ?? []
     group.push(model)
-    textGroups.set(name, group)
+    kindGroups.set(model.kind, group)
   }
 
   return (
@@ -145,113 +334,57 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
           </span>
         )}
 
-      {/* 服务商 /models 原样目录：有什么就展示什么，文本/语音等也在这一条里 */}
-      {live?.models === undefined || live.models.length === 0
-        ? null
-        : (
-          <div className="iv-text-models" data-model-provider-models="true">
-            <span className="iv-micro">{t('modelCardsProviderModels')}</span>
-            <div className="iv-text-model-chips">
-              {live.models.map(model => (
-                <span
-                  className="iv-chip iv-text-model-chip"
-                  key={`${model.kind}::${model.id}`}
-                  title={model.id}
-                  data-model-provider-model={model.id}
-                  data-model-provider-kind={model.kind}
-                >
-                  {model.name}
-                  <span className="iv-meta"> · {t(PROVIDER_KIND_KEY[model.kind])}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-      {/* 可用文本模型：与生成能力卡同屏，避免"只有图/视频模型"的错觉 */}
-      <div className="iv-text-models" data-model-text-models="true">
-        <span className="iv-micro">{t('modelCardsTextModels')}</span>
-        {textModels === undefined
-          ? <span className="iv-meta">{t('defaultsOptionsLoading')}</span>
-          : textModels.length === 0
-            ? <span className="iv-meta" data-model-text-models-empty="true">{t('modelCardsTextModelsEmpty')}</span>
-            : (
-              <div className="iv-text-model-groups">
-                {Array.from(textGroups, ([providerName, models]) => (
-                  <div className="iv-text-model-group" key={providerName} data-model-text-group={providerName}>
-                    <span className="iv-meta">{providerName}</span>
-                    <div className="iv-text-model-chips">
-                      {models.map(model => (
-                        <span
-                          className="iv-chip iv-text-model-chip"
-                          key={`${model.provider}::${model.id}`}
-                          title={`${model.provider} · ${model.id}`}
-                        >
-                          {model.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-        {textFailures.length === 0
-          ? null
-          : <span className="iv-meta iv-meta--warn" data-model-text-failures="true">{t('modelCardsTextFailures')} {textFailures.join('；')}</span>}
-      </div>
-
-      {/* 可用语音模型：合成与克隆各标一回，可用性如实（未配置凭证时说明原因） */}
-      {voice !== undefined
-        ? (
-          <div
-            className="iv-text-models"
-            data-model-voice-models="true"
-            data-model-voice-ready={voice.available ? 'true' : 'false'}
-          >
-            <div className="iv-text-model-group">
-              <span className="iv-micro">{t('modelCardsVoiceModels')}</span>
-              <span
-                className={`iv-chip iv-chip--${voice.available ? 'ok' : 'warn'}`}
-                data-model-voice-availability={voice.available ? 'ready' : 'unavailable'}
-                title={voice.reason}
-              >
-                {voice.available ? t('modelCardsVoiceReady') : t('voiceNotReady')}
-              </span>
-              <span className="iv-meta">
-                {voice.provider} · {t('modelCardsVoiceCount').replace('{n}', String(voice.voices.length))}
-              </span>
-            </div>
-            <div className="iv-text-model-chips">
-              {voice.model === undefined || voice.model === ''
-                ? null
-                : (
-                  <span className="iv-chip iv-text-model-chip" title={`${voice.provider} · ${voice.model}`} data-model-voice-synth={voice.model}>
-                    {voice.model}
-                    <span className="iv-meta"> · {t('modelCardsVoiceSynth')}</span>
-                  </span>
-                )}
-              {voice.cloneModel === undefined || voice.cloneModel === ''
-                ? null
-                : (
-                  <span className="iv-chip iv-text-model-chip" title={`${voice.provider} · ${voice.cloneModel}`} data-model-voice-clone={voice.cloneModel}>
-                    {voice.cloneModel}
-                    <span className="iv-meta"> · {t('modelCardsVoiceClone')}</span>
-                  </span>
-                )}
-            </div>
-            {voice.available || voice.reason === undefined
+      {/* 服务商目录：标题单独一行，下面按类型各一个框；每框上方目录 chips、下方同类能力卡 */}
+      <div className="iv-micro" data-model-catalog-label="true" data-model-provider-models="true">{t('modelCardsProviderModels')}</div>
+      {KIND_ORDER.map(kind => {
+        const models = kindGroups.get(kind) ?? []
+        // 能力卡按「主 kind」归框：一张卡只进一个框，避免双 kind 卡重复出现。
+        // 优先序：audio > video > image。
+        const cardKind = (card: ModelCardView): ModelProviderEntryView['kind'] =>
+          card.kinds.includes('audio') ? 'audio'
+            : card.kinds.includes('video') ? 'video'
+              : card.kinds.includes('image') ? 'image' : 'other'
+        const cardsForKind = (cards ?? []).filter(card => cardKind(card) === kind)
+        if (models.length === 0 && cardsForKind.length === 0) return null
+        return (
+          <div className="iv-text-models" key={kind} data-model-kind-box={kind} data-model-provider-group={kind}>
+            <span className="iv-micro">{t(PROVIDER_KIND_KEY[kind])}</span>
+            {models.length === 0
               ? null
-              : <span className="iv-meta iv-meta--warn" data-model-voice-reason="true">{voice.reason}</span>}
+              : (
+                <div className="iv-text-model-chips">
+                  {models.map(model => (
+                    <span
+                      className="iv-chip iv-text-model-chip"
+                      key={model.id}
+                      title={model.id}
+                      data-model-provider-model={model.id}
+                      data-model-provider-kind={model.kind}
+                    >
+                      {model.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            {cardsForKind.length === 0
+              ? null
+              : (
+                <div className="iv-card-grid" data-model-cards-grid={kind}>
+                  {cardsForKind.map(renderCard)}
+                </div>
+              )}
           </div>
         )
-        : voiceFailure === undefined
-          ? null
-          : (
-            <div className="iv-text-models" data-model-voice-models="true">
-              <span className="iv-micro">{t('modelCardsVoiceModels')}</span>
-              <span className="iv-meta iv-meta--warn" data-model-voice-failure="true">{t('modelCardsVoiceFailed')}：{voiceFailure}</span>
-            </div>
-          )}
+      })}
+
+      {/* 全部为空：给可见空态，避免渲染一片空白 */}
+      {cards !== undefined && cards.length === 0 && (live?.models ?? []).length === 0
+        ? (loading
+            ? <PanelState view={{ kind: 'loading' }} />
+            : error !== undefined
+              ? errorView
+              : <PanelState view={{ kind: 'empty', icon: 'sparkles', title: t('modelCardsEmpty'), hint: t('modelCardsHint') }} />)
+        : null}
 
       {/* 刷新中：保留旧卡片，只在顶部给一条细进度 */}
       {loading && cards !== undefined ? <PanelState view={{ kind: 'refreshing' }} /> : null}
@@ -262,135 +395,6 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
       {drift.length > 0
         ? <span className="iv-meta iv-meta--warn" data-model-cards-drift="true">{t('modelCardsDrift')}：{drift.join('；')}</span>
         : null}
-
-      {/* 空数组与"还没加载"都要给空态：此前返回 [] 时会渲染一个空白网格，看着像坏了 */}
-      {cards === undefined || cards.length === 0
-        ? (loading
-            ? <PanelState view={{ kind: 'loading' }} />
-            : error !== undefined
-              ? errorView
-              : <PanelState view={{ kind: 'empty', icon: 'sparkles', title: t('modelCardsEmpty'), hint: t('modelCardsHint') }} />)
-        : (
-          <div className="iv-card-grid" data-model-cards-grid="true">
-            {cards.map(card => (
-              <div key={card.id} className="iv-model-card" data-model-card={card.id}>
-                <div className="iv-model-card-head">
-                  <span className="iv-model-card-name">{card.name}</span>
-                  {(() => {
-                    const status = live?.targets[card.id]
-                    // 有实时结论就以实时为准（服务商会随时关模型）；没探测能力才退回静态自述
-                    if (status === undefined) {
-                      return (
-                        <span className={`iv-chip iv-chip--${card.verified ? 'ok' : 'warn'}`}>
-                          {card.verified ? t('modelCardVerified') : t('modelCardUnverified')}
-                        </span>
-                      )
-                    }
-                    const kind = status.status === 'available' ? 'ok' : 'warn'
-                    const label = status.status === 'available'
-                      ? t('modelLiveAvailable')
-                      : status.status === 'missing' ? t('modelLiveMissing') : t('modelLiveUnknown')
-                    return (
-                      <span
-                        className={`iv-chip iv-chip--${kind}`}
-                        data-model-live={status.status}
-                        title={status.detail}
-                      >
-                        {label}
-                      </span>
-                    )
-                  })()}
-                </div>
-                <div className="iv-model-card-kinds">
-                  {card.kinds.includes('image') ? <span className="iv-chip">{t('modelCardKindsImage')}</span> : null}
-                  {card.kinds.includes('video') ? <span className="iv-chip">{t('modelCardKindsVideo')}</span> : null}
-                  {card.unregistered === true
-                    ? <span className="iv-chip">{t('modelCardUnregistered')}</span>
-                    : <span className="iv-chip">{t(COST_KEY[card.costTier])}</span>}
-                </div>
-                {card.unregistered === true
-                  ? (
-                    <div className="iv-model-card-tips">
-                      <span className="iv-meta" data-model-card-unregistered="true">{t('modelCardUnregisteredHint')}</span>
-                    </div>
-                  )
-                  : (
-                    <>
-                      <div className="iv-model-card-row" title={card.duration?.note}>
-                        <span className="iv-meta">{t('modelCardDuration')}：</span>
-                        <span>
-                          {card.duration === undefined
-                            ? '—'
-                            : `${card.duration.minSec}–${card.duration.maxSec}s${card.duration.customizable ? `（${t('modelCardDurationCustom')}）` : `（${t('modelCardDurationFixed')}）`}`}
-                        </span>
-                      </div>
-                      <div className="iv-model-card-row">
-                        <span className="iv-meta">{t('modelCardRatios')}：</span>
-                        <span>{card.aspectRatios.join('、') || '—'}</span>
-                      </div>
-                      {/* 分辨率以价格表为准——价格表里的档位来自服务商定价，比静态 resolutions 准 */}
-                      {card.resolutionPricing === undefined || card.resolutionPricing.length === 0
-                        ? card.resolutions === undefined || card.resolutions.length === 0
-                          ? null
-                          : (
-                            <div className="iv-model-card-row">
-                              <span className="iv-meta">{t('paramResolution')}：</span>
-                              <span>{card.resolutions.join('、')}</span>
-                            </div>
-                          )
-                        : (
-                          <div className="iv-model-card-row">
-                            <span className="iv-meta">{t('paramResolution')}：</span>
-                            <span>{card.resolutionPricing.map(row => row.resolution).join('、')}</span>
-                          </div>
-                        )}
-                      {card.resolutionPricing === undefined || card.resolutionPricing.length === 0
-                        ? null
-                        : (
-                          <>
-                            {/* 标签放到表格外面，跟「时长：」「分辨率：」同一行样式 */}
-                            <div className="iv-model-card-row">
-                              <span className="iv-meta">{t('modelCardPrice')}：</span>
-                            </div>
-                            <div className="iv-model-card-pricing" data-model-pricing={card.id}>
-                              <div className="iv-model-card-pricing-head">
-                                <span />
-                                <span>{t('modelCardPriceOutput')}</span>
-                                <span>{t('modelCardPriceInput')}</span>
-                              </div>
-                              {card.resolutionPricing.map(row => (
-                                <div className="iv-model-card-pricing-row" key={row.resolution}>
-                                  <span>{row.resolution}</span>
-                                  <span>¥{row.outputPerSec.toFixed(2)}</span>
-                                  <span>¥{row.inputPerSec.toFixed(2)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </>
-                        )}
-                      <div className="iv-model-card-features">
-                        <FeatureRow on={card.features.imageToVideo} label={t('modelCardImageToVideo')} t={t} />
-                        <FeatureRow on={card.features.firstLastFrame.supported} label={t('modelCardFirstLastFrame')} t={t} />
-                        <FeatureRow on={card.features.multiFrame.supported} label={t('modelCardMultiFrame')} t={t} />
-                        <FeatureRow on={card.features.referenceVideo.supported} label={t('modelCardReferenceVideo')} t={t} />
-                        <FeatureRow on={card.features.audio.supported} label={t('modelCardAudio')} t={t} />
-                      </div>
-                      {card.promptTips.length > 0
-                        ? (
-                          <div className="iv-model-card-tips">
-                            <span className="iv-meta">{t('modelCardTips')}：</span>
-                            <ul>
-                              {card.promptTips.map((tip, index) => <li key={index}>{tip}</li>)}
-                            </ul>
-                          </div>
-                        )
-                        : null}
-                    </>
-                  )}
-              </div>
-            ))}
-          </div>
-        )}
     </div>
   )
 }

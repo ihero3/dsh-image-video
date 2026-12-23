@@ -1591,16 +1591,7 @@ export type WorkbenchLocaleKey =
   | 'modelCardsEmpty'
   | 'modelCardsLoadFailed'
   | 'modelCardsDrift'
-  | 'modelCardsTextModels'
-  | 'modelCardsTextModelsEmpty'
   | 'modelCardsProviderModels'
-  | 'modelCardsTextFailures'
-  | 'modelCardsVoiceModels'
-  | 'modelCardsVoiceReady'
-  | 'modelCardsVoiceSynth'
-  | 'modelCardsVoiceClone'
-  | 'modelCardsVoiceCount'
-  | 'modelCardsVoiceFailed'
   | 'modelCardKindsImage'
   | 'modelCardKindsVideo'
   | 'modelCardKindsText'
@@ -1613,9 +1604,9 @@ export type WorkbenchLocaleKey =
   | 'modelCardPrice'
   | 'modelCardPriceOutput'
   | 'modelCardPriceInput'
-  | 'modelCardCostLow'
-  | 'modelCardCostMedium'
-  | 'modelCardCostHigh'
+  | 'modelCardPricingItem'
+  | 'modelCardPricingPrice'
+  | 'modelCardPricingUnit'
   | 'modelCardVerified'
   | 'modelLiveAvailable'
   | 'modelLiveMissing'
@@ -1629,11 +1620,16 @@ export type WorkbenchLocaleKey =
   | 'modelCardUnregisteredHint'
   | 'modelFeatureOn'
   | 'modelFeatureOff'
+  | 'modelCardTextToVideo'
   | 'modelCardImageToVideo'
   | 'modelCardFirstLastFrame'
   | 'modelCardMultiFrame'
+  | 'modelCardMultiReferenceVideo'
   | 'modelCardReferenceVideo'
   | 'modelCardAudio'
+  | 'modelCardTextToImage'
+  | 'modelCardImageToImage'
+  | 'modelCardMultiReference'
   | 'modelCardTips'
   // ---- B-7 资源分类 + 重绘计划 ----
   | 'resourceFoldersTitle'
@@ -3351,16 +3347,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardsEmpty: 'No model cards available.',
   modelCardsLoadFailed: 'Failed to load model cards.',
   modelCardsDrift: 'Card drifted from runtime capabilities — verify before relying on it.',
-  modelCardsTextModels: 'Available text models',
-  modelCardsTextModelsEmpty: 'No text models available.',
   modelCardsProviderModels: 'Provider catalog (/v1/models)',
-  modelCardsTextFailures: 'Some providers could not be listed:',
-  modelCardsVoiceModels: 'Available voice models',
-  modelCardsVoiceReady: 'Ready',
-  modelCardsVoiceSynth: 'speech',
-  modelCardsVoiceClone: 'clone',
-  modelCardsVoiceCount: '{n} voices',
-  modelCardsVoiceFailed: 'Failed to read the voice model status',
   modelCardKindsImage: 'Image',
   modelCardKindsVideo: 'Video',
   modelCardKindsText: 'Text',
@@ -3373,9 +3360,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardPrice: 'Price',
   modelCardPriceOutput: 'Output / sec',
   modelCardPriceInput: 'Input / sec',
-  modelCardCostLow: 'Low cost',
-  modelCardCostMedium: 'Medium cost',
-  modelCardCostHigh: 'High cost',
+  modelCardPricingItem: 'Item',
+  modelCardPricingPrice: 'Price',
+  modelCardPricingUnit: 'Unit',
   modelCardVerified: 'Verified',
   modelLiveAvailable: 'listed by provider',
   modelLiveMissing: 'not in provider catalog',
@@ -3390,11 +3377,16 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardUnregisteredHint: 'Listed by the provider; capability details are not registered yet. Selecting it calls the model id directly.',
   modelFeatureOn: 'Supported',
   modelFeatureOff: 'Not supported',
+  modelCardTextToVideo: 'Text → video',
   modelCardImageToVideo: 'Image → video',
   modelCardFirstLastFrame: 'First/last frame',
   modelCardMultiFrame: 'Multi-frame',
+  modelCardMultiReferenceVideo: 'Multi-reference',
   modelCardReferenceVideo: 'Reference video',
   modelCardAudio: 'Audio',
+  modelCardTextToImage: 'Text → image',
+  modelCardImageToImage: 'Image → image',
+  modelCardMultiReference: 'Multi-reference',
   modelCardTips: 'Prompt tips',
 
   // ---- B-7 资源分类 + 重绘计划 ----
@@ -3543,16 +3535,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardsEmpty: '暂无可用的模型卡。',
   modelCardsLoadFailed: '模型卡加载失败。',
   modelCardsDrift: '卡片与运行时能力漂移——依赖前请先核对。',
-  modelCardsTextModels: '可用文本模型',
-  modelCardsTextModelsEmpty: '暂无可用的文本模型。',
   modelCardsProviderModels: '服务商目录（/v1/models）',
-  modelCardsVoiceModels: '可用语音模型',
-  modelCardsVoiceReady: '已就绪',
-  modelCardsVoiceSynth: '合成',
-  modelCardsVoiceClone: '克隆',
-  modelCardsVoiceCount: '{n} 个音色',
-  modelCardsVoiceFailed: '语音模型状态读取失败',
-  modelCardsTextFailures: '部分服务商目录不可用：',
   modelCardKindsImage: '图',
   modelCardKindsVideo: '视频',
   modelCardKindsText: '文本',
@@ -3565,9 +3548,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardPrice: '价格',
   modelCardPriceOutput: '输出/秒',
   modelCardPriceInput: '输入/秒',
-  modelCardCostLow: '低成本',
-  modelCardCostMedium: '中成本',
-  modelCardCostHigh: '高成本',
+  modelCardPricingItem: '计费项',
+  modelCardPricingPrice: '价格',
+  modelCardPricingUnit: '单位',
   modelCardVerified: '已校验',
   modelLiveAvailable: '服务商目录已列出',
   modelLiveMissing: '服务商目录里没有',
@@ -3582,11 +3565,16 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardUnregisteredHint: '该模型来自服务商目录，能力信息尚未登记；选择后按模型 id 直接调用。',
   modelFeatureOn: '支持',
   modelFeatureOff: '不支持',
+  modelCardTextToVideo: '文生视频',
   modelCardImageToVideo: '图生视频',
   modelCardFirstLastFrame: '首尾帧',
   modelCardMultiFrame: '多帧',
+  modelCardMultiReferenceVideo: '多图参考',
   modelCardReferenceVideo: '参考视频',
   modelCardAudio: '音频',
+  modelCardTextToImage: '文生图',
+  modelCardImageToImage: '图生图',
+  modelCardMultiReference: '多图参考',
   modelCardTips: '提示词技巧',
 
   // ---- B-7 资源分类 + 重绘计划 ----
