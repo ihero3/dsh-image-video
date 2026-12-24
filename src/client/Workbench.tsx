@@ -4555,6 +4555,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return raw
   }
 
+  /** 摘要条按字段取一行；来源只落到 data 属性供排障，不再渲染「已覆盖」徽章。 */
+  const stripRow = (field: string) => defaultRows.find(row => row.field === field)
+  const stripCell = (key: WorkbenchLocaleKey, field: string, value: string | undefined) => (
+    <span key={key} className="iv-def" data-workbench-default={key} data-default-source={stripRow(field)?.source ?? 'none'}>
+      <i>{t(key)}</i><b>{value === undefined || value === '' ? t('none') : value}</b>
+    </span>
+  )
+
   /**
    * `F1`/K3：参数摘要行的展示口径——一眼分清「自动跟随」与「人选」。
    * 空串（自动）显示为「自动（跟随当前生效值）」并带出当前默认值；非空（人选）显示具体值。
@@ -5365,78 +5373,34 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ? null
         : (
           <div className="iv-defaults" data-workbench-defaults="true" onDoubleClick={onWindowStripDoubleClick}>
-            {/* 标题与参数之间留一道竖线："当前生效参数"是名词，不是第一个参数。
-                参数按模态分组（图像/视频/文本），与编辑器弹层的分组保持一致。 */}
+            {/* 全局默认参数：标题自成一块，右边竖线隔开；参数平铺，只留最常用的 9 项，
+                服务商 / 水印 / 提示语 / 来源徽章都收进「设置」弹层，不占这一行。 */}
             <div className="iv-defaults-head">
               <Icon name="sliders" size={12} />
               <span className="iv-defaults-title">{t('defaultsTitle')}</span>
-              <span className="iv-defaults-hint">{t('defaultsStripHint')}</span>
             </div>
             <div className="iv-defaults-body">
-              {DEFAULT_GROUPS.map(group => {
-                const rows = defaultRows.filter(row => group.fields.includes(row.field))
-                if (rows.length === 0) return null
-                return (
-                  <div key={group.key} className="iv-def-group" data-defaults-group={group.key}>
-                    <span className="iv-def-group-label">{t(group.key)}</span>
-                    <div className="iv-def-group-items">
-                      {rows.map(row => (
-                        <span key={row.key} className="iv-def" data-workbench-default={row.key} data-default-source={row.source ?? 'none'}>
-                          <i>{t(row.key)}</i><b>{row.display}</b>
-                          {row.label && row.source !== undefined
-                            ? (
-                              // 只有「已覆盖」还会渲染：设置里的默认与兜底值都不标（见 `defaultRows`
-                              // 的 `label` 判定），徽章存在的唯一理由是提示"这轮参数被临时改过"。
-                              <em className="iv-def-src" data-default-source-label={row.source}>
-                                {t('defaultsSourceOverride')}
-                              </em>
-                            )
-                            : null}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
-              {health.status === 'ok' && health.defaults !== undefined
-                ? (
-                  <div className="iv-def-group" data-defaults-group="defaultsGroupWatermark">
-                    <span className="iv-def-group-label">{t('defaultsGroupWatermark')}</span>
-                    <div className="iv-def-group-items">
-                      <span className="iv-def" data-workbench-default="defaultWatermarkEnabled" data-default-source={health.defaultsSources?.watermarkEnabled ?? 'none'}>
-                        <i>{t('defaultWatermarkEnabled')}</i><b>{t(health.defaults.watermarkEnabled === true ? 'watermarkOn' : 'watermarkOff')}</b>
-                      </span>
-                      <span className="iv-def" data-workbench-default="defaultWatermarkText" data-default-source={health.defaultsSources?.watermarkText ?? 'none'}>
-                        <i>{t('defaultWatermarkText')}</i><b>{typeof health.defaults.watermarkText === 'string' && health.defaults.watermarkText !== '' ? health.defaults.watermarkText : t('none')}</b>
-                      </span>
-                    </div>
-                  </div>
-                )
-                : null}
+              {/* 图片：图片模型 / 图片尺寸 / 图片风格 / 分辨率（像素） */}
+              {stripCell('defaultImageModel', 'imageModel', stripRow('imageModel')?.display)}
+              {stripCell('defaultImageSize', 'imageSize', stripRow('imageSize')?.display)}
+              {stripCell('defaultImageStyle', 'imageStyle', stripRow('imageStyle')?.display)}
+              {stripCell('defaultImageResolution', 'imageSize', stripRow('imageSize')?.value)}
+              {/* 视频：视频模型 / 分辨率 / 视频时长 / 视频比例 */}
+              {stripCell('defaultVideoModel', 'videoModel', stripRow('videoModel')?.display)}
+              {stripCell('defaultVideoResolution', 'videoResolution', stripRow('videoResolution')?.display)}
+              {stripCell('defaultVideoDuration', 'videoDuration', stripRow('videoDuration')?.display)}
+              {stripCell('defaultVideoAspectRatio', 'videoAspectRatio', stripRow('videoAspectRatio')?.display)}
+              {/* 文本模型只读显示，具体选择在「设置」弹层里改 */}
               {scriptModels.length === 0
                 ? null
                 : (
-                  <div className="iv-def-group" data-defaults-group="text">
-                    <span className="iv-def-group-label">{t('defaultsGroupText')}</span>
-                    <div className="iv-def-group-items">
-                      <span className="iv-def iv-def--select" data-workbench-text-model-row="true" data-default-source="none">
-                        <i>{t('defaultTextModel')}</i>
-                        <select
-                          className="iv-select iv-select--sm"
-                          aria-label={t('defaultTextModel')}
-                          data-workbench-text-model="true"
-                          value={scriptTextModel}
-                          onChange={event => { setScriptTextModel(event.target.value) }}
-                        >
-                          {scriptModels.map(model => (
-                            <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
-                              {model.providerName} · {model.name}
-                            </option>
-                          ))}
-                        </select>
-                      </span>
-                    </div>
-                  </div>
+                  <span className="iv-def" data-workbench-text-model-row="true" data-default-source="none">
+                    <i>{t('defaultTextModel')}</i>
+                    <b>{(() => {
+                      const picked = scriptModels.find(model => `${model.provider}::${model.id}` === scriptTextModel)
+                      return picked === undefined ? scriptTextModel : `${picked.providerName} · ${picked.name}`
+                    })()}</b>
+                  </span>
                 )}
             </div>
             <div className="iv-defaults-actions">

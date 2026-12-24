@@ -29,7 +29,7 @@ import {
 import type { ReviewManifest, ReviewShare } from '../workbench/review-package.ts'
 import { DEFAULT_REVIEW_BASE_URL, uploadReviewPackage } from '../workbench/review-upload.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
-import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, providerModelsFromIds } from '../media/model-catalog.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, providerModelKind, providerModelsFromIds } from '../media/model-catalog.ts'
 import { compareCardsAgainstRegistry, type ModelRegistryProbe } from '../media/model-health.ts'
 import { assertPromptAllowed, scanPrompt } from '../media/prompt-safety.ts'
 import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRequest, type TtsService } from '../media/tts.ts'
@@ -3648,6 +3648,23 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         } catch (error) {
           // 单个服务商的目录不可用不该拖垮其它服务商：如实记下原因，界面只列成功的那部分
           failures.push({ provider: provider.id, message: error instanceof Error ? error.message : String(error) })
+        }
+      }
+      // 服务商网关目录（与视频模型同一账号）里的文本模型也并入下拉，避免两边对不上：
+      // 供应商名与 provider 都用网关服务商 deps.provider（如 threevideo），与宿主 llm 登记的
+      // DeepSeek / DeepSeek Account 分开，用户能一眼分清哪个供应商的模型。
+      // 唯一性按「供应商 + 归一化模型名」判定：不同供应商即使模型名相同也算不同模型、都保留；
+      // 同一供应商内才去重。probe 不可用时原样返回。
+      const compact = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '')
+      const existing = new Set(models.map(model => `${model.provider}::${compact(model.id)}`))
+      const probe = await probeModelCatalog(deps, false)
+      if (probe.ok) {
+        for (const id of probe.ids) {
+          if (providerModelKind(id) !== 'text') continue
+          const key = `${deps.provider}::${compact(id)}`
+          if (existing.has(key)) continue
+          existing.add(key)
+          models.push({ provider: deps.provider, providerName: deps.provider, id, name: id })
         }
       }
       return { models, failures }

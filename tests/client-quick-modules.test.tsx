@@ -196,15 +196,21 @@ describe('页面 · 模块化分区', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-model-details]')).toBeNull() })
   })
 
-  it('shows supported text models in the top params strip and shares the selection with module 2', async () => {
+  it('shows the current text model as read-only in the top strip; selection lives in the settings popover', async () => {
     const { view } = await renderScriptWithEpisode()
-    await waitFor(() => { expect(view.container.querySelector('[data-workbench-text-model]')).toBeTruthy() })
-    const top = view.container.querySelector('[data-workbench-text-model]') as HTMLSelectElement
-    // 已移除「默认规则」：下拉只有真实模型，首项自动成为当前值
-    expect([...top.options].map(option => option.value)).toEqual(['fake::fake-text'])
+    await waitFor(() => { expect(view.container.querySelector('[data-workbench-text-model-row]')).toBeTruthy() })
+    // 顶部摘要条只读显示当前文本模型，不再是下拉框
+    expect(view.container.querySelector('[data-workbench-text-model]')).toBeNull()
+    expect(view.container.querySelector('[data-workbench-text-model-row]')?.textContent).toContain('Fake text')
     const moduleSelect = () => view.container.querySelector('[data-script-text-model]') as HTMLSelectElement
     expect(moduleSelect().value).toBe('fake::fake-text')
-    fireEvent.change(top, { target: { value: 'fake::fake-text' } })
+    // 改选入口在「设置」弹层，选择与模块 2 共享
+    const editButton = view.container.querySelector('[data-workbench-defaults-edit="true"]') as HTMLButtonElement
+    fireEvent.click(editButton)
+    const settingsSelect = view.container.querySelector('[data-workbench-defaults-text-model="true"]') as HTMLSelectElement
+    expect(settingsSelect).toBeTruthy()
+    expect([...settingsSelect.options].map(option => option.value)).toEqual(['fake::fake-text'])
+    fireEvent.change(settingsSelect, { target: { value: 'fake::fake-text' } })
     await waitFor(() => { expect(moduleSelect().value).toBe('fake::fake-text') })
   })
 

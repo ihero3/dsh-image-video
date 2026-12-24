@@ -359,6 +359,7 @@ export type WorkbenchLocaleKey =
   | 'defaultImageModel'
   | 'defaultVideoModel'
   | 'defaultVideoResolution'
+  | 'defaultImageResolution'
   | 'defaultsTitle'
   | 'exportResult'
   | 'exportFailed'
@@ -2223,7 +2224,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   defaultImageModel: 'Image model',
   defaultVideoModel: 'Video model',
   defaultVideoResolution: 'Resolution',
-  defaultsTitle: 'Effective defaults',
+  defaultImageResolution: 'Resolution',
+  defaultsTitle: 'Global defaults',
   exportResult: 'Result',
   exportFailed: 'Export failed',
   exportDone: 'Exported',
@@ -4073,7 +4075,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   defaultImageModel: '图片模型',
   defaultVideoModel: '视频模型',
   defaultVideoResolution: '分辨率',
-  defaultsTitle: '当前生效参数',
+  defaultImageResolution: '分辨率',
+  defaultsTitle: '全局默认参数',
   exportResult: '产物',
   exportFailed: '导出失败',
   exportDone: '导出完成',

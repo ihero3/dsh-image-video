@@ -149,6 +149,36 @@ describe('模型能力卡', () => {
       .toEqual([...textIds, 'deepseek-flash', 'deepseek-v4-pro'])
   })
 
+  it('网关文本模型并入下拉：不同供应商同名模型都保留，同供应商内去重，排除生成模型', async () => {
+    const llm = {
+      listProviders: () => [{ id: 'deepseek-account', name: 'DeepSeek Account' }],
+      listModels: async (provider: string) => [
+        { provider, id: 'DeepSeek-V4.1-Flash', name: 'DeepSeek-V4.1-Flash' },
+      ],
+    }
+    const { call } = await harness(llm, {
+      // 网关目录：含与宿主同名的模型（不同供应商应保留）、网关独有模型、以及图片/视频生成模型
+      probeModels: async () => ({
+        attemptedAt: '2026-12-24T00:00:00.000Z', ok: true,
+        ids: ['deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4.1-flash-1017', 'happywan', 'qwen-image-3.0'],
+      }),
+    })
+    const result = await call('llm/models', {}, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(true)
+    const models = (result.value as { models: readonly { provider: string; providerName: string; id: string }[] }).models
+    // 宿主 1 项 + 网关 3 项；deepseek-v4.1-flash 与宿主 DeepSeek-V4.1-Flash 同名但供应商不同，都保留；
+    // 生成模型不进
+    expect(models.map(model => model.id)).toEqual([
+      'DeepSeek-V4.1-Flash', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4.1-flash-1017',
+    ])
+    // 网关项 provider / providerName 都用 deps.provider(threevideo)，与宿主供应商区分
+    for (const model of models.slice(1)) {
+      expect(model.provider).toBe('threevideo')
+      expect(model.providerName).toBe('threevideo')
+    }
+    expect(models[0].provider).toBe('deepseek-account')
+  })
+
   it('文本模型目录只给可用模型：拉取失败的服务商不入列表，但如实报告失败原因', async () => {
     const llm = {
       listProviders: () => [

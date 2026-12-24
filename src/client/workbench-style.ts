@@ -420,8 +420,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-defaults-head .iv-ico{color:var(--iv-acc-text)}
 .iv-defaults-title{font-size:var(--iv-fs-meta);font-weight:var(--iv-fw-medium);color:var(--iv-tx);letter-spacing:.02em}
 .iv-defaults-hint{color:var(--iv-tx3)}
-/* 参数按「图像 / 视频 / 文本」分组，与编辑器弹层同构；组之间是间距，组内才用细分隔线。 */
-.iv-defaults-body{display:flex;flex:1 1 420px;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-1) var(--iv-sp-5);min-width:0}
+/* 参数平铺（图片模型/尺寸/风格/分辨率 + 视频模型/分辨率/时长/比例 + 文本模型），项间逗号感间距。 */
+.iv-defaults-body{display:flex;flex:1 1 420px;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-1) var(--iv-sp-3);min-width:0}
 .iv-def-group{display:inline-flex;align-items:center;gap:var(--iv-sp-3);min-width:0}
 .iv-def-group-label{flex:none;padding:1px 7px;border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);
   background:var(--iv-panel-3);color:var(--iv-tx3);font-size:var(--iv-fs-micro);
@@ -435,6 +435,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-defaults-actions .iv-btn--ghost{color:var(--iv-tx2)}
 .iv-def{display:inline-flex;align-items:baseline;gap:var(--iv-sp-2);white-space:nowrap}
 .iv-def i{font-style:normal;color:var(--iv-tx3)}
+.iv-def i::after{content:'：'}
 /* 参数值可能很长（服务商 / 模型名）：超长时省略，不把参数条顶出视口 */
 .iv-def b{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;
   font-weight:var(--iv-fw-medium);color:var(--iv-tx);font-variant-numeric:tabular-nums}

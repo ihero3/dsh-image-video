@@ -451,12 +451,13 @@ describe('workbench project and asset flow', () => {
     }, { timeout: 12_000 })
   }, 30_000)
 
-  it('shows the nine effective defaults from the host, without mediaMode', async () => {
+  it('shows the eight global defaults from the host, without mediaMode/providers/watermark', async () => {
     const host = fakeApi({
       defaults: {
         mediaMode: null, imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: 'photo',
         imageModel: 'qwen-image-3.0', videoProvider: 'threevideo', videoModel: 'minimax-h3',
         videoResolution: '768P', videoAspectRatio: '16:9', videoDuration: 10,
+        watermarkEnabled: false, watermarkText: 'Threevideo',
       },
     })
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
@@ -464,20 +465,27 @@ describe('workbench project and asset flow', () => {
       expect(view.container.querySelector('[data-workbench-defaults]')).toBeTruthy()
     })
     const rows = [...view.container.querySelectorAll('[data-workbench-default]')]
-    // mediaMode 不展示；原六项 + 图片模型 / 视频模型 / 分辨率三项 + 两项水印默认 = 十一项
-    expect(rows).toHaveLength(11)
+    // 全局默认参数条只平铺 8 项：图片模型/尺寸/风格/分辨率 + 视频模型/分辨率/时长/比例
+    expect(rows).toHaveLength(8)
     expect(view.container.querySelector('[data-workbench-default="defaultMediaMode"]')).toBeNull()
+    expect(view.container.querySelector('[data-workbench-default="defaultImageProvider"]')).toBeNull()
+    expect(view.container.querySelector('[data-workbench-default="defaultVideoProvider"]')).toBeNull()
+    expect(view.container.querySelector('[data-workbench-default="defaultWatermarkEnabled"]')).toBeNull()
+    // 标题改为「全局默认参数」
+    expect(view.container.querySelector('.iv-defaults-title')?.textContent).toBe(en.defaultsTitle)
     // 尺寸存协议串 1024*1024，展示要反查成 1:1；风格存 id 要显示中文「摄影」
     expect(view.container.textContent).toContain('1:1')
+    expect(view.container.textContent).toContain('1024*1024')
     expect(view.container.textContent).toContain('16:9')
     expect(view.container.querySelector('[data-workbench-default="defaultImageStyle"]')?.textContent).toContain(en.optStylePhoto)
-    // 新增三项默认值也要显示
+    // 模型与分辨率默认值也要显示
     expect(view.container.querySelector('[data-workbench-default="defaultImageModel"]')?.textContent).toContain('qwen-image-3.0')
     expect(view.container.querySelector('[data-workbench-default="defaultVideoModel"]')?.textContent).toContain('minimax-h3')
     expect(view.container.querySelector('[data-workbench-default="defaultVideoResolution"]')?.textContent).toContain('768P')
+    expect(view.container.querySelector('[data-workbench-default="defaultImageResolution"]')?.textContent).toContain('1024*1024')
   })
 
-  it('只给「已覆盖」挂徽章，来自设置/兜底值都不标（T2-11 修订）', async () => {
+  it('摘要条不挂「已覆盖」徽章，来源只如实记在 data 属性上', async () => {
     const host = fakeApi({
       defaults: {
         // 宿主改造后这 6 项永远有值（没配 = 内置默认），所以这里不再出现 null
@@ -502,26 +510,22 @@ describe('workbench project and asset flow', () => {
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
     await waitFor(() => { expect(view.container.querySelector('[data-workbench-defaults]')).toBeTruthy() })
 
-    // 六个字段里只剩一个徽章：只有"这轮被临时改过"才值得说
+    // 摘要条求简洁：不再渲染「已覆盖」徽章，来源只记在 data-default-source 供排障
     const badges = [...view.container.querySelectorAll('[data-default-source-label]')]
-      .map(element => element.getAttribute('data-default-source-label'))
-    expect(badges).toEqual(['override'])
+    expect(badges).toHaveLength(0)
 
-    // 工作台/composer 改过的值：永远标「已覆盖」（重启会回退，必须让人看见）
+    // 工作台/composer 改过的值：来源仍如实记在 data 属性上
     const aspect = view.container.querySelector('[data-workbench-default="defaultVideoAspectRatio"]') as HTMLElement
-    expect(aspect.querySelector('[data-default-source-label]')?.textContent).toBe(en.defaultsSourceOverride)
+    expect(aspect.getAttribute('data-default-source')).toBe('override')
 
-    // 来自设置：来源仍如实记在 data 属性上（排障口径），但不出徽章——设置是长期状态，
-    // 不会因为这一行字而改变这一轮的判断
+    // 来自设置：来源仍如实记在 data 属性上（排障口径）
     const duration = view.container.querySelector('[data-workbench-default="defaultVideoDuration"]') as HTMLElement
     expect(duration.getAttribute('data-default-source')).toBe('settings')
-    expect(duration.querySelector('[data-default-source-label]')).toBeNull()
     expect(duration.textContent).toContain('5')
 
-    // 来源 none = 都没配 → 值就是兜底值本身，同样不标
+    // 来源 none = 都没配 → 值就是兜底值本身
     const style = view.container.querySelector('[data-workbench-default="defaultImageStyle"]') as HTMLElement
     expect(style.getAttribute('data-default-source')).toBe('none')
-    expect(style.querySelector('[data-default-source-label]')).toBeNull()
   })
 
   it('reloads the whitelist when the health snapshot carried none (T2-15 现场问题的回归)', async () => {

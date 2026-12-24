@@ -3,14 +3,13 @@
  * 工作台水印开关与自定义文字（`R-CFG-2` 收口）：
  * 水印属于「默认参数」体系，复用 POST /image-video/defaults 运行时覆盖。
  * 这里用真界面 + 假 API 钉住三件事：
- *   1. 参数条显示水印开关的文字（开/关）与当前水印文字；
+ *   1. 编辑器里显示水印开关的文字（开/关）与当前水印文字（摘要条已精简，不再显示水印）；
  *   2. 编辑器里能点开关、能改文字；
  *   3. 保存时下发的 patch 只含真改动字段，且开关是布尔、文字是字符串。
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 
 afterEach(cleanup)
@@ -25,16 +24,24 @@ function defaultsFixture(enabled: boolean, text: string) {
 }
 
 describe('工作台水印默认参数', () => {
-  it('参数条显示水印开关状态与文字', async () => {
+  it('摘要条不显示水印，编辑器里显示水印开关状态与文字', async () => {
     const host = fakeApi({ defaults: defaultsFixture(true, '我的水印'), defaultsSources: {} })
     const view = render(<Workbench {...clientProps({ api: host.api })} />)
-    await waitFor(() => {
-      expect(view.container.querySelector('[data-workbench-default="defaultWatermarkEnabled"]')).toBeTruthy()
+    const editButton = await waitFor(() => {
+      const button = view.container.querySelector('[data-workbench-defaults-edit="true"]') as HTMLButtonElement | null
+      if (button === null) throw new Error('defaults edit button not rendered')
+      return button
     })
-    const enabledRow = view.container.querySelector('[data-workbench-default="defaultWatermarkEnabled"]') as HTMLElement
-    const textRow = view.container.querySelector('[data-workbench-default="defaultWatermarkText"]') as HTMLElement
-    expect(enabledRow.textContent).toContain(en.watermarkOn)
-    expect(textRow.textContent).toContain('我的水印')
+    expect(view.container.querySelector('[data-workbench-default="defaultWatermarkEnabled"]')).toBeNull()
+    fireEvent.click(editButton)
+    const checkbox = await waitFor(() => {
+      const input = view.container.querySelector('[data-workbench-watermark-enabled="true"]') as HTMLInputElement | null
+      if (input === null) throw new Error('watermark checkbox not rendered')
+      return input
+    })
+    const textInput = view.container.querySelector('[data-workbench-watermark-text="true"]') as HTMLInputElement
+    expect(checkbox.checked).toBe(true)
+    expect(textInput.value).toBe('我的水印')
   })
 
   it('点开关 + 改文字后保存，patch 只含真改动且类型正确', async () => {
