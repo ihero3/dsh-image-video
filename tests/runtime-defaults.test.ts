@@ -339,10 +339,14 @@ describe('POST 协议校验', () => {
     expect(IMAGE_SIZE_OPTIONS.map((o) => o.size)).toEqual(['1024*1024', '1152*864', '1152*1536', '1280*720', '720*1280'])
   })
 
-  it('MULTI_FRAME_CAPABLE_MODELS 首项为默认视频模型 happywan，且仍包含 MiniMax-H3 / wan3.0-video', () => {
-    expect(MULTI_FRAME_CAPABLE_MODELS[0]).toBe('happywan')
+  it('MULTI_FRAME_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，且包含 HappyWan / MiniMax-H3 / wan3.0-video / seedance 2.0 系列', () => {
+    expect(MULTI_FRAME_CAPABLE_MODELS[0]).toBe('seedance-2.0-mini')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('happywan')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('MiniMax-H3')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('wan3.0-video')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0-fast')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0-mini')
   })
 
   it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为 happywan，且保留 wan3.0-video', () => {

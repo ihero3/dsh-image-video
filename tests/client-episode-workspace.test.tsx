@@ -1164,6 +1164,18 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     expect(host.generatePayloads[0]).toMatchObject({ shotId: 'shot-2', mediaMode: 'image', model: value })
   })
 
+  it('单镜图片模型没单独选时继承分段模型', async () => {
+    const { host, view } = await renderWorkspace({
+      segments: [segment('seg-1', 1, { imageModel: 'segment-image' })],
+      storyboards: [storyboard('seg-1', [shot('shot-1', 1)])],
+    })
+    fireEvent.click(view.container.querySelector('[data-shot-generate-image="shot-1"]') as HTMLElement)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]).toMatchObject({
+      shotId: 'shot-1', mediaMode: 'image', model: 'segment-image',
+    })
+  })
+
   it('把分镜引用解析成参考图带进图片生成', async () => {
     const { host, view } = await renderWorkspace({
       resources: [resource('res-1', '主角', { assetPaths: ['/tmp/outputs/role-front.png', '/tmp/outputs/role-side.png'] })],

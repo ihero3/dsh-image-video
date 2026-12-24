@@ -65,8 +65,9 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
         setCards(result.cards)
         setDrift(result.consistencyIssues)
         setLive(result.live)
-        // 刷新成功后通知还挂着的模型下拉重拉：面板与下拉必须用同一份目录
-        if (refresh) notifyModelCatalogRefreshed()
+        // 每次成功加载都通知挂着的模型下拉重拉：面板与下拉必须用同一份目录
+        // （即使只是打开模型详情，也要把之前缓存的旧/失败目录换掉）
+        notifyModelCatalogRefreshed()
       })
       .catch(thrown => { setError(thrown instanceof Error ? thrown.message : String(thrown)) })
     setLoading(false)

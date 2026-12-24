@@ -189,6 +189,19 @@ describe('generate_image 参数与编排', () => {
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/img.png' })
   })
 
+  it('未显式指定模型时使用运行时默认图片模型，显式值优先', async () => {
+    reset()
+    const { tool, execWithAgent } = harness({ runtime: { imageModel: 'minimax-image-01', imageProvider: 'threevideo' } })
+    const value = await tool.execute({ prompt: '一只猫' }, execWithAgent) as Record<string, unknown>
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].model).toBe('minimax-image-01')
+    expect(value.model).toBe('minimax-image-01')
+
+    reset()
+    const explicit = harness({ runtime: { imageModel: 'minimax-image-01', imageProvider: 'threevideo' } })
+    await explicit.tool.execute({ prompt: '一只猫', model: 'qwen-image-3.0' }, explicit.execWithAgent)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].model).toBe('qwen-image-3.0')
+  })
+
   it('默认图片模型额度不足时自动切到同服务商备选模型，并在 notes 告知', async () => {
     reset()
     const { tool, execWithAgent } = harness()

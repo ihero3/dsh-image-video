@@ -86,6 +86,25 @@ describe('生视频分辨率下拉（L1）', () => {
     expect((generateSpy.mock.calls[0]![0] as { resolution?: string }).resolution).toBeUndefined()
   })
 
+  it('自动模式不把默认模型硬塞进请求，交给宿主按运行时默认与能力路由', async () => {
+    const { host, view } = renderVideo({ modelDefaultVideo: 'seedance-2.0-mini' })
+    const generateSpy = vi.fn(async () => ({ mediaMode: 'video' as const, pending: true, taskId: 'tsk-res-auto' }))
+    ;(host.api as unknown as { generateMedia: typeof generateSpy }).generateMedia = generateSpy
+
+    await openCreateTab(view, 'video')
+    await waitFor(() => {
+      const model = view.container.querySelector('[data-generate-model="video"]') as HTMLSelectElement | null
+      expect(model !== null && model.options.length > 1).toBe(true)
+    })
+    const box = await screen.findByPlaceholderText(en.generatePromptPlaceholder)
+    fireEvent.change(box, { target: { value: '雨夜霓虹' } })
+    fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))
+    await waitFor(() => { expect(generateSpy).toHaveBeenCalledTimes(1) })
+    const payload = generateSpy.mock.calls[0]![0] as { model?: string; resolution?: string }
+    expect(payload.model).toBeUndefined()
+    expect(payload.resolution).toBeUndefined()
+  })
+
   it('HappyWan 默认 720P，提供 480P/720P/1080P 三档', async () => {
     const { view } = renderVideo({ modelDefaultVideo: 'happywan' })
     await openCreateTab(view, 'video')
@@ -95,6 +114,40 @@ describe('生视频分辨率下拉（L1）', () => {
     const select = view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement
     expect([...select.options].map(option => option.value)).toEqual(['', '480P', '720P', '1080P'])
     expect(select.options[0]!.textContent).toContain('720P')
+  })
+
+  it('保存默认后，health 的新默认模型立即驱动自动分辨率下拉', async () => {
+    const defaults = {
+      mediaMode: null, imageProvider: 'threevideo', imageModel: 'qwen-image-3.0', imageSize: '1024*1024', imageStyle: 'photo',
+      videoProvider: 'threevideo', videoModel: 'minimax-h3', videoResolution: null, videoAspectRatio: '16:9', videoDuration: 5,
+      watermarkEnabled: false, watermarkText: 'Threevideo',
+    }
+    const { view } = renderVideo({ defaults, modelDefaultVideo: 'minimax-h3' })
+    await openCreateTab(view, 'video')
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-generate-resolution]')).toBeTruthy()
+    })
+    const before = [...(view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement).options]
+      .map(option => option.value)
+    expect(before).toContain('2K')
+
+    fireEvent.click(view.container.querySelector('[data-workbench-defaults-edit]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workbench-defaults-editor]')).toBeTruthy()
+    })
+    const size = view.container.querySelector(
+      `[data-workbench-defaults-editor] select[aria-label="${en.defaultImageSize}"]`,
+    ) as HTMLSelectElement
+    fireEvent.change(size, { target: { value: '1152*864' } })
+    defaults.videoModel = 'happywan'
+    fireEvent.click(view.container.querySelector('[data-workbench-defaults-save]') as HTMLElement)
+
+    await waitFor(() => {
+      const select = view.container.querySelector('[data-generate-resolution]') as HTMLSelectElement | null
+      expect(select).not.toBeNull()
+      expect([...select!.options].map(option => option.value)).toEqual(['', '480P', '720P', '1080P'])
+    })
+    expect(view.container.querySelector('[data-workbench-default="defaultVideoModel"]')?.textContent).toContain('happywan')
   })
 
   it('切换视频模型时清掉新模型不支持的分辨率', async () => {

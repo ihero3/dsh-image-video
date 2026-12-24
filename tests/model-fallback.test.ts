@@ -3,7 +3,7 @@ import { GenerationError } from '../src/http-client.ts'
 import { canTryNextModel, fallbackModelCandidates } from '../src/model-fallback.ts'
 
 describe('fallbackModelCandidates（额度不足时的备选模型）', () => {
-  it('视频默认模型 happywan 失败后列出能力兼容的其它视频模型（不含已尝试）', () => {
+  it('视频模型 happywan 失败后列出能力兼容的其它视频模型（不含已尝试）', () => {
     const models = fallbackModelCandidates({
       kind: 'video', provider: 'threevideo', tried: 'happywan',
       aspectRatio: '16:9', duration: 5,

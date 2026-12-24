@@ -156,6 +156,40 @@ describe('generate_video 参数与编排', () => {
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/clip.mp4' })
   })
 
+  it('未显式指定模型/分辨率时使用运行时默认，显式值优先', async () => {
+    reset()
+    const { tool } = harness({ runtime: { videoModel: 'happywan', videoResolution: '720P' } })
+    const value = await tool.execute({ prompt: '猫奔跑' }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({
+      model: 'happywan', resolution: '720P',
+    })
+    expect(value.resolution).toBe('720P')
+
+    reset()
+    const explicit = harness({ runtime: { videoModel: 'happywan', videoResolution: '720P' } })
+    await explicit.tool.execute({
+      prompt: '猫奔跑', model: 'wan3.0-video', resolution: '480P',
+    }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({
+      model: 'wan3.0-video', resolution: '480P',
+    })
+  })
+
+  it('参考视频在运行时默认支持时沿用默认；不支持的默认回落到能力清单首项', async () => {
+    reset()
+    const frames = [{ video: '/out/src.mp4', type: 'reference_video' }]
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const capable = harness({ runtime: { videoModel: 'wan3.0-video' } })
+    await capable.tool.execute({ prompt: '把猫换成狗', media: frames }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'wan3.0-video' })
+
+    reset()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const incompatible = harness({ runtime: { videoModel: 'seedance-2.0-mini' } })
+    await incompatible.tool.execute({ prompt: '把猫换成狗', media: frames }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'happywan' })
+  })
+
   it('显式 duration/model/aspectRatio/resolution 覆盖默认值，首帧图走图生视频', async () => {
     reset()
     const { tool } = harness()
@@ -205,14 +239,15 @@ describe('generate_video 参数与编排', () => {
     const { tool } = harness()
     adapters.threevideo.submitVideo
       .mockRejectedValueOnce(new GenerationError('quota', '配额耗尽（HTTP 429）：余额不足', true, 429))
-      .mockResolvedValueOnce(okSubmit({ model: 'wan3.0-video' }))
+      .mockResolvedValueOnce(okSubmit({ model: 'happywan' }))
     const value = await tool.execute({ prompt: '猫' }, exec) as Record<string, unknown>
     expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(2)
     expect((adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>).model).toBeUndefined()
-    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('wan3.0-video')
-    expect(value.model).toBe('wan3.0-video')
+    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('happywan')
+    expect(value.model).toBe('happywan')
     const joined = (value.notes as string[]).join(' ')
     expect(joined).toContain('模型自动切换')
+    expect(joined).toContain('seedance-2.0-mini')
     expect(joined).toContain('happywan')
     expect(joined).toContain('wan3.0-video')
     expect(joined).toContain('调用参数指定 model')
@@ -224,7 +259,7 @@ describe('generate_video 参数与编排', () => {
     const { tool } = harness()
     const quota = new GenerationError('quota', '额度不足（HTTP 402）', false, 402)
     adapters.threevideo.submitVideo.mockRejectedValue(quota)
-    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/已依次尝试模型：happywan、wan3\.0-video/)
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/已依次尝试模型：seedance-2\.0-mini、happywan、wan3\.0-video/)
     expect(adapters.threevideo.submitVideo.mock.calls.length).toBeGreaterThan(1)
     await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/可改用其它可用模型/)
   })
@@ -360,8 +395,26 @@ describe('generate_video 参数与编排', () => {
     media.resolveVideoMedia.mockResolvedValue([{ type: 'first_frame', url: 'data:image/png;base64,A' }])
     const frames = [{ image: '/out/a.png', type: 'first_frame' }]
     await tool.execute({ prompt: '多帧', media: frames }, exec)
-    expect(adapters.threevideo.submitVideo.mock.calls[0]![0].model).toBe('happywan')
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0].model).toBe('seedance-2.0-mini')
     await expect(tool.execute({ prompt: '多帧', model: 'wan2.5-t2v', media: frames }, exec)).rejects.toThrow('不支持多关键帧')
+  })
+
+  it('seedance 2.0 系列多关键帧不再被本地白名单拦截', async () => {
+    reset()
+    const { tool } = harness()
+    media.resolveVideoMedia.mockResolvedValue([
+      { type: 'reference_image', url: 'data:image/png;base64,A' },
+      { type: 'reference_image', url: 'data:image/png;base64,B' },
+    ])
+    const frames = [
+      { image: '/out/ref-1.png', type: 'reference_image' },
+      { image: '/out/ref-2.png', type: 'reference_image' },
+    ]
+    await tool.execute({ prompt: '参考图1的人物走进参考图2的街景', model: 'seedance-2.0-mini', media: frames }, exec)
+    expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(1)
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.model).toBe('seedance-2.0-mini')
+    expect(params.media).toHaveLength(2)
   })
 
   it('droppedDuration 在 notes 注明；对比片失败只降级不丢结果', async () => {

@@ -5,9 +5,11 @@
  * 结果不符合预期时用户无处可调，卡片也成了摆设。
  *
  * 设计取舍：
- * - **候选来自 `models/catalog`**（能力卡），不是硬编码名单：浏览器包不出现模型/服务商名
- *   （守住 `T2-11`），宿主新增模型只要更新能力卡即可。
- * - 模块级缓存：同一会话里只请求一次（能力卡是静态事实，不必每次挂载都打一次）。
+ * - **候选来自服务商 `/models` 实时目录**（`models/catalog` 的 `live.models`）：上游把
+ *   模型下掉或加新模型时，下拉跟着变；能力卡只用来补展示名、默认标记与「未登记」提示。
+ * - **探测失败不拿静态能力卡冒充候选**：只留「自动」并说明原因，避免用户选到上游
+ *   已经不支持的模型。
+ * - 每次挂载 / 目录刷新事件都重新取目录，不做跨会话永久缓存（宿主侧有 60 秒成功缓存）。
  * - 只留一只下拉：选中的模型不再附带能力摘要，参数行保持单行高度。
  * - 取不到目录时**降级为「自动（宿主默认）」并给出原因**，不假装有候选。
  *
@@ -15,7 +17,7 @@
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import type { ModelCatalogView, WorkbenchApi } from '../api.ts'
+import type { ModelCardView, ModelCatalogView, WorkbenchApi } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 
 interface ModelPickerProps {
@@ -31,32 +33,44 @@ interface ModelPickerProps {
   readonly selectAttrs?: Readonly<Record<string, string>>
 }
 
+interface CandidateOption {
+  readonly id: string
+  readonly name: string
+  readonly card?: ModelCardView
+}
+
+/**
+ * 从目录响应里取候选：
+ * - 宿主带实时目录且探测成功：直接用服务商 /models 里该类型的模型（真实可用）；
+ * - 探测失败：空列表（页面只留「自动」，并挂不可用提示）；
+ * - 旧宿主没带 `live`：兼容退回目录卡片。
+ */
+export function modelPickerCandidates(
+  catalog: ModelCatalogView | undefined,
+  mediaMode: 'image' | 'video',
+): readonly CandidateOption[] {
+  if (catalog === undefined) return []
+  const cardById = new Map((catalog.cards ?? []).map(card => [card.id, card]))
+  const live = catalog.live
+  if (live !== undefined && live.probe.ok === false) return []
+  if (live !== undefined && live.probe.ok === true && live.models !== undefined) {
+    return live.models
+      .filter(model => model.kind === mediaMode)
+      .map(model => ({ id: model.id, name: model.name, card: cardById.get(model.id) }))
+  }
+  return (catalog.cards ?? [])
+    .filter(card => card.kinds.includes(mediaMode))
+    .map(card => ({ id: card.id, name: card.name, card }))
+}
+
 /**
  * 模型目录刷新事件：模型详情里点 ↻ 并成功拿到新目录后广播，
  * 所有还挂着的模型下拉都重新拉一次，避免“弹窗里出现了、下拉里还是没有”。
  */
 export const MODEL_CATALOG_REFRESHED_EVENT = 'dsh-image-video:model-catalog-refreshed'
 
-let catalogGeneration = 0
-
-/** 目录缓存：同一代目录只拉一次（键是 api 实例，避免跨 API 串味）。 */
-const catalogCache = new WeakMap<WorkbenchApi, { generation: number; promise: Promise<ModelCatalogView> }>()
-
-function loadCatalog(api: WorkbenchApi): Promise<ModelCatalogView> {
-  const cached = catalogCache.get(api)
-  if (cached !== undefined && cached.generation === catalogGeneration) return cached.promise
-  const pending = api.modelsCatalog()
-  catalogCache.set(api, { generation: catalogGeneration, promise: pending })
-  // 失败不缓存：下次挂载还能重试
-  pending.catch(() => {
-    if (catalogCache.get(api)?.promise === pending) catalogCache.delete(api)
-  })
-  return pending
-}
-
-/** 让所有已挂载的模型下拉丢掉旧目录并重拉（模型详情刷新成功后调用）。 */
+/** 让所有已挂载的模型下拉丢掉旧目录并重拉（模型详情加载/刷新成功后调用）。 */
 export function notifyModelCatalogRefreshed(): void {
-  catalogGeneration += 1
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(MODEL_CATALOG_REFRESHED_EVENT))
 }
 
@@ -67,7 +81,8 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
   useEffect(() => {
     let alive = true
     const load = () => {
-      loadCatalog(api)
+      // 不做永久缓存：上游模型目录随时会变；宿主侧对成功探测有短 TTL，重复请求很便宜。
+      api.modelsCatalog()
         .then(view => {
           if (!alive) return
           setCatalog(view)
@@ -85,9 +100,14 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
     }
   }, [api])
 
-  const candidates = (catalog?.cards ?? []).filter(card => card.kinds.includes(mediaMode))
+  const candidates = modelPickerCandidates(catalog, mediaMode)
   // 宿主解析出的"不选模型会用哪个"：下拉里把对应项标上「默认」，并在下方直接写出来
   const defaultModel = catalog?.defaults?.[mediaMode]
+  const probeFailed = catalog?.live !== undefined && catalog.live.probe.ok === false
+  const probeReason = probeFailed ? catalog.live?.probe.reason : undefined
+  // 当前值不在实时目录里（上游已下线/还没刷新）：保留显示但禁用，避免 select 静默漂移
+  const currentUnlisted = value !== '' && !candidates.some(candidate => candidate.id === value)
+  const errorDetail = error ?? probeReason
 
   return (
     <div className="iv-model-pick" data-model-picker={mediaMode}>
@@ -96,14 +116,22 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
         className="iv-select iv-select--sm"
         aria-label={mediaMode === 'video' ? t('generateVideoModel') : t('generateImageModel')}
         data-generate-model={mediaMode}
+        data-model-picker-source={probeFailed ? 'unavailable' : catalog?.live?.probe.ok === true ? 'provider' : 'cards'}
         value={value}
         disabled={disabled}
         onChange={event => onChange(event.target.value)}
       >
         <option value="">{t('generateParamAuto')}</option>
-        {candidates.map(card => (
-          <option key={card.id} value={card.id}>
-            {card.name}{card.verified || card.unregistered === true ? '' : ' ?'}{card.id === defaultModel ? `（${t('modelDefaultTag')}）` : ''}
+        {currentUnlisted
+          ? (
+            <option value={value} disabled data-model-unlisted="true">
+              {value}（{t('modelNotInProviderCatalog')}）
+            </option>
+          )
+          : null}
+        {candidates.map(candidate => (
+          <option key={candidate.id} value={candidate.id}>
+            {candidate.name}{candidate.card === undefined || candidate.card.verified || candidate.card.unregistered === true ? '' : ' ?'}{candidate.id === defaultModel ? `（${t('modelDefaultTag')}）` : ''}
           </option>
         ))}
       </select>
@@ -114,10 +142,10 @@ export function ModelPicker({ api, t, mediaMode, value, onChange, disabled = fal
             {t('modelDefaultHint')}{defaultModel}
           </span>
         )}
-      {error === undefined
+      {error === undefined && !probeFailed
         ? null
         : (
-          <span className="iv-meta iv-model-pick-note" data-model-picker-error="true">
+          <span className="iv-meta iv-model-pick-note" title={errorDetail} data-model-picker-error="true">
             <Icon name="alert" size={11} />
             {t('generateModelCatalogUnavailable')}
           </span>

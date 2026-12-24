@@ -313,14 +313,15 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
 
 /**
  * 支持多关键帧（media[]）的视频模型列表，按优先序排列。
- * media 存在且未显式指定模型时自动选择首项。HappyWan 排第一：它是当前网关的
- * 默认视频模型，且支持首帧/尾帧/多张参考图/参考视频；MiniMax 系保留给仍提供
- * 这些模型的账号。
- * 后续新增模型（如 seedance 多帧支持）直接追加即可。
+ * media 存在且未显式指定模型时自动选择首项。seedance-2.0-mini 排第一：它是
+ * 当前网关的默认视频模型（性价比高），且支持多关键帧；HappyWan 次之，支持
+ * 首帧/尾帧/多张参考图/参考视频；MiniMax 系保留给仍提供这些模型的账号。
+ * seedance 2.0 系列（标准 / fast / mini）与 2.5 系列（2.5 / 2.5-flash）上游已支持多关键帧，一并列入；
+ * 后续新增模型直接追加即可。
  */
 export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
-  'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video',
-  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
+  'seedance-2.0-mini', 'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video',
+  'seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
 ]
 
 /**
@@ -328,12 +329,10 @@ export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
  * HappyWan 与 wan3.0-video 都是 All-in-One 视频模型：按 `input.media[].type`
  * 与提示词意图自动路由任务类型，`reference_video` 素材 + 编辑意图提示词
  * （"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」。
- * 未显式指定模型时用首项 HappyWan（当前默认视频模型）。
+ * 未显式指定模型时用首项 HappyWan：默认视频模型 seedance-2.0-mini 不在此
+ * 能力清单里，参考视频/续写仍由支持该能力的模型兜底。
  */
-export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = [
-  'happywan', 'wan3.0-video',
-  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
-]
+export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'wan3.0-video']
 
 /**
  * 构建候选服务商序列（工具层按序尝试提交，回退语义见工具实现）：

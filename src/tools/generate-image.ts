@@ -331,7 +331,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       + '不要自行编写脚本、不要直接调用服务商 API、不要把结果写到 outputs 之外。'
       + '参数：prompt（提示词，必填；仅找回模式可省略）、image（单张参考图本地路径/URL，可选）; images（多参考图数组，直接粘贴到对话的图片会自动作为参考图，首图为底图，其余为脸部/风格参考）、'
       + 'size（尺寸或比例，可选，默认 3:4；qwen/wan 系自动换算为宽*高）、'
-      + 'model（模型名，可选，留空用配置 defaultImageModel 或服务商内置默认模型）、'
+      + 'model（模型名，可选，留空用运行时默认图片模型、配置 defaultImageModel 或服务商内置默认模型）、'
       + 'promptSkill（可选：提示词辅助 skill 名称，如 prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库技能名；'
       + '留空且本轮未显式加载 skill 时默认使用 prompt-expand）、'
       + 'recoverRequestId（可选：凭上一次调用的 request_id 找回结果，不产生新的生成请求）。',
@@ -356,7 +356,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       },
       model: {
         type: 'string',
-        description: '指定模型名称。留空使用配置 defaultImageModel 或服务商默认模型。',
+        description: '指定模型名称。留空依次使用运行时默认图片模型、配置 defaultImageModel、服务商默认模型。',
       },
       recoverRequestId: {
         type: 'string',
@@ -504,7 +504,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       // 不能引用下方生成路径的 const（否则 TDZ ReferenceError，找回永远失败）。
       if (typedArgs.recoverRequestId !== undefined && typedArgs.recoverRequestId.trim() !== '') {
         const recoverRuntime = runtimeDefaults.get()
-        const recoverModel = typedArgs.model || config.defaultImageModel || undefined
+        const recoverModel = typedArgs.model || recoverRuntime.imageModel || config.defaultImageModel || undefined
         const recoverPreferred: Provider | undefined = recoverRuntime.imageProvider
           ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
         const recoverCandidates = resolveModelCandidates(
@@ -536,9 +536,9 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
          : undefined
 
       // 参数兜底优先级：工具显式参数 > composer 运行时覆盖值 > settings 持久值。
-      // 模型取值链：调用参数 model > 配置 defaultImageModel > adapter 内置默认
+      // 模型取值链：调用参数 model > 运行时默认图片模型 > 配置 defaultImageModel > adapter 内置默认
       const imageReferences = imageReference !== undefined ? [imageReference] : resolvedReferences
-      const model = typedArgs.model || config.defaultImageModel || undefined
+      const model = typedArgs.model || runtime.imageModel || config.defaultImageModel || undefined
       const size = typedArgs.size ?? runtime.imageSize ?? config.defaultImageSize
       const preferred: Provider | undefined = runtime.imageProvider
         ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
@@ -662,7 +662,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
           const original = lastError.message
           throw new Error(
             `${original}；已依次尝试：${triedModels.join('、')}。`
-            + '可改用其它可用模型（调用参数指定 model，或修改默认图片模型 defaultImageModel / 默认服务商），或检查账户余额 / 额度',
+            + '可改用其它可用模型（调用参数指定 model，或修改运行时默认图片模型 / defaultImageModel / 默认服务商），或检查账户余额 / 额度',
           )
         }
         throw lastError instanceof Error
@@ -681,7 +681,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
           `模型自动切换（原模型额度不足或不可用）：${attempts.join('；')}；`
           + `最终由 ${chosen.tx.provider} · ${actualModel || '（服务商默认模型）'} 生成。`
           + (alternatives.length > 0 ? `其它可用模型：${alternatives.join('、')}；` : '')
-          + '可在调用参数指定 model 或修改默认图片模型来使用其它模型',
+          + '可在调用参数指定 model 或修改运行时默认图片模型 / defaultImageModel 来使用其它模型',
         )
       }
 

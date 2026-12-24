@@ -74,6 +74,7 @@ import { generateRefArgs, resolveRefImages } from '../workbench/shot-refs.ts'
 import { referenceImageNumber } from '../workbench/reference-images.ts'
 import type { IntegrityReport } from '../workbench/integrity.ts'
 import { composeShotPrompt } from '../workbench/shot-prompt.ts'
+import { blockingLine } from '../workbench/shot-phrases.ts'
 // `P1-5`：画布 ↔ 时间轴只靠 shotId 建桥；规划/更新规则放在领域层，UI 只负责落库与提示。
 import {
   applyClipUpdates, findCanvasNodeForShot, findUpdatableClips, latestOutputsByShot,
@@ -106,7 +107,7 @@ import { useUnifiedPolling } from './use-unified-poll.ts'
 import { useElapsedSeconds } from './use-elapsed.ts'
 import { AssetHealthPanel } from './panels/AssetHealthPanel.tsx'
 import { ModelCardsPanel } from './panels/ModelCardsPanel.tsx'
-import { ModelPicker } from './panels/ModelPicker.tsx'
+import { ModelPicker, notifyModelCatalogRefreshed } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
@@ -1464,7 +1465,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // `L1`：分辨率下拉要按「当前生效视频模型」决定显隐。模型名不在浏览器包里硬编码，
   // 名单由宿主下发；自动模式（generateVideoModel 为空）时用宿主解析出的默认模型名。
   const [defaultVideoModel, setDefaultVideoModel] = useState<string>('')
-  const [defaultImageModel, setDefaultImageModel] = useState<string>('')
   const [defaultVideoResolution, setDefaultVideoResolution] = useState<string>('')
   useEffect(() => {
     let alive = true
@@ -1472,15 +1472,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       .then(view => {
         if (alive) {
           setDefaultVideoModel(view.defaults?.video ?? '')
-          setDefaultImageModel(view.defaults?.image ?? '')
           setDefaultVideoResolution(view.defaults?.resolution ?? '')
         }
       })
       .catch(() => {
-        if (alive) { setDefaultVideoModel(''); setDefaultImageModel(''); setDefaultVideoResolution('') }
+        if (alive) { setDefaultVideoModel(''); setDefaultVideoResolution('') }
       })
     return () => { alive = false }
   }, [api])
+  // 默认值保存后 health 会刷新；把下拉依赖的默认模型/分辨率同步到最新值，
+  // 避免界面已显示新默认、提交却仍按旧默认（尤其参考视频/工作流会读这里）。
+  useEffect(() => {
+    if (health.status !== 'ok' || health.defaults === undefined) return
+    const defaults = health.defaults
+    if ('videoModel' in defaults) {
+      setDefaultVideoModel(typeof defaults.videoModel === 'string' ? defaults.videoModel : '')
+    }
+    if ('videoResolution' in defaults) {
+      setDefaultVideoResolution(typeof defaults.videoResolution === 'string' ? defaults.videoResolution : '')
+    }
+  }, [health])
   /** 剧本分区 tab 的 roving 键盘模型：←/→/Home/End 切换并把焦点跟过去。 */
   const onScriptTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
     const last = SCRIPT_TABS.length - 1
@@ -1874,25 +1885,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ...mediaMode === 'video' && generateRealPerson ? { realPerson: true } : {},
         // `B-4`：续写显式模式——宿主要按"紧接参考视频往后拍"处理（缺参考视频已在上面拦截）。
         ...mediaMode === 'video' && generateContinuation && generateRefVideo !== undefined ? { continuation: true } : {},
-        // `T2`：显式模型优先；否则用工作台「当前生效参数」里设的默认模型；再否则走宿主内置默认
+        // 显式选择的模型才下发；「自动（跟随当前生效值）」由宿主按运行时默认解析。
+        // 不把默认模型当显式值硬塞进请求：否则参考视频/多关键帧的能力默认会被
+        // 全局默认（例如 seedance）盖掉，且默认保存后客户端旧状态会覆盖新默认。
         ...(() => {
           const explicit = (mediaMode === 'video' ? generateVideoModel : generateImageModel).trim()
-          const fallback = mediaMode === 'video' ? defaultVideoModel : defaultImageModel
-          const model = explicit !== '' ? explicit : fallback.trim()
-          return model === '' ? {} : { model }
+          return explicit === '' ? {} : { model: explicit }
         })(),
         ...mediaMode === 'image'
           ? generateSize.trim() === '' ? {} : { size: generateSize.trim() }
           : {
               ...generateAspect.trim() === '' ? {} : { aspectRatio: generateAspect.trim() },
               ...Number(generateDuration) > 0 ? { duration: Number(generateDuration) } : {},
-              // `L1`：显式选中的分辨率优先；否则用工作台「当前生效参数」里设的默认分辨率；
-              // 两者都为空才不下发，交给宿主/模型的默认档位。
-              ...generateVideoResolution.trim() !== ''
-                ? { resolution: generateVideoResolution.trim() }
-                : defaultVideoResolution.trim() === ''
-                  ? {}
-                  : { resolution: defaultVideoResolution.trim() },
+              // `L1`：只有显式选中的分辨率才下发；「自动」交由宿主解析运行时默认
+              // （含模型默认档位与参考视频能力约束），不在客户端写死默认档位。
+              ...generateVideoResolution.trim() === '' ? {} : { resolution: generateVideoResolution.trim() },
             },
         // 图片与视频**都**走非阻塞：只有立刻拿到 `taskId`，「生成中」的取消按钮才有 id 可发。
         // 图片以前是同步等待（wait 缺省 true），取消按钮点了只能空转（2026-11-26 真机反馈）。
@@ -2795,28 +2802,41 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (project === undefined || episode === undefined) return
     const segmentId = gridShots.find(item => item.shot.id === shot.id)?.segmentId
     if (segmentId === undefined) return
+    const segment = episode.segments.find(item => item.id === segmentId)
     const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
     if (prompt === '') { setNotice({ text: t('storyboardEmptyPrompt'), tone: 'error' }); return }
-    const model = mode === 'image' ? shot.imageModel : shot.videoModel
+    // 与分镜卡同口径：镜头自己的模型/分辨率优先，缺省继承分段；不继承全局默认——
+    // 全局默认由宿主工具解析，这里只负责把已选定的层级参数带下去。
+    const model = mode === 'image'
+      ? shot.imageModel ?? segment?.imageModel
+      : shot.videoModel ?? segment?.videoModel
+    const resolution = mode === 'video' ? shot.videoResolution ?? segment?.videoResolution : undefined
+    const blocking = blockingLine(shot.blocking)
+    const basePrompt = blocking === '' ? prompt : `${prompt}；${blocking}`
     // 宫格重拍与分镜卡的按钮必须同口径：引用要变成参考图，否则「重拍」出来的画面
     // 会丢掉角色一致性（`P1-4` 补全）
     const refImages = resolveRefImages({ refs: shot.refs, resources, assets })
     // 宫格重拍与分镜卡同口径：图片模式把引用资源的描述拼进提示词
     const composed = mode === 'image'
-      ? composeShotPrompt({ prompt, refs: shot.refs, resources })
+      ? composeShotPrompt({ prompt: basePrompt, refs: shot.refs, resources })
       : undefined
     void run(async () => {
       try {
         const result = await apiRef.current.generateMedia({
           mediaMode: mode,
-          prompt: composed?.prompt ?? prompt,
+          prompt: composed?.prompt ?? basePrompt,
           projectId: project.id,
           episodeId: episode.id,
           segmentId,
           shotId: shot.id,
           ...generateRefArgs(mode, refImages.images),
           ...model === undefined || model.trim() === '' ? {} : { model },
-          ...mode === 'video' ? { duration: shot.durationSec, wait: false } : {},
+          ...mode === 'video'
+            ? {
+                duration: shot.durationSec, wait: false,
+                ...resolution === undefined || resolution === '' ? {} : { resolution },
+              }
+            : {},
         })
         if (mode === 'image' && result.path !== undefined) {
           const storyboards = await apiRef.current.listStoryboards(episode.id)
@@ -5598,6 +5618,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           setWatermarkDraft(undefined)
                           const facts = await apiRef.current.health()
                           setHealth(healthStateFromFacts(facts))
+                          // 默认模型变了：让所有 ModelPicker 重新读取目录/默认标签，避免
+                          // 参数条已是新默认、下拉还停在旧默认。
+                          notifyModelCatalogRefreshed()
                           setNotice({ text: t('defaultsSaved'), tone: 'info' })
                         })
                       }}
@@ -10245,7 +10268,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               const saved = Object.keys(patch).length === 0
                 ? Promise.resolve()
                 : api.saveDefaults(patch).catch(() => undefined)
-              void saved.finally(closeGuide)
+              // 引导页也会改默认值：保存后刷新 health/catalog，参数条与下拉立刻跟着变。
+              void saved.finally(async () => {
+                notifyModelCatalogRefreshed()
+                try {
+                  const facts = await api.health()
+                  setHealth(healthStateFromFacts(facts))
+                } catch {
+                  // 引导页不拦路：刷新失败时用户仍可进入工作台，稍后重载即可
+                }
+                closeGuide()
+              })
             }}
             onDismiss={closeGuide}
           />

@@ -23,10 +23,10 @@ function shot(id: string, order: number, extra: Partial<ShotRecord> = {}): ShotR
   return { id, order, durationSec: 3, imagePrompt: '图', videoPrompt: '视频', refs: [], ...extra }
 }
 
-function episode(shots: readonly ShotRecord[]): EpisodeRecord {
+function episode(shots: readonly ShotRecord[], segmentExtra: Partial<SegmentRecord> = {}): EpisodeRecord {
   const segment: SegmentRecord = {
     schemaVersion: 1, id: 'seg-1', episodeId: 'ep-1', order: 1, durationSec: 6,
-    promptText: '开场', refs: [],
+    promptText: '开场', refs: [], ...segmentExtra,
   }
   const storyboard: StoryboardRecord = {
     schemaVersion: 1, id: 'sb-1', episodeId: 'ep-1', segmentId: segment.id, shots: [...shots], updatedAt: STAMP,
@@ -187,6 +187,37 @@ describe('P1-5 canvas timeline link', () => {
       mediaMode: 'video', shotId: 's1', episodeId: 'ep-1', segmentId: 'seg-1',
     })
     expect(host.generatePayloads[0]?.shotId).not.toBe('s2')
+  })
+
+  it('单镜重拍继承分段模型/分辨率，并带上站位', async () => {
+    const clip = { id: 'clip-s1', shotId: 's1', assetPath: '/outputs/old.mp4', startMs: 0, durationMs: 3000 }
+    const host = fakeApi({
+      episodes: [episode([shot('s1', 1, { blocking: '林夏站在左侧' })], {
+        videoModel: 'segment-video', videoResolution: '720P',
+      })],
+      workflows: [workflow()],
+      timelines: [timeline([clip])],
+      assetProbe: () => ({ durationMs: 3000 }),
+    })
+    const { view } = renderWorkbench(host)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    const clipEl = await waitFor(() => {
+      const element = view.container.querySelector('[data-timeline-clip="clip-s1"]')
+      if (element === null) throw new Error('片段没出现')
+      return element as HTMLElement
+    })
+    fireEvent.click(clipEl)
+    const button = await waitFor(() => {
+      const element = view.container.querySelector('[data-timeline-insp-retake="clip-s1"]')
+      if (element === null) throw new Error('片段上的独立重拍按钮没出现')
+      return element as HTMLButtonElement
+    })
+    fireEvent.click(button)
+    await waitFor(() => { expect(host.generatePayloads).toHaveLength(1) })
+    expect(host.generatePayloads[0]).toMatchObject({
+      model: 'segment-video', resolution: '720P',
+    })
+    expect(String(host.generatePayloads[0]?.prompt)).toContain('站位')
   })
 
   it('画布生成节点上的独立重拍按钮登记新 take，不连带其它镜', async () => {
