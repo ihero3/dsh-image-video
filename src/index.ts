@@ -51,6 +51,7 @@ import { registerWorkbenchRpc, workbenchOptions } from './host/rpc.ts'
 import { resolveEffectiveModel } from './media/builtin-models.ts'
 import { revealDirectory, revealFile } from './host/reveal.ts'
 import { probeModelRegistry } from './media/model-health.ts'
+import { SEEDANCE_VIDEO_IDS } from './media/model-catalog.ts'
 import { DiagnosticsCollector } from './host/diagnostics.ts'
 import { registerWorkbenchStatusRoute } from './host/status-route.ts'
 import { resolveWorkbenchDirectory, WorkbenchStore } from './workbench/store.ts'
@@ -511,7 +512,16 @@ export function apply(ctx: Context, rawConfig: Config): void {
       probeModels: async () => {
         try {
           const active = await resolveActiveProvider(config, resolveApiKey)
-          return await probeModelRegistry({ baseUrl: active.baseURL, apiKey: active.apiKey })
+          const probe = await probeModelRegistry({ baseUrl: active.baseURL, apiKey: active.apiKey })
+          // threevideo 网关的 /v1/models 目前不列出 Seedance 2.x，但账号实际可用：
+          // 探测成功时把这 5 个 id 并入目录最前面，让目录 chips、能力卡与可用性比对一致，
+          // 且 Seedance 排在视频列表首位。探测失败仍如实返回，不伪造可用。
+          if (probe.ok && active.provider === 'threevideo') {
+            const seen = new Set(probe.ids.map(id => id.trim().toLowerCase()))
+            const extra = SEEDANCE_VIDEO_IDS.filter(id => !seen.has(id.toLowerCase()))
+            if (extra.length > 0) return { ...probe, ids: [...extra, ...probe.ids] }
+          }
+          return probe
         } catch (error) {
           return {
             attemptedAt: new Date().toISOString(),

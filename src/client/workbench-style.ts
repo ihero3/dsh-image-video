@@ -1767,6 +1767,10 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-model-card-image-group{display:grid;gap:var(--iv-sp-1)}
 .iv-model-card-image-group--sep{margin-top:var(--iv-sp-2);padding-top:var(--iv-sp-2);border-top:1px solid var(--iv-line)}
 .iv-model-card-image-group-title{color:var(--iv-tx3);font-weight:var(--iv-fw-medium);padding-bottom:var(--iv-sp-1)}
+/* 估算说明括号文字：淡色小字、可换行，不随标题加粗 */
+.iv-model-card-image-group-note{display:block;font-weight:var(--iv-fw-normal);color:var(--iv-tx3);font-size:var(--iv-fs-micro);line-height:1.4;white-space:normal}
+/* 按「个」计价卡里的折合秒价小字 */
+.iv-model-card-price-sub{color:var(--iv-tx3);font-size:var(--iv-fs-micro)}
 /* 卡片等高时，特性标签行不被拉伸：align-items:flex-start + 标签不伸展 */
 .iv-model-card-features{display:flex;align-items:flex-start;gap:var(--iv-sp-3);flex-wrap:wrap}
 .iv-feature{display:inline-flex;align-items:center;align-self:flex-start;flex:0 0 auto;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx3);border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);padding:1px 6px}

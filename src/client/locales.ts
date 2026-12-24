@@ -1605,6 +1605,9 @@ export type WorkbenchLocaleKey =
   | 'modelCardPrice'
   | 'modelCardPriceOutput'
   | 'modelCardPriceInput'
+  | 'modelCardClipPriceUnit'
+  | 'modelCardPriceNoVideo'
+  | 'modelCardPriceWithVideo'
   | 'modelCardPricingItem'
   | 'modelCardPricingPrice'
   | 'modelCardPricingUnit'
@@ -3361,6 +3364,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardRatios: 'Aspect ratios',
   modelCardPrice: 'Price',
   modelCardPriceOutput: 'Output / sec',
+  modelCardClipPriceUnit: 'CNY / clip',
+  modelCardPriceNoVideo: 'No video input',
+  modelCardPriceWithVideo: 'With video input',
   modelCardPriceInput: 'Input / sec',
   modelCardPricingItem: 'Item',
   modelCardPricingPrice: 'Price',
@@ -3549,6 +3555,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardRatios: '支持画幅',
   modelCardPrice: '价格',
   modelCardPriceOutput: '输出/秒',
+  modelCardClipPriceUnit: '元/个',
+  modelCardPriceNoVideo: '输入不含视频',
+  modelCardPriceWithVideo: '输入包含视频',
   modelCardPriceInput: '输入/秒',
   modelCardPricingItem: '计费项',
   modelCardPricingPrice: '价格',

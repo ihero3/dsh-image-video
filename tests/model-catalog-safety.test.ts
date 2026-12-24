@@ -242,6 +242,51 @@ describe('模型能力卡', () => {
     ])
     expect(providerModelKind('qwen-audio-3.1-tts-next')).toBe('audio')
   })
+
+  it('5 个 Seedance 2.x 视频卡都登记且 6 项视频标签全支持', () => {
+    const cards = modelCards()
+    const ids = ['seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash']
+    for (const id of ids) {
+      const card = cards.find(item => item.id === id)
+      expect(card, id).toBeDefined()
+      expect(card?.kinds).toEqual(['video'])
+      expect(card?.features.video).toBeDefined()
+      expect(Object.values(card!.features.video!).every(flag => flag.supported), id).toBe(true)
+      expect(card?.clipPricing?.noVideo.length, id).toBeGreaterThan(0)
+      expect(card?.clipPricing?.withVideo.length, id).toBeGreaterThan(0)
+      expect(providerModelKind(id)).toBe('video')
+    }
+    const noVideoNote = '以下价格均按 16:9、输出视频时长 5 秒估算。'
+    const withVideo20 = '以下价格均按 16:9、输入视频时长 2～15 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 15 秒。'
+    const withVideo25 = '以下价格均按 16:9、输入视频时长 2～30 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 30 秒。'
+    // 三档估算说明按系列对应，不能串
+    for (const id of ids) {
+      const pricing = cards.find(item => item.id === id)?.clipPricing
+      expect(pricing?.noVideoNote, id).toBe(noVideoNote)
+      expect(pricing?.withVideoNote, id).toBe(id.startsWith('seedance-2.5') ? withVideo25 : withVideo20)
+    }
+    expect(cards.find(item => item.id === 'seedance-2.5')?.clipPricing).toEqual({
+      noVideoNote,
+      withVideoNote: withVideo25,
+      noVideo: [
+        { resolution: '480p', perClip: 3.36, perSec: 0.67 },
+        { resolution: '720p', perClip: 7.56, perSec: 1.51 },
+        { resolution: '1080p', perClip: 18.71, perSec: 3.74 },
+        { resolution: '4K', perClip: 30.13, perSec: 6.03 },
+      ],
+      withVideo: [
+        { resolution: '480p', min: 3.63, max: 14.12 },
+        { resolution: '720p', min: 8.16, max: 31.75 },
+        { resolution: '1080p', min: 20.12, max: 78.25 },
+        { resolution: '4K', min: 33.24, max: 129.28 },
+      ],
+    })
+    expect(cards.find(item => item.id === 'seedance-2.0-mini')?.clipPricing?.noVideo).toEqual([
+      { resolution: '480p', perClip: 1.16, perSec: 0.23 },
+      { resolution: '720p', perClip: 2.48, perSec: 0.50 },
+    ])
+    expect(catalogConsistencyIssues()).toEqual([])
+  })
 })
 
 describe('提示词风险校验', () => {

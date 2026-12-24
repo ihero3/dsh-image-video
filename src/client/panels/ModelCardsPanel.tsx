@@ -255,6 +255,50 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                               </div>
                             </>
                           )}
+                        {/* 按「个」计价的视频价格表：不含视频输入 / 含视频输入两组，组内按分辨率列 */}
+                        {card.clipPricing === undefined
+                          ? null
+                          : (
+                            <>
+                              <div className="iv-model-card-row">
+                                <span className="iv-meta">{t('modelCardPrice')}：</span>
+                                <span className="iv-meta">{t('modelCardClipPriceUnit')}</span>
+                              </div>
+                              <div className="iv-model-card-pricing iv-model-card-image-pricing" data-model-clip-pricing={card.id}>
+                                <div className="iv-model-card-image-group">
+                                  <div className="iv-model-card-image-group-title">
+                                    {t('modelCardPriceNoVideo')}
+                                    {card.clipPricing.noVideoNote === undefined ? null : (
+                                      <small className="iv-model-card-image-group-note">（{card.clipPricing.noVideoNote}）</small>
+                                    )}
+                                  </div>
+                                  {card.clipPricing.noVideo.map(row => (
+                                    <div className="iv-model-card-pricing-row iv-model-card-pricing-row--2" key={`nv-${row.resolution}`}>
+                                      <span>{row.resolution}</span>
+                                      <span className="iv-model-card-pricing-col-price">
+                                        ¥{row.perClip.toFixed(2)}
+                                        <small className="iv-model-card-price-sub">（¥{row.perSec.toFixed(2)}/秒）</small>
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <div className="iv-model-card-image-group iv-model-card-image-group--sep">
+                                  <div className="iv-model-card-image-group-title">
+                                    {t('modelCardPriceWithVideo')}
+                                    {card.clipPricing.withVideoNote === undefined ? null : (
+                                      <small className="iv-model-card-image-group-note">（{card.clipPricing.withVideoNote}）</small>
+                                    )}
+                                  </div>
+                                  {card.clipPricing.withVideo.map(row => (
+                                    <div className="iv-model-card-pricing-row iv-model-card-pricing-row--2" key={`wv-${row.resolution}`}>
+                                      <span>{row.resolution}</span>
+                                      <span className="iv-model-card-pricing-col-price">¥{row.min.toFixed(2)}～{row.max.toFixed(2)}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            </>
+                          )}
                         <div className="iv-model-card-features">
                           {card.kinds.includes('image') && !card.kinds.includes('video')
                             ? card.features.image === undefined

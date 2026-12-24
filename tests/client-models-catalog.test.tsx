@@ -351,6 +351,46 @@ describe('ModelCardsPanel (B-6)', () => {
     expect(view.container.textContent).toContain(`Resolution：480P、768P`)
     expect(view.container.textContent).not.toContain('Resolution：480P、768P、2K')
   })
+
+  it('renders clip-priced video table (no-video per-clip/per-sec + with-video range)', async () => {
+    const host = fakeApi()
+    const priced: ModelCardView = {
+      id: 'seedance-2.5', name: 'seedance-2.5', family: 'seedance', kinds: ['video'],
+      strength: '', costTier: 'medium', aspectRatios: [], resolutions: ['480p', '720p'],
+      clipPricing: {
+        noVideoNote: '以下价格均按 16:9、输出视频时长 5 秒估算。',
+        withVideoNote: '以下价格均按 16:9、输入视频时长 2～30 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 30 秒。',
+        noVideo: [
+          { resolution: '480p', perClip: 3.36, perSec: 0.67 },
+          { resolution: '720p', perClip: 7.56, perSec: 1.51 },
+        ],
+        withVideo: [
+          { resolution: '480p', min: 3.63, max: 14.12 },
+          { resolution: '720p', min: 8.16, max: 31.75 },
+        ],
+      },
+      features: {
+        imageToVideo: false, firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [priced], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-clip-pricing="seedance-2.5"]')).toBeTruthy() })
+    const table = view.container.querySelector('[data-model-clip-pricing="seedance-2.5"]') as HTMLElement
+    expect(view.container.textContent).toContain(en.modelCardClipPriceUnit)
+    expect(table.textContent).toContain(en.modelCardPriceNoVideo)
+    expect(table.textContent).toContain(en.modelCardPriceWithVideo)
+    expect(table.textContent).toContain('¥3.36')
+    expect(table.textContent).toContain('¥0.67/秒')
+    expect(table.textContent).toContain('¥3.63～14.12')
+    expect(table.querySelectorAll('.iv-model-card-image-group-note')).toHaveLength(2)
+    expect(table.textContent).toContain('以下价格均按 16:9、输出视频时长 5 秒估算。')
+    expect(table.textContent).toContain('价格上限对应输入 30 秒。')
+    expect(table.querySelectorAll('.iv-model-card-image-group')).toHaveLength(2)
+    expect(table.querySelectorAll('.iv-model-card-pricing-row')).toHaveLength(4)
+  })
 })
 
 describe('ModelCardsPanel 实时可用性（真实校验，不伪造）', () => {

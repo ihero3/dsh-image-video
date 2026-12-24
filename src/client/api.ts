@@ -544,6 +544,20 @@ export interface ModelCardView {
     readonly outputPerSec: number
     readonly inputPerSec: number
   }[]
+  readonly clipPricing?: {
+    readonly noVideoNote?: string
+    readonly withVideoNote?: string
+    readonly noVideo: readonly {
+      readonly resolution: string
+      readonly perClip: number
+      readonly perSec: number
+    }[]
+    readonly withVideo: readonly {
+      readonly resolution: string
+      readonly min: number
+      readonly max: number
+    }[]
+  }
   readonly imagePricing?: readonly {
     readonly scene: string
     readonly resolution: string

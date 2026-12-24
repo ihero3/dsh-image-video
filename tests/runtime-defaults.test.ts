@@ -38,6 +38,7 @@ import {
   VIDEO_MODEL_DEFAULT_RESOLUTION,
   VIDEO_MODEL_RESOLUTIONS,
 } from '../src/runtime-defaults.ts'
+import { modelCards, SEEDANCE_VIDEO_IDS } from '../src/media/model-catalog.ts'
 import type { Config, Provider } from '../src/config.ts'
 import type { PersistedDefaultsView } from '../src/runtime-defaults.ts'
 import type { MediaWebServer } from '../src/media-route.ts'
@@ -669,6 +670,15 @@ describe('视频模型分辨率表', () => {
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION['MiniMax-H3-Highspeed']).toBe('768P')
     for (const [model, options] of Object.entries(VIDEO_MODEL_RESOLUTIONS)) {
       expect(options, model).toContain(VIDEO_MODEL_DEFAULT_RESOLUTION[model])
+    }
+  })
+
+  it('5 个 Seedance 模型的分辨率档位与能力卡 clipPricing 一致', () => {
+    const cards = modelCards()
+    for (const id of SEEDANCE_VIDEO_IDS) {
+      const card = cards.find(item => item.id === id)
+      expect(VIDEO_MODEL_RESOLUTIONS[id], id).toEqual(card?.clipPricing?.noVideo.map(row => row.resolution))
+      expect(VIDEO_MODEL_DEFAULT_RESOLUTION[id], id).toBe('720p')
     }
   })
 })

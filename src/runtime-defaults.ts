@@ -264,14 +264,16 @@ export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set()
  * 各上游只接受自己的档位：minimax-h3 拒绝 720P（现场 HTTP 400），wan3/HappyWan
  * 不接受 768P/2K。档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
  */
-export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K'] as const
+export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K', '480p', '720p', '1080p', '4K'] as const
 
 /**
  * 每个视频模型可选的分辨率档位（界面/工作流按模型取这一段）。
- * 与各模型能力卡的价格表（model-catalog.ts 的 resolutionPricing）保持一致：
+ * 与各模型能力卡的价格表（model-catalog.ts 的 resolutionPricing / clipPricing）保持一致：
  * - wan3 / HappyWan：480P / 720P / 1080P，默认 720P；
  * - MiniMax H3：768P / 2K，默认 768P；
- * - MiniMax-H3-Highspeed：480P / 768P，默认 768P。
+ * - MiniMax-H3-Highspeed：480P / 768P，默认 768P；
+ * - Seedance 2.0 / 2.5：480p / 720p / 1080p / 4K，默认 720p（与卡片 clipPricing 同源）；
+ * - Seedance 2.0-mini / 2.0-fast / 2.5-flash：480p / 720p，默认 720p。
  */
 export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
   'wan3.0-video': ['480P', '720P', '1080P'],
@@ -280,12 +282,17 @@ export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>
   'minimax-h3': ['768P', '2K'],
   'MiniMax-H3': ['768P', '2K'],
   'MiniMax-H3-Highspeed': ['480P', '768P'],
+  'seedance-2.0': ['480p', '720p', '1080p', '4K'],
+  'seedance-2.0-mini': ['480p', '720p'],
+  'seedance-2.0-fast': ['480p', '720p'],
+  'seedance-2.5': ['480p', '720p', '1080p', '4K'],
+  'seedance-2.5-flash': ['480p', '720p'],
 }
 
 /**
  * 未显式指定 resolution 时的模型默认档位。Threevideo 的 MiniMax 系要求请求携带
- * resolution（缺失时上游 400）；wan3 / HappyWan 默认 720P。空串在界面上表现为
- * 「自动（跟随当前生效值）」，实际落到这里。
+ * resolution（缺失时上游 400）；wan3 / HappyWan 默认 720P，Seedance 默认 720p。
+ * 空串在界面上表现为「自动（跟随当前生效值）」，实际落到这里。
  */
 export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = {
   'wan3.0-video': '720P',
@@ -294,6 +301,11 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
   'minimax-h3': '768P',
   'MiniMax-H3': '768P',
   'MiniMax-H3-Highspeed': '768P',
+  'seedance-2.0': '720p',
+  'seedance-2.0-mini': '720p',
+  'seedance-2.0-fast': '720p',
+  'seedance-2.5': '720p',
+  'seedance-2.5-flash': '720p',
 }
 
 /**
@@ -303,7 +315,10 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
  * 这些模型的账号。
  * 后续新增模型（如 seedance 多帧支持）直接追加即可。
  */
-export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video']
+export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
+  'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video',
+  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
+]
 
 /**
  * 支持参考视频（视频编辑/延长）的视频模型列表，按优先序排列。
@@ -312,7 +327,10 @@ export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'M
  * （"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」。
  * 未显式指定模型时用首项 HappyWan（当前默认视频模型）。
  */
-export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'wan3.0-video']
+export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = [
+  'happywan', 'wan3.0-video',
+  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
+]
 
 /**
  * 构建候选服务商序列（工具层按序尝试提交，回退语义见工具实现）：

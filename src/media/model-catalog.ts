@@ -60,6 +60,25 @@ export interface ModelCapabilityCard {
     /** 输入视频 元/秒。 */
     readonly inputPerSec: number
   }[]
+  /** 按「个」计价的视频价格（区分输入是否包含视频），用于能力卡展示；没有就不显示。 */
+  readonly clipPricing?: {
+    /** 不含视频输入的估算说明（挂在组标题后的括号里）。 */
+    readonly noVideoNote?: string
+    /** 含视频输入的估算说明（挂在组标题后的括号里）。 */
+    readonly withVideoNote?: string
+    /** 不含视频输入：按分辨率列单价（元/个）与折合价（元/秒）。 */
+    readonly noVideo: readonly {
+      readonly resolution: string
+      readonly perClip: number
+      readonly perSec: number
+    }[]
+    /** 含视频输入：按分辨率列价格范围（元/个，下限～上限）。 */
+    readonly withVideo: readonly {
+      readonly resolution: string
+      readonly min: number
+      readonly max: number
+    }[]
+  }
   /** 图片类价格（元/张，按场景 × 分辨率），用于能力卡展示；没有就不显示。 */
   readonly imagePricing?: readonly {
     readonly scene: string
@@ -135,8 +154,126 @@ const IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'] as const
 /** 图片输出分辨率档位（像素尺寸，与 IMAGE_SIZE_OPTIONS 一致），用于能力卡展示。 */
 const IMAGE_RESOLUTIONS = ['1024*1024', '1152*864', '1152*1536', '1280*720', '720*1280'] as const
 
+/** Seedance 2.x 视频模型：支持文生/图生视频、多图参考、参考视频、首尾帧、音频。 */
+export const SEEDANCE_VIDEO_IDS = [
+  'seedance-2.0',
+  'seedance-2.0-mini',
+  'seedance-2.0-fast',
+  'seedance-2.5',
+  'seedance-2.5-flash',
+] as const
+
+/** Seedance 2.x 三档估算说明（按用户定价表原文）。 */
+const SEEDANCE_NO_VIDEO_NOTE = '以下价格均按 16:9、输出视频时长 5 秒估算。'
+const SEEDANCE_WITH_VIDEO_NOTE_2_0 = '以下价格均按 16:9、输入视频时长 2～15 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 15 秒。'
+const SEEDANCE_WITH_VIDEO_NOTE_2_5 = '以下价格均按 16:9、输入视频时长 2～30 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 30 秒。'
+
+/** Seedance 2.x 按「个」计价（16:9、输出 5 秒估算），分辨率 → 不含视频 / 含视频。 */
+const SEEDANCE_CLIP_PRICING: Record<(typeof SEEDANCE_VIDEO_IDS)[number], Omit<NonNullable<ModelCapabilityCard['clipPricing']>, 'noVideoNote' | 'withVideoNote'>> = {
+  'seedance-2.0': {
+    noVideo: [
+      { resolution: '480p', perClip: 2.31, perSec: 0.46 },
+      { resolution: '720p', perClip: 4.97, perSec: 0.99 },
+      { resolution: '1080p', perClip: 12.39, perSec: 2.48 },
+      { resolution: '4K', perClip: 25.27, perSec: 5.05 },
+    ],
+    withVideo: [
+      { resolution: '480p', min: 2.53, max: 5.62 },
+      { resolution: '720p', min: 5.44, max: 12.10 },
+      { resolution: '1080p', min: 13.56, max: 30.13 },
+      { resolution: '4K', min: 27.99, max: 62.21 },
+    ],
+  },
+  'seedance-2.0-mini': {
+    noVideo: [
+      { resolution: '480p', perClip: 1.16, perSec: 0.23 },
+      { resolution: '720p', perClip: 2.48, perSec: 0.50 },
+    ],
+    withVideo: [
+      { resolution: '480p', min: 1.27, max: 2.81 },
+      { resolution: '720p', min: 2.72, max: 6.05 },
+    ],
+  },
+  'seedance-2.0-fast': {
+    noVideo: [
+      { resolution: '480p', perClip: 1.86, perSec: 0.37 },
+      { resolution: '720p', perClip: 4.00, perSec: 0.80 },
+    ],
+    withVideo: [
+      { resolution: '480p', min: 1.99, max: 4.42 },
+      { resolution: '720p', min: 4.28, max: 9.50 },
+    ],
+  },
+  'seedance-2.5': {
+    noVideo: [
+      { resolution: '480p', perClip: 3.36, perSec: 0.67 },
+      { resolution: '720p', perClip: 7.56, perSec: 1.51 },
+      { resolution: '1080p', perClip: 18.71, perSec: 3.74 },
+      { resolution: '4K', perClip: 30.13, perSec: 6.03 },
+    ],
+    withVideo: [
+      { resolution: '480p', min: 3.63, max: 14.12 },
+      { resolution: '720p', min: 8.16, max: 31.75 },
+      { resolution: '1080p', min: 20.12, max: 78.25 },
+      { resolution: '4K', min: 33.24, max: 129.28 },
+    ],
+  },
+  'seedance-2.5-flash': {
+    noVideo: [
+      { resolution: '480p', perClip: 2.21, perSec: 0.44 },
+      { resolution: '720p', perClip: 4.97, perSec: 0.99 },
+    ],
+    withVideo: [
+      { resolution: '480p', min: 2.42, max: 9.42 },
+      { resolution: '720p', min: 5.44, max: 21.17 },
+    ],
+  },
+}
+
+/** 按 id 生成同规格的 Seedance 视频能力卡，价格按「个」口径填入。 */
+function seedanceVideoCards(): readonly ModelCapabilityCard[] {
+  return SEEDANCE_VIDEO_IDS.map(id => ({
+    id,
+    name: id,
+    family: 'seedance',
+    kinds: ['video'] as const,
+    strength: 'Seedance 2.x 全能力视频：文生/图生视频、多图参考、参考视频、首尾帧、音频',
+    costTier: 'medium' as const,
+    duration: { minSec: 1, maxSec: 30, customizable: true },
+    aspectRatios: [...VIDEO_RATIOS],
+    resolutions: SEEDANCE_CLIP_PRICING[id]?.noVideo.map(row => row.resolution),
+    clipPricing: {
+      ...SEEDANCE_CLIP_PRICING[id],
+      noVideoNote: SEEDANCE_NO_VIDEO_NOTE,
+      withVideoNote: id.startsWith('seedance-2.5') ? SEEDANCE_WITH_VIDEO_NOTE_2_5 : SEEDANCE_WITH_VIDEO_NOTE_2_0,
+    },
+    features: {
+      textToVideo: { supported: true },
+      imageToVideo: true,
+      firstLastFrame: { supported: true },
+      multiFrame: { supported: true },
+      referenceVideo: { supported: true },
+      audio: { supported: true },
+      video: {
+        textToVideo: { supported: true },
+        imageToVideo: { supported: true },
+        multiReference: { supported: true },
+        referenceVideo: { supported: true },
+        audio: { supported: true },
+        firstLastFrame: { supported: true },
+      },
+    },
+    promptTips: [
+      '用「图1 / 视频1 / 音频1」指代素材，按编号写清每份素材用途',
+      '首尾帧与参考素材（reference_*）互斥，不能在同一请求里混用',
+    ],
+    verified: true,
+  }))
+}
+
 /** 生成能力卡（顺序即推荐展示顺序：先默认/通用，再专项）。 */
 export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
+  ...seedanceVideoCards(),
   {
     id: 'qwen-image-3.0',
     name: 'Qwen Image 3.0',
