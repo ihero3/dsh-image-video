@@ -823,6 +823,36 @@ describe('工作流画布：模型字段是选择器而不是空白输入框', (
       expect(select.options[0]!.textContent).toContain('768P')
     })
   })
+
+  it('视频节点分辨率能列出 Seedance 2.x 的全部档位', async () => {
+    const view = render(
+      <WorkflowCanvas
+        record={makeRecord()}
+        onChange={() => {}}
+        t={t}
+        defaultVideoModel="seedance-2.5"
+        videoResolutionOptions={{
+          'seedance-2.5': ['480p', '720p', '1080p', '4K'],
+          'seedance-2.0-mini': ['480p', '720p'],
+        }}
+        videoResolutionDefaults={{ 'seedance-2.5': '720p', 'seedance-2.0-mini': '720p' }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeVideoGenerate}` }))
+    const resolution = await waitFor(() => {
+      const element = view.container.querySelector('[data-workflow-param="resolution"]')
+      if (element === null) throw new Error('分辨率下拉没出现')
+      return element as HTMLSelectElement
+    })
+    expect([...resolution.options].map(option => option.value)).toEqual(['', '480p', '720p', '1080p', '4K'])
+    expect(resolution.options[0]!.textContent).toContain('720p')
+    const modelInput = view.container.querySelector('[data-workflow-param="model"]') as HTMLInputElement
+    fireEvent.change(modelInput, { target: { value: 'seedance-2.0-mini' } })
+    await waitFor(() => {
+      const select = view.container.querySelector('[data-workflow-param="resolution"]') as HTMLSelectElement
+      expect([...select.options].map(option => option.value)).toEqual(['', '480p', '720p'])
+    })
+  })
 })
 
 describe('F8 问题定位：点问题能指到节点，但高亮不进图数据', () => {

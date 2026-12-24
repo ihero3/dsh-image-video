@@ -239,7 +239,8 @@ function seedanceVideoCards(): readonly ModelCapabilityCard[] {
     kinds: ['video'] as const,
     strength: 'Seedance 2.x 全能力视频：文生/图生视频、多图参考、参考视频、首尾帧、音频',
     costTier: 'medium' as const,
-    duration: { minSec: 1, maxSec: 30, customizable: true },
+    // Seedance 2.5 系列时长上限 30 秒，2.0 系列 15 秒
+    duration: { minSec: 1, maxSec: id.startsWith('seedance-2.5') ? 30 : 15, customizable: true },
     aspectRatios: [...VIDEO_RATIOS],
     resolutions: SEEDANCE_CLIP_PRICING[id]?.noVideo.map(row => row.resolution),
     clipPricing: {

@@ -258,15 +258,6 @@ export const MODEL_FAMILY_RULES: ReadonlyArray<{
 export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set()
 
 /**
- * 视频分辨率档位的并集（兼容旧调用方与兜底；界面按 {@link VIDEO_MODEL_RESOLUTIONS}
- * 的模型专属列表展示）。
- *
- * 各上游只接受自己的档位：minimax-h3 拒绝 720P（现场 HTTP 400），wan3/HappyWan
- * 不接受 768P/2K。档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
- */
-export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K', '480p', '720p', '1080p', '4K'] as const
-
-/**
  * 每个视频模型可选的分辨率档位（界面/工作流按模型取这一段）。
  * 与各模型能力卡的价格表（model-catalog.ts 的 resolutionPricing / clipPricing）保持一致：
  * - wan3 / HappyWan：480P / 720P / 1080P，默认 720P；
@@ -274,6 +265,9 @@ export const VIDEO_RESOLUTIONS = ['480P', '720P', '768P', '1080P', '2K', '480p',
  * - MiniMax-H3-Highspeed：480P / 768P，默认 768P；
  * - Seedance 2.0 / 2.5：480p / 720p / 1080p / 4K，默认 720p（与卡片 clipPricing 同源）；
  * - Seedance 2.0-mini / 2.0-fast / 2.5-flash：480p / 720p，默认 720p。
+ *
+ * 大小写并存是上游档位格式差异：wan3/HappyWan/MiniMax 用大写，Seedance 用小写，
+ * resolution 会原样传给网关（大小写敏感），不可强行归一。
  */
 export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
   'wan3.0-video': ['480P', '720P', '1080P'],
@@ -288,6 +282,15 @@ export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>
   'seedance-2.5': ['480p', '720p', '1080p', '4K'],
   'seedance-2.5-flash': ['480p', '720p'],
 }
+
+/**
+ * 视频分辨率档位的并集（兼容旧调用方与兜底；新界面按 {@link VIDEO_MODEL_RESOLUTIONS}
+ * 的模型专属列表展示）。从模型档位表自动派生去重，避免两处手工维护漂移。
+ * 档位不带「默认」项——空串由调用方单独表示「跟随模型默认」。
+ */
+export const VIDEO_RESOLUTIONS: readonly string[] = [
+  ...new Set(Object.values(VIDEO_MODEL_RESOLUTIONS).flat()),
+]
 
 /**
  * 未显式指定 resolution 时的模型默认档位。Threevideo 的 MiniMax 系要求请求携带

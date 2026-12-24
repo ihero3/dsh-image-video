@@ -254,6 +254,7 @@ describe('模型能力卡', () => {
       expect(Object.values(card!.features.video!).every(flag => flag.supported), id).toBe(true)
       expect(card?.clipPricing?.noVideo.length, id).toBeGreaterThan(0)
       expect(card?.clipPricing?.withVideo.length, id).toBeGreaterThan(0)
+      expect(card?.duration?.maxSec, id).toBe(id.startsWith('seedance-2.5') ? 30 : 15)
       expect(providerModelKind(id)).toBe('video')
     }
     const noVideoNote = '以下价格均按 16:9、输出视频时长 5 秒估算。'
