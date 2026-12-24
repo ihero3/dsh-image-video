@@ -1,3 +1,8 @@
+## 文档：README 增加 npm 安装命令与 DSH Plugin Hub 收录声明（2026-12-24）
+
+- 为满足 dsh-plugin.org（DSH Plugin Hub）收录硬性要求，README 增加「本项目授权 DSH Plugin（https://dsh-plugin.org/）收录本仓库，并在该站展示插件信息」及英文对应声明。
+- 安装区补充 npm 安装命令 `dsh plugin --profile web add dsh-image-video`。
+
 ## [1.1.8] - 2026-12-24
 
 本版汇总 1.1.7 之后的改动：默认视频模型改为 `seedance-2.0-mini`、模型下拉跟随服务商实时目录、生成参数提交链收口；兼容 DSH 0.3.0、新增 Seedance 2.x 视频能力卡并按系列区分时长上限；模型详情面板按类型分框与能力卡价格补全；全局默认参数条精简、默认参数支持图片/视频模型与分辨率；工作台水印开关与自定义文字（默认关闭）；以及合并远端 4 提交并解决冲突。逐条明细见下方各条（按日期倒序排列）。

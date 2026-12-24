@@ -85,6 +85,9 @@
 ### 1. 安装
 
 ```sh
+# npm 安装（推荐）
+dsh plugin --profile web add dsh-image-video
+
 # GitHub 远程安装
 dsh plugin --profile <profile> add github:ihero3/dsh-image-video
 ```
@@ -537,6 +540,12 @@ dsh --profile <profile> --dump-config | grep -A3 "dsh-image-video"
 ## 诚实声明
 
 模型输出质量由服务商模型决定，插件负责正确传参、可靠轮询和异常分类。API Key 仅在本地使用，不上传任何远程服务。本插件不附属于阿里云或火山引擎。使用各服务商 API 前请确认其服务条款。
+
+## 目录收录授权 / Directory listing
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display plugin information on that site.
 
 ## License
 
