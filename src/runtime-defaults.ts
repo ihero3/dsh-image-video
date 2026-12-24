@@ -276,7 +276,6 @@ export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>
   'minimax-h3': ['768P', '2K'],
   'MiniMax-H3': ['768P', '2K'],
   'MiniMax-H3-Highspeed': ['480P', '768P'],
-  'seedance-2.0': ['480p', '720p', '1080p', '4K'],
   'seedance-2.0-mini': ['480p', '720p'],
   'seedance-2.0-fast': ['480p', '720p'],
   'seedance-2.5': ['480p', '720p', '1080p', '4K'],
@@ -304,7 +303,6 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
   'minimax-h3': '768P',
   'MiniMax-H3': '768P',
   'MiniMax-H3-Highspeed': '768P',
-  'seedance-2.0': '720p',
   'seedance-2.0-mini': '720p',
   'seedance-2.0-fast': '720p',
   'seedance-2.5': '720p',
@@ -320,7 +318,7 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
  */
 export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
   'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video',
-  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
+  'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
 ]
 
 /**
@@ -332,7 +330,7 @@ export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
  */
 export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = [
   'happywan', 'wan3.0-video',
-  'seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
+  'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
 ]
 
 /**

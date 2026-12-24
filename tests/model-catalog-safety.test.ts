@@ -243,9 +243,10 @@ describe('模型能力卡', () => {
     expect(providerModelKind('qwen-audio-3.1-tts-next')).toBe('audio')
   })
 
-  it('5 个 Seedance 2.x 视频卡都登记且 6 项视频标签全支持', () => {
+  it('4 个 Seedance 2.x 视频卡都登记且 6 项视频标签全支持', () => {
     const cards = modelCards()
-    const ids = ['seedance-2.0', 'seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash']
+    const ids = ['seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash']
+    expect(cards.find(item => item.id === 'seedance-2.0')).toBeUndefined()
     for (const id of ids) {
       const card = cards.find(item => item.id === id)
       expect(card, id).toBeDefined()

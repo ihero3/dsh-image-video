@@ -156,7 +156,6 @@ const IMAGE_RESOLUTIONS = ['1024*1024', '1152*864', '1152*1536', '1280*720', '72
 
 /** Seedance 2.x 视频模型：支持文生/图生视频、多图参考、参考视频、首尾帧、音频。 */
 export const SEEDANCE_VIDEO_IDS = [
-  'seedance-2.0',
   'seedance-2.0-mini',
   'seedance-2.0-fast',
   'seedance-2.5',
@@ -170,20 +169,6 @@ const SEEDANCE_WITH_VIDEO_NOTE_2_5 = '以下价格均按 16:9、输入视频时�
 
 /** Seedance 2.x 按「个」计价（16:9、输出 5 秒估算），分辨率 → 不含视频 / 含视频。 */
 const SEEDANCE_CLIP_PRICING: Record<(typeof SEEDANCE_VIDEO_IDS)[number], Omit<NonNullable<ModelCapabilityCard['clipPricing']>, 'noVideoNote' | 'withVideoNote'>> = {
-  'seedance-2.0': {
-    noVideo: [
-      { resolution: '480p', perClip: 2.31, perSec: 0.46 },
-      { resolution: '720p', perClip: 4.97, perSec: 0.99 },
-      { resolution: '1080p', perClip: 12.39, perSec: 2.48 },
-      { resolution: '4K', perClip: 25.27, perSec: 5.05 },
-    ],
-    withVideo: [
-      { resolution: '480p', min: 2.53, max: 5.62 },
-      { resolution: '720p', min: 5.44, max: 12.10 },
-      { resolution: '1080p', min: 13.56, max: 30.13 },
-      { resolution: '4K', min: 27.99, max: 62.21 },
-    ],
-  },
   'seedance-2.0-mini': {
     noVideo: [
       { resolution: '480p', perClip: 1.16, perSec: 0.23 },
