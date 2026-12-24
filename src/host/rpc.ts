@@ -923,7 +923,10 @@ async function probeModelCatalog(deps: WorkbenchRpcDeps, refresh: boolean): Prom
     const ids = probe.ids.filter(id => !isRetiredModel(id))
     if (ids.length !== probe.ids.length) probe = { ...probe, ids }
   }
-  modelProbeCache.set(deps, { at: now, probe })
+  // 只缓存成功探测：凭证缺失/网络抖动导致的失败不能锁死 60 秒，
+  // 否则用户刚连上账号或恢复网络后，下拉仍会继续显示旧的静态卡片。
+  if (probe.ok) modelProbeCache.set(deps, { at: now, probe })
+  else modelProbeCache.delete(deps)
   return probe
 }
 
@@ -4784,7 +4787,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const cards = cardsForProviderCatalog(probe)
       return {
         cards,
-        consistencyIssues: catalogConsistencyIssues(),
+        consistencyIssues: catalogConsistencyIssues(cards),
         generatedAt: new Date().toISOString(),
         // 「不选模型会用哪个」：宿主解析好再下发，界面直接显示默认模型名
         ...deps.defaultModels === undefined ? {} : { defaults: deps.defaultModels() },

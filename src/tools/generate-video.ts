@@ -69,18 +69,18 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '服务商选择：配置链服务商优先（composer 会话选定 > 配置默认服务商 > 激活服务商，默认 threevideo 聚合器）；'
       + '视频生成固定通过 Threevideo 提交（项目约定，禁止切换到 OpenArt 或其他直连服务商），'
       + '不使用任何其他服务商回退。'
-      + '模型取值：调用参数 model > 配置 defaultVideoModel > 多关键帧自动路由 > 服务商内置默认模型（threevideo 默认 happywan）。'
+      + '模型取值：调用参数 model > 运行时默认视频模型（defaultVideoModel 可在工作台修改）> 能力自动路由 > 服务商内置默认模型（threevideo 默认 seedance-2.0-mini）。'
       + '若当前模型被上游明确拒绝或额度 / 余额不足（4xx 且未创建任务），会自动切换同一服务商下能力兼容的其它模型，并在结果 notes 说明实际模型与可换用的模型；也可显式传 model 指定其它模型。'
       + '不要自行编写脚本或直接调用服务商 API。'
       + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，命中不支持自定义时长的模型时会在结果 notes 注明。`
       + '生成完成后视频保存到本地 outputs/ 目录。'
       + '提示词辅助 skill：生成视频时默认加载 video-prompt-assist，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
       + '可通过 promptSkill 参数显式指定其它 skill（不叠加默认 skill）。'
-      + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空用配置或服务商内置默认模型）、'
-      + 'aspectRatio（宽高比，可选，留空 16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
+      + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
+      + 'aspectRatio（宽高比，可选，留空使用运行时默认比例/16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
       + '传 video 即「视频编辑」——把参考视频交给 wan3.0-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
-      + '此时 model 缺省为 HappyWan、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P）、'
+      + '此时 model 缺省为支持参考视频的能力默认模型、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P；留空使用运行时默认分辨率/模型默认）、'
       + 'compare（是否额外产出「原片 / 复刻」对比片，可选，存在参考视频时缺省 true；拼接方向按原片画幅自动选择——竖屏（3:4、9:16）左右并排，横屏（4:3、16:9）上下堆叠）。',
 
     parameters: {
@@ -92,15 +92,15 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       duration: {
         type: 'integer',
         description: `视频时长（秒），范围 1-${MAX_VIDEO_DURATION}；传 -1 表示保持参考视频原时长（参考视频未指定时自动取 -1）。`
-          + '留空使用配置默认值。具体模型能力由上游校验。',
+          + '留空使用运行时默认时长（参考视频/续写为 -1）。具体模型能力由上游校验。',
       },
       model: {
         type: 'string',
-        description: '指定模型名称。留空使用服务商内置默认模型（图生视频用服务商内置 i2v 默认模型）。',
+        description: '指定模型名称。留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型（图生视频用对应服务的 i2v 默认模型；参考视频/续写只使用支持参考视频的模型）。',
       },
       aspectRatio: {
         type: 'string',
-        description: '视频宽高比，如 16:9、9:16、1:1。留空使用 16:9；图生视频时构图由首帧图片决定，此参数被忽略。',
+        description: '视频宽高比，如 16:9、9:16、1:1。留空使用运行时默认比例/16:9（参考视频使用 adaptive）；图生视频时构图由首帧图片决定，此参数被忽略。',
       },
       image: {
         type: 'string',
@@ -123,7 +123,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       resolution: {
         type: 'string',
-        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 可选 768P/2K（默认 768P）；MiniMax-H3-Highspeed 可选 480P/768P（默认 768P）。留空使用模型默认。',
+        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 可选 768P/2K（默认 768P）；MiniMax-H3-Highspeed 可选 480P/768P（默认 768P）。留空使用运行时默认分辨率/模型默认。',
       },
       compare: {
         type: 'boolean',
@@ -240,6 +240,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       if (duration !== -1 && (duration < 1 || duration > MAX_VIDEO_DURATION)) {
         throw new Error(`视频时长必须在 1-${MAX_VIDEO_DURATION} 秒之间（-1 表示保持参考视频原时长），当前为 ${duration}`)
       }
+      // 分辨率也遵循「调用参数 > 运行时默认 > 模型默认」；类型里运行时值可能是 null/空串。
+      const resolution = typedArgs.resolution?.trim() || runtime.videoResolution?.trim() || undefined
 
       // 服务商选择：构建候选序列——配置链优先（composer 覆盖 > settings 默认 > 激活
       // 服务商）→ 显式 model 命中家族规则的直连商 → threevideo 聚合器兜底；
@@ -265,10 +267,17 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const imageRef = typedArgs.image
         ? await compressVideoFirstFrame(await resolveImageReference(typedArgs.image))
         : undefined
-      // 模型取值链：调用参数 model > 参考视频优先 HappyWan / wan3.0-video（All-in-One 视频编辑）
-      // > 配置 defaultVideoModel > adapter 内置默认
+      // 模型取值链：调用参数 model > 运行时默认 videoModel（工作台「当前生效参数」）
+      // > 配置 defaultVideoModel > 能力自动路由 > adapter 内置默认。
+      // 参考视频只有能力清单内的模型可用：显式选错的仍响亮报错；未显式指定时
+      // 若运行时默认本身支持参考视频就尊重它，否则落到能力清单首项，不盲目套用默认。
+      const configuredVideoModel = (runtime.videoModel || config.defaultVideoModel || '').trim()
       let model = typedArgs.model
-        || (hasRefVideo ? REFERENCE_VIDEO_CAPABLE_MODELS[0] : config.defaultVideoModel)
+        || (hasRefVideo
+          ? (configuredVideoModel !== '' && REFERENCE_VIDEO_CAPABLE_MODELS.includes(configuredVideoModel)
+            ? configuredVideoModel
+            : REFERENCE_VIDEO_CAPABLE_MODELS[0])
+          : configuredVideoModel)
         || undefined
 
       // 已下线模型不再提供：显式指定直接报错；旧的默认配置值视为失效，回落到
@@ -318,7 +327,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           ...(model === undefined || model === '' ? {} : { model }),
           ...(generationAspectRatio === undefined || generationAspectRatio === '' ? {} : { aspectRatio: generationAspectRatio }),
           duration,
-          ...(typedArgs.resolution === undefined || typedArgs.resolution === '' ? {} : { resolution: typedArgs.resolution }),
+          ...(resolution === undefined ? {} : { resolution }),
           ...(hasFirstFrame ? { firstFrame: true } : {}),
           ...(hasLastFrame ? { lastFrame: true } : {}),
           ...(videoReferenceImageCount > 0 ? { referenceImages: videoReferenceImageCount } : {}),
@@ -373,7 +382,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         // media 存在时 image 忽略（适配器以 media 为准）
         image: hasMedia ? undefined : imageRef,
         media: mediaRef,
-        resolution: typedArgs.resolution,
+        resolution,
       })
 
       // 按候选序提交：模型不被接受或上游明确额度不足（4xx，未创建任务）时，
@@ -408,7 +417,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           hasMedia,
           hasImage: !hasMedia && imageRef !== undefined,
           aspectRatio: videoAspectRatio,
-          resolution: typedArgs.resolution,
+          resolution,
           duration,
         })
         const modelsToTry: Array<string | undefined> = [model, ...fallbackModels]
@@ -479,7 +488,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           hasMedia,
           hasImage: !hasMedia && imageRef !== undefined,
           aspectRatio: videoAspectRatio,
-          resolution: typedArgs.resolution,
+          resolution,
           duration,
         }).filter(model => !triedKeys.has(model.toLowerCase())).slice(0, 4)
         notes.push(
@@ -529,7 +538,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         ...(appliedPromptSkill === undefined ? {} : { promptSkill: appliedPromptSkill }),
         duration,
         mode: videoMode({ continuation, hasRefVideo, hasImage: imageRef !== undefined }),
-        resolution: typedArgs.resolution ?? '',
+        resolution: resolution ?? '',
         model: actualModel,
         localPath: saved.localPath,
         sourceUrl: saved.sourceUrl,

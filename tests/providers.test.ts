@@ -482,7 +482,7 @@ describe('threevideo 适配器', () => {
     expect(r.mediaUrl).toBe('https://cdn.example.com/top-level.png')
   })
 
-  it('submitVideo → POST /media/generations，media_kind=video + duration + ratio + 默认 happywan', async () => {
+  it('submitVideo → POST /media/generations，media_kind=video + duration + ratio + 默认 seedance-2.0-mini', async () => {
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({ id: 'mt-vid-1', status: 'processing', model: 'minimax-h3' }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -500,16 +500,16 @@ describe('threevideo 适配器', () => {
     const body = JSON.parse(req.body as string)
     expect(body.prompt).toBe('海浪拍沙滩')
     expect(body.media_kind).toBe('video')
-    // happywan 支持自定义时长，duration 正常携带
+    // 默认 seedance-2.0-mini；duration 正常携带
     expect(body.duration).toBe(5)
     expect(body.ratio).toBe('16:9')
-    // model 未显式传入时使用 threevideo 默认视频模型（happywan）
-    expect(body.model).toBe('happywan')
-    // happywan 默认 720P：未显式指定时由适配器注入
-    expect(body.resolution).toBe('720P')
+    // model 未显式传入时使用 threevideo 默认视频模型（seedance-2.0-mini）
+    expect(body.model).toBe('seedance-2.0-mini')
+    // seedance-2.0-mini 默认 720p（VIDEO_MODEL_DEFAULT_RESOLUTION，9349e37 起）；未显式指定时由适配器注入
+    expect(body.resolution).toBe('720p')
     expect(r.droppedDuration).toBeUndefined()
     // 适配器如实回报实际使用的模型，结果层据此透明展示（不再靠配置推断）
-    expect(r.model).toBe('happywan')
+    expect(r.model).toBe('seedance-2.0-mini')
   })
 
   it('默认分辨率：wan3 / HappyWan = 720P；MiniMax H3 系列（含 Highspeed）= 768P', async () => {
@@ -546,7 +546,7 @@ describe('threevideo 适配器', () => {
     const r = await threevideoAdapter.submitVideo(params, threevideoOpts())
     expect(r.taskId).toBe('mt-vid-2')
     const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
-    expect(body.model).toBe('happywan')
+    expect(body.model).toBe('seedance-2.0-mini')
     expect(body.image).toBe('data:image/png;base64,QUJD')
     expect(body.resolution).toBe('768P')
     expect(body.ratio).toBeUndefined()

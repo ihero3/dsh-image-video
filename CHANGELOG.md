@@ -1,3 +1,44 @@
+## 合并：拉取远端 4 提交（DSH 0.3.0 兼容 / 5 张 Seedance 2.x 卡 / 模型详情分框 / 全局默认参数条）并解决冲突（2026-12-24）
+
+- 场景：本地 28 个文件未提交在 9986a8e，`git pull` 被远端 9986a8e..dd5e536 拒绝；stash 后快进拉取，再 `stash apply`，冲突落在 `src/client/panels/ModelCardsPanel.tsx` 与 `src/runtime-defaults.ts` 两个文件。
+- 冲突一（ModelCardsPanel）：远端把 `modelsCatalog` 单独拉取保留，文本/语音两块已移出该面板；本地只改了「每次成功加载都通知模型下拉刷新」。合并取**远端结构 + 本地语义**（`notifyModelCatalogRefreshed()` 无 `if (refresh)` 条件），未带入已不存在的 `textModels`/`voice` 状态（stash 里那段并行拉取是已删除代码，直接照抄会 `TS2304`）。
+- 冲突二（runtime-defaults `MULTI_FRAME_CAPABLE_MODELS`）：远端 9349e37 把 Seedance 2.x 全部（含 2.5 / 2.5-flash）加入多关键帧白名单，本地把首项改为默认视频模型 `seedance-2.0-mini`。合并取**本地首项 + 远端全集**：`seedance-2.0-mini, happywan, …, seedance-2.0, seedance-2.0-fast, seedance-2.5, seedance-2.5-flash`。
+- 参考视频口径对齐（语义冲突，非文本冲突）：远端 9349e37 把 5 个 Seedance 2.x 放进 `REFERENCE_VIDEO_CAPABLE_MODELS` 且能力卡 `referenceVideo = true`；本地 2026-12-24 真机（默认改 seedance 后参考视频被上游报「不支持」）明确「seedance 不支持参考视频、回落 happywan」。以真机证据为准：`REFERENCE_VIDEO_CAPABLE_MODELS` 收回 `['happywan','wan3.0-video']`，Seedance 2.x 卡的**路由字段** `features.referenceVideo.supported = false`（注明「参考视频/续写请用 HappyWan 或 wan3.0-video」）；**展示字段** `features.video.referenceVideo` 保持远端按定价表的「6 项全绿」，与远端测试「5 个 Seedance 卡 6 项标签全支持」不冲突。`model-catalog.ts` 头部注释里的 `MULTI_FRAME_CAPABLE_MODELS` 补上 2.5 两个 id。
+- 测试按新事实更新（不是放宽断言）：`model-catalog-safety` 的「自动补最小卡」用例改为断言正式卡（3 个 Seedance 2.0 已是登记卡，`unregistered` 不再有）；`providers` 里「seedance-2.0-mini 不注入分辨率」改为「默认 720p 注入」（远端 9349e37 已把 seedance 5 个 id 写进 `VIDEO_MODEL_DEFAULT_RESOLUTION`）。
+- 体积：合流后实测总产物 raw 2,494,633 B / gzip 582,296 B，对上一条预算 gzip 超 296 B（raw 未超）；无新增依赖、入口未变，按口径把 gzip 基线 485,000 → 490,000（预算 588,000，占 99%）。
+- 验证：`typecheck` 0 错；定向 `model-catalog-safety` 21 / `runtime-defaults` 59 / `tools-generate-video` 24 / `model-fallback` 7 / `providers` 49 全过；全量 349 文件通过 / 5 跳过，2715 通过 / 9 跳过 / 0 失败；`tsdown` 构建通过、`check:bundle` 门禁通过、`bundle-budget` 2 例通过。
+
+## 修复：生成参数提交链收口——自动默认住宿主解析、层级参数不丢（2026-12-24）
+
+- 用户要求：扫描整个项目，填写/提到的参数提交时都要带上；有默认按默认，改了默认按改后的值提交；没用、没提交的参数标出来再决定是否删。
+- 修复：快速创作自动模式不再把默认模型/分辨率当显式值硬塞进 `media/generate`；`generate_image` / `generate_video` 补齐运行时默认模型与视频分辨率，参考视频只在能力清单内选模型（默认 `seedance-2.0-mini` 不支持参考视频时回落到 `happywan`）。这同时修复了默认改成 seedance 后参考视频被客户端以 seedance 提交而报错的问题。
+- 修复：保存默认值后同步本地默认模型/分辨率并通知所有模型下拉刷新；首次使用引导保存后同样刷新 health。
+- 修复：单镜生图继承分段 `imageModel`；宫格/时间轴/画布重拍继承分段视频模型与分辨率，并像分镜卡一样把站位拼入提示词。
+- 审计：新增 `docs/参数提交审计.md`，逐项列出已修复项、参数链路速查和 7 个「未删除、待决定」项：`realPerson` 唯一完全无效、水印仅图片、文本模型不随媒体提交且未写入 defaults、首次引导标签/保存字段错位（模型 vs 服务商）、任务卡原参数重跑只带提示词/模型、分镜/宫格视频不带分镜引用、工作流节点比例/时长不跟全局默认。
+- 验证：`tools-generate-image` / `tools-generate-video` / `client-video-resolution` / `client-model-picker` / `client-episode-workspace` / `client-canvas-timeline-link` / `workbench` 等相关定向通过；`typecheck` 0 错；`pnpm run build`、`check:bundle` 通过；全量 349 文件 / 2708 例通过（9 跳过）；`lib/` 已重建。
+
+## 默认：threevideo 视频默认模型改为 seedance-2.0-mini（2026-12-24）
+
+- 用户要求：默认调用模型从 `happywan` 改为 `seedance-2.0-mini`；不管哪种渠道调用 threevideo 提供的视频模型，未显式指定模型时都默认走它（性价比高）。
+- 改法：`threevideo` 适配器 `DEFAULT_VIDEO_MODEL` 改为 `seedance-2.0-mini`；`MULTI_FRAME_CAPABLE_MODELS` 首项同步为 `seedance-2.0-mini`，多关键帧/参考图请求未指定模型时自动路由也用它；`defaultModels`/内置默认解析、工具描述与文档同步。快速创作、工作流、剧本分段、对话工具共用的默认值一次收口。
+- 边界：参考视频/续写仍默认 `happywan`（`seedance-2.0-mini` 不在 `REFERENCE_VIDEO_CAPABLE_MODELS`，不能声明支持）；额度兜底顺序仍为 `happywan → wan3.0-video → minimax-h3 …`。
+- 验证：`providers` / `tools-generate-video` / `runtime-defaults` / `builtin-models` / `model-fallback` / `model-catalog-safety` 等相关定向 193 例通过；`typecheck` 0 错；`pnpm run build`、`check:bundle` 通过；全量 349 文件 / 2701 例通过（9 跳过）。`lib/` 已重建。
+
+## 修复：seedance 2.0 系列不再被本地「多关键帧」白名单拦截（2026-12-24）
+
+- 现象：选择 `seedance-2.0` / `seedance-2.0-fast` / `seedance-2.0-mini` 并带参考图时，`generate_video` 在提交前报「不支持多关键帧」，即使上游已支持。
+- 根因：`MULTI_FRAME_CAPABLE_MODELS` 白名单未包含 seedance 2.0 系列；`generate-video.ts` 用该白名单做本地拦截。
+- 改法：白名单加入三个 seedance 2.0 模型；`model-catalog.ts` 对服务商目录里未登记的 seedance 卡按运行时白名单标注 `multiFrame` / `referenceVideo`，能力一致性自检改为可校验当前目录下发的卡片；`models/catalog` 传入当前卡片自检，避免目录动态模型漏检。
+- 验证：`runtime-defaults` / `tools-generate-video` / `model-catalog-safety` / `model-fallback` 定向 105 例、模型选择器/目录 UI 22 例通过；`typecheck` 0 错；`pnpm run build` 与 `check:bundle` 通过，`lib/` 已重建。
+
+## 修复：模型下拉改为跟随服务商 `/models` 实时目录（2026-12-24）
+
+- 用户线索：模型详情里 API 目录已显示 `seedance-2.0-mini`，但「当前生效参数」的默认视频模型下拉仍是 MiniMax / HappyWan / Wan 3.0 等静态名单。
+- 根因：`ModelPicker` 候选取自 `models/catalog.cards`，探测失败时会退回静态能力卡；同时客户端模块级缓存永不过期、宿主把失败探测也缓存 60 秒，导致凭证恢复后下拉仍停留在旧名单。
+- 改法：`ModelPicker` 在服务商目录探测成功时直接用 `live.models`（按 image/video 过滤）作为候选；探测失败只保留「自动」并提示原因，不再用静态能力卡冒充可用模型；当前保存值不在实时目录时保留显示但禁用并标「服务商目录未列出」；去掉客户端永久缓存，宿主只缓存成功探测；模型详情每次成功加载都通知下拉同步。
+- 测试：`client-model-picker` 新增实时目录优先、探测失败隐藏静态名单、未列出当前值保留、打开模型详情同步下拉 4 例；`model-catalog-safety` 新增探测失败不缓存 1 例；`typecheck` 0 错，定向 39 例通过；受影响客户端/RPC 定向 209 例通过。
+- 体积：重建后总产物 raw 2,492,178 B（预算 2,490,000 B，超 2,178 B），无新增依赖，按既定口径把总产物基线 2,075,000 → 2,085,000（入口未变）。
+
 ## 新增：工作台水印开关与自定义文字（2026-12-22）
 
 - 用户诉求：右下角 Threevideo 水印要能在工作台里点一下开关，且水印文字允许自定义。

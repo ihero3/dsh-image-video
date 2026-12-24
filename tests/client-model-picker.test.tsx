@@ -10,9 +10,12 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { render as testingLibraryRender } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { notifyModelCatalogRefreshed } from '../src/client/panels/ModelPicker.tsx'
+import { ModelPicker, notifyModelCatalogRefreshed } from '../src/client/panels/ModelPicker.tsx'
+import { ModelCardsPanel } from '../src/client/panels/ModelCardsPanel.tsx'
 import { en } from '../src/client/locales.ts'
+import type { WorkbenchLocaleKey } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, openCreateTab, render } from './client-fake-api.ts'
 import type { ModelCardView } from '../src/client/api.ts'
 
@@ -176,5 +179,114 @@ describe('模型选择器（T2）', () => {
     const image = view2.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
     expect(image.options.length).toBe(1) // 只有「自动」
     void view
+  })
+
+  it('候选来自服务商 /models 实时目录，不再用静态能力卡名单', async () => {
+    const host = fakeApi({})
+    const catalog = vi.fn(async () => ({
+      cards: CARDS,
+      consistencyIssues: [],
+      live: {
+        probe: { attemptedAt: '2026-12-24T00:00:00.000Z', ok: true, ids: ['img-new', 'api-video-new', 'deepseek-flash'] },
+        targets: {},
+        models: [
+          { id: 'img-new', name: 'img-new', kind: 'image' as const },
+          { id: 'api-video-new', name: 'api-video-new', kind: 'video' as const },
+          { id: 'deepseek-flash', name: 'deepseek-flash', kind: 'text' as const },
+        ],
+      },
+    }))
+    ;(host.api as unknown as { modelsCatalog: typeof catalog }).modelsCatalog = catalog
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-3', name: '实时目录',
+      createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await waitFor(() => {
+      const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+      expect(Array.from(image.options).map(option => option.value)).toEqual(['', 'img-new'])
+    })
+    await openCreateTab(view, 'video')
+    const video = await waitFor(() => {
+      const element = view.container.querySelector('[data-generate-model="video"]') as HTMLSelectElement | null
+      if (element === null) throw new Error('missing video picker')
+      return element
+    })
+    expect(Array.from(video.options).map(option => option.value)).toEqual(['', 'api-video-new'])
+    expect(video.getAttribute('data-model-picker-source')).toBe('provider')
+  })
+
+  it('服务商目录探测失败时不展示静态名单，只留「自动」并说明原因', async () => {
+    const host = fakeApi({})
+    ;(host.api as unknown as { modelsCatalog: () => Promise<unknown> }).modelsCatalog = async () => ({
+      cards: CARDS,
+      consistencyIssues: [],
+      live: {
+        probe: { attemptedAt: '2026-12-24T00:00:00.000Z', ok: false, ids: [], reason: 'HTTP 401' },
+        targets: {},
+        models: [],
+      },
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-4', name: '探测失败',
+      createdAt: '2026-10-21T00:00:00.000Z', updatedAt: '2026-10-21T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-model-picker-error="true"]')).toBeTruthy()
+    })
+    const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+    expect(Array.from(image.options).map(option => option.value)).toEqual([''])
+    expect(image.getAttribute('data-model-picker-source')).toBe('unavailable')
+    expect(view.container.querySelector('[data-model-picker-error="true"]')?.getAttribute('title')).toBe('HTTP 401')
+  })
+
+  it('当前值不在实时目录里时保留显示且禁用，不静默漂移成「自动」', async () => {
+    const host = fakeApi({})
+    ;(host.api as unknown as { modelsCatalog: () => Promise<unknown> }).modelsCatalog = async () => ({
+      cards: [],
+      consistencyIssues: [],
+      live: {
+        probe: { attemptedAt: '2026-12-24T00:00:00.000Z', ok: true, ids: ['seedance-2.0-mini'] },
+        targets: {},
+        models: [{ id: 'seedance-2.0-mini', name: 'seedance-2.0-mini', kind: 'video' }],
+      },
+    })
+    const t = (key: WorkbenchLocaleKey) => en[key]
+    const view = testingLibraryRender(
+      <ModelPicker api={host.api} t={t} mediaMode="video" value="happywan" onChange={() => {}} />,
+    )
+    const unlisted = await waitFor(() => {
+      const element = view.container.querySelector('[data-model-unlisted="true"]')
+      if (element === null) throw new Error('未列出的当前值没有保留')
+      return element as HTMLOptionElement
+    })
+    expect(unlisted.disabled).toBe(true)
+    expect(unlisted.textContent).toContain(en.modelNotInProviderCatalog)
+    const select = view.container.querySelector('[data-generate-model="video"]') as HTMLSelectElement
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['', 'happywan', 'seedance-2.0-mini'])
+  })
+
+  it('打开模型详情（不点刷新）也会同步挂着的下拉', async () => {
+    const { host, view, catalog } = renderQuick()
+    await waitFor(() => {
+      const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+      expect(image?.options.length).toBe(2)
+    })
+    catalog.mockResolvedValue({
+      cards: CARDS,
+      consistencyIssues: [],
+      live: {
+        probe: { attemptedAt: '2026-12-24T00:00:00.000Z', ok: true, ids: ['img-new'] },
+        targets: {},
+        models: [{ id: 'img-new', name: 'img-new', kind: 'image' }],
+      },
+    })
+    const t = (key: WorkbenchLocaleKey) => en[key]
+    testingLibraryRender(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => {
+      const image = view.container.querySelector('[data-generate-model="image"]') as HTMLSelectElement
+      expect(Array.from(image.options).map(option => option.value)).toEqual(['', 'img-new'])
+    })
   })
 })

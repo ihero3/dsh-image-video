@@ -17,14 +17,14 @@ describe('Config Schema', () => {
     expect(cfg.seedance.apiKey).toBe('')
   })
 
-  it('生图传输与水印的新增字段：默认值符合「保守 + 品牌水印开启」', () => {
+  it('生图传输与水印的新增字段：默认值符合「保守 + 品牌水印关闭」', () => {
     const cfg = Config({})
     // auto：优先异步（幂等 + 超时找回），端点不可用时自动降级同步，不阻断出图
     expect(cfg.imageTransport).toBe('auto')
     // fail：提交状态未知时默认不自动重提（最保守，绝不重复扣费）
     expect(cfg.imageUnknownStatePolicy).toBe('fail')
     expect(cfg.watermark).toEqual({
-      enabled: true,
+      enabled: false,
       text: 'Threevideo',
       opacity: 0.68,
       position: 'bottom-right',

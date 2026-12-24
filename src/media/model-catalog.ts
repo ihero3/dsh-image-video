@@ -6,7 +6,7 @@
  *
  * 硬约束（与代码事实保持一致，见 `runtime-defaults.ts`）：
  * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['happywan','wan3.0-video']` —— 支持参考视频/编辑/续写；
- * - `MULTI_FRAME_CAPABLE_MODELS = ['happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3.0-video']` —— 多关键帧/参考素材；
+ * - `MULTI_FRAME_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3.0-video','seedance-2.0','seedance-2.0-fast','seedance-2.5','seedance-2.5-flash']` —— 多关键帧/参考素材；
  * - `VIDEO_DURATION_UNSUPPORTED` 里的模型**不能**自定义时长（传了会被上游拒绝）；
  * - 能力卡只描述"我们实际接入并验证过"的模型，不写没验证过的猜测（`verified` 字段）；
  *   HappyWan 的能力来自阿里云官方 API 文档，当前网关目录里可探测到。
@@ -238,7 +238,9 @@ function seedanceVideoCards(): readonly ModelCapabilityCard[] {
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true },
-      referenceVideo: { supported: true },
+      // 参考视频/续写需走 `REFERENCE_VIDEO_CAPABLE_MODELS` 白名单（当前仅 HappyWan / wan3.0-video）：
+      // Seedance 2.x 未列入（2026-12-24 真机：默认 seedance 时提交参考视频被上游拒绝）。
+      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
       audio: { supported: true },
       video: {
         textToVideo: { supported: true },
@@ -614,6 +616,8 @@ const CARD_BY_COMPACT_ID = new Map(MODEL_CARDS.map(card => [compactModelId(card.
 const RETIRED_MODEL_IDS = new Set([
   'wan2.7-t2v',
   'wan2.2-t2v-plus',
+  // 2026-12-24 用户确认 seedance-2.0 不支持：卡片/目录/选择器统一过滤，即使上游目录仍列出
+  'seedance-2.0',
 ].map(compactModelId))
 
 /** 模型是否已下线（不再提供）。 */
@@ -655,8 +659,19 @@ export function providerModelKind(id: string): ProviderModelKind {
   return 'other'
 }
 
-/** 从目录 id 自动补一张“已列出但能力未登记”的卡；只有 id 与类型是确定的。 */
+/** 模型 id 是否在运行时能力清单里（大小写不敏感）。 */
+function listedIn(list: readonly string[], id: string): boolean {
+  return list.some(model => model.toLowerCase() === id.toLowerCase())
+}
+
+/**
+ * 从目录 id 自动补一张“已列出但能力未登记”的卡；只有 id 与类型是确定的。
+ * 多关键帧 / 参考视频这类有运行时白名单的能力直接按白名单标注，其余才留“能力未登记”；
+ * 卡片仍保留 `unregistered: true`，不冒充完整能力卡。
+ */
 function unregisteredCard(id: string, kind: 'image' | 'video'): ModelCapabilityCard {
+  const multiFrame = kind === 'video' && listedIn(MULTI_FRAME_CAPABLE_MODELS, id)
+  const referenceVideo = kind === 'video' && listedIn(REFERENCE_VIDEO_CAPABLE_MODELS, id)
   return {
     id,
     name: id,
@@ -668,8 +683,12 @@ function unregisteredCard(id: string, kind: 'image' | 'video'): ModelCapabilityC
     features: {
       imageToVideo: false,
       firstLastFrame: { supported: false, note: '能力未登记' },
-      multiFrame: { supported: false, note: '能力未登记' },
-      referenceVideo: { supported: false, note: '能力未登记' },
+      multiFrame: multiFrame
+        ? { supported: true, note: '支持多关键帧（运行时能力清单）' }
+        : { supported: false, note: '能力未登记' },
+      referenceVideo: referenceVideo
+        ? { supported: true, note: '支持参考视频（运行时能力清单）' }
+        : { supported: false, note: '能力未登记' },
       audio: { supported: false, note: '能力未登记' },
     },
     promptTips: [],
@@ -766,20 +785,24 @@ export function isTextModelEntry(entry: TextModelCatalogEntry): boolean {
   return true
 }
 
-/** 自检：能力卡与运行时能力常量必须一致（改一边忘另一边 = 卡片骗人）。 */
-export function catalogConsistencyIssues(): readonly string[] {
+/**
+ * 自检：能力卡与运行时能力常量必须一致（改一边忘另一边 = 卡片骗人）。
+ * 默认检查静态能力卡；宿主也可传入当前服务商目录下发的卡片（含 unregistered
+ * 最小卡），让服务商目录里动态出现的 seedance 等模型同样接受自检。
+ */
+export function catalogConsistencyIssues(cards: readonly ModelCapabilityCard[] = MODEL_CARDS): readonly string[] {
   const issues: string[] = []
-  for (const card of MODEL_CARDS) {
+  for (const card of cards) {
     if (!card.kinds.includes('video')) continue
-    const supportsRefVideo = REFERENCE_VIDEO_CAPABLE_MODELS.some(model => model.toLowerCase() === card.id.toLowerCase())
+    const supportsRefVideo = listedIn(REFERENCE_VIDEO_CAPABLE_MODELS, card.id)
     if (card.features.referenceVideo.supported !== supportsRefVideo) {
       issues.push(`${card.id}: referenceVideo 能力与 REFERENCE_VIDEO_CAPABLE_MODELS 不一致`)
     }
-    const supportsMulti = MULTI_FRAME_CAPABLE_MODELS.some(model => model.toLowerCase() === card.id.toLowerCase())
+    const supportsMulti = listedIn(MULTI_FRAME_CAPABLE_MODELS, card.id)
     if (card.features.multiFrame.supported !== supportsMulti) {
       issues.push(`${card.id}: multiFrame 能力与 MULTI_FRAME_CAPABLE_MODELS 不一致`)
     }
-    const durationLocked = [...VIDEO_DURATION_UNSUPPORTED].some(model => model.toLowerCase() === card.id.toLowerCase())
+    const durationLocked = listedIn([...VIDEO_DURATION_UNSUPPORTED], card.id)
     if (card.duration !== undefined && card.duration.customizable === durationLocked) {
       issues.push(`${card.id}: 自定义时长能力与 VIDEO_DURATION_UNSUPPORTED 不一致`)
     }

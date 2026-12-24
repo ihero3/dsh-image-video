@@ -1543,6 +1543,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     if (mode === 'image' && refImages.skipped.length > 0) {
       onNotice(t('shotRefSkipped').replace('{n}', String(refImages.skipped.length)), 'info')
     }
+    const imageModel = mode === 'image' ? shot.imageModel ?? segment.imageModel : undefined
     const videoModel = mode === 'video' ? shot.videoModel ?? segment.videoModel : undefined
     const videoResolution = mode === 'video' ? shot.videoResolution ?? segment.videoResolution : undefined
     generationQueue.submit([{
@@ -1559,7 +1560,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           segmentId: segment.id,
           shotId: shot.id,
           ...refArgs,
-          ...shot.imageModel === undefined || mode !== 'image' ? {} : { model: shot.imageModel },
+          ...imageModel === undefined || imageModel === '' ? {} : { model: imageModel },
           ...mode === 'video'
             ? {
                 duration: shot.durationSec, wait: false,

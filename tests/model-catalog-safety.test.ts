@@ -53,6 +53,21 @@ describe('模型能力卡', () => {
     expect(catalogConsistencyIssues()).toEqual([])
   })
 
+  it('seedance 2.0 系列按运行时白名单标注多关键帧/不支持参考视频，并接受目录卡片自检；已下线的 seedance-2.0 被过滤', () => {
+    const cards = cardsForProviderCatalog({
+      ok: true,
+      ids: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini'],
+    })
+    expect(cards.map(card => card.id)).toEqual(['seedance-2.0-fast', 'seedance-2.0-mini'])
+    expect(isRetiredModel('seedance-2.0')).toBe(true)
+    for (const card of cards) {
+      // 上游 9349e37 已把 Seedance 2.x 登记为正式能力卡，不再走自动补最小卡分支
+      expect(card.features.multiFrame.supported).toBe(true)
+      expect(card.features.referenceVideo.supported).toBe(false)
+    }
+    expect(catalogConsistencyIssues(cards)).toEqual([])
+  })
+
   it('已下线模型不出现在能力卡与目录详情（即使上游目录仍返回）', () => {
     const retired = ['wan2.7-t2v', 'wan2.2-t2v-plus']
     expect(modelCards('video').map(card => card.id)).not.toContain(retired[0])
@@ -342,6 +357,32 @@ describe('端点装配', () => {
       ['happywan', 'video'],
       ['deepseek-flash', 'text'],
     ])
+  })
+
+  it('models/catalog 探测失败不缓存：凭证恢复后下一次请求立即拿到真实目录', async () => {
+    let calls = 0
+    const { call } = await harness(undefined, {
+      probeModels: async () => {
+        calls += 1
+        return calls === 1
+          ? { attemptedAt: '2026-12-24T00:00:00.000Z', ok: false, ids: [], reason: '未配置凭证' }
+          : { attemptedAt: '2026-12-24T00:00:01.000Z', ok: true, ids: ['happywan', 'deepseek-flash'] }
+      },
+    })
+    const signal = new AbortController().signal
+    const first = await call('models/catalog', {}, signal, {} as never)
+    expect(first.ok).toBe(true)
+    if (first.ok) {
+      expect((first.value as { live: { probe: { ok: boolean } } }).live.probe.ok).toBe(false)
+    }
+    const second = await call('models/catalog', {}, signal, {} as never)
+    expect(second.ok).toBe(true)
+    if (second.ok) {
+      const value = second.value as { cards: readonly { id: string }[]; live: { probe: { ok: boolean } } }
+      expect(value.live.probe.ok).toBe(true)
+      expect(value.cards.map(card => card.id)).toEqual(['happywan'])
+    }
+    expect(calls).toBe(2)
   })
 
   it('models/catalog 的探测结果也不透出已下线模型', async () => {

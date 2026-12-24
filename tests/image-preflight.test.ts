@@ -88,7 +88,7 @@ describe('预检查：结论快照与透明告知', () => {
     const preflight = resolveImagePreflight({
       ...baseInput,
       hasReferenceImage: true,
-      config: defaultConfig(),
+      config: defaultConfig({ watermark: { ...defaultConfig().watermark, enabled: true } }),
     })
     expect(preflight.mode).toBe('image-to-image')
     expect(preflight.transport).toBe('async')

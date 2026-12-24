@@ -181,7 +181,15 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
 // 本地化（四个功能名中英文案 + 下拉映射）叠加后实测 2_477_605 / 578_377，对上一条预算
 // 超 raw 5_605 B / gzip 1_177 B。没有新增依赖，入口 38_989 B 未变，增长全在懒加载
 // client.Workbench.js；按既有「实测 + 约 1% 余量」口径抬基线。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_075_000, gzip: 485_000 })
+// 2026-12-24 抬总产物 raw 基线（2_075_000 → 2_085_000）：默认参数编辑器接入 ModelPicker
+// （模型/分辨率下拉），本轮模型下拉改为实时目录候选并补「目录获取失败/未列出」提示，实测
+// 2_492_178 / 575_427，对上一条预算 raw 超 2_178 B。没有新增依赖，入口 38_989 B 未变，
+// 增长仍在懒加载 client.Workbench.js；按既有「实测 + 约 0.4% 余量」口径抬基线（预算 2_502_000）。
+// 2026-12-24 再抬总产物 gzip 基线（485_000 → 490_000）：本轮与远端合流（5 张 Seedance 2.x
+// 能力卡 + 模型详情分框 + 全局默认参数条精简）叠加后实测 2_494_633 / 582_296，对上一条预算
+// gzip 超 296 B（raw 未超）。没有新增依赖，入口 38_989 B 未变，增长仍在懒加载
+// client.Workbench.js；按既有「实测 + 约 1% 余量」口径抬 gzip 基线（预算 588_000）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_085_000, gzip: 490_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

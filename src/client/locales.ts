@@ -1066,6 +1066,7 @@ export type WorkbenchLocaleKey =
   | 'generateVideoModel'
   | 'generateVideoResolution'
   | 'generateModelCatalogUnavailable'
+  | 'modelNotInProviderCatalog'
   | 'generateResultTitle'
   | 'generateResultSource'
   | 'generateResultSourceUnknown'
@@ -2940,7 +2941,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateImageModel: 'Image model',
   generateVideoModel: 'Video model',
   generateVideoResolution: 'Resolution',
-  generateModelCatalogUnavailable: 'Model catalog unavailable — falling back to the host default',
+  generateModelCatalogUnavailable: 'Model catalog unavailable — only "Auto" can be used',
+  modelNotInProviderCatalog: 'not listed by provider',
   generateResultTitle: 'This result',
   generateResultSource: 'Source: {value}',
   generateResultSourceUnknown: 'Source unknown',
@@ -4796,7 +4798,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateImageModel: '图像模型',
   generateVideoModel: '视频模型',
   generateVideoResolution: '分辨率',
-  generateModelCatalogUnavailable: '模型目录不可用，已回退到宿主默认模型',
+  generateModelCatalogUnavailable: '模型目录获取失败，仅可使用「自动」',
+  modelNotInProviderCatalog: '服务商目录未列出',
   generateResultTitle: '本次结果',
   generateResultSource: '来源：{value}',
   generateResultSourceUnknown: '来源未知',
