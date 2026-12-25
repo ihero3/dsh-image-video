@@ -317,6 +317,25 @@ describe('media 扩展名与类型推断', () => {
       await expect(() => resolveReferenceVideo(file)).rejects.toThrow(/超过.*上限/)
     })
 
+    it('resolveReferenceVideo：有 ffmpeg 时超大视频自动压缩到上限内并提交', async () => {
+      const { probeFfmpeg } = await import('../src/media/ffmpeg.ts')
+      const probe = await probeFfmpeg()
+      if (!probe.available || probe.path === undefined) return
+      const { execFileSync } = await import('node:child_process')
+      tempDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-'))
+      const file = join(tempDir, 'big.mp4')
+      // 造一个明显超过 6MB 的视频（1080p 30 秒高码率）
+      execFileSync(probe.path, [
+        '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30',
+        '-t', '30', '-c:v', 'libx264', '-b:v', '6M', file,
+      ], { stdio: 'ignore' })
+      const url = await resolveReferenceVideo(file)
+      expect(url.startsWith('data:video/mp4;base64,')).toBe(true)
+      // data URL 解码后体积必须在上限内
+      expect(Buffer.from(url.slice('data:video/mp4;base64,'.length), 'base64').byteLength)
+        .toBeLessThanOrEqual(6_000_000)
+    })
+
     it('resolveVideoMedia：video 条目映射为 reference_video，显式 type 优先', async () => {
       const out = await resolveVideoMedia([
         { video: 'https://cdn.example.com/source.mp4' },

@@ -2098,9 +2098,16 @@ async function createEpisodeAssetsFromScript(
   const warnings: string[] = []
   const existing: ResourceRecord[] = [...await deps.store.listResources(projectId)]
   const categories = input.categories ?? ENRICH_CATEGORIES
+  // 网关文本模型（threevideo）限流紧（实测连续 6 次即 429、Retry-After 35 秒），
+  // 富化的第二阶段「逐实体生成定妆提示词」是调用量大头：5 集剧本能提取十几条，
+  // 串行也要十几次调用，直接撞限流拖垮富化 RPC（failed to fetch）。
+  // 故网关场景直接复用第一层提取已给出的 note 当提示词，只保留 4 次实体提取，
+  // 并把并发降为 1；宿主 provider 不受网关限流，保持原有精修流程。
+  const isGateway = deps.gatewayProvider !== undefined && choice.provider === deps.gatewayProvider
+  const concurrency = isGateway ? 1 : ENRICH_CONCURRENCY
 
-  // 第一层：四类实体提取并行。四类彼此独立，结果按类别下标收集，warnings 顺序仍然稳定。
-  const extracted = await mapWithConcurrency(categories, ENRICH_CONCURRENCY, async category => {
+  // 第一层：四类实体提取。四类彼此独立，结果按类别下标收集，warnings 顺序仍然稳定。
+  const extracted = await mapWithConcurrency(categories, concurrency, async category => {
     return (await extractEntities(deps, {
       script,
       category,
@@ -2131,16 +2138,20 @@ async function createEpisodeAssetsFromScript(
     }
   }
 
-  const prompts = await mapWithConcurrency(pending, ENRICH_CONCURRENCY, async entry => {
-    return (await generatePromptText(deps, {
-      subject: entry.item.name,
-      kind: entry.kind,
-      note: entry.item.note,
-      provider: choice.provider,
-      model: choice.model,
-      ...skillStack?.prompt === undefined ? {} : { skillPrompt: skillStack.prompt },
-    }, signal)).text
-  })
+  // 网关场景省掉逐实体定妆提示词这一次大头调用，直接用第一层提取的 note；
+  // 宿主场景仍逐个精修。
+  const prompts = isGateway
+    ? pending.map(entry => ({ ok: true as const, value: entry.item.note }))
+    : await mapWithConcurrency(pending, ENRICH_CONCURRENCY, async entry => {
+      return (await generatePromptText(deps, {
+        subject: entry.item.name,
+        kind: entry.kind,
+        note: entry.item.note,
+        provider: choice.provider,
+        model: choice.model,
+        ...skillStack?.prompt === undefined ? {} : { skillPrompt: skillStack.prompt },
+      }, signal)).text
+    })
 
   const created: Array<{ id: string; name: string; kind: ResourceKind; prompt: string }> = []
   // 一批资产共用一个写事务：模型调用在外层，循环内只有内存写入与一次落盘。
@@ -2290,8 +2301,8 @@ async function extractEntities(
   if (script === '') throw new Error('请先把剧本写进当前集')
   const category = readExtractCategory(payload)
   const choice = optionalModelChoice(payload)
-  const llm = deps.llm
-  if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再提取')
+  const isGateway = deps.gatewayProvider !== undefined && choice?.provider === deps.gatewayProvider
+  if (choice === undefined || (deps.llm === undefined && !isGateway)) throw new Error('请选择文本模型后再提取')
   // 实体提取：远端多技能栈优先，没选技能时用内置人物场景造型师兜底
   const composed = precomposedSkillPrompt(payload)
   const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined

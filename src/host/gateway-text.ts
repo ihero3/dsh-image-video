@@ -11,7 +11,7 @@
  *
  * @module dsh-image-video/host/gateway-text
  */
-import { request } from '../http-client.ts'
+import { GenerationError, requestFull } from '../http-client.ts'
 
 /** 网关文本调用所需的端点与凭证（由宿主按配置解析后注入）。 */
 export interface GatewayTextCredentials {
@@ -49,14 +49,25 @@ export function imageDataURI(data: Uint8Array, contentType: string): string {
   return `data:${contentType};base64,${btoa(binary)}`
 }
 
-/** 发一次 OpenAI 兼容 chat/completions 请求并取 assistant 文本。 */
+/** 网关 429 限流时的短退避基数（毫秒）。服务端 Retry-After 可达 35 秒，
+ * 直接照等会把单个富化 RPC 拖到浏览器连接超时（failed to fetch），故这里限幅短退避。 */
+const GATEWAY_429_BACKOFF_MS = 1_500
+/** 网关 429 最多短退避重试次数。 */
+const GATEWAY_429_RETRIES = 2
+
+/**
+ * 发一次 OpenAI 兼容 chat/completions 请求并取 assistant 文本。
+ *
+ * 429 限流不按服务端的 Retry-After（实测 35 秒）长等，而是短退避、有限次重试；
+ * 配合富化阶段的降并发与省掉二次定妆提示词，从调用量上避开限流。
+ */
 async function postGatewayChat(
   credentials: GatewayTextCredentials,
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<string> {
-  const data = await request({
-    method: 'POST',
+  const opts = {
+    method: 'POST' as const,
     url: gatewayChatCompletionsURL(credentials.baseURL),
     headers: {
       'Content-Type': 'application/json',
@@ -67,14 +78,27 @@ async function postGatewayChat(
     // 关掉推理并给足输出预算，保证 JSON 结果稳定产出。
     body: { ...body, reasoning_effort: 'none' },
     timeoutMs: 120_000,
-    retryTimes: 1,
+    retryTimes: 0,
     signal,
-  }) as { choices?: readonly { message?: { content?: unknown } }[] }
-  const content = data?.choices?.[0]?.message?.content
-  if (typeof content !== 'string' || content.trim() === '') {
-    throw new Error('网关文本模型返回空内容')
   }
-  return content.trim()
+  for (let attempt = 0; ; attempt += 1) {
+    let result
+    try {
+      result = await requestFull(opts)
+    } catch (err) {
+      // 仅对 429 做短退避重试；其它错误按 requestFull 既有分类抛出。
+      const isQuota = err instanceof GenerationError && err.status === 429
+      if (!isQuota || attempt >= GATEWAY_429_RETRIES) throw err
+      await new Promise(resolve => setTimeout(resolve, GATEWAY_429_BACKOFF_MS * (attempt + 1)))
+      continue
+    }
+    const data = result.data as { choices?: readonly { message?: { content?: unknown } }[] }
+    const content = data?.choices?.[0]?.message?.content
+    if (typeof content !== 'string' || content.trim() === '') {
+      throw new Error('网关文本模型返回空内容')
+    }
+    return content.trim()
+  }
 }
 
 /**

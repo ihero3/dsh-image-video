@@ -66,7 +66,7 @@ function fakeLlm(failOn?: string): FakeLlm {
   }
 }
 
-async function harness(options: { llm?: unknown } = {}) {
+async function harness(options: { llm?: unknown; gatewayProvider?: string; gatewayText?: unknown } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-enrich-'))
   const outputsDir = await mkdtemp(join(tmpdir(), 'dsh-enrich-out-'))
   await writeFile(join(outputsDir, 'clip.mp4'), 'mp4')
@@ -86,6 +86,8 @@ async function harness(options: { llm?: unknown } = {}) {
     runner,
     renders,
     ...options.llm === undefined ? {} : { llm: options.llm as never },
+    ...options.gatewayProvider === undefined ? {} : { gatewayProvider: options.gatewayProvider },
+    ...options.gatewayText === undefined ? {} : { gatewayText: options.gatewayText as never },
     defaults: () => ({
       mediaMode: 'image',
       imageProvider: 'threevideo',
@@ -168,6 +170,45 @@ describe('episodes/enrich-assets', () => {
     // 按文本实事求是地引：镜头 1 文本里有「林夏 / 天台」，服装「红围巾」没写进分镜就不硬塞
     expect(shots[0]!.refs.map(ref => nameOf(ref.id)).sort()).toEqual(['天台', '林夏'])
     expect(shots[1]!.refs.map(ref => nameOf(ref.id)).sort()).toEqual(['油纸伞', '老周'])
+  })
+
+  it('网关 provider 富化只发 4 次实体提取、省掉逐实体定妆提示词，用提取 note 兜底', async () => {
+    const seen: Array<{ url: string, body: unknown }> = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string }).url ?? '')
+      const body = init?.body === undefined ? undefined : JSON.parse(String(init.body))
+      seen.push({ url, body })
+      const prompt = String((body as { messages?: Array<{ content?: string }> })?.messages?.[0]?.content ?? '')
+      const reply = JSON.stringify(CATEGORY_REPLIES.find(entry => prompt.includes(entry.marker))?.items ?? [])
+      return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    try {
+      const { ok, store, project } = await harness({
+        gatewayProvider: 'threevideo',
+        gatewayText: async () => ({ baseURL: 'https://www.threevideo.com/v1', apiKey: 'test' }),
+      })
+      const episodeId = await seedEpisode(store, project.id)
+      const result = await ok<EnrichResult>('episodes/enrich-assets', {
+        projectId: project.id,
+        episodeIds: [episodeId],
+        provider: 'threevideo',
+        model: 'deepseek-flash',
+      })
+      // 只发 4 类实体提取，无逐实体定妆提示词（否则会是 4 + 5 = 9 次）
+      expect(seen).toHaveLength(4)
+      expect(seen.every(item => item.url.includes('/chat/completions'))).toBe(true)
+      expect(result.resources).toHaveLength(5)
+      expect(result.warnings).toEqual([])
+      expect(result.linkedShots).toBe(2)
+      // 提示词取第一层提取的 note，不是空壳
+      const stored = await store.listResources(project.id)
+      expect(stored.find(item => item.name === '林夏')?.note).toBe('红围巾')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('只产文本不出图：资源不挂参考图，也没有任何媒体文件写入', async () => {
