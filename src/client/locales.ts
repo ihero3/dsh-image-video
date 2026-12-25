@@ -222,6 +222,9 @@ export type WorkbenchLocaleKey =
   | 'promptLibraryScopeAll'
   | 'promptLibraryScopeEpisode'
   | 'promptLibraryScopeProject'
+  | 'promptLibraryScopeHint'
+  | 'promptLibraryAssignEpisode'
+  | 'promptLibraryAssigned'
   | 'promptLibraryEpisodeSaved'
   | 'promptLibraryEpisodeNeedsOne'
   | 'extractAddLibrary'
@@ -2829,7 +2832,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   promptLibraryScopeLabel: 'Scope',
   promptLibraryScopeAll: 'All prompts',
   promptLibraryScopeEpisode: 'This episode',
-  promptLibraryScopeProject: 'Series only (not per episode)',
+  promptLibraryScopeProject: 'Series-wide',
+  promptLibraryScopeHint: 'Series-wide prompts are not tied to one episode. Click "To this episode" on a row to bind it to the current episode.',
+  promptLibraryAssignEpisode: 'To this episode',
+  promptLibraryAssigned: 'Assigned to this episode: {name}',
   promptLibraryEpisodeSaved: 'Saved to this episode: {name}',
   promptLibraryEpisodeNeedsOne: 'Pick an episode first — episode prompts belong to one episode.',
   promptLibraryNew: 'New',
@@ -4687,7 +4693,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   promptLibraryScopeLabel: '范围',
   promptLibraryScopeAll: '全部提示词',
   promptLibraryScopeEpisode: '本集提示词',
-  promptLibraryScopeProject: '本剧（未归集）',
+  promptLibraryScopeProject: '整剧通用',
+  promptLibraryScopeHint: '整剧通用不限定单集；点条目右侧「归到本集」即可绑定到当前集。',
+  promptLibraryAssignEpisode: '归到本集',
+  promptLibraryAssigned: '已归到本集：{name}',
   promptLibraryEpisodeSaved: '已存入本集提示词库：{name}',
   promptLibraryEpisodeNeedsOne: '先选一集——本集提示词要归属到具体哪一集。',
   promptLibraryNew: '新增',

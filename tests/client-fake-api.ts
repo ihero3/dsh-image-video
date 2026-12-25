@@ -421,6 +421,10 @@ export function fakeApi(options: {
         ...input.category === undefined ? {} : { category: input.category },
         ...input.source === undefined ? {} : { source: input.source },
         ...input.tags === undefined ? {} : { tags: input.tags },
+        ...(input.projectId ?? existing.projectId) === undefined
+          ? {} : { projectId: input.projectId ?? existing.projectId },
+        ...(input.episodeId ?? existing.episodeId) === undefined
+          ? {} : { episodeId: input.episodeId ?? existing.episodeId },
       }
       prompts[prompts.indexOf(existing)] = updated
       return updated

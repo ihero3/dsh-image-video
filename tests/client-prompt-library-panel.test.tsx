@@ -11,7 +11,7 @@ import { Workbench } from '../src/client/Workbench.tsx'
 import type { PromptRecord } from '../src/client/api.ts'
 import type { EpisodeRecord } from '../src/workbench/episodes.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
-import { en } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -226,5 +226,51 @@ describe('提示词库面板', () => {
     const saved = host.prompts.find(row => row.text === '悟空：猴形，湿漉漉的毛，金色瞳孔')!
     expect(saved.projectId).toBe('prj-1')
     await waitFor(() => { expect(rowIds(view)).toEqual([saved.id, 'prm-ep']) })
+  })
+
+  // 2026-12-25 用户反馈：逐条点开编辑弹窗找「本集提示词」勾选框太绕，
+  // 且「本剧（未归集）」看不懂与左侧本集创意的关系。
+  it('整剧通用提示词可一键归到本集，按原 id 更新且不堆副本', async () => {
+    const { host, view } = renderLibrary([
+      { id: 'prm-series', name: '霓虹雨夜', text: 'neon rainy street', category: 'scene', projectId: 'prj-1' },
+      { id: 'prm-global', name: '老全局', text: 'legacy global prompt', category: 'general' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-series', 'prm-global']) })
+    expect(zh.promptLibraryScopeProject).toBe('整剧通用')
+    expect(zh.promptLibraryAssignEpisode).toBe('归到本集')
+    expect(view.container.querySelector('[data-prompt-library-scope="project"]')?.textContent).toBe(en.promptLibraryScopeProject)
+    expect(view.container.querySelector('[data-prompt-library-scope-hint="true"]')).toBeNull()
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="project"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-prompt-library-scope-hint="true"]')?.textContent)
+        .toBe(en.promptLibraryScopeHint)
+    })
+    expect(view.container.querySelector('[data-prompt-library-assign="prm-series"]')?.textContent).toBe(en.promptLibraryAssignEpisode)
+    expect(view.container.querySelector('[data-prompt-library-assign="prm-global"]')?.textContent).toBe(en.promptLibraryAssignEpisode)
+    expect(view.container.querySelector('[data-prompt-library-scope="episode"]')?.textContent).toContain('0')
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-assign="prm-series"]') as HTMLElement)
+    await waitFor(() => {
+      expect(host.prompts.find(row => row.id === 'prm-series')).toMatchObject({
+        text: 'neon rainy street', category: 'scene', projectId: 'prj-1', episodeId: 'ep-1',
+      })
+    })
+    expect(host.prompts).toHaveLength(2)
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-global']) })
+    expect(view.container.querySelector('[data-prompt-library-scope="episode"]')?.textContent).toContain('1')
+
+    fireEvent.click(view.container.querySelector('[data-prompt-library-scope="all"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-prompt-library-episode="prm-series"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-prompt-library-assign="prm-series"]')).toBeNull()
+  })
+
+  it('已绑定别集的提示词不显示「归到本集」，避免误改别集归属', async () => {
+    const { host, view } = renderLibrary([
+      { id: 'prm-other', name: '别集', text: 'other episode prompt', category: 'general', projectId: 'prj-1', episodeId: 'ep-2' },
+    ])
+    await waitFor(() => { expect(rowIds(view)).toEqual(['prm-other']) })
+    expect(view.container.querySelector('[data-prompt-library-assign="prm-other"]')).toBeNull()
+    expect(host.prompts[0]?.episodeId).toBe('ep-2')
   })
 })

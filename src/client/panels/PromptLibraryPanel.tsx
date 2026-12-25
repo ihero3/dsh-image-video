@@ -4,9 +4,12 @@
  * 一条提示词只存「内容 + 分类」，列表行点内容打开放大编辑窗，删除走确认，
  * 「使用」把提示词送进内容生产页；其它页面也能把提示词存进这里。
  *
- * 2026-12-04 起多一层**归属范围**：本集提示词（带 `episodeId`）与整剧提示词分开看，
+ * 2026-12-04 起多一层**归属范围**：本集提示词（带 `episodeId`）与整剧通用提示词分开看，
  * 新建时可以直接指定「存进本集」——此前从别处存进来的一律只带 `projectId`，
  * 用户在本集里根本找不到自己刚存的提示词。
+ *
+ * 2026-12-25 简化归集：整剧通用条目行内直接给「归到本集」按钮，一键把已有提示词
+ * 绑定到当前集（按原 id 更新，不新建副本），不必再逐条点开编辑弹窗找勾选框。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
@@ -66,7 +69,7 @@ export interface PromptLibraryPanelProps {
   readonly onNotice: (text: string, tone: 'info' | 'error') => void
 }
 
-/** 范围：全部 / 本集 / 本剧未归集。 */
+/** 范围：全部 / 本集 / 整剧通用。 */
 type PromptScope = 'all' | 'episode' | 'project'
 
 export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
@@ -112,7 +115,7 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
     const needle = query.trim().toLowerCase()
     return prompts.filter(prompt => {
       if (scope === 'episode' && !belongsToCurrentEpisode(prompt, episodeId, projectId)) return false
-      // 「本剧（未归集）」= 没有集归属 + 属于当前剧；无 projectId 的老全局提示词仍算本剧通用。
+      // 「整剧通用」= 没有集归属 + 属于当前剧；无 projectId 的老全局提示词仍算本剧通用。
       if (scope === 'project' && (prompt.episodeId !== undefined && prompt.episodeId !== '')) return false
       if (scope === 'project' && hasProject && prompt.projectId !== undefined && prompt.projectId !== projectId) return false
       if (category !== 'all' && (prompt.category ?? 'general') !== category) return false
@@ -165,6 +168,29 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
     }
   }
 
+  /** 一键把整剧通用条目归到当前集：按原 id 更新，保留内容/分类/来源，不堆副本。 */
+  const assignToEpisode = async (prompt: PromptRecord): Promise<void> => {
+    if (!hasEpisode) return
+    setBusy(true)
+    try {
+      await api.savePrompt({
+        id: prompt.id,
+        name: prompt.name,
+        text: prompt.text,
+        category: prompt.category,
+        ...prompt.source === undefined ? {} : { source: prompt.source },
+        ...projectId === undefined || projectId === '' ? {} : { projectId },
+        episodeId,
+      })
+      onNotice(t('promptLibraryAssigned').replace('{name}', prompt.name), 'info')
+      await load()
+    } catch (thrown) {
+      onNotice(`${t('promptLibrarySaveFailed')}：${thrown instanceof Error ? thrown.message : String(thrown)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const remove = async (): Promise<void> => {
     if (confirming === undefined) return
     setBusy(true)
@@ -202,6 +228,9 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
           </button>
         ))}
       </div>
+      {scope === 'project'
+        ? <span className="iv-meta" data-prompt-library-scope-hint="true">{t('promptLibraryScopeHint')}</span>
+        : null}
 
       <div className="iv-prompt-library-bar">
         <input
@@ -284,6 +313,19 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
                   ? <span className="iv-chip" data-prompt-library-episode={prompt.id}>{t('promptLibraryScopeEpisode')}</span>
                   : null}
                 <span className="iv-row-actions">
+                  {hasEpisode && (prompt.episodeId === undefined || prompt.episodeId === '')
+                    ? (
+                      <button
+                        type="button"
+                        className="iv-btn iv-btn--ghost iv-btn--sm"
+                        data-prompt-library-assign={prompt.id}
+                        disabled={busy}
+                        onClick={() => { void assignToEpisode(prompt) }}
+                      >
+                        {t('promptLibraryAssignEpisode')}
+                      </button>
+                    )
+                    : null}
                   <button
                     type="button"
                     className="iv-btn iv-btn--ghost iv-btn--sm"

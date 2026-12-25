@@ -1,3 +1,10 @@
+## 界面：提示词库简化归集——行内「归到本集」+「整剧通用」（2026-12-25）
+
+- 用户反馈：右侧提示词库「本集提示词（0）」与左侧本集创意/分段看起来像一回事，实际是两份数据；「本剧（未归集）」术语不直观，归集还要逐条点开编辑弹窗找勾选框，太绕。
+- 改法：范围按钮「本剧（未归集）」→「整剧通用」（英文 `Series-wide`），该范围顶部补一句操作说明；没有集归属的条目行内直接加「归到本集」按钮，点一下按原 id 更新并写入当前 `episodeId`（补 `projectId`），计数立刻 +1、条目从「整剧通用」移到「本集提示词」，不堆副本。已绑定别集的条目不显示该按钮，避免误改别集归属。
+- 同步修 `tests/client-fake-api.ts` 的 `savePrompt` 更新分支：原来只更新 name/text/category/source/tags、忽略 `projectId`/`episodeId`，与宿主 `src/workbench/prompts.ts` 不一致，补齐后替身才能验证归集写盘。
+- 验证：`typecheck` 0 错；定向 `client-prompt-library-panel` 11/11（新增 2 例）、`client-i18n` 4/4、`client-design-system` 51/51 全过。
+
 ## 界面：云端技能库来源标签显示为 ThreeVideo（2026-12-25）
 
 - 用户反馈：技能库「云端」分类里不要显示 `liblib.tv`，改为 `ThreeVideo`。
