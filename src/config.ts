@@ -119,7 +119,7 @@ export interface Config {
   timeoutMs: number
   /** 视频任务轮询间隔（毫秒）。 */
   pollIntervalMs: number
-  /** 视频任务整体超时（毫秒），超时后中止轮询。 */
+  /** 视频任务整体轮询超时（毫秒）；默认 30 分钟，超时只停止等待、不重提。 */
   pollTimeoutMs: number
   /** 可重试错误的最大重试次数（仅作用于幂等的读取类请求；生图提交永远不重试）。 */
   retryTimes: number
@@ -178,7 +178,7 @@ export const Config: z<Config> = z.object({
   imageUnknownStatePolicy: z.union(['fail', 'resubmit-same-key']).default('fail').description('提交状态未知时的策略：fail 不重提（默认），resubmit-same-key 用同一幂等键重提一次（服务端按键去重）'),
   timeoutMs: z.number().default(60_000).min(1_000).description('单次 HTTP 请求超时（毫秒）'),
   pollIntervalMs: z.number().default(5_000).min(1_000).description('视频任务轮询间隔（毫秒）'),
-  pollTimeoutMs: z.number().default(600_000).min(10_000).description('视频任务整体超时（毫秒）'),
+  pollTimeoutMs: z.number().default(1_800_000).min(10_000).description('视频任务整体轮询超时（毫秒，默认 30 分钟）；超时只停止等待，不重新提交'),
   retryTimes: z.number().default(3).min(0).max(10).description('可重试错误的最大重试次数（仅读取类请求；生图提交永远不重试）'),
   outputsDir: z.string().default('./outputs').description('生成媒体落地目录（插件唯一解析点，启动时打绝对路径日志）'),
   reaVideo: z.object({

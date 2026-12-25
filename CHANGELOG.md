@@ -1,3 +1,18 @@
+## 修复：视频任务轮询延长到 30 分钟，获取状态明确（2026-12-25）
+
+- 现状核对：宿主 `TaskManager` 每 5s 轮询上游 `GET /v1/media/{task_id}`；`pollTimeoutMs` 默认 600000（10 分钟，约 120 次）。客户端**不直接轮询上游**，只每 2s 轮询宿主任务账本；到 10 分钟宿主把任务标 failed，客户端显示「生成失败」。用户这笔 happywan 视频在 22:07 成功（约 21 分 45 秒），所以 20 分钟仍会提前 1 分 45 秒放弃。
+- 轮询窗口：默认 `pollTimeoutMs` 600000 → **1800000（30 分钟）**；`pollIntervalMs` 保持 5000（约 360 次）；`config.ts`、`cordis.patch.yml`、README 示例/表格与配置测试同步。
+- 获取提示：进度条文案改为「后台生成中，获取结果中 · Ns」；成功提示改为「已获取生成结果，并登记为剧集素材」；超时错误改为「获取生成结果超时（30 分钟）：任务号 …」，明确只停止等待、不重复提交、请到服务商后台按任务号查看，不再承诺视频可用 request_id 找回；快速创作针对该类失败提示「获取结果失败」并完整展示任务号。
+- 客户端任务账本轮询在有待生成任务时立即切到 2s 活跃节奏，不再等首次看到 running 任务；成功或失败更快回填界面。
+- 验证：`task-manager` 5/5（新增超时任务号文案）、`config` 23/23、`client-generate-progress` 4/4（新增获取中/获取失败与任务号）；`typecheck` 0 错；`pnpm run build`、`check:bundle` 通过；全量 349 文件 / 2720 例通过（9 跳过）；`lib/` 已重建。
+
+## 修复：账号余额改为打开弹层 / 聚焦时向服务端同步（2026-12-24）
+
+- 现象：用户截图账号余额为 `$621.44`，只有退出后再登录才会变化；界面打开时一直显示会话里的旧余额。
+- 根因：`ConnectDialog` 只调 `auth/health`（宿主会话缓存），已有的 `auth/profile` 从未被客户端调用；host `auth/profile` 还把 `/auth/me`（余额真源）和 `/user/aff`（邀请码）绑在 `Promise.all`，邀请码接口失败会连余额一起丢弃。
+- 改法：已登录时在弹层打开、窗口重新聚焦、每 30 秒和切回账号页时调用 `auth/profile`，成功直接更新余额/Key 状态（请求在途时已退出则不回写「已登录」），失败回落 `auth/health` 重新确认登录态；host `auth/profile` 与 `auth/login` 将 `/auth/me` 与 `/user/aff` 分开 `allSettled`，`/auth/me` 成功即持久化新 profile，邀请码失败不阻塞余额。
+- 验证：`client-connect-dialog` 13/13（新增打开即拉最新余额、窗口聚焦刷新）、`host-auth-connection` 20/20（新增余额成功而 `/user/aff` 失败不阻塞）；`typecheck` 0 错；`pnpm run build`、`check:bundle` 通过；全量 349 文件 / 2718 例通过（9 跳过）；`lib/` 已重建。
+
 ## 文档：README 增加 npm 安装命令与 DSH Plugin Hub 收录声明（2026-12-24）
 
 - 为满足 dsh-plugin.org（DSH Plugin Hub）收录硬性要求，README 增加「本项目授权 DSH Plugin（https://dsh-plugin.org/）收录本仓库，并在该站展示插件信息」及英文对应声明。

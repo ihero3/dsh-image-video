@@ -179,6 +179,10 @@ describe('connect dialog', () => {
           { id: 'threevideo', label: 'Threevideo', keyConfigured: true, last4: 'abcd', testable: true, baseUrl: 'https://example.com/v1' },
         ],
       }),
+      authProfile: async () => ({
+        signedIn: true, email: 'user@example.com', username: 'user', balance: 148.92,
+        hasKey: true, keyLast4: 'abcd',
+      }),
     }))
     expect(await screen.findByText('user@example.com')).toBeTruthy()
     expect(screen.getByText('$148.92')).toBeTruthy()
@@ -187,5 +191,48 @@ describe('connect dialog', () => {
     expect(screen.getByRole('button', { name: authEn.settingsAction })).toBeTruthy()
     expect(screen.getByRole('button', { name: authEn.shareInvite })).toBeTruthy()
     expect(screen.getByRole('button', { name: authEn.signOut })).toBeTruthy()
+  })
+
+  it('pulls the latest balance from auth/profile when a signed-in dialog opens', async () => {
+    const authProfile = vi.fn(async () => ({
+      signedIn: true as const, email: 'user@example.com', username: 'user',
+      balance: 621.44, hasKey: false,
+    }))
+    renderDialog(apiWith({
+      authHealth: async () => ({
+        ready: true, credentials: true, signedIn: true, hasKey: false, provider: 'threevideo',
+        providerLabel: 'Threevideo', email: 'user@example.com', balance: 100,
+        providers: [{ id: 'threevideo', label: 'Threevideo', settable: true, testable: true }],
+        providerStates: [
+          { id: 'threevideo', label: 'Threevideo', keyConfigured: false, testable: true, baseUrl: 'https://example.com/v1' },
+        ],
+      }),
+      authProfile,
+    }))
+    expect(await screen.findByText('$621.44')).toBeTruthy()
+    expect(authProfile).toHaveBeenCalled()
+  })
+
+  it('refreshes the signed-in balance when the window regains focus', async () => {
+    let balance = 10
+    const authProfile = vi.fn(async () => ({
+      signedIn: true as const, email: 'user@example.com', username: 'user', balance, hasKey: false,
+    }))
+    renderDialog(apiWith({
+      authHealth: async () => ({
+        ready: true, credentials: true, signedIn: true, hasKey: false, provider: 'threevideo',
+        providerLabel: 'Threevideo', email: 'user@example.com', balance: 10,
+        providers: [{ id: 'threevideo', label: 'Threevideo', settable: true, testable: true }],
+        providerStates: [
+          { id: 'threevideo', label: 'Threevideo', keyConfigured: false, testable: true, baseUrl: 'https://example.com/v1' },
+        ],
+      }),
+      authProfile,
+    }))
+    expect(await screen.findByText('$10.00')).toBeTruthy()
+    await waitFor(() => { expect(authProfile).toHaveBeenCalledTimes(1) })
+    balance = 7.5
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText('$7.50')).toBeTruthy()
   })
 })

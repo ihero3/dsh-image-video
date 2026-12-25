@@ -6,8 +6,8 @@
  * 轮询的可靠性约定（与「绝不重复生成」配套）：
  *   - 轮询是**只读**操作，因此允许对瞬时故障（网络抖动 / 超时 / 5xx / 限流）
  *     继续重试到整体超时为止——任务已经创建，扔掉它才是真正的浪费；
- *   - 连续查询失败超过阈值才放弃，且错误信息里必须带出 task_id，让上层能
- *     告知用户「任务还在服务端，可用 request_id 找回」；
+ *   - 连续查询失败超过阈值才放弃，且错误信息里必须带出任务号，让上层能
+ *     告知用户「任务仍在服务商后台，按任务号到后台查看，不要重复提交」；
  *   - 任务本身报失败（服务端返回 failed）属于终态，立即抛出，不做无谓等待。
  * @module dsh-image-video/task-manager
  */
@@ -44,6 +44,12 @@ export type TaskQueryFn = (taskId: string, opts: HttpOpts) => Promise<TaskQueryR
 /** 连续查询失败阈值：超过即认为轮询链路已断，交回上层收口（任务仍在服务端）。 */
 const MAX_CONSECUTIVE_QUERY_FAILURES = 5
 
+/** 超时窗口的可读文案：视频默认几百秒，按分钟展示；测试里的小毫秒值保留毫秒。 */
+function formatTimeoutWindow(ms: number): string {
+  if (ms >= 60_000) return `${Math.round(ms / 60_000)} 分钟`
+  return `${ms}ms`
+}
+
 /**
  * 任务管理器：管理所有进行中的生成任务轮询。
  * 在 apply() 中实例化，通过 ctx.effect 注册卸载清理。
@@ -75,7 +81,7 @@ export class TaskManager {
    * @param httpOpts - HTTP 请求选项（含凭证与超时）。
    * @param externalSignal - 外部取消信号（工具执行上下文的 exec.signal）。
    * @returns 媒体 URL 与耗时。
-   * @throws {GenerationError} 任务失败、超时或被取消（超时错误带 task_id）。
+   * @throws {GenerationError} 任务失败、超时或被取消（超时错误带任务号）。
    */
   async pollUntilDone(
     taskId: string,
@@ -125,8 +131,9 @@ export class TaskManager {
           if (consecutiveFailures >= MAX_CONSECUTIVE_QUERY_FAILURES) {
             throw new GenerationError(
               'timeout',
-              `查询图片/视频任务状态连续失败 ${consecutiveFailures} 次（task_id=${taskId}）：`
-              + `${err instanceof Error ? err.message : String(err)}。任务未丢失，可用 request_id 稍后找回`,
+              `查询图片/视频任务状态连续失败 ${consecutiveFailures} 次（任务号=${taskId}）：`
+              + `${err instanceof Error ? err.message : String(err)}。任务未丢失，本次只停止等待；`
+              + '请稍后到服务商后台按该任务号查看，不要重复提交',
               false,
             )
           }
@@ -144,8 +151,8 @@ export class TaskManager {
       }
       throw new GenerationError(
         'timeout',
-        `生成任务轮询超时（${this.config.pollTimeoutMs}ms）：task_id=${taskId} 仍在服务端执行/缓存，`
-        + '本次不重新提交（避免重复扣费），可稍后用 request_id 找回',
+        `获取生成结果超时（${formatTimeoutWindow(this.config.pollTimeoutMs)}）：任务号 ${taskId} 仍在服务商后台，`
+        + '本次只停止等待，不重新提交（避免重复扣费）；请稍后到服务商后台按该任务号查看',
         false,
       )
     } finally {

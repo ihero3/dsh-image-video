@@ -1004,19 +1004,26 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
             affCode: '',
           }
 
-          // 资料 + 邀请码：失败不影响登录本身（权限/网络抖动时仍算登录成功）
+          // 资料 + 邀请码：两者失败互不吞掉，且都不影响登录本身（权限/网络抖动时仍算登录成功）。
+          // /user/aff 失败时不能丢掉 /auth/me 的最新余额。
           let rawMe: Record<string, unknown> | undefined
-          try {
-            const [me, aff] = await Promise.all([
-              threevideoRequest<unknown>('/auth/me'),
-              threevideoRequest<unknown>('/user/aff'),
-            ])
+          const [meAfterLogin, affAfterLogin] = await Promise.allSettled([
+            threevideoRequest<unknown>('/auth/me'),
+            threevideoRequest<unknown>('/user/aff'),
+          ])
+          if (meAfterLogin.status === 'fulfilled') {
+            const me = meAfterLogin.value
             const refreshed = mapUser(me)
             if (refreshed !== undefined) session.profile = refreshed
             if (isRecord(me)) rawMe = me
+          } else {
+            ctx.logger.warn('image-video auth: /auth/me failed after login (non-fatal)', meAfterLogin.reason)
+          }
+          if (affAfterLogin.status === 'fulfilled') {
+            const aff = affAfterLogin.value
             if (isRecord(aff) && typeof aff.aff_code === 'string') session.affCode = aff.aff_code
-          } catch (error) {
-            ctx.logger.warn('image-video auth: profile refresh failed after login (non-fatal)', error)
+          } else {
+            ctx.logger.warn('image-video auth: /user/aff failed after login (non-fatal)', affAfterLogin.reason)
           }
 
           // Key provisioning：失败不让登录失败，只是这次没拿到 Key（界面如实显示未配置）
@@ -1094,14 +1101,22 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
         case 'auth/profile': {
           asEmptyRequest(payload)
           if (session === null) throw new AuthFailure('auth/not-signed-in', '尚未登录')
-          const [me, aff] = await Promise.all([
+          // /auth/me 是余额真源，必须成功；/user/aff 只是邀请码，失败不应让余额刷新失败。
+          const [meResult, affResult] = await Promise.allSettled([
             threevideoRequest<unknown>('/auth/me'),
             threevideoRequest<unknown>('/user/aff'),
           ])
+          if (meResult.status === 'rejected') throw meResult.reason
+          const me = meResult.value
           const profile = mapUser(me)
           if (profile === undefined) throw upstreamFailure('用户资料响应格式异常')
           session.profile = profile
-          if (isRecord(aff) && typeof aff.aff_code === 'string') session.affCode = aff.aff_code
+          if (affResult.status === 'fulfilled') {
+            const aff = affResult.value
+            if (isRecord(aff) && typeof aff.aff_code === 'string') session.affCode = aff.aff_code
+          } else {
+            ctx.logger.warn('image-video auth: /user/aff failed while refreshing profile (non-fatal)', affResult.reason)
+          }
           try {
             await persistSession()
           } catch (error) {

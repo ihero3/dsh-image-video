@@ -35,6 +35,7 @@ export type WorkbenchLocaleKey =
   | 'generateCannotCancel'
   | 'generateDone'
   | 'generateFailed'
+  | 'generateRetrievalFailed'
   | 'generateNeedsProject'
   | 'tabTitle'
   | 'guideDescription'
@@ -2135,8 +2136,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateCancelling: 'Cancelling…',
   generateCancelled: 'Generation cancelled',
   generateCannotCancel: 'The host has no cancellable task for this generation',
-  generateDone: 'Generated and filed as an asset',
+  generateDone: 'Result retrieved and filed as an asset',
   generateFailed: 'Generation failed',
+  generateRetrievalFailed: 'Could not retrieve the result',
   generateNeedsProject: 'Pick a series at the top first, otherwise the result cannot be filed.',
 
   modeWorkflow: 'Workflow',
@@ -3167,8 +3169,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   defaultSeriesName: 'First series',
   generateRefsFull: 'At most 8 reference images',
 
-  generateElapsed: 'Generating · {sec}s',
-  generateProgress: 'Generation progress',
+  generateElapsed: 'Generating in the background · retrieving · {sec}s',
+  generateProgress: 'Generation and retrieval progress',
 
   videoLastFrame: 'Last frame image',
   videoReferenceVideo: 'Reference video',
@@ -3993,8 +3995,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateCancelling: '取消中…',
   generateCancelled: '已取消生成',
   generateCannotCancel: '宿主没有可取消的任务（这条生成已不可中断）',
-  generateDone: '已生成，并登记为剧集素材',
+  generateDone: '已获取生成结果，并登记为剧集素材',
   generateFailed: '生成失败',
+  generateRetrievalFailed: '获取结果失败',
   generateNeedsProject: '先在顶部选一个剧集，生成结果才好归档。',
 
   modeWorkflow: '专业工作流',
@@ -5024,8 +5027,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   videoFirstFramePick: '选择首帧',
   generateRefsFull: '最多 8 张参考图',
 
-  generateElapsed: '生成中 · {sec}s',
-  generateProgress: '生成进度',
+  generateElapsed: '后台生成中，获取结果中 · {sec}s',
+  generateProgress: '生成与获取进度',
 
   videoLastFrame: '尾帧图',
   videoReferenceVideo: '参考视频',

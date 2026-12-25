@@ -44,6 +44,16 @@ describe('TaskManager (A138)', () => {
       .rejects.toThrow(/取消|abort/i)
   }, 15_000)
 
+  it('times out with the provider task id and retrieval wording', async () => {
+    const { ctx } = fakeCtx()
+    const manager = new TaskManager(ctx, { pollIntervalMs: 50, pollTimeoutMs: 120 } as Config)
+    await expect(manager.pollUntilDone(
+      'vid_timeout_1',
+      async () => ({ status: 'pending' }) as never,
+      {} as never,
+    )).rejects.toThrow(/获取生成结果超时（120ms）：任务号 vid_timeout_1/)
+  }, 15_000)
+
   it('aborts in-flight polls when the plugin is disposed', async () => {
     const { ctx, dispose } = fakeCtx()
     const manager = new TaskManager(ctx, config)

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAuthDispatcher, IMAGE_VIDEO_AUTH_SESSION_KEY, readFreshThreevideoToken, type AuthHealthValue, type AuthTestKeyValue } from '../src/host/auth.ts'
+import { createAuthDispatcher, IMAGE_VIDEO_AUTH_SESSION_KEY, readFreshThreevideoToken, type AuthHealthValue, type AuthProfileValue, type AuthTestKeyValue } from '../src/host/auth.ts'
 import { createAuthSettingsStore } from '../src/host/auth-settings.ts'
 
 const roots: string[] = []
@@ -436,5 +436,40 @@ describe('shared credential seam (two-way follow)', () => {
     expect(stored.apiKey).toBe('sk-capsule-key')
     expect(stored.expiresAt).toBeTypeOf('number')
     expect((stored.profile as Record<string, unknown>).apiKeys).toHaveLength(1)
+  })
+})
+
+describe('auth profile refresh', () => {
+  it('余额以 /auth/me 为准；/user/aff 失败不阻塞余额更新', async () => {
+    const { ctx, credentials } = host()
+    credentials.records.set(
+      IMAGE_VIDEO_AUTH_SESSION_KEY,
+      sessionRecord(fakeJwt(Math.floor(Date.now() / 1000) + 3600)),
+    )
+    const fetch = vi.fn(async (url: string) => {
+      if (String(url).endsWith('/api/v1/auth/me')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            id: 7, email: 'tester@example.com', username: 'tester', role: 'user',
+            balance: 88.8, allowed_groups: [],
+          },
+        }))
+      }
+      if (String(url).endsWith('/api/v1/user/aff')) {
+        return new Response(JSON.stringify({ code: 500, message: 'aff unavailable' }), { status: 500 })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const dispatch = createAuthDispatcher(ctx, { fetch })
+
+    const profile = valueOf<AuthProfileValue>(await dispatch('auth/profile', {}))
+    expect(profile.balance).toBe(88.8)
+    const stored = credentials.records.get(IMAGE_VIDEO_AUTH_SESSION_KEY)?.payload as {
+      profile?: { balance?: number }
+    }
+    expect(stored.profile?.balance).toBe(88.8)
+    // 紧随其后的 auth/health 也必须读到新余额，而不是会话里的旧缓存。
+    expect(valueOf<AuthHealthValue>(await dispatch('auth/health', {})).balance).toBe(88.8)
   })
 })

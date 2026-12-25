@@ -112,7 +112,53 @@ export function ConnectDialog({ api, t, onClose }: ConnectDialogProps): ReactNod
     }
   }, [api, t])
 
+  /** 单飞：余额刷新与窗口聚焦/定时器并发时，不重复打上游资料接口。 */
+  const profileRefreshingRef = useRef(false)
+  /** `auth/health` 是会话缓存；余额/Key 状态必须再拉一次 `auth/profile` 才是服务端最新。 */
+  const refreshProfile = useCallback(async (): Promise<void> => {
+    if (profileRefreshingRef.current) return
+    profileRefreshingRef.current = true
+    try {
+      const profile = await api.authProfile()
+      setHealth(current => {
+        // 请求在途时用户已经退出：不要把旧 profile 又写回「已登录」。
+        if (current === undefined || !current.signedIn) return current
+        const next = { ...current }
+        delete next.keyLast4
+        return {
+          ...next,
+          signedIn: true,
+          email: profile.email,
+          username: profile.username,
+          balance: profile.balance,
+          hasKey: profile.hasKey,
+          ...profile.keyLast4 === undefined ? {} : { keyLast4: profile.keyLast4 },
+        }
+      })
+    } catch {
+      // 资料刷新失败不把弹层打回错误态；但登录态可能已失效，用 auth/health 再确认一次。
+      await refresh()
+    } finally {
+      profileRefreshingRef.current = false
+    }
+  }, [api, refresh])
+
   useEffect(() => { void refresh() }, [refresh])
+
+  // 已登录时：打开弹层、窗口重新聚焦、每 30 秒都向服务端同步余额/资料。
+  // 不再依赖「退出再登录」才看到最新余额。
+  const signedIn = health?.signedIn === true
+  useEffect(() => {
+    if (!signedIn) return
+    void refreshProfile()
+    const onFocus = (): void => { void refreshProfile() }
+    window.addEventListener('focus', onFocus)
+    const timer = window.setInterval(() => { void refreshProfile() }, 30_000)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.clearInterval(timer)
+    }
+  }, [signedIn, refreshProfile])
 
   const activeProvider = provider ?? health?.providers[0]?.id
   const activeInfo = health?.providers.find(entry => entry.id === activeProvider)
@@ -320,7 +366,10 @@ export function ConnectDialog({ api, t, onClose }: ConnectDialogProps): ReactNod
               className="iva-tab"
               aria-selected={candidate === tab}
               data-auth-tab={candidate}
-              onClick={() => { setTab(candidate) }}
+              onClick={() => {
+                setTab(candidate)
+                if (candidate === 'account' && health?.signedIn === true) void refreshProfile()
+              }}
             >
               {candidate === 'account' ? t('tabAccount') : t('tabApiKey')}
             </button>

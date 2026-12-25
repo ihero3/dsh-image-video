@@ -9,7 +9,7 @@ describe('Config Schema', () => {
     expect(cfg.defaultVideoDuration).toBe(5)
     expect(cfg.timeoutMs).toBe(60_000)
     expect(cfg.pollIntervalMs).toBe(5_000)
-    expect(cfg.pollTimeoutMs).toBe(600_000)
+    expect(cfg.pollTimeoutMs).toBe(1_800_000)
     expect(cfg.retryTimes).toBe(3)
     expect(cfg.outputsDir).toBe('./outputs')
     expect(cfg.threevideo.apiKey).toBe('')

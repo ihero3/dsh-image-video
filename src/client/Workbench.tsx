@@ -1995,7 +1995,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         setNotice({ text: t('generateCancelled'), tone: 'info' })
         continue
       }
-      setNotice({ text: `${t('generateFailed')}：${row.error ?? ''}`, tone: 'error' })
+      const error = row.error ?? ''
+      // 任务已在服务商后台创建，只是本次等待没拿到结果：用「获取结果失败」而不是
+      // 「生成失败」，并完整展示带任务号的错误，避免用户误以为可以立刻重提。
+      const retrievalFailed = /获取生成结果超时|轮询超时|任务状态连续失败/.test(error)
+      setNotice({
+        text: `${t(retrievalFailed ? 'generateRetrievalFailed' : 'generateFailed')}：${error}`,
+        tone: 'error',
+      })
     }
   }, [generateJobs, tasks, activeId])
 
@@ -4437,7 +4444,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 双向一致性（`T6-4`）口径不变：宿主→客户端没有通用推送通道，靠这条线把 Agent
   // （工具）那边的改动带进来；本地正在编辑的文档（画布/时间轴 dirty/saving）不在这条
   // 线上，不会被轮询数据覆盖。
-  const pollingActive = runningRun || renderRunning
+  const pollingActive = runningRun || renderRunning || hasGeneratingJob
     || tasks.some(task => task.status === 'running' || task.status === 'queued')
   const modeRef = useRef(mode)
   modeRef.current = mode

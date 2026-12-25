@@ -274,7 +274,7 @@
 | # | 事实 | 现状（以代码为准） | 影响 |
 |---|---|---|---|
 | 1 | 视频时长上限 | schema/运行时是 **1–30 秒**（`config.ts` `max(30)`、`generate-video.ts` 的 `MAX_VIDEO_DURATION=30`）；README 与多处注释仍写"1–10" | 工作台参数面板必须按 1–30，且不得把上限写死在 UI |
-| 2 | `pollTimeoutMs` | 实际默认 **600000**（10 分钟）；README 写 300000 | 任务面板的超时文案/重试策略按实际值 |
+| 2 | `pollTimeoutMs` | 实际默认 **1800000**（30 分钟，2026-12-25 从 600000 提高）；README/示例与源码一致 | 任务面板的超时文案/重试策略按实际值 |
 | 3 | 参考视频上限 | 客户端把本地参考视频压到 **≤15 秒 / ≤6MB**（`media.ts` `REFERENCE_VIDEO_MAX_BYTES`）；README 的"100MB / 5 段 / 总 15 秒"没有实现 | 时间轴的"参考视频"入口必须按 6MB 硬上限给出可操作提示 |
 | 4 | 视频多服务商回退 | 候选被写死 `threevideo`（`runtime-defaults.ts`），wanx/seedance/minimax 的 `submitVideo` **不可达** | 不要把"多服务商回退"写成既有能力；工作流只在 threevideo 上承诺 |
 | 5 | 异步图片服务商 | `image-preflight.ts` 的报错文案称 threevideo 是"唯一实现异步图片网关的服务商"，而 minimax 适配器也声明了 `imageAsync`（作者自述未实测） | 文案与能力表需收敛，不许据此承诺 minimax 异步 |

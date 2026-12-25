@@ -141,7 +141,7 @@ dsh plugin --profile <profile> add github:ihero3/dsh-image-video
     defaultVideoDuration: 5
     timeoutMs: 60000
     pollIntervalMs: 5000
-    pollTimeoutMs: 600000
+    pollTimeoutMs: 1800000
     retryTimes: 3
     outputsDir: './outputs'
     imageTransport: auto              # auto | async（强制） | sync（强制同步）
@@ -392,7 +392,7 @@ dsh-image-video/
 | `defaultVideoDuration` | `number` | `5` | 默认视频时长（秒），范围 1–30（上限由上游模型校验） |
 | `timeoutMs` | `number` | `60000` | 单次 HTTP 请求超时（毫秒） |
 | `pollIntervalMs` | `number` | `5000` | 视频任务轮询间隔（毫秒） |
-| `pollTimeoutMs` | `number` | `600000` | 视频任务整体超时（毫秒），超时中止轮询 |
+| `pollTimeoutMs` | `number` | `1800000` | 视频任务整体轮询超时（毫秒，默认 30 分钟）；超时只停止等待、不重新提交，并提示任务号 |
 | `retryTimes` | `number` | `3` | 可重试错误的最大重试次数（鉴权/配额错误不重试） |
 | `outputsDir` | `string` | `'./outputs'` | 生成媒体落地目录（相对路径基于进程 cwd） |
 | `imageTransport` | `'auto' \| 'async' \| 'sync'` | `'auto'` | 图片传输；auto 优先异步，异步端点未启用时降级同步 |

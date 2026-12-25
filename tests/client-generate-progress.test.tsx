@@ -2,9 +2,9 @@
 /**
  * `F3` 生成进度（Track B / B-2）：调 `tasks/running` 拿 `startedAt` → 已用时 + 进度条。
  *
- * 服务商不给百分比，所以口径是"生成中 · 12s" + 不定进度条；图片（同步）与
- * 视频（非阻塞轮询）两条路都显示。测试里推进时间（真实时钟 + 假 api 的
- * startedAt），断言文案跟着变。
+ * 服务商不给百分比，所以口径是"后台生成中，获取结果中 · 12s" + 不定进度条；
+ * 图片（同步）与视频（非阻塞轮询）两条路都显示。测试里推进时间（真实时钟 + 假
+ * api 的 startedAt），断言文案跟着变；超时错误带任务号并显示「获取结果失败」。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -69,10 +69,12 @@ describe('F3 generation progress (B-2)', () => {
     await typePrompt()
     fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))
 
-    // 进度条 + "生成中 · 5s"（取 tasks/running 的 startedAt，不是本地点击时间）
+    // 进度条 + "后台生成中，获取结果中 · 5s"（取 tasks/running 的 startedAt，不是本地点击时间）
     const progress = await screen.findByRole('progressbar', { name: en.generateProgress })
     expect(progress).toBeTruthy()
-    await waitFor(() => { expect(screen.getByText('Generating · 5s')).toBeTruthy() })
+    await waitFor(() => {
+      expect(screen.getByText(en.generateElapsed.replace('{sec}', '5'))).toBeTruthy()
+    })
 
     // 时间前进：假 api 的 startedAt 大幅前挪（60s）→ 只有消费宿主数据才可能显示这么大
     host.runningGenerations[0] = {
@@ -80,7 +82,7 @@ describe('F3 generation progress (B-2)', () => {
     }
     await waitFor(() => {
       const text = document.querySelector('.iv-chip--run')?.textContent ?? ''
-      const seconds = /Generating · (\d+)s/.exec(text)?.[1]
+      const seconds = new RegExp(en.generateElapsed.replace('{sec}', '(\\d+)')).exec(text)?.[1]
       expect(Number(seconds)).toBeGreaterThanOrEqual(58)
     }, { timeout: 12_000 })
   })
@@ -99,13 +101,42 @@ describe('F3 generation progress (B-2)', () => {
     fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
 
     // 宿主直接返回产物（没有 pending/taskId）：用本地点击时间起步，秒表每秒推一次
-    await waitFor(() => { expect(screen.getByText('Generating · 0s')).toBeTruthy() })
-    await waitFor(() => { expect(screen.getByText('Generating · 1s')).toBeTruthy() }, { timeout: 3000 })
+    await waitFor(() => {
+      expect(screen.getByText(en.generateElapsed.replace('{sec}', '0'))).toBeTruthy()
+    })
+    await waitFor(() => {
+      expect(screen.getByText(en.generateElapsed.replace('{sec}', '1'))).toBeTruthy()
+    }, { timeout: 3000 })
 
     release()
     // 生成结束：进度条与秒表一起撤下
     await waitFor(() => { expect(screen.queryByRole('progressbar', { name: en.generateProgress })).toBeNull() })
     expect(noticeText()).toContain(en.generateDone)
+  })
+
+  it('shows 获取结果失败 with the provider task id when the host stops waiting', async () => {
+    const { host, view } = renderQuick()
+    await openCreateTab(view, 'video')
+    host.runningGenerations.push({
+      id: 'tsk-run-failed', kind: 'video', startedAt: new Date().toISOString(),
+    })
+    const spy = pendingVideoSpy(host, 'tsk-run-failed')
+    ;(host.api as unknown as { generateMedia: typeof spy }).generateMedia = spy
+    await typePrompt()
+    fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))
+    await screen.findByRole('progressbar', { name: en.generateProgress })
+
+    host.tasks[0] = {
+      ...host.tasks[0]!,
+      status: 'failed',
+      error: '获取生成结果超时（30 分钟）：任务号 vid_a08ec7f70f0fed4030030f4b94008cec 仍在服务商后台，'
+        + '本次只停止等待，不重新提交；请稍后到服务商后台按该任务号查看',
+    }
+    await waitFor(() => {
+      expect(noticeText()).toContain(en.generateRetrievalFailed)
+    }, { timeout: 8000 })
+    expect(noticeText()).toContain('vid_a08ec7f70f0fed4030030f4b94008cec')
+    expect(view.container.querySelector('[data-generate-progress]')).toBeNull()
   })
 
   it('asks the host for the running snapshot while generating', async () => {
