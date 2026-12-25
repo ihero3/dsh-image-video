@@ -164,34 +164,107 @@ describe('模型能力卡', () => {
       .toEqual([...textIds, 'deepseek-flash', 'deepseek-v4-pro'])
   })
 
-  it('网关文本模型并入下拉：不同供应商同名模型都保留，同供应商内去重，排除生成模型', async () => {
+  it('网关文本模型并入下拉（仅注入网关凭证时），provider 标 threevideo 走 /chat/completions', async () => {
     const llm = {
       listProviders: () => [{ id: 'deepseek-account', name: 'DeepSeek Account' }],
       listModels: async (provider: string) => [
         { provider, id: 'DeepSeek-V4.1-Flash', name: 'DeepSeek-V4.1-Flash' },
       ],
     }
-    const { call } = await harness(llm, {
-      // 网关目录：含与宿主同名的模型（不同供应商应保留）、网关独有模型、以及图片/视频生成模型
-      probeModels: async () => ({
-        attemptedAt: '2026-12-24T00:00:00.000Z', ok: true,
-        ids: ['deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4.1-flash-1017', 'happywan', 'qwen-image-3.0'],
-      }),
+    const probeModels = async () => ({
+      attemptedAt: '2026-12-24T00:00:00.000Z', ok: true,
+      ids: ['deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4.1-flash-1017', 'happywan', 'qwen-image-3.0'],
     })
-    const result = await call('llm/models', {}, new AbortController().signal, {} as never)
+    const gateway = {
+      gatewayProvider: 'threevideo',
+      gatewayText: async () => ({ baseURL: 'https://www.threevideo.com/v1', apiKey: 'test' }),
+    }
+    // 注入网关凭证 → 并入 3 个文本模型，生成模型不进
+    const withGateway = await harness(llm, { ...gateway, probeModels })
+    const result = await withGateway.call('llm/models', {}, new AbortController().signal, {} as never)
     expect(result.ok).toBe(true)
     const models = (result.value as { models: readonly { provider: string; providerName: string; id: string }[] }).models
-    // 宿主 1 项 + 网关 3 项；deepseek-v4.1-flash 与宿主 DeepSeek-V4.1-Flash 同名但供应商不同，都保留；
-    // 生成模型不进
     expect(models.map(model => model.id)).toEqual([
       'DeepSeek-V4.1-Flash', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4.1-flash-1017',
     ])
-    // 网关项 provider / providerName 都用 deps.provider(threevideo)，与宿主供应商区分
     for (const model of models.slice(1)) {
       expect(model.provider).toBe('threevideo')
       expect(model.providerName).toBe('threevideo')
     }
-    expect(models[0].provider).toBe('deepseek-account')
+    // 未注入网关凭证 → 只列宿主真实 provider，不出现幽灵项
+    const withoutGateway = await harness(llm, { probeModels })
+    const plain = await withoutGateway.call('llm/models', {}, new AbortController().signal, {} as never)
+    expect((plain.value as { models: readonly { id: string }[] }).models.map(model => model.id))
+      .toEqual(['DeepSeek-V4.1-Flash'])
+  })
+
+  it('选中网关文本模型时 entities/extract 走网关 /chat/completions，不调宿主 llm.prepareCall', async () => {
+    const seen: Array<{ url: string, body: unknown }> = []
+    const llm = {
+      listProviders: () => [],
+      prepareCall: () => { throw new Error('不该调用宿主 llm.prepareCall') },
+    }
+    // 用本地假网关响应，验证请求打到 /chat/completions 且不带宿主适配器
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string }).url ?? '')
+      seen.push({ url, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) })
+      return new Response(JSON.stringify({ choices: [{ message: { content: '[{"name":"推镜","note":"镜头前移"}]' } }] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    try {
+      const { call } = await harness(llm, {
+        gatewayProvider: 'threevideo',
+        gatewayText: async () => ({ baseURL: 'https://www.threevideo.com/v1', apiKey: 'test' }),
+      })
+      const result = await call('entities/extract', {
+        script: '一个推镜镜头，主角缓缓走近', category: 'motion',
+        provider: 'threevideo', model: 'deepseek-v4.1-flash-1017',
+      }, new AbortController().signal, {} as never)
+      expect(result.ok).toBe(true)
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen[0]!.url).toContain('/chat/completions')
+      expect((seen[0]!.body as { model: string; reasoning_effort: string }).model).toBe('deepseek-v4.1-flash-1017')
+      // 推理模型默认 reasoning 会吃满 max_tokens 导致 content 为空，必须关闭推理
+      expect((seen[0]!.body as { reasoning_effort: string }).reasoning_effort).toBe('none')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('生成剧本分集 episodes/outline 选 threevideo 模型时走网关 /chat/completions', async () => {
+    const seen: Array<{ url: string, body: unknown }> = []
+    const llm = {
+      listProviders: () => [],
+      prepareCall: () => { throw new Error('不该调用宿主 llm.prepareCall') },
+    }
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string }).url ?? '')
+      seen.push({ url, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) })
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"episodes":[{"title":"第一集","card":{"logline":"开端"}},{"title":"第二集","card":{"logline":"发展"}}]}' } }] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    try {
+      const { call } = await harness(llm, {
+        gatewayProvider: 'threevideo',
+        gatewayText: async () => ({ baseURL: 'https://www.threevideo.com/v1', apiKey: 'test' }),
+      })
+      const result = await call('episodes/outline', {
+        projectId: 'prj-1',
+        script: '第一集 开端\n第二集 发展',
+        provider: 'threevideo', model: 'deepseek-v4.1-flash-1214',
+      }, new AbortController().signal, {} as never)
+      expect(result.ok).toBe(true)
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen[0]!.url).toContain('/chat/completions')
+      expect((seen[0]!.body as { model: string }).model).toBe('deepseek-v4.1-flash-1214')
+      expect((seen[0]!.body as { reasoning_effort: string }).reasoning_effort).toBe('none')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('文本模型目录只给可用模型：拉取失败的服务商不入列表，但如实报告失败原因', async () => {

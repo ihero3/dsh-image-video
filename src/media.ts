@@ -7,7 +7,7 @@
 
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -15,6 +15,7 @@ import sharp from 'sharp'
 import type { ImageAttachmentRef, ImageMediaType, AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import { downloadMedia } from './http-client.ts'
+import { probeFfmpeg } from './media/ffmpeg.ts'
 import type { HttpOpts } from './providers/types.ts'
 
 /** 媒体保存结果。 */
@@ -241,33 +242,75 @@ export function videoMimeFromPath(path: string): string {
   }
 }
 
+/** 额外 ffmpeg 候选：Python imageio-ffmpeg 等常见自带二进制（不在 PATH、也不在默认候选里）。 */
+function extraFfmpegCandidates(): readonly string[] {
+  const home = homedir().replace(/\\/g, '/')
+  const roots = [
+    `${home}/.workbuddy/binaries/python/envs/default/Lib/site-packages/imageio_ffmpeg/binaries`,
+    `${home}/AppData/Local/Programs/Python/Python311/Lib/site-packages/imageio_ffmpeg/binaries`,
+    `${home}/AppData/Local/Programs/Python/Python313/Lib/site-packages/imageio_ffmpeg/binaries`,
+  ]
+  return process.platform === 'win32'
+    ? roots.flatMap(root => [
+      `${root}/ffmpeg-win-x86_64-v7.1.exe`,
+      `${root}/ffmpeg-win-x86_64-v7.0.exe`,
+    ])
+    : []
+}
+
+/** 参考视频压缩档位：常规与超限后的激进档。 */
+interface ReferenceVideoCompressProfile {
+  readonly maxSeconds: number
+  readonly longEdge: number
+  readonly crf: number
+  readonly audio: boolean
+}
+const COMPRESS_PROFILES: readonly ReferenceVideoCompressProfile[] = [
+  { maxSeconds: REFERENCE_VIDEO_MAX_SECONDS, longEdge: REFERENCE_VIDEO_LONG_EDGE, crf: 32, audio: true },
+  { maxSeconds: 10, longEdge: 960, crf: 36, audio: false },
+]
+
 /**
- * 参考视频 ffmpeg 转码：裁到 {@link REFERENCE_VIDEO_MAX_SECONDS} 秒内、长边压到
- * {@link REFERENCE_VIDEO_LONG_EDGE}、CRF 32。ffmpeg 缺失或执行失败返回原字节，
- * 由上游体积上限兜底拒绝（不静默提交巨型请求体）。
+ * 参考视频 ffmpeg 转码：先按常规档裁到 {@link REFERENCE_VIDEO_MAX_SECONDS} 秒内、
+ * 长边压到 {@link REFERENCE_VIDEO_LONG_EDGE}、CRF 32；仍超限时按激进档再压一轮。
+ * ffmpeg 路径走统一的 {@link probeFfmpeg}（含 DSH_FFMPEG_PATH、PATH、常见安装位置与
+ * Python 自带副本），不硬编码 `ffmpeg`。缺失或执行失败返回原字节，由上游体积上限兜底拒绝。
  */
 async function compressReferenceVideo(bytes: Buffer, sourcePath: string): Promise<Buffer> {
+  const probe = await probeFfmpeg({ candidates: extraFfmpegCandidates() })
+  if (!probe.available || probe.path === undefined) return bytes
+  const ffmpeg = probe.path
   const dir = tmpdir()
   const inPath = join(dir, `dsh-refvid-${randomBytes(6).toString('hex')}${extname(sourcePath) || '.mp4'}`)
-  const outPath = join(dir, `dsh-refvid-${randomBytes(6).toString('hex')}.mp4`)
   try {
     await writeFile(inPath, bytes)
-    await execFileAsync('ffmpeg', [
-      '-y', '-v', 'error', '-i', inPath,
-      '-t', String(REFERENCE_VIDEO_MAX_SECONDS),
-      '-vf', `scale='min(${REFERENCE_VIDEO_LONG_EDGE},iw)':-2`,
-      '-c:v', 'libx264', '-crf', '32', '-preset', 'veryfast',
-      '-c:a', 'aac', '-b:a', '96k',
-      outPath,
-    ])
-    const out = await readFile(outPath)
-    return out.byteLength > 0 ? out : bytes
+    let last = bytes
+    for (const profile of COMPRESS_PROFILES) {
+      const outPath = join(dir, `dsh-refvid-${randomBytes(6).toString('hex')}.mp4`)
+      try {
+        const args = [
+          '-y', '-v', 'error', '-i', inPath,
+          '-t', String(profile.maxSeconds),
+          '-vf', `scale='min(${profile.longEdge},iw)':-2`,
+          '-c:v', 'libx264', '-crf', String(profile.crf), '-preset', 'veryfast',
+          ...profile.audio ? ['-c:a', 'aac', '-b:a', '96k'] : ['-an'],
+          outPath,
+        ]
+        await execFileAsync(ffmpeg, args)
+        const out = await readFile(outPath)
+        if (out.byteLength > 0) last = out
+        if (last.byteLength <= REFERENCE_VIDEO_MAX_BYTES) break
+      } catch {
+        // 单档转码失败：保留已有结果，尝试下一档或交由体积上限判定
+      } finally {
+        await unlink(outPath).catch(() => {})
+      }
+    }
+    return last
   } catch {
-    // ffmpeg 缺失或转码失败：保留原字节，交由体积上限判定
     return bytes
   } finally {
     await unlink(inPath).catch(() => {})
-    await unlink(outPath).catch(() => {})
   }
 }
 
