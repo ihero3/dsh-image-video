@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>三视 AI 制片厂 · 宣传片</title>
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Sanshi Serif";
+        src: url("assets/fonts/noto-serif-sc-600.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Sanshi Serif";
+        src: url("assets/fonts/noto-serif-sc-700.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: block;
+      }
+      :root {
+        --ground: #050912;
+        --ink: #f2f6ff;
+        --muted: #a9b8d0;
+        --dim: #7b8ba6;
+        --blue: #6fa8ff;
+        --blue-strong: #2f6fed;
+        --teal: #46d7c4;
+        --gold: #e8b56a;
+        --panel: #0a1527;
+        --font-display: "Sanshi Serif", "Songti SC", "STSong", serif;
+        --font-sans: "PingFang SC", "Hiragino Sans GB", "Heiti SC", sans-serif;
+        --font-mono: "SF Mono", Menlo, monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: #02050a;
+      }
+      body {
+        font-family: var(--font-sans);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: geometricPrecision;
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      .clip {
+        position: absolute;
+        inset: 0;
+      }
+      .scene {
+        z-index: 2;
+        overflow: hidden;
+      }
+      /* ---------- shared film-strip ground ---------- */
+      #bg {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        background: #03070e;
+      }
+      #bg-img {
+        position: absolute;
+        inset: -2%;
+        background: url("assets/bg-filmstrip.jpg") 71% 43% / cover no-repeat;
+        opacity: 0.55;
+        transform-origin: 60% 55%;
+      }
+      .bg-glow {
+        position: absolute;
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      .bg-glow-a {
+        width: 1100px;
+        height: 1100px;
+        left: -420px;
+        top: 40px;
+        background: radial-gradient(circle at center, rgba(47, 111, 237, 0.3), rgba(47, 111, 237, 0) 64%);
+      }
+      .bg-glow-b {
+        width: 1000px;
+        height: 1000px;
+        right: -380px;
+        bottom: -120px;
+        background: radial-gradient(circle at center, rgba(70, 215, 196, 0.17), rgba(70, 215, 196, 0) 66%);
+      }
+      #bg-vignette {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(120% 76% at 50% 40%, rgba(4, 8, 16, 0) 34%, rgba(3, 6, 12, 0.78) 100%),
+          linear-gradient(180deg, rgba(3, 6, 12, 0.42) 0%, rgba(3, 6, 12, 0) 25%, rgba(3, 6, 12, 0) 70%, rgba(3, 6, 12, 0.8) 100%);
+      }
+      /* ---------- brand bug ---------- */
+      #brand-bug {
+        position: absolute;
+        left: 44px;
+        top: 46px;
+        z-index: 9;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 7px 18px 7px 9px;
+        border: 1px solid rgba(111, 168, 255, 0.2);
+        border-radius: 999px;
+        background: rgba(5, 10, 20, 0.62);
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.32);
+        opacity: 0;
+        pointer-events: none;
+      }
+      #brand-bug img {
+        display: block;
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+      }
+      #brand-bug .bug-name {
+        font-size: 20px;
+        letter-spacing: 0.08em;
+        color: rgba(242, 246, 255, 0.94);
+      }
+      /* ---------- shared type ---------- */
+      .scene-inner {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        font-size: 27px;
+        line-height: 1;
+        letter-spacing: 0.22em;
+        font-weight: 500;
+        color: #91b9ff;
+        opacity: 0;
+      }
+      .eyebrow .num {
+        font-family: var(--font-mono);
+        font-size: 19px;
+        letter-spacing: 0.1em;
+        color: var(--teal);
+      }
+      .eyebrow .ew-line {
+        display: block;
+        width: 44px;
+        height: 1px;
+        background: linear-gradient(90deg, rgba(111, 168, 255, 0.12), rgba(111, 168, 255, 0.92));
+      }
+      .eyebrow.left {
+        justify-content: flex-start;
+      }
+      .headline {
+        font-family: var(--font-display);
+        font-weight: 700;
+        color: var(--ink);
+        letter-spacing: -0.01em;
+        text-shadow: 0 12px 70px rgba(0, 0, 0, 0.55);
+      }
+      .hl-line {
+        display: block;
+        opacity: 0;
+      }
+      .ai {
+        color: var(--blue);
+      }
+      .subline {
+        font-size: 30px;
+        line-height: 1.5;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+        opacity: 0;
+      }
+      /* ---------- scene A ---------- */
+      .scene-scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        background: radial-gradient(74% 52% at 50% 50%, rgba(5, 9, 18, 0.06) 0%, rgba(5, 9, 18, 0.48) 66%, rgba(5, 9, 18, 0.9) 100%);
+      }
+      .a-inner {
+        padding: 148px 60px 292px;
+      }
+      #a-eyebrow {
+        margin-bottom: 28px;
+      }
+      .a-headline {
+        font-size: 104px;
+        line-height: 1.13;
+        margin-bottom: 46px;
+      }
+      .prompt-card {
+        position: relative;
+        width: 960px;
+        height: 820px;
+        padding: 48px 56px 42px;
+        display: flex;
+        flex-direction: column;
+        text-align: left;
+        overflow: hidden;
+        border: 1px solid rgba(111, 168, 255, 0.28);
+        border-radius: 32px;
+        background: linear-gradient(180deg, rgba(18, 30, 54, 0.94) 0%, rgba(8, 15, 28, 0.97) 100%);
+        box-shadow:
+          0 60px 160px rgba(0, 0, 0, 0.55),
+          0 0 120px rgba(47, 111, 237, 0.14),
+          inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        opacity: 0;
+      }
+      .prompt-card::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(132deg, rgba(111, 168, 255, 0.14) 0%, rgba(111, 168, 255, 0) 36%);
+        pointer-events: none;
+      }
+      .prompt-head {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .prompt-head .label {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 26px;
+        letter-spacing: 0.14em;
+        color: #bcd0ef;
+      }
+      .prompt-head .spark {
+        color: var(--blue);
+        font-size: 30px;
+        line-height: 1;
+      }
+      .prompt-head .hint {
+        font-family: var(--font-mono);
+        font-size: 19px;
+        letter-spacing: 0.02em;
+        color: #7c8eaa;
+      }
+      .prompt-text {
+        position: relative;
+        flex: none;
+        margin: auto 0;
+        width: 100%;
+        min-height: 170px;
+        font-size: 54px;
+        line-height: 1.55;
+        letter-spacing: 0.01em;
+        font-weight: 400;
+        color: #f4f8ff;
+        text-align: left;
+      }
+      .prompt-text .ch {
+        opacity: 0;
+      }
+      .prompt-bottom {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .prompt-chips {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        opacity: 0;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        height: 48px;
+        padding: 0 20px;
+        border: 1px solid rgba(111, 168, 255, 0.22);
+        border-radius: 999px;
+        background: rgba(9, 20, 38, 0.72);
+        font-size: 21px;
+        letter-spacing: 0.05em;
+        color: #b9cdea;
+        white-space: nowrap;
+      }
+      .prompt-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        height: 62px;
+        padding: 0 30px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #7fb6ff 0%, #46d7c4 100%);
+        color: #051021;
+        font-size: 27px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        box-shadow: 0 18px 60px rgba(63, 150, 255, 0.36);
+        opacity: 0;
+        white-space: nowrap;
+      }
+      .prompt-cta .arrow {
+        font-size: 28px;
+        line-height: 1;
+        transform: translateY(-1px);
+      }
+      /* ---------- feature screens ---------- */
+      .b-inner {
+        padding: 128px 40px 96px;
+      }
+      .c-inner {
+        padding: 128px 40px 96px;
+      }
+      #scene-b .eyebrow,
+      #scene-c1 .eyebrow,
+      #scene-c2 .eyebrow {
+        margin-bottom: 26px;
+      }
+      .b-headline {
+        line-height: 1.02;
+        margin-bottom: 24px;
+      }
+      .b-hl-small {
+        font-size: 74px;
+        line-height: 1;
+        letter-spacing: 0.16em;
+        font-weight: 600;
+        color: #c3d2e9;
+        margin-bottom: 8px;
+      }
+      .b-hl-big {
+        font-size: 158px;
+        line-height: 1.02;
+        letter-spacing: -0.025em;
+      }
+      #b-sub {
+        margin-bottom: 34px;
+      }
+      .ui-card {
+        position: relative;
+        width: 1000px;
+        overflow: hidden;
+        border-radius: 26px;
+        background: #0b1424;
+        box-shadow:
+          0 0 0 1px rgba(111, 168, 255, 0.18),
+          0 54px 140px rgba(0, 0, 0, 0.58),
+          0 0 110px rgba(47, 111, 237, 0.13);
+        opacity: 0;
+      }
+      .ui-card img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #b-card {
+        height: 848px;
+      }
+      #c1-card {
+        height: 728px;
+      }
+      #c2-card {
+        height: 529px;
+      }
+      .ui-fade {
+        position: absolute;
+        inset: auto 0 0 0;
+        height: 40%;
+        background: linear-gradient(180deg, rgba(5, 9, 18, 0) 0%, rgba(5, 9, 18, 0.9) 84%, #050912 100%);
+        pointer-events: none;
+      }
+      .b-footer {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin-top: 34px;
+        font-size: 23px;
+        letter-spacing: 0.18em;
+        color: #7f93b3;
+        opacity: 0;
+      }
+      .b-footer::before,
+      .b-footer::after {
+        content: "";
+        display: block;
+        width: 64px;
+        height: 1px;
+        background: rgba(111, 168, 255, 0.24);
+      }
+      .c-headline {
+        font-size: 100px;
+        line-height: 1.14;
+        margin-bottom: 20px;
+      }
+      #c1-sub,
+      #c2-sub {
+        margin-bottom: 34px;
+      }
+      .tag-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        margin-top: 34px;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 22px;
+        border: 1px solid rgba(111, 168, 255, 0.22);
+        border-radius: 999px;
+        background: rgba(6, 14, 28, 0.64);
+        font-size: 22px;
+        letter-spacing: 0.06em;
+        color: #b9cdea;
+        white-space: nowrap;
+        opacity: 0;
+      }
+      .tag b {
+        color: var(--ink);
+        font-weight: 600;
+        font-family: var(--font-mono);
+        letter-spacing: 0.04em;
+      }
+      .tag i {
+        display: block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--blue);
+        box-shadow: 0 0 14px rgba(111, 168, 255, 0.9);
+      }
+      .tag.v i {
+        background: var(--teal);
+        box-shadow: 0 0 14px rgba(70, 215, 196, 0.9);
+      }
+      .tag.s i {
+        background: var(--gold);
+        box-shadow: 0 0 14px rgba(232, 181, 106, 0.9);
+      }
+      /* ---------- film scene ---------- */
+      #demo-video {
+        z-index: 1;
+        width: 1080px;
+        height: 1920px;
+        object-fit: cover;
+        display: block;
+      }
+      .d-scrim {
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(180deg, rgba(2, 5, 10, 0.84) 0%, rgba(2, 5, 10, 0.12) 26%, rgba(2, 5, 10, 0) 54%, rgba(2, 5, 10, 0.84) 100%),
+          radial-gradient(110% 76% at 50% 46%, rgba(2, 5, 10, 0) 45%, rgba(2, 5, 10, 0.46) 100%);
+      }
+      .d-inner {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        padding: 150px 60px 158px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        text-align: left;
+      }
+      .d-top {
+        opacity: 0;
+      }
+      #scene-d .eyebrow {
+        opacity: 1;
+      }
+      .d-title {
+        margin-top: 18px;
+        font-family: var(--font-display);
+        font-size: 56px;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: 0.04em;
+        color: #ffffff;
+        text-shadow: 0 10px 50px rgba(0, 0, 0, 0.7);
+      }
+      .d-rule {
+        width: 84px;
+        height: 2px;
+        margin-bottom: 28px;
+        background: var(--gold);
+        transform-origin: left center;
+      }
+      .d-quote {
+        max-width: 960px;
+        font-family: var(--font-display);
+        font-size: 52px;
+        font-weight: 600;
+        line-height: 1.5;
+        letter-spacing: 0.02em;
+        color: #f7faff;
+        text-shadow: 0 12px 56px rgba(0, 0, 0, 0.85);
+        opacity: 0;
+      }
+      .d-meta {
+        margin-top: 28px;
+        font-size: 21px;
+        letter-spacing: 0.16em;
+        color: rgba(255, 255, 255, 0.6);
+        opacity: 0;
+      }
+      /* ---------- end card ---------- */
+      .e-veil {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        background: radial-gradient(62% 48% at 50% 44%, rgba(4, 8, 16, 0.08), rgba(3, 6, 12, 0.78) 100%);
+      }
+      .e-halo {
+        position: absolute;
+        left: 50%;
+        top: 40%;
+        z-index: 0;
+        width: 960px;
+        height: 960px;
+        margin-left: -480px;
+        margin-top: -480px;
+        background: radial-gradient(circle at center, rgba(47, 111, 237, 0.26), rgba(47, 111, 237, 0) 64%);
+      }
+      .e-inner {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        padding: 138px 60px 196px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .e-top {
+        opacity: 0;
+      }
+      .e-logo {
+        display: block;
+        width: 196px;
+        height: 196px;
+        margin-top: 54px;
+        border-radius: 24%;
+        filter: drop-shadow(0 30px 80px rgba(47, 111, 237, 0.42));
+        opacity: 0;
+      }
+      .e-name {
+        margin-top: 38px;
+        font-family: var(--font-display);
+        font-size: 124px;
+        font-weight: 700;
+        line-height: 1.1;
+        letter-spacing: 0.02em;
+        color: #ffffff;
+        text-shadow: 0 16px 70px rgba(0, 0, 0, 0.55);
+        opacity: 0;
+        white-space: nowrap;
+      }
+      .e-en {
+        margin-top: 24px;
+        padding-left: 0.36em;
+        font-family: var(--font-mono);
+        font-size: 24px;
+        letter-spacing: 0.36em;
+        color: #90a5c6;
+        opacity: 0;
+      }
+      .e-rule {
+        width: 240px;
+        height: 1px;
+        margin: 44px 0 34px;
+        background: linear-gradient(90deg, rgba(232, 181, 106, 0), var(--gold), rgba(232, 181, 106, 0));
+        transform-origin: center;
+      }
+      .e-tagline {
+        font-size: 38px;
+        line-height: 1.55;
+        letter-spacing: 0.04em;
+        color: #ebf2ff;
+        opacity: 0;
+      }
+      .e-cta {
+        margin-top: 46px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 70px;
+        padding: 0 42px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #7fb6ff 0%, #46d7c4 100%);
+        color: #051021;
+        font-size: 30px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        box-shadow: 0 22px 70px rgba(63, 150, 255, 0.34);
+        opacity: 0;
+        white-space: nowrap;
+      }
+      .e-footer {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 96px;
+        z-index: 1;
+        text-align: center;
+        font-family: var(--font-mono);
+        font-size: 20px;
+        letter-spacing: 0.18em;
+        color: #7689a6;
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="sanshi-promo"
+      data-start="0"
+      data-duration="19"
+      data-width="1080"
+      data-height="1920"
+    >
+      <!-- shared ground -->
+      <div id="bg" aria-hidden="true" data-layout-allow-overflow>
+        <div id="bg-img" data-layout-allow-overflow></div>
+        <div class="bg-glow bg-glow-a" data-layout-allow-overflow></div>
+        <div class="bg-glow bg-glow-b" data-layout-allow-overflow></div>
+        <div id="bg-vignette"></div>
+      </div>
+
+      <!-- brand bug -->
+      <div id="brand-bug">
+        <img src="assets/logo.svg" alt="" />
+        <span class="bug-name">三视 AI 制片厂</span>
+      </div>
+
+      <!-- scene 01: one sentence -->
+      <section id="scene-a" class="clip scene" data-start="0" data-duration="2.9" data-track-index="1">
+        <div class="scene-scrim"></div>
+        <div class="scene-inner a-inner">
+          <div id="a-eyebrow" class="eyebrow">
+            <span class="num">01</span>
+            <span class="ew-line"></span>
+            <span>一句灵感</span>
+          </div>
+          <h1 class="headline a-headline">
+            <span class="hl-line a-hl">把一句话，</span>
+            <span class="hl-line a-hl">变成一部片</span>
+          </h1>
+          <div class="prompt-card" id="a-card">
+            <div class="prompt-head">
+              <div class="label"><span class="spark">✦</span><span>提示词</span></div>
+              <div class="hint">Ctrl / ⌘ + Enter</div>
+            </div>
+            <p class="prompt-text" id="prompt-text">雨夜霓虹街头，她撑黑伞回头，35mm 电影感</p>
+            <div class="prompt-bottom">
+              <div class="prompt-chips">
+                <span class="chip">图生视频</span>
+                <span class="chip">9:16</span>
+                <span class="chip">5s</span>
+              </div>
+              <div class="prompt-cta">生成视频 <span class="arrow">→</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- scene 02: the studio -->
+      <section id="scene-b" class="clip scene" data-start="2.9" data-duration="4.2" data-track-index="1">
+        <div class="scene-inner b-inner">
+          <div id="b-eyebrow" class="eyebrow">
+            <span class="num">02</span>
+            <span class="ew-line"></span>
+            <span>一座制片厂</span>
+          </div>
+          <h1 class="headline b-headline">
+            <span class="hl-line b-hl b-hl-small">一座</span>
+            <span class="hl-line b-hl b-hl-big"><span class="ai">AI</span> 制片厂</span>
+          </h1>
+          <div class="subline" id="b-sub">剧本 · 分镜 · 生成 · 配音 · 剪辑</div>
+          <div class="ui-card" id="b-card">
+            <img src="assets/ui-workbench-clean.jpg" alt="三视 AI 制片厂工作台：快速创作界面" />
+            <div class="ui-fade"></div>
+          </div>
+          <div class="b-footer" id="b-footer">AI 原生影视创作工作台</div>
+        </div>
+      </section>
+
+      <!-- scene 03: script and storyboard -->
+      <section id="scene-c1" class="clip scene" data-start="7.1" data-duration="2.2" data-track-index="1">
+        <div class="scene-inner c-inner">
+          <div id="c1-eyebrow" class="eyebrow">
+            <span class="num">03</span>
+            <span class="ew-line"></span>
+            <span>剧本 · 分镜</span>
+          </div>
+          <h2 class="headline c-headline">
+            <span class="hl-line c-hl">一句话，</span>
+            <span class="hl-line c-hl">拆成一部戏</span>
+          </h2>
+          <div class="subline" id="c1-sub">一镜一提示词，逐镜修改与重生成</div>
+          <div class="ui-card" id="c1-card">
+            <img src="assets/ui-script.jpg" alt="三视 AI 制片厂的剧本生成与分镜界面" />
+          </div>
+          <div class="tag-row">
+            <span class="tag"><i></i><span>自动拆镜</span></span>
+            <span class="tag"><i></i><span>逐镜提示词</span></span>
+            <span class="tag"><i></i><span>一镜一改</span></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- scene 04: timeline -->
+      <section id="scene-c2" class="clip scene" data-start="9.3" data-duration="2.2" data-track-index="1">
+        <div class="scene-inner c-inner">
+          <div id="c2-eyebrow" class="eyebrow">
+            <span class="num">04</span>
+            <span class="ew-line"></span>
+            <span>配音 · 剪辑</span>
+          </div>
+          <h2 class="headline c-headline">
+            <span class="hl-line c-hl">成片，</span>
+            <span class="hl-line c-hl">就在一条时间轴上</span>
+          </h2>
+          <div class="subline" id="c2-sub">视频 / 音频 / 字幕三轨精剪，一键导出</div>
+          <div class="ui-card" id="c2-card">
+            <img src="assets/ui-timeline.jpg" alt="三视 AI 制片厂的时间轴剪辑界面" />
+          </div>
+          <div class="tag-row">
+            <span class="tag"><i></i><b>V1</b><span>视频</span></span>
+            <span class="tag v"><i></i><b>A1</b><span>音频</span></span>
+            <span class="tag s"><i></i><b>S1</b><span>字幕</span></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- scene 05: finished film -->
+      <section id="scene-d" class="clip scene" data-start="11.5" data-duration="3.6" data-track-index="1">
+        <div class="d-scrim"></div>
+        <div class="d-inner">
+          <div class="d-top" id="d-top">
+            <div class="eyebrow left">
+              <span class="num">05</span>
+              <span class="ew-line"></span>
+              <span>成片</span>
+            </div>
+            <div class="d-title">《霓虹雨夜》</div>
+          </div>
+          <div class="d-bottom">
+            <div class="d-rule" id="d-rule"></div>
+            <div class="d-quote" id="d-quote">她回过头，像接住一句迟到的告别。</div>
+            <div class="d-meta" id="d-meta">AI 生成镜头 · 图生视频 · 5s</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- root-level media (must be direct children) -->
+      <video
+        id="demo-video"
+        class="clip"
+        src="assets/demo-film.mp4"
+        data-start="11.5"
+        data-duration="3.6"
+        data-track-index="2"
+        muted
+        playsinline
+        preload="auto"
+      ></video>
+
+      <!-- scene 06: brand end card -->
+      <section id="scene-e" class="clip scene" data-start="15.1" data-duration="3.9" data-track-index="1">
+        <div class="e-veil"></div>
+        <div class="e-halo"></div>
+        <div class="e-inner">
+          <div class="eyebrow e-top" id="e-top">
+            <span class="ew-line"></span>
+            <span>AI 原生影视创作工作台</span>
+            <span class="ew-line"></span>
+          </div>
+          <img class="e-logo" id="e-logo" src="assets/logo.svg" alt="三视 AI 制片厂" />
+          <div class="e-name" id="e-name">三视<span class="ai">AI</span>制片厂</div>
+          <div class="e-en" id="e-en">THREE VIDEO</div>
+          <div class="e-rule" id="e-rule"></div>
+          <div class="e-tagline" id="e-tagline">让每个团队，都拥有自己的 AI 制片厂</div>
+          <div class="e-cta" id="e-cta">现在，开始你的第一集</div>
+        </div>
+        <div class="e-footer" id="e-footer">DEEPSEEK HARNESS 插件 · DSH-IMAGE-VIDEO</div>
+      </section>
+
+      <audio
+        id="soundtrack"
+        src="assets/audio/mix.wav"
+        data-start="0"
+        data-duration="19"
+        data-track-index="20"
+        data-volume="1"
+      ></audio>
+    </div>
+
+    <script>
+      // Split the prompt into chunks so it can be typed on screen without changing layout.
+      (function () {
+        const promptEl = document.getElementById("prompt-text");
+        const source = promptEl.textContent;
+        promptEl.textContent = "";
+        const chunks = source.match(/\s+|[A-Za-z0-9]+|[\s\S]/gu) || [];
+        for (const chunk of chunks) {
+          const span = document.createElement("span");
+          span.className = "ch";
+          span.textContent = chunk;
+          promptEl.appendChild(span);
+        }
+      })();
+
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // slow camera drift on the film-strip ground
+      tl.fromTo("#bg-img", { scale: 1.08, x: -18, y: 0 }, { scale: 1.24, x: 22, y: -26, duration: 19, ease: "none" }, 0);
+
+      // brand bug
+      tl.to("#brand-bug", { opacity: 1, duration: 0.5, ease: "power2.out" }, 0.15);
+      tl.to("#brand-bug", { opacity: 0, duration: 0.35, ease: "power1.in" }, 11.35);
+
+      // 01 — one sentence
+      tl.to("#a-eyebrow", { opacity: 1, duration: 0.45, ease: "power2.out" }, 0.15);
+      tl.fromTo("#scene-a .a-hl", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.55, stagger: 0.12, ease: "power3.out" }, 0.22);
+      tl.fromTo("#a-card", { opacity: 0, y: 70, scale: 0.955 }, { opacity: 1, y: 0, scale: 1, duration: 0.65, ease: "power3.out" }, 0.45);
+      tl.to("#prompt-text .ch", { opacity: 1, duration: 0.035, stagger: 0.06, ease: "none" }, 0.72);
+      tl.fromTo("#a-card .prompt-chips", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 1.85);
+      tl.fromTo("#a-card .prompt-cta", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 1.95);
+
+      // 02 — the studio
+      tl.to("#b-eyebrow", { opacity: 1, duration: 0.4, ease: "power2.out" }, 2.96);
+      tl.fromTo("#scene-b .b-hl", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.55, stagger: 0.12, ease: "power3.out" }, 3.05);
+      tl.fromTo("#b-sub", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 3.42);
+      tl.fromTo("#b-card", { opacity: 0, y: 76, scale: 0.93, rotation: 0 }, { opacity: 1, y: 0, scale: 1, rotation: -1.4, duration: 0.9, ease: "power3.out" }, 3.62);
+      tl.to("#b-card", { scale: 1.035, duration: 2.3, ease: "none" }, 4.62);
+      tl.fromTo("#b-footer", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 4.5);
+
+      // 03 — script and storyboard
+      tl.to("#c1-eyebrow", { opacity: 1, duration: 0.35, ease: "power2.out" }, 7.15);
+      tl.fromTo("#scene-c1 .c-hl", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, ease: "power3.out" }, 7.22);
+      tl.fromTo("#c1-sub", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 7.52);
+      tl.fromTo("#c1-card", { opacity: 0, y: 64, scale: 0.94, rotation: 1.2 }, { opacity: 1, y: 0, scale: 1, rotation: 1, duration: 0.75, ease: "power3.out" }, 7.68);
+      tl.to("#c1-card", { scale: 1.03, duration: 0.7, ease: "none" }, 8.5);
+      tl.fromTo("#scene-c1 .tag", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.08, ease: "power2.out" }, 8.55);
+
+      // 04 — timeline
+      tl.to("#c2-eyebrow", { opacity: 1, duration: 0.35, ease: "power2.out" }, 9.35);
+      tl.fromTo("#scene-c2 .c-hl", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, ease: "power3.out" }, 9.42);
+      tl.fromTo("#c2-sub", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 9.72);
+      tl.fromTo("#c2-card", { opacity: 0, y: 64, scale: 0.94, rotation: -0.8 }, { opacity: 1, y: 0, scale: 1, rotation: -0.8, duration: 0.75, ease: "power3.out" }, 9.88);
+      tl.to("#c2-card", { scale: 1.03, duration: 0.65, ease: "none" }, 10.66);
+      tl.fromTo("#scene-c2 .tag", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.08, ease: "power2.out" }, 10.65);
+
+      // 05 — finished film
+      tl.fromTo("#d-top", { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 11.72);
+      tl.fromTo("#d-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: "power2.out" }, 11.85);
+      tl.fromTo("#d-quote", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 11.9);
+      tl.to("#d-meta", { opacity: 1, duration: 0.5, ease: "power2.out" }, 12.3);
+
+      // 06 — brand end card
+      tl.fromTo("#e-top", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 15.2);
+      tl.fromTo("#e-logo", { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.85, ease: "power3.out" }, 15.32);
+      tl.fromTo("#e-name", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 15.55);
+      tl.to("#e-en", { opacity: 1, duration: 0.5, ease: "power2.out" }, 15.75);
+      tl.fromTo("#e-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: "power2.out" }, 15.85);
+      tl.fromTo("#e-tagline", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" }, 15.95);
+      tl.fromTo("#e-cta", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 16.2);
+      tl.to("#e-footer", { opacity: 1, duration: 0.5, ease: "power2.out" }, 16.4);
+
+      window.__timelines["sanshi-promo"] = tl;
+    </script>
+  </body>
+</html>

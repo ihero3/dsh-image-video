@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Threevideo 标记：深灰圆角底 + 三根白条 + 产品蓝播放三角。
+       几何与插件客户端的 WorkbenchPanelIcon / BrandMark 同一份（24 视窗等比放大 ×42.667）：
+       白条 (6.4,4.4)/(6.4,9.7)/(6.4,15) 各 7.6×2.6，圆角 1.3；三角 (16.8,7.4)→(22,12)→(16.8,16.6)。 -->
+  <rect width="1024" height="1024" rx="239" fill="#31363D" />
+  <rect x="273" y="188" width="324" height="111" rx="55.5" fill="#FFFFFF" />
+  <rect x="273" y="414" width="324" height="111" rx="55.5" fill="#FFFFFF" />
+  <rect x="273" y="640" width="324" height="111" rx="55.5" fill="#FFFFFF" />
+  <path d="M717 316 L939 512 L717 708 Z" fill="#2F6FED" />
+</svg>
