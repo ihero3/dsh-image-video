@@ -13,7 +13,7 @@ import { planStoryboard } from '../workbench/storyboard.ts'
 import { DEFAULT_SHOT_DURATION, planPipeline, type PipelineOptions, type PipelineShot } from '../workbench/pipeline.ts'
 import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
-import { pickDefaultTextModel, rewritePromptWithSkill } from '../workbench/prompt-rewrite.ts'
+import { MEDIA_REWRITE_MAX_TOKENS, pickDefaultTextModel, rewritePromptWithSkill } from '../workbench/prompt-rewrite.ts'
 import {
   REA_VIDEO_DEEP_SYSTEM, ReaVideoRunError, ReaVideoUnavailableError,
   reaVideoEvidenceText, reaVideoReportLink, runReaVideoDecompose,
@@ -94,6 +94,7 @@ import { PLUGIN_VERSION } from '../version.ts'
 import { WORKBENCH_RPC_CHANNEL, type PluginUpdateStatus, type WorkbenchHealth, type WorkbenchOptions } from '../workbench-contract.ts'
 import { checkForUpdate } from './update-check.ts'
 import type { RevealResult } from './reveal.ts'
+import { callGatewayText, callGatewayVision, imageDataURI, type GatewayContentPart, type GatewayTextCredentials } from './gateway-text.ts'
 import {
   IMAGE_SIZE_OPTIONS, IMAGE_STYLE_OPTIONS, MAX_VIDEO_DURATION,
   MIN_VIDEO_DURATION, PROVIDERS, VIDEO_ASPECT_RATIOS,
@@ -268,6 +269,13 @@ export interface WorkbenchRpcDeps {
   skills?: SkillLibrary
   /** 现场探测服务商模型目录（`GET /models`）；缺省时能力卡只能标「无法校验」。 */
   probeModels?: () => Promise<ModelRegistryProbe>
+  /**
+   * 网关 OpenAI 兼容文本调用所需的端点与凭证；缺省时网关文本模型不并入下拉。
+   * 与生图/生视频共用同一账号凭证，交由 `callGatewayText` 调用 `/chat/completions`。
+   */
+  readonly gatewayText?: () => Promise<GatewayTextCredentials | undefined>
+  /** 网关服务商名（如 threevideo）；llm/models 用它标记走网关文本调用的模型。 */
+  readonly gatewayProvider?: string
   /**
    * rea-video 本地 CLI（可选）：提取提示词的深度逆向模式使用。
    * 缺省时不做 CLI 取证，只按模型同口径分析。
@@ -963,22 +971,12 @@ async function splitEpisode(
     supplied === undefined || supplied.trim() === '' ? episode.script.text : supplied,
     requestedCount,
   )
-  const prepared = await llm.prepareCall({ provider, model, maxTokens: SPLIT_MAX_TOKENS }, signal)
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({
-      content: [{ type: 'text', text: skill.prompt === undefined ? input : `${input}\n\n${skill.prompt}` }],
-      source: { kind: 'user' },
-    })],
-    system: requestedCount === undefined ? SCRIPT_SPLIT_SYSTEM : SCRIPT_SPLIT_SYSTEM_EXACT,
-    ...signal === undefined ? {} : { signal },
-  }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const raw = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('')
+  const raw = await callTextOnce(
+    deps, { provider, model },
+    skill.prompt === undefined ? input : `${input}\n\n${skill.prompt}`,
+    { maxTokens: SPLIT_MAX_TOKENS, system: requestedCount === undefined ? SCRIPT_SPLIT_SYSTEM : SCRIPT_SPLIT_SYSTEM_EXACT },
+    signal,
+  )
   let proposals = parseSplitProposals(raw)
   // 用户指定了段数：模型多给就截到前 N 段（后续段落被丢掉，符合"按 N 段拆"）；
   // 模型少给不编造画面，界面按实际回显的段数告知用户。
@@ -1254,26 +1252,8 @@ async function draftEpisodePlan(
     resolveSkillStack(skillLibraryFor(deps), { skillIds: [id] }, { kind: 'stage' })))
   const stageText = stageExtra.map(s => s.prompt ?? '').filter(t => t !== '').join('\n')
   const combinedSkillPrompt = [base.prompt ?? '', stageText].filter(t => t !== '').join('\n')
-  const callPlanModel = async (prompt: string): Promise<string> => {
-    const prepared = await llm.prepareCall(
-      { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
-      signal,
-    )
-    const options: GenerateOptions = {
-      ...prepared.config,
-      messages: [createUserMessage({
-        content: [{ type: 'text', text: prompt }],
-        source: { kind: 'user' },
-      })],
-      ...signal === undefined ? {} : { signal },
-    }
-    const assembler = new BlockAssembler()
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    return assembler.blocks()
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
-  }
+  const callPlanModel = async (prompt: string): Promise<string> =>
+    callTextOnce(deps, choice, prompt, { maxTokens: EPISODE_PLAN_MAX_TOKENS }, signal)
   try {
     // 逐集队列的单集锁：payload 带了 lockedEpisode 时，本集边界已由建任务阶段定死，
     // 只构造一个切片走「有标记」路径。绝不能交给下面的无标记分支让模型重新分集。
@@ -1829,24 +1809,10 @@ async function outlineEpisodes(
     minEpisodes: requested === undefined ? autoCountsForScript(script).episodes : undefined,
   }
   try {
-    const prepared = await llm.prepareCall(
-      { provider: choice.provider, model: choice.model, maxTokens: EPISODE_PLAN_MAX_TOKENS },
-      signal,
+    const raw = await callTextOnce(
+      deps, choice, buildOutlinePrompt(request, skillStack.prompt, roleCards),
+      { maxTokens: EPISODE_PLAN_MAX_TOKENS }, signal,
     )
-    const options: GenerateOptions = {
-      ...prepared.config,
-      messages: [createUserMessage({
-        content: [{ type: 'text', text: buildOutlinePrompt(request, skillStack.prompt, roleCards) }],
-        source: { kind: 'user' },
-      })],
-      ...signal === undefined ? {} : { signal },
-    }
-    const assembler = new BlockAssembler()
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const raw = assembler.blocks()
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
     return {
       episodes: parseEpisodeOutline(raw, requested ?? MAX_PLAN_EPISODES),
       warnings,
@@ -1902,24 +1868,9 @@ async function suggestEpisodeCounts(
   const script = optionalText(payload, 'script') ?? ''
   const brief = optionalText(payload, 'brief') ?? ''
   if (script.trim() === '' && brief.trim() === '') throw new Error('请先写剧本，或写一句创意')
-  const prepared = await llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: 512 },
-    signal,
+  const raw = await callTextOnce(
+    deps, choice, buildCountSuggestionPrompt(script, brief), { maxTokens: 512 }, signal,
   )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({
-      content: [{ type: 'text', text: buildCountSuggestionPrompt(script, brief) }],
-      source: { kind: 'user' },
-    })],
-    ...signal === undefined ? {} : { signal },
-  }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const raw = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('')
   return parseCountSuggestion(raw)
 }
 
@@ -2376,6 +2327,45 @@ export function withTimeout<T>(task: Promise<T>, ms: number, label: string): Pro
 }
 
 /**
+ * 单次文本模型调用：网关 provider 走 OpenAI 兼容 `/chat/completions`，
+ * 其余走宿主 `dsh-llm.prepareCall`。返回纯文本，空内容由调用方判空并触发重试。
+ */
+async function callTextOnce(
+  deps: WorkbenchRpcDeps,
+  choice: { provider: string; model: string },
+  prompt: string,
+  opts: { maxTokens: number; system?: string },
+  signal?: AbortSignal,
+): Promise<string> {
+  if (deps.gatewayProvider !== undefined && choice.provider === deps.gatewayProvider) {
+    if (deps.gatewayText === undefined) throw new Error('网关文本凭证不可用')
+    const credentials = await deps.gatewayText()
+    if (credentials === undefined) throw new Error('网关文本凭证不可用')
+    return callGatewayText({ credentials, model: choice.model, prompt, maxTokens: opts.maxTokens, system: opts.system, signal })
+  }
+  const prepared = await deps.llm!.prepareCall(
+    { provider: choice.provider, model: choice.model, maxTokens: opts.maxTokens },
+    signal,
+  )
+  const options: GenerateOptions = {
+    ...prepared.config,
+    messages: [createUserMessage({
+      content: [{ type: 'text', text: prompt }],
+      source: { kind: 'user' },
+    })],
+    ...opts.system === undefined ? {} : { system: opts.system },
+    ...signal === undefined ? {} : { signal },
+  }
+  const assembler = new BlockAssembler()
+  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+  return assembler.blocks()
+    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+    .trim()
+}
+
+/**
  * 文本模型调用 + 一次重试。失败信息带上模型返回的前 120 字，
  * 让「模型返回的结构里没有条目」这类错误能看出是限流空返回还是格式跑偏。
  */
@@ -2390,26 +2380,7 @@ async function callTextWithRetry(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (signal?.aborted === true) throw new DOMException('Aborted', 'AbortError')
     try {
-      const prepared = await deps.llm!.prepareCall(
-        { provider: choice.provider, model: choice.model, maxTokens: opts.maxTokens },
-        signal,
-      )
-      const options: GenerateOptions = {
-        ...prepared.config,
-        messages: [createUserMessage({
-          content: [{ type: 'text', text: prompt }],
-          source: { kind: 'user' },
-        })],
-        ...opts.system === undefined ? {} : { system: opts.system },
-        ...signal === undefined ? {} : { signal },
-      }
-      const assembler = new BlockAssembler()
-      for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-      const text = assembler.blocks()
-        .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-        .map(block => block.text)
-        .join('\n')
-        .trim()
+      const text = await callTextOnce(deps, choice, prompt, opts, signal)
       if (text === '') { lastError = '模型返回空内容' }
       else if (opts.validate !== undefined) {
         // 格式跑偏（如服装提取返回分组标题而非 JSON 数组）也算失败，触发重试；
@@ -2533,24 +2504,10 @@ async function generateFramePrompts(
   const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
   const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
     .filter(part => part.trim() !== '').join('\n')
-  const prepared = await llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: FRAME_PROMPT_MAX_TOKENS },
-    signal,
-  )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({ content: [{ type: 'text', text: brief }], source: { kind: 'user' } })],
-    system: FRAME_PROMPT_SYSTEM,
-    ...signal === undefined ? {} : { signal },
-  }
   try {
-    const assembler = new BlockAssembler()
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const text = assembler.blocks()
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
-      .trim()
+    const text = await callTextOnce(
+      deps, choice, brief, { maxTokens: FRAME_PROMPT_MAX_TOKENS, system: FRAME_PROMPT_SYSTEM }, signal,
+    )
     const parsed = parseFramePromptOutput(text, durationSec)
       ?? fallbackFramePrompts(input, '模型输出不符合逐秒帧 JSON 契约，已按规则回落')
     return skill.warnings.length === 0 ? parsed : { ...parsed, warnings: [...parsed.warnings, ...skill.warnings] }
@@ -2607,6 +2564,8 @@ async function rewriteMediaPrompt(
       skillPrompt: skill.prompt,
       mediaMode: optionalText(payload, 'mediaMode') === 'video' ? 'video' : 'image',
       choice,
+      textCall: (picked, prompt, system, callSignal) =>
+        callTextOnce(deps, picked, prompt, { maxTokens: MEDIA_REWRITE_MAX_TOKENS, system }, callSignal),
       ...signal === undefined ? {} : { signal },
     }),
   }
@@ -2912,60 +2871,79 @@ async function extractPromptByPath(
     } else {
       content.push({ type: 'text', text: instruction })
     }
-    for (const [index, frame] of batch.frames.entries()) {
-      const ref = await saveImageAttachment(attachments, frame.data, frame.contentType, frame.name)
-      if (shotSheets !== undefined) {
-        content.push({ type: 'text', text: frame.name })
-      } else if (frame.atSec !== undefined) {
-        content.push({ type: 'text', text: `第 ${index + 1} 帧 · ${formatFrameTime(frame.atSec)} 秒` })
+    const isGateway = deps.gatewayProvider !== undefined && effectiveChoice.provider === deps.gatewayProvider
+    let raw: string
+    if (isGateway) {
+      // 网关 provider 走 OpenAI 兼容多模态 /chat/completions（图片转 data URI），
+      // 不经过宿主 llm 的适配器注册表与附件通道。
+      if (deps.gatewayText === undefined) throw new Error('网关文本凭证不可用')
+      const credentials = await deps.gatewayText()
+      if (credentials === undefined) throw new Error('网关文本凭证不可用')
+      const parts: GatewayContentPart[] = content
+        .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
+        .map(part => ({ type: 'text', text: part.text }))
+      for (const frame of batch.frames) {
+        parts.push({ type: 'image_url', image_url: { url: imageDataURI(frame.data, frame.contentType) } })
       }
-      content.push({ type: 'image', attachment: ref })
-    }
-    const prepared = await llm.prepareCall(
-      {
-        provider: effectiveChoice.provider,
-        model: effectiveChoice.model,
+      raw = await callGatewayVision({
+        credentials, model: effectiveChoice.model, parts,
         maxTokens: deepMode ? PROMPT_EXTRACT_DEEP_MAX_TOKENS : PROMPT_EXTRACT_MAX_TOKENS,
-      },
-      signal,
-      // 逆向提取只要最终正文：优先关掉思考，避免推理把输出预算吃光后正文为空。
-      (controls, model) => {
-        const efforts = model.reasoning?.efforts ?? []
-        const target = efforts.find(effort => String(effort.id) === 'off') ?? efforts[0]
-        return target === undefined ? controls : { ...controls, reasoningEffort: target.id }
-      },
-    )
-    const options: GenerateOptions = {
-      ...prepared.config,
-      messages: [createUserMessage({
-        content,
-        source: { kind: 'user' },
-      })],
-      system: deepMode ? REA_VIDEO_DEEP_SYSTEM : PROMPT_EXTRACT_SYSTEM,
-      ...signal === undefined ? {} : { signal },
-    }
-    const assembler = new BlockAssembler()
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    const blocks = assembler.blocks()
-    const raw = blocks
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
-      .trim()
-    if (raw === '') {
-      const finish = assembler.finish
-      let reason: string
-      if (finish.kind === 'max-tokens') reason = '输出达到上限（思考可能占满了预算）'
-      else if (finish.kind === 'tool-calls') reason = '模型返回了工具调用而不是正文'
-      else if (finish.kind === 'error') reason = `模型调用报错（${finish.failure.message}）`
-      else if (finish.kind === 'aborted') reason = '模型调用被取消'
-      else reason = '模型返回了空内容'
-      const reasoningChars = blocks
-        .filter((block): block is Extract<typeof block, { type: 'reasoning' }> => block.type === 'reasoning')
+        system: deepMode ? REA_VIDEO_DEEP_SYSTEM : PROMPT_EXTRACT_SYSTEM,
+        signal,
+      })
+    } else {
+      for (const [index, frame] of batch.frames.entries()) {
+        const ref = await saveImageAttachment(attachments, frame.data, frame.contentType, frame.name)
+        if (shotSheets !== undefined) {
+          content.push({ type: 'text', text: frame.name })
+        } else if (frame.atSec !== undefined) {
+          content.push({ type: 'text', text: `第 ${index + 1} 帧 · ${formatFrameTime(frame.atSec)} 秒` })
+        }
+        content.push({ type: 'image', attachment: ref })
+      }
+      const prepared = await llm.prepareCall(
+        {
+          provider: effectiveChoice.provider,
+          model: effectiveChoice.model,
+          maxTokens: deepMode ? PROMPT_EXTRACT_DEEP_MAX_TOKENS : PROMPT_EXTRACT_MAX_TOKENS,
+        },
+        signal,
+        // 逆向提取只要最终正文：优先关掉思考，避免推理把输出预算吃光后正文为空。
+        (controls, model) => {
+          const efforts = model.reasoning?.efforts ?? []
+          const target = efforts.find(effort => String(effort.id) === 'off') ?? efforts[0]
+          return target === undefined ? controls : { ...controls, reasoningEffort: target.id }
+        },
+      )
+      const options: GenerateOptions = {
+        ...prepared.config,
+        messages: [createUserMessage({ content, source: { kind: 'user' } })],
+        system: deepMode ? REA_VIDEO_DEEP_SYSTEM : PROMPT_EXTRACT_SYSTEM,
+        ...signal === undefined ? {} : { signal },
+      }
+      const assembler = new BlockAssembler()
+      for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+      const blocks = assembler.blocks()
+      raw = blocks
+        .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
         .map(block => block.text)
         .join('')
-        .trim().length
-      throw new Error(`模型没有返回提示词结果：${reason}${reasoningChars === 0 ? '' : `；思考内容 ${reasoningChars} 字`}`)
+        .trim()
+      if (raw === '') {
+        const finish = assembler.finish
+        let reason: string
+        if (finish.kind === 'max-tokens') reason = '输出达到上限（思考可能占满了预算）'
+        else if (finish.kind === 'tool-calls') reason = '模型返回了工具调用而不是正文'
+        else if (finish.kind === 'error') reason = `模型调用报错（${finish.failure.message}）`
+        else if (finish.kind === 'aborted') reason = '模型调用被取消'
+        else reason = '模型返回了空内容'
+        const reasoningChars = blocks
+          .filter((block): block is Extract<typeof block, { type: 'reasoning' }> => block.type === 'reasoning')
+          .map(block => block.text)
+          .join('')
+          .trim().length
+        throw new Error(`模型没有返回提示词结果：${reason}${reasoningChars === 0 ? '' : `；思考内容 ${reasoningChars} 字`}`)
+      }
     }
     const warnings = [
       ...skill.warnings,
@@ -3007,21 +2985,12 @@ async function createStoryboardCaller(
 ): Promise<StoryboardModelCaller | undefined> {
   const llm = deps.llm
   if (llm === undefined) return undefined
-  const prepared = await llm.prepareCall({ provider, model, maxTokens: STORYBOARD_STEP_MAX_TOKENS }, signal)
-  return async call => {
-    const assembler = new BlockAssembler()
-    const options: GenerateOptions = {
-      ...prepared.config,
-      messages: [createUserMessage({ content: [{ type: 'text', text: call.input }], source: { kind: 'user' } })],
-      system: call.system,
-      ...call.signal === undefined ? {} : { signal: call.signal },
-    }
-    for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-    return assembler.blocks()
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('')
-  }
+  const choice = { provider, model }
+  return async call => callTextOnce(
+    deps, choice, call.input,
+    { maxTokens: STORYBOARD_STEP_MAX_TOKENS, system: call.system },
+    call.signal ?? signal,
+  )
 }
 
 /**
@@ -3653,21 +3622,22 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
           failures.push({ provider: provider.id, message: error instanceof Error ? error.message : String(error) })
         }
       }
-      // 服务商网关目录（与视频模型同一账号）里的文本模型也并入下拉，避免两边对不上：
-      // 供应商名与 provider 都用网关服务商 deps.provider（如 threevideo），与宿主 llm 登记的
-      // DeepSeek / DeepSeek Account 分开，用户能一眼分清哪个供应商的模型。
-      // 唯一性按「供应商 + 归一化模型名」判定：不同供应商即使模型名相同也算不同模型、都保留；
-      // 同一供应商内才去重。probe 不可用时原样返回。
-      const compact = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '')
-      const existing = new Set(models.map(model => `${model.provider}::${compact(model.id)}`))
-      const probe = await probeModelCatalog(deps, false)
-      if (probe.ok) {
-        for (const id of probe.ids) {
-          if (providerModelKind(id) !== 'text') continue
-          const key = `${deps.provider}::${compact(id)}`
-          if (existing.has(key)) continue
-          existing.add(key)
-          models.push({ provider: deps.provider, providerName: deps.provider, id, name: id })
+      // 服务商网关目录里的文本模型也并入下拉：宿主 llm 未注册 threevideo 适配器，
+      // 但这些模型可由网关自身的 /chat/completions 直接调用（见 callTextOnce/gateway-text）。
+      // 仅当宿主注入了网关文本凭证时并入，避免旧宿主出现点了必崩的幽灵项。
+      if (deps.gatewayText !== undefined && deps.gatewayProvider !== undefined) {
+        const gateway = deps.gatewayProvider
+        const compact = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '')
+        const existing = new Set(models.map(model => `${model.provider}::${compact(model.id)}`))
+        const probe = await probeModelCatalog(deps, false)
+        if (probe.ok) {
+          for (const id of probe.ids) {
+            if (providerModelKind(id) !== 'text') continue
+            const key = `${gateway}::${compact(id)}`
+            if (existing.has(key)) continue
+            existing.add(key)
+            models.push({ provider: gateway, providerName: gateway, id, name: id })
+          }
         }
       }
       return { models, failures }

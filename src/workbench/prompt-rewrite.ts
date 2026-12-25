@@ -58,6 +58,8 @@ export interface RewritePromptWithSkillInput {
   readonly parameters?: MediaPromptParameters
   /** 显式文本模型；缺省自动挑第一个可用文本模型。 */
   readonly choice?: TextModelChoice
+  /** 可选的文本调用器；由宿主注入以分流网关 provider（缺省走 llm.prepareCall）。 */
+  readonly textCall?: (choice: TextModelChoice, prompt: string, system: string, signal?: AbortSignal) => Promise<string>
   /** 取消信号。 */
   readonly signal?: AbortSignal
 }
@@ -77,22 +79,27 @@ export async function rewritePromptWithSkill(input: RewritePromptWithSkillInput)
     ...(input.skillName === undefined ? {} : { skillName: input.skillName }),
     ...(input.parameters === undefined ? {} : { parameters: input.parameters }),
   })
-  const prepared = await input.llm.prepareCall(
-    { provider: choice.provider, model: choice.model, maxTokens: MEDIA_REWRITE_MAX_TOKENS },
-    input.signal,
-  )
-  const options: GenerateOptions = {
-    ...prepared.config,
-    messages: [createUserMessage({ content: [{ type: 'text', text: built.input }], source: { kind: 'user' } })],
-    system: built.system,
-    ...input.signal === undefined ? {} : { signal: input.signal },
-  }
-  const assembler = new BlockAssembler()
-  for await (const chunk of prepared.stream(options)) assembler.push(chunk)
-  const text = assembler.blocks()
-    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-    .map(block => block.text)
-    .join('')
+  const raw = input.textCall !== undefined
+    ? await input.textCall(choice, built.input, built.system, input.signal)
+    : await (async () => {
+      const prepared = await input.llm.prepareCall(
+        { provider: choice.provider, model: choice.model, maxTokens: MEDIA_REWRITE_MAX_TOKENS },
+        input.signal,
+      )
+      const options: GenerateOptions = {
+        ...prepared.config,
+        messages: [createUserMessage({ content: [{ type: 'text', text: built.input }], source: { kind: 'user' } })],
+        system: built.system,
+        ...input.signal === undefined ? {} : { signal: input.signal },
+      }
+      const assembler = new BlockAssembler()
+      for await (const chunk of prepared.stream(options)) assembler.push(chunk)
+      return assembler.blocks()
+        .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+        .map(block => block.text)
+        .join('')
+    })()
+  const text = raw
     .replace(/^```[a-zA-Z]*\s*\n?/u, '')
     .replace(/\n?```\s*$/u, '')
     .trim()

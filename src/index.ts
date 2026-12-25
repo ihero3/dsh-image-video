@@ -38,7 +38,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
-import { Config, hasConfiguredCredentials, normalizeConfig, resolveActiveProvider, resolveAsrCredentials, resolveTtsCredentials } from './config.ts'
+import { Config, hasConfiguredCredentials, normalizeConfig, normalizeProviderName, resolveActiveProvider, resolveAsrCredentials, resolveTtsCredentials } from './config.ts'
 import type { ApiKeyResolver } from './config.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Provider } from './config.ts'
@@ -529,6 +529,18 @@ export function apply(ctx: Context, rawConfig: Config): void {
             ids: [],
             reason: `未解析到服务商凭证：${error instanceof Error ? error.message : String(error)}`.slice(0, 160),
           }
+        }
+      },
+      // 网关文本调用：与生图/生视频共用同一账号凭证，供 /chat/completions 调网关目录里的文本模型
+      gatewayProvider: normalizeProviderName(config.provider),
+      gatewayText: async () => {
+        try {
+          const active = await resolveActiveProvider(config, resolveApiKey)
+          return active.provider === 'threevideo' && active.apiKey !== ''
+            ? { baseURL: active.baseURL, apiKey: active.apiKey }
+            : undefined
+        } catch {
+          return undefined
         }
       },
       // 下拉白名单由宿主下发：浏览器包不内置服务商名（`T2-11`）
