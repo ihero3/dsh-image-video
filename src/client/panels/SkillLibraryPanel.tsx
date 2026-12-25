@@ -39,6 +39,16 @@ const KIND_META: Record<SkillKind, { readonly label: WorkbenchLocaleKey; readonl
   stage: { label: 'skillKindStage', desc: 'skillKindStageDesc' },
 }
 
+/**
+ * 云端来源标签的展示名：生产库里抓取条目的 `origin`/`labels` 仍是 `liblib.tv`
+ * （版权与溯源标记，不能改库），界面统一显示为品牌名 `ThreeVideo`。
+ */
+const CLOUD_SOURCE_LABEL = 'liblib.tv'
+const CLOUD_SOURCE_DISPLAY = 'ThreeVideo'
+function displayCloudCategory(label: string): string {
+  return label === CLOUD_SOURCE_LABEL ? CLOUD_SOURCE_DISPLAY : label
+}
+
 export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const { api, t, onNotice, onSkillsChanged, projectId } = props
   const [kind, setKind] = useState<SkillKind>('director')
@@ -537,13 +547,17 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   /**
    * 分类只取内容类标签：作者名和 director/reverse 已经分别有搜索与页签，
    * 摆成一堆 chip 只会把真正有用的「分镜 / 通用 / 视频」挤下去。
+   *
+   * 生产数据里抓取条目的来源标签/origin 是 `liblib.tv`（版权与溯源标记，不能改库），
+   * 界面统一显示为品牌名 `ThreeVideo`：分类按钮、条目 chip 与筛选键三处都走同一映射。
    */
   const definitionCategories = useMemo(() => {
     const counts = new Map<string, number>()
     for (const entry of definitions) {
       for (const label of entry.labels) {
         if (label.startsWith('作者:') || label === '导演库' || label === '逆向库' || label === '制作库' || label === '内置') continue
-        counts.set(label, (counts.get(label) ?? 0) + 1)
+        const shown = displayCloudCategory(label)
+        counts.set(shown, (counts.get(shown) ?? 0) + 1)
       }
     }
     return [...counts.entries()]
@@ -556,9 +570,9 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
     const needle = defQuery.trim().toLocaleLowerCase()
     return definitions.filter(entry => {
       if (defKind !== 'all' && entry.kind !== defKind) return false
-      if (defLabel !== 'all' && !entry.labels.includes(defLabel)) return false
+      if (defLabel !== 'all' && !entry.labels.some(label => displayCloudCategory(label) === defLabel)) return false
       if (needle === '') return true
-      return `${entry.name} ${entry.description} ${entry.slug} ${entry.labels.join(' ')}`
+      return `${entry.name} ${entry.description} ${entry.slug} ${entry.labels.map(displayCloudCategory).join(' ')}`
         .toLocaleLowerCase().includes(needle)
     })
   }, [definitions, defKind, defLabel, defQuery])
@@ -743,7 +757,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                   ? <span className="iv-meta" data-skill-cloud-def-empty="true">{t('skillCloudDefEmpty')}</span>
                   : filteredDefinitions.slice(0, defVisible).map(entry => {
                       const category = entry.labels.find(label =>
-                        !label.startsWith('作者:') && label !== 'liblib.tv' && label !== '内置'
+                        !label.startsWith('作者:') && label !== CLOUD_SOURCE_LABEL && label !== '内置'
                         && label !== '导演库' && label !== '逆向库' && label !== '制作库')
                       return (
                         <div className="iv-prompt-row" key={entry.slug} data-skill-cloud-def-item={entry.slug}>
@@ -756,7 +770,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                           <span className="iv-chip">
                             {t(KIND_META[entry.kind].label)}
                           </span>
-                          <span className="iv-chip">{category ?? entry.origin}</span>
+                          <span className="iv-chip">{displayCloudCategory(category ?? entry.origin)}</span>
                           <button
                             type="button"
                             className="iv-btn iv-btn--sm"

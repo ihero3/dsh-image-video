@@ -1,3 +1,9 @@
+## 界面：云端技能库来源标签显示为 ThreeVideo（2026-12-25）
+
+- 用户反馈：技能库「云端」分类里不要显示 `liblib.tv`，改为 `ThreeVideo`。
+- 改法：展示层统一映射 `displayCloudCategory`（`liblib.tv` → `ThreeVideo`），覆盖分类按钮、分类筛选匹配键、条目 chip（含 `origin` 回落）与搜索文本；生产库 `origin`/`labels` 的 `liblib.tv` 溯源与版权标记原样保留，不改库、不改协议。
+- 验证：`client-skill-cloud` 19/19（新增分类/条目显示 ThreeVideo、不出现 liblib.tv、可按该分类筛选）、`typecheck` 0 错。
+
 ## 开发流程：每次调用加载项目 Skill、每轮强制提交推送（2026-12-25）
 
 - 用户要求：每次调用都引用 `.workbuddy/skills/dsh-image-video-dev`；以后每轮修改完成后都要提交 git 仓库并推送，遇到冲突按业务逻辑自动解决。已写入 Skill（启动加载、git 协作、冲突处理、收尾第 7 步）与项目记忆。

@@ -123,6 +123,27 @@ describe('云端散条技能（B6）', () => {
     prompt: '逆向正文', version: '1.0.0', origin: 'liblib.tv', labels: ['liblib.tv', '逆向'],
   }
 
+  it('云端分类与条目来源显示 ThreeVideo，不出现 liblib.tv，且可按该分类筛选', async () => {
+    const onlySource = { ...DEF_A, slug: 'libtv-only', name: '仅来源标签', labels: ['liblib.tv'] }
+    const host = fakeApi({ cloudDefinitions: [DEF_A, DEF_B, onlySource] })
+    const view = await openCloud(host)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-skill-cloud-def-label="ThreeVideo"]')).toBeTruthy()
+    })
+    const categories = view.container.querySelector('[data-skill-cloud-def-categories="true"]')?.textContent ?? ''
+    expect(categories).toContain('ThreeVideo (3)')
+    expect(categories).not.toContain('liblib.tv')
+    expect(view.container.querySelector('[data-skill-cloud-def-item="libtv-only"]')?.textContent)
+      .toContain('ThreeVideo')
+    expect(view.container.querySelector('[data-skill-cloud-def-list="true"]')?.textContent)
+      .not.toContain('liblib.tv')
+
+    fireEvent.click(view.container.querySelector('[data-skill-cloud-def-label="ThreeVideo"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-skill-cloud-def-item]')).toHaveLength(3)
+    })
+  })
+
   it('按分类筛选后只列对应条目，点导入真的落进本地技能库', async () => {
     const host = fakeApi({ cloudDefinitions: [DEF_A, DEF_B] })
     const view = await openCloud(host)
