@@ -66,7 +66,9 @@ pnpm run check:bundle || fail "client bundle over budget (slim it down, or docum
 
 step "coverage thresholds (vitest.config.ts)"
 COVERAGE_LOG="/tmp/dsh-coverage-$(date +%s).log"
-if ! pnpm exec vitest run --coverage > "$COVERAGE_LOG" 2>&1; then
+# 与 tests 步骤同样限制 worker 数：coverage 插桩会显著放大单测耗时，
+# 默认并发下 client 测试已多次出现 6-19s 等待导致超时（2026-12-25 实测 8 个假失败）。
+if ! pnpm exec vitest run --coverage --maxWorkers=2 > "$COVERAGE_LOG" 2>&1; then
   grep -E "Statements|Branches|Functions|Lines|ERROR|threshold" "$COVERAGE_LOG" | tail -8
   fail "coverage" "$COVERAGE_LOG"
 fi

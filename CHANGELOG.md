@@ -1,3 +1,10 @@
+## 开发流程：每次调用加载项目 Skill、每轮强制提交推送（2026-12-25）
+
+- 用户要求：每次调用都引用 `.workbuddy/skills/dsh-image-video-dev`；以后每轮修改完成后都要提交 git 仓库并推送，遇到冲突按业务逻辑自动解决。已写入 Skill（启动加载、git 协作、冲突处理、收尾第 7 步）与项目记忆。
+- 新增仓库根 `AGENTS.md`（已跟踪）：每次调用强制完整读取上述 Skill（Skill 工具不可用时直读文件），并明确每轮 commit + push、冲突自动按业务逻辑解决，避免只靠本地记忆。
+- 修 pre-push 门禁：`scripts/gate.sh` 的 coverage 阶段补 `--maxWorkers=2`（与 full tests 同口径）。此前 coverage 未限并发，插桩放大耗时后出现 8 个超时型假失败（常规全量 2720 例通过）；限并发后五道门禁全绿。
+- 验证：`bash scripts/gate.sh` 五道门禁通过（typecheck / build / 349 文件 2720 例 / bundle / coverage 85.72% statements、75% branches、86.32% functions、89.46% lines）；产品代码另以 `fix(auth,polling)` 提交并推送。
+
 ## 修复：视频任务轮询延长到 30 分钟，获取状态明确（2026-12-25）
 
 - 现状核对：宿主 `TaskManager` 每 5s 轮询上游 `GET /v1/media/{task_id}`；`pollTimeoutMs` 默认 600000（10 分钟，约 120 次）。客户端**不直接轮询上游**，只每 2s 轮询宿主任务账本；到 10 分钟宿主把任务标 failed，客户端显示「生成失败」。用户这笔 happywan 视频在 22:07 成功（约 21 分 45 秒），所以 20 分钟仍会提前 1 分 45 秒放弃。
