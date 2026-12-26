@@ -407,6 +407,10 @@ describe('generate_video 参数与编排', () => {
     await expect(tool.execute({
       prompt: '改', model: 'wan2.5-t2v', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
     }, exec)).rejects.toThrow('不支持参考视频')
+    // 只放行正在复验的 seedance-2.0-mini；同系列 fast 仍响亮拒绝，避免无证据扩大能力
+    await expect(tool.execute({
+      prompt: '改', model: 'seedance-2.0-fast', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
+    }, exec)).rejects.toThrow('不支持参考视频')
   })
 
   it('多关键帧缺模型时自动补默认模型，配错模型时报错', async () => {
