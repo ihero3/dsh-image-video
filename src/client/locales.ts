@@ -325,6 +325,8 @@ export type WorkbenchLocaleKey =
   | 'watermarkEnabled'
   | 'watermarkText'
   | 'watermarkTextHint'
+  | 'watermarkTextPlaceholder'
+  | 'watermarkNameRequired'
   | 'watermarkOn'
   | 'watermarkOff'
   | 'defaultWatermarkEnabled'
@@ -2189,8 +2191,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   defaultsGroupText: 'Text',
   defaultsGroupWatermark: 'Watermark',
   watermarkEnabled: 'Enable watermark',
-  watermarkText: 'Watermark text',
-  watermarkTextHint: 'Leave blank to follow settings (up to 40 characters). Applies to the next generated image.',
+  watermarkText: 'Watermark name',
+  watermarkTextHint: 'Enter the watermark name (up to 40 characters). When enabled and saved, images and videos generated afterward will carry it; leave blank for no watermark.',
+  watermarkTextPlaceholder: 'e.g. My Studio',
+  watermarkNameRequired: 'Enter a watermark name before enabling the watermark.',
   watermarkOn: 'On',
   watermarkOff: 'Off',
   defaultWatermarkEnabled: 'Watermark',
@@ -4050,9 +4054,11 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   defaultsGroupVideo: '视频',
   defaultsGroupText: '文本',
   defaultsGroupWatermark: '水印',
-  watermarkEnabled: '启用水印',
-  watermarkText: '水印文字',
-  watermarkTextHint: '留空跟随设置（最多 40 字）；改动从下一张生成的图片开始生效。',
+  watermarkEnabled: '启用加水印',
+  watermarkText: '水印名称',
+  watermarkTextHint: '填写要显示的水印名称（最多 40 字）；启用并保存后，之后生成的图片和视频都会加上这个水印；留空不加水印。',
+  watermarkTextPlaceholder: '例如：三视AI制片厂',
+  watermarkNameRequired: '启用加水印前请先填写水印名称',
   watermarkOn: '开',
   watermarkOff: '关',
   defaultWatermarkEnabled: '水印',

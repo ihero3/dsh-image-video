@@ -94,11 +94,11 @@
           instruction: ''
           # 超过该字数时工具自动改走长文本异步端点（0 = 从不自动切换）
           asyncThresholdChars: 800
-        # 最终图片水印：与模型结果使用同一 outputsDir 和 attachment 流程
+        # 最终图片/视频水印：与模型结果使用同一 outputsDir 和 attachment 流程
         watermark:
-          # 默认关闭：水印会被图生视频/成片导出继承，用户不需要的话无法从视频里干净去掉。
+          # 默认关闭、名称为空 = 不加水印；用户在工作台「设置」里启用并填写水印名称后生效。
           enabled: false
-          text: 'Threevideo'
+          text: ''
           opacity: 0.68
           position: bottom-right
           fontSizeRatio: 0.032

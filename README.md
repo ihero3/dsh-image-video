@@ -23,7 +23,7 @@
 
 - **首次打开自动带演示项目** — 工作台为空时自动落库《霓虹雨夜》30 秒短片的全套数据（剧本 / 分段 / 分镜 / 资源 / 工作流 / 时间轴），可编辑可生成可导出；提示条一键直达四个模式，随时清除或重新载入，不会碰用户已有剧集
 - **图片单次提交与幂等找回** — `imageTransport: auto` 优先使用异步任务；提交超时/5xx 时只按 `request_id` 反查原任务，默认不盲目重提、不换模型、不生成候选，异步端点未启用时安全降级同步单次提交
-- **统一品牌水印后处理** — 图片在写入 `outputsDir` 和附件前以内存方式叠加可配置水印，桌面交互流直接展示最终水印图，并透出传输方式、提交次数与后处理元数据
+- **可选品牌水印（默认关闭）** — 用户在工作台「设置」里勾选启用并填写自己的水印名称后，之后生成的**图片和视频**都会叠加同一套水印；不启用或名称为空就不加水印。图片在写入 `outputsDir` 和附件前内存合成，视频下载后用 ffmpeg 叠加（失败保留原视频）；桌面交互流直接展示最终水印产物，并透出传输方式、提交次数与后处理元数据
 - **四个工具，自然语言触发** — 模型在对话中自主决策何时调用 `generate_image` / `generate_video` / `generate_speech` / `clone_voice`，无需手动指令
 - **语音三件套：合成 / 克隆 / 长文本异步** — `generate_speech` 走网关 `/audio/speech`（OpenAI 兼容 + 语气指令 + 多人对话参考音频），`clone_voice` 上传样本走 `/files/upload` + `/voice_clone` 得到可复用音色，长文本自动切 `/t2a_async_v2` 异步任务；克隆音色持久化在工作台数据目录，界面下拉即可选
 - **四家服务商 + 按模型家族自动路由** — Threevideo（聚合器，默认）、万象 wanx（阿里云百炼）、MiniMax 官方平台、Seedance2.5（火山引擎）；显式指定模型时按家族关键词自动选择直连商，Threevideo 永远兜底，回退链透明写入 notes
@@ -147,8 +147,8 @@ dsh plugin --profile <profile> add github:ihero3/dsh-image-video
     imageTransport: auto              # auto | async（强制） | sync（强制同步）
     imageUnknownStatePolicy: fail     # fail（默认）| resubmit-same-key
     watermark:
-      enabled: true
-      text: 'Threevideo'
+      enabled: false                   # 默认关闭；在工作台「设置」里启用并填写水印名称后生效
+      text: ''                         # 水印名称；留空不加水印（图片/视频共用）
       position: bottom-right
       opacity: 0.68
       fontSizeRatio: 0.032
@@ -397,8 +397,8 @@ dsh-image-video/
 | `outputsDir` | `string` | `'./outputs'` | 生成媒体落地目录（相对路径基于进程 cwd） |
 | `imageTransport` | `'auto' \| 'async' \| 'sync'` | `'auto'` | 图片传输；auto 优先异步，异步端点未启用时降级同步 |
 | `imageUnknownStatePolicy` | `'fail' \| 'resubmit-same-key'` | `'fail'` | 提交超时/5xx 状态未知时的策略；默认只反查、不重提 |
-| `watermark.enabled` | `boolean` | `true` | 是否在落盘/附件前叠加品牌水印 |
-| `watermark.text` | `string` | `'Threevideo'` | 水印文字；空文本跳过后处理并保留原图 |
+| `watermark.enabled` | `boolean` | `false` | 是否在落盘/附件前叠加品牌水印（图片和视频；默认关闭） |
+| `watermark.text` | `string` | `''` | 水印名称（用户自定义）；留空不加水印 |
 | `watermark.position` | `'top-left' \| 'top-right' \| 'bottom-left' \| 'bottom-right'` | `'bottom-right'` | 水印锚点 |
 | `watermark.opacity` | `number` | `0.68` | 水印透明度，0–1 |
 | `watermark.fontSizeRatio` | `number` | `0.032` | 字号相对图片宽度比例 |
@@ -437,7 +437,7 @@ dsh-image-video/
 - **模型可见**：文本摘要（`render` 产物）
 - **UI 可见**：`meta` 中的图片附件信息（`presentationMeta` 产物）
 - 图片文件始终落地 `outputs/` 目录
-- 水印后处理发生在内存中、唯一写盘入口之前；因此 UI 读取 `localPath` 时看到的就是最终水印图
+- 图片水印在内存合成、唯一写盘入口之前；视频水印在下载后原地替换（失败保留原视频）；两者 UI 读取 `localPath` 时看到的都是最终水印产物
 - `presentationMeta` 同时透出 `transport`、`submitAttempts`、`postprocess`、`requestId`，桌面媒体卡片会展示传输方式、物理提交次数和后处理链路
 
 ## 服务依赖

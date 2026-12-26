@@ -17,7 +17,7 @@ describe('Config Schema', () => {
     expect(cfg.seedance.apiKey).toBe('')
   })
 
-  it('生图传输与水印的新增字段：默认值符合「保守 + 品牌水印关闭」', () => {
+  it('生图传输与水印的新增字段：默认值符合「保守 + 品牌水印关闭、无默认名称」', () => {
     const cfg = Config({})
     // auto：优先异步（幂等 + 超时找回），端点不可用时自动降级同步，不阻断出图
     expect(cfg.imageTransport).toBe('auto')
@@ -25,7 +25,7 @@ describe('Config Schema', () => {
     expect(cfg.imageUnknownStatePolicy).toBe('fail')
     expect(cfg.watermark).toEqual({
       enabled: false,
-      text: 'Threevideo',
+      text: '',
       opacity: 0.68,
       position: 'bottom-right',
       fontSizeRatio: 0.032,
@@ -44,7 +44,7 @@ describe('Config Schema', () => {
     expect(Config({ imageUnknownStatePolicy: 'resubmit-same-key' }).imageUnknownStatePolicy).toBe('resubmit-same-key')
     expect(() => Config({ imageUnknownStatePolicy: 'retry' })).toThrow()
     expect(Config({ watermark: { position: 'top-left' } }).watermark.position).toBe('top-left')
-    expect(Config({ watermark: { position: 'top-left' } }).watermark.text).toBe('Threevideo')
+    expect(Config({ watermark: { position: 'top-left' } }).watermark.text).toBe('')
     expect(() => Config({ watermark: { position: 'center' } })).toThrow()
     expect(() => Config({ watermark: { opacity: 1.5 } })).toThrow()
     expect(Config({ watermark: { enabled: false } }).watermark.enabled).toBe(false)

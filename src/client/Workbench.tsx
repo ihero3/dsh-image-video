@@ -5588,7 +5588,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               data-workbench-watermark-text="true"
                               maxLength={40}
                               value={watermarkDraft.text}
-                              placeholder={t('watermarkTextHint')}
+                              placeholder={t('watermarkTextPlaceholder')}
                               onChange={event => { setWatermarkDraft({ ...watermarkDraft, text: event.target.value }) }}
                             />
                           </label>
@@ -5631,6 +5631,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       disabled={busy}
                       onClick={() => {
                         void run(async () => {
+                          // 启用加水印必须有名称：否则「已启用但无可显示的名字」会让用户以为水印生效。
+                          if (watermarkDraft !== undefined && watermarkDraft.enabled && watermarkDraft.text.trim() === '') {
+                            setNotice({ text: t('watermarkNameRequired'), tone: 'error' })
+                            return
+                          }
                           const patch: Record<string, string | number | boolean | null> = {}
                           for (const row of defaultRows) {
                             // 水印两项走 watermarkDraft（布尔开关 + 可空文字），不按字符串下拉处理。

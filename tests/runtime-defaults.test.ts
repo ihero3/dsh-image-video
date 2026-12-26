@@ -422,7 +422,7 @@ describe('defaults 路由 handler', () => {
       videoAspectRatio: '9:16',
       videoDuration: 10,
       watermarkEnabled: false,
-      watermarkText: 'Threevideo',
+      watermarkText: '',
     })
   })
 
@@ -445,7 +445,7 @@ describe('defaults 路由 handler', () => {
       videoAspectRatio: '9:16',
       videoDuration: 8,
       watermarkEnabled: false,
-      watermarkText: 'Threevideo',
+      watermarkText: '',
     })
   })
 
@@ -550,7 +550,7 @@ describe('defaults 路由合并视图（override ?? settings 持久默认 ?? 内
       videoAspectRatio: '9:16',
       videoDuration: 6,
       watermarkEnabled: false,
-      watermarkText: 'Threevideo',
+      watermarkText: '',
     })
   })
 

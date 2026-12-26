@@ -1,3 +1,12 @@
+## 水印：默认关闭 + 自定义水印名称，图片和视频都生效（2026-12-26）
+
+- 用户要求：删掉默认加水印，只有用户主动启用才加；配置里增加水印名称输入，勾选保存后生成的图片和视频都加自己的水印。
+- 默认关闭、无默认名称：`config.watermark.enabled=false`、`text=''`、`BUILT_IN_WATERMARK_TEXT=''`、`cordis.patch.yml` 样例 `text=''`；关闭时图片不再往 notes 塞关闭说明。
+- 工作台「设置 → 水印」：「水印文字」改名「水印名称」并加示例 placeholder；启用但名称为空拒绝保存并提示；设置弹层外的参数条不显示水印（仍按 1.1.10 内容）。
+- 图片保持启用时 sharp 内存合成；视频新增 `src/media/video-watermark.ts`，下载后用同一套 `WatermarkConfig` 生成透明水印 PNG，经 ffmpeg overlay 到成片，失败保留原视频并写 notes，成功后更新 bytes/notes。`generate_video` 注入与图片共用的运行时水印配置；`index.ts` 抽成 `effectiveWatermark` 一份给图片和视频。
+- README / Skill / MEMORY 同步。
+- 验证：`typecheck` 0 错；定向 `config` / `runtime-defaults` / `watermark` / `video-watermark` / `tools-generate-video` / `tools-generate-image` / `image-preflight` / `client-watermark-defaults` / `client-i18n` 9 文件 154/154；全量 `npx vitest run --maxWorkers=2 --retry=0` 348 文件通过 / 7 跳过，2726 通过 / 14 跳过 / 0 失败；`pnpm run build`、`check:bundle` 通过（raw 2,501,943 / gzip 578,562，预算 raw 2,508,000 / gzip 588,000）；`check:emphasis` 因本机缺 playwright 未跑。
+
 ## 界面：当前生效参数条内容对齐 1.1.10（2026-12-26）
 
 - 用户要求：保持「当前生效参数 · 生成时自动套用」分组胶囊风格（以后不再改），但条上展示内容按 1.1.10；红框里多出来的水印等不要。

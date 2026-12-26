@@ -9,7 +9,7 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
-import type { ApiKeyResolver, NormalizedConfig, Provider } from '../config.ts'
+import type { ApiKeyResolver, NormalizedConfig, Provider, WatermarkConfig } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
 import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
@@ -26,6 +26,7 @@ import type { VideoMediaInput } from '../media.ts'
 import { downloadAndSave, createVideoContent, resolveImageReference, compressVideoFirstFrame, resolveVideoMedia, writeOutputFile } from '../media.ts'
 import type { CompareLayout } from '../compare.ts'
 import { renderComparison } from '../compare.ts'
+import { applyVideoWatermark } from '../media/video-watermark.ts'
 import { assertContinuation, composeVideoPrompt, resolveVideoDuration, videoMode, type VideoMode } from '../media/video-intent.ts'
 import { detectExplicitSkillInSession, type PromptSkillService } from '../prompt-skills.ts'
 import { formatGenerationSettings, type MediaPromptParameters } from '../workbench/media-prompt.ts'
@@ -51,6 +52,11 @@ export interface GenerateVideoDeps {
    * 保持原有视频生成链路不变。
    */
   promptSkills?: PromptSkillService
+  /**
+   * 品牌水印配置（与图片共用同一份运行时覆盖）；缺省回落到 config.watermark。
+   * 只有 enabled=true 且填写了水印名称时才会给视频后处理加水印；默认关闭。
+   */
+  watermarkConfig?: () => WatermarkConfig
 }
 
 /**
@@ -59,7 +65,7 @@ export interface GenerateVideoDeps {
  * image（可选首帧图片，传了即图生视频）、resolution（可选分辨率档位）。
  */
 export function createGenerateVideoTool(deps: GenerateVideoDeps) {
-  const { config, taskManager, runtimeDefaults, resolveApiKey } = deps
+  const { config, taskManager, runtimeDefaults, resolveApiKey, watermarkConfig } = deps
   const outputsDir = deps.outputsDir ?? config.outputsDir
 
   return defineTool({
@@ -73,7 +79,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '若当前模型被上游明确拒绝或额度 / 余额不足（4xx 且未创建任务），会自动切换同一服务商下能力兼容的其它模型，并在结果 notes 说明实际模型与可换用的模型；也可显式传 model 指定其它模型。'
       + '不要自行编写脚本或直接调用服务商 API。'
       + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，命中不支持自定义时长的模型时会在结果 notes 注明。`
-      + '生成完成后视频保存到本地 outputs/ 目录。'
+      + '生成完成后视频保存到本地 outputs/ 目录；按用户配置可选加品牌水印（默认关闭，需在设置里启用并填写水印名称）。'
       + '提示词辅助 skill：生成视频时默认加载 video-prompt-assist，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
       + '可通过 promptSkill 参数显式指定其它 skill（不叠加默认 skill）。'
       + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
@@ -512,6 +518,20 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const downloadOpts = { timeoutMs: config.timeoutMs, retryTimes: config.retryTimes, signal: exec.signal }
       const saved = await downloadAndSave(pollResult.mediaUrl, outputsDir, '.mp4', downloadOpts)
 
+      // 品牌水印（默认关闭）：只有用户显式启用水印并填写名称时才给成片叠字。
+      // 失败开放——保留原视频并写 notes，不让装饰性后处理丢掉用户的付费结果。
+      let finalBytes = saved.bytes
+      const watermarkSettings = watermarkConfig?.() ?? config.watermark
+      if (watermarkSettings.enabled) {
+        const videoWatermark = await applyVideoWatermark(saved.localPath, watermarkSettings, exec.signal)
+        if (videoWatermark.applied) {
+          notes.push(`品牌水印 ${watermarkSettings.text}（${watermarkSettings.position}）`)
+          if (videoWatermark.bytes !== undefined) finalBytes = videoWatermark.bytes
+        } else if (videoWatermark.note !== undefined) {
+          notes.push(videoWatermark.note)
+        }
+      }
+
       // 原片 / 复刻对比片：参考视频存在时缺省生成，方向由原片画幅决定（见 compare.ts）。
       // 失败只写 notes 降级——复刻结果已经下载完成，不能因为合成对比片而丢掉它。
       let comparePath: string | undefined
@@ -543,7 +563,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         model: actualModel,
         localPath: saved.localPath,
         sourceUrl: saved.sourceUrl,
-        bytes: saved.bytes,
+        bytes: finalBytes,
         elapsedMs: pollResult.elapsedMs,
         ...(comparePath === undefined ? {} : { comparePath }),
         ...(compareLayout === undefined ? {} : { compareLayout }),

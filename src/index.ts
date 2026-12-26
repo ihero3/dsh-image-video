@@ -289,6 +289,12 @@ export function apply(ctx: Context, rawConfig: Config): void {
     })
   }
   const persistedDefaults = extractPersistedDefaults(config)
+  // 水印开关/名称走运行时覆盖：每次生成现算，工作台「设置」改了立即生效。
+  // 图片与视频共用这一份配置，默认关闭 + 名称为空 = 不加水印。
+  const effectiveWatermark = () => resolveEffectiveWatermark(
+    config.watermark,
+    resolveDefaultsView(runtimeDefaults, persistedDefaults),
+  )
 
   // 图运行器要复用**同一对**生成工具（参数语义、账本、取消都一致）。
   // generate_image 只在 attachments 注入回调里注册，顺序不定，所以这里放槽位、
@@ -315,11 +321,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     const imageTool = withTaskLedger(
       createGenerateImageTool({
         config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, promptSkills,
-        // 水印开关/文字走运行时覆盖：每次交付现算，工作台改了立即生效。
-        watermarkConfig: () => resolveEffectiveWatermark(
-          config.watermark,
-          resolveDefaultsView(runtimeDefaults, persistedDefaults),
-        ),
+        // 水印开关/名称走运行时覆盖：每次交付现算，工作台改了立即生效。
+        watermarkConfig: effectiveWatermark,
       }),
       { store: workbenchStore, registry: generationRegistry, kind: 'image', log: logEntry },
     )
@@ -343,7 +346,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
 
   // generate_video：不依赖 attachments，始终注册。
   const videoTool = withTaskLedger(
-    createGenerateVideoTool({ config, taskManager, runtimeDefaults, outputsDir, resolveApiKey, promptSkills }),
+    createGenerateVideoTool({ config, taskManager, runtimeDefaults, outputsDir, resolveApiKey, promptSkills, watermarkConfig: effectiveWatermark }),
     { store: workbenchStore, registry: generationRegistry, kind: 'video', log: logEntry },
   )
   ctx.tools.register(videoTool)

@@ -65,12 +65,12 @@ export interface RuntimeDefaults {
   /** 视频时长覆盖（秒，1-30）；undefined 跟随 settings，再缺省用内置兜底。 */
   videoDuration?: number
   /**
-   * 图片品牌水印开关覆盖；undefined 跟随 settings（config.watermark.enabled），
-   * 再缺省用内置兜底。与其余默认值同属一个运行时覆盖体系：工作台改了立即生效，
-   * 重载后回落 settings 持久层，不触发宿主重启。
+   * 图片/视频品牌水印开关覆盖；undefined 跟随 settings（config.watermark.enabled），
+   * 再缺省用内置兜底（默认关闭）。与其余默认值同属一个运行时覆盖体系：工作台改了
+   * 立即生效，重载后回落 settings 持久层，不触发宿主重启。
    */
   watermarkEnabled?: boolean
-  /** 水印文字覆盖（trim 后 1-40 字）；undefined / '' 跟随 settings 文字。 */
+  /** 水印名称覆盖（trim 后 0-40 字，空串 = 不加水印）；undefined / '' 跟随 settings。 */
   watermarkText?: string
 }
 
@@ -171,8 +171,8 @@ export const MAX_VIDEO_DURATION = 30
 
 /** 水印文字最大长度（trim 后）：工作台输入框与协议层校验共用同一上限。 */
 export const MAX_WATERMARK_TEXT_LENGTH = 40
-/** 水印文字内置兜底：未配置 settings 且无运行时覆盖时使用。 */
-export const BUILT_IN_WATERMARK_TEXT = 'Threevideo'
+/** 水印名称内置兜底：未配置 settings 且无运行时覆盖时为空 = 不加水印（默认关闭）。 */
+export const BUILT_IN_WATERMARK_TEXT = ''
 
 /** 合法服务商清单（与 config.ts 的 Provider 联合一一对应），供协议层白名单校验（导出供 workbench 下拉选项复用）。 */
 export const PROVIDERS: ReadonlyArray<Provider> = ['threevideo', 'wanx', 'minimax', 'seedance'] as const
@@ -459,8 +459,8 @@ function toView(defaults: Readonly<RuntimeDefaults>, persisted: PersistedDefault
     videoResolution: defaults.videoResolution ?? persisted.videoResolution ?? null,
     videoAspectRatio: defaults.videoAspectRatio ?? persisted.videoAspectRatio ?? BUILT_IN_DEFAULTS.videoAspectRatio,
     videoDuration: defaults.videoDuration ?? persisted.videoDuration ?? BUILT_IN_DEFAULTS.videoDuration,
-    // 水印两字段：覆盖 > settings > 内置兜底。文字兜底与 schema 默认一致（Threevideo），
-    // 这样即使旧配置没有 watermark 块，界面也有确定值、不会显示「未设置」。
+    // 水印两字段：覆盖 > settings > 内置兜底（默认关闭、名称为空 = 不加水印）。
+    // 不给默认品牌名，用户不主动启用并填写名称就不会有水印。
     watermarkEnabled: defaults.watermarkEnabled ?? persisted.watermarkEnabled ?? false,
     watermarkText: defaults.watermarkText ?? persisted.watermarkText ?? BUILT_IN_WATERMARK_TEXT,
   }
@@ -705,13 +705,15 @@ export function resolveDefaultsSources(
  * 纯函数，便于单测钉住「覆盖只动两字段、其余保持 settings」的边界。
  * @param settings - 插件持久配置里的 watermark 块。
  * @param view - resolveDefaultsView 的当前生效视图（含 watermarkEnabled/watermarkText）。
- * @returns 交给 applyImageWatermark 的完整配置。
+ * @returns 交给图片 / 视频水印后处理的完整配置。
  */
 export function resolveEffectiveWatermark(settings: WatermarkConfig, view: RuntimeDefaultsView): WatermarkConfig {
   return {
     ...settings,
     enabled: view.watermarkEnabled ?? settings.enabled,
-    text: view.watermarkText ?? settings.text,
+    // 视图里的空名称按「没有名称覆盖」处理，回落到 settings；否则内置兜底改成空串后
+    // 会把用户配置里的水印名称误清空。
+    text: typeof view.watermarkText === 'string' && view.watermarkText !== '' ? view.watermarkText : settings.text,
   }
 }
 

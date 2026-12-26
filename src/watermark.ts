@@ -48,7 +48,8 @@ export async function applyImageWatermark(
   config: WatermarkConfig,
 ): Promise<WatermarkResult> {
   if (!config.enabled) {
-    return { data, contentType, applied: false, note: '品牌水印已在配置中关闭（watermark.enabled=false）' }
+    // 默认不加水印：用户未启用时不产生任何后处理（也不往结果 notes 里塞关闭原因）。
+    return { data, contentType, applied: false }
   }
   const text = config.text.trim()
   if (text === '') {

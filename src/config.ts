@@ -47,9 +47,9 @@ export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | '
  * 保证同一套配置对不同尺寸出图观感一致。
  */
 export interface WatermarkConfig {
-  /** 是否对最终图片合成品牌水印（关闭时图片流程完全不受影响）。 */
+  /** 是否对最终图片/视频合成品牌水印（关闭时图片与视频流程完全不受影响）。 */
   enabled: boolean
-  /** 水印文字。 */
+  /** 水印名称（用户自定义；空串表示不加水印）。 */
   text: string
   /** 主文字不透明度（0-1）。 */
   opacity: number
@@ -193,8 +193,8 @@ export const Config: z<Config> = z.object({
   }).default({ script: '', python: 'python3', quality: '1080p' })
     .description('video-downloader Skill：提取提示词页的视频 URL 下载（只下载，不开 ASR/VLM）'),
   watermark: z.object({
-    enabled: z.boolean().default(false).description('是否对最终图片合成品牌水印；工作台「默认参数」可运行时覆盖，无需重启'),
-    text: z.string().default('Threevideo').description('水印文字；工作台「默认参数」可运行时覆盖（1-40 字）'),
+    enabled: z.boolean().default(false).description('是否对最终图片/视频合成品牌水印；默认关闭，工作台「设置」可运行时覆盖，无需重启'),
+    text: z.string().default('').description('水印名称（用户自定义）；留空不加水印；工作台「设置」可运行时覆盖（1-40 字）'),
     opacity: z.number().default(0.68).min(0).max(1).description('主文字不透明度'),
     position: z.union(['bottom-right', 'bottom-left', 'top-right', 'top-left']).default('bottom-right').description('水印位置'),
     fontSizeRatio: z.number().default(0.032).min(0.005).max(0.2).description('字号占图片宽度比例'),
@@ -205,7 +205,7 @@ export const Config: z<Config> = z.object({
     glowBlurRatio: z.number().default(0.18).min(0).max(1).description('柔光半径占字号比例'),
   }).default({
     enabled: false,
-    text: 'Threevideo',
+    text: '',
     opacity: 0.68,
     position: 'bottom-right',
     fontSizeRatio: 0.032,
@@ -214,7 +214,7 @@ export const Config: z<Config> = z.object({
     glowEnabled: true,
     glowColor: '#ffffff',
     glowBlurRatio: 0.18,
-  }).description('图片最终结果的品牌水印后处理（内存内合成，只落盘最终图）'),
+  }).description('图片/视频最终结果的品牌水印后处理（仅在用户启用且填写水印名称时生效）'),
   tts: z.object({
     provider: z.union(['threevideo']).default('threevideo').description('语音服务通道（与生成同一网关）'),
     apiKey: z.string().default('').description('语音服务的 API Key；留空走凭证引用，再留空回落激活服务商的凭证'),

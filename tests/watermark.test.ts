@@ -115,12 +115,12 @@ describe('水印合成：真实出图', () => {
 })
 
 describe('水印开关与失败开放', () => {
-  it('enabled=false → 原样返回并给出原因', async () => {
+  it('enabled=false → 原样返回且不产生任何说明', async () => {
     const source = await makeImage()
     const result = await applyImageWatermark(source, 'image/png', { ...baseConfig, enabled: false })
     expect(result.applied).toBe(false)
     expect(result.data).toBe(source)
-    expect(result.note).toContain('watermark.enabled=false')
+    expect(result.note).toBeUndefined()
   })
 
   it('文本为空 → 跳过并给出原因', async () => {

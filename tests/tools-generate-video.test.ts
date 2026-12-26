@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 // ── 隔离外部边界：四个服务商 adapter + media/compare IO ──────────────────────
 // vi.mock 工厂被提升到文件顶部，桩对象必须用 vi.hoisted 声明。
-const { adapters, media, renderComparison } = vi.hoisted(() => ({
+const { adapters, media, renderComparison, videoWatermark } = vi.hoisted(() => ({
   adapters: {
     threevideo: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
     wanx: { submitImage: vi.fn(), submitVideo: vi.fn(), queryTask: vi.fn() },
@@ -24,6 +24,7 @@ const { adapters, media, renderComparison } = vi.hoisted(() => ({
     writeOutputFile: vi.fn(),
   },
   renderComparison: vi.fn(),
+  videoWatermark: { applyVideoWatermark: vi.fn() },
 }))
 vi.mock('../src/providers/threevideo.ts', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/providers/threevideo.ts')>(),
@@ -46,10 +47,11 @@ vi.mock('../src/media.ts', async (importOriginal) => ({
   ...media,
 }))
 vi.mock('../src/compare.ts', () => ({ renderComparison }))
+vi.mock('../src/media/video-watermark.ts', () => videoWatermark)
 
 import { createGenerateVideoTool } from '../src/tools/generate-video.ts'
 import { GenerationError } from '../src/http-client.ts'
-import type { NormalizedConfig } from '../src/config.ts'
+import type { NormalizedConfig, WatermarkConfig } from '../src/config.ts'
 import type { RuntimeDefaultsStore } from '../src/runtime-defaults.ts'
 import type { TaskManager } from '../src/task-manager.ts'
 
@@ -82,6 +84,7 @@ function harness(overrides: {
   runtime?: Partial<ReturnType<RuntimeDefaultsStore['get']>>
   poll?: (...args: unknown[]) => Promise<{ mediaUrl: string; elapsedMs: number }>
   promptSkills?: unknown
+  watermarkConfig?: () => WatermarkConfig
 } = {}) {
   const runtime = {
     mediaMode: 'video', imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: null,
@@ -95,6 +98,7 @@ function harness(overrides: {
   const tool = createGenerateVideoTool({
     config: config(overrides.config), taskManager, runtimeDefaults, outputsDir: '/out', resolveApiKey,
     ...(overrides.promptSkills === undefined ? {} : { promptSkills: overrides.promptSkills as never }),
+    ...(overrides.watermarkConfig === undefined ? {} : { watermarkConfig: overrides.watermarkConfig }),
   })
   return { tool, poll, resolveApiKey }
 }
@@ -116,6 +120,7 @@ function reset() {
   media.downloadAndSave.mockReset().mockResolvedValue({ localPath: '/out/clip.mp4', sourceUrl: 'https://cdn/clip.mp4', bytes: 2048 })
   media.writeOutputFile.mockReset().mockResolvedValue({ localPath: '/out/compare.mp4' })
   renderComparison.mockReset().mockResolvedValue({ data: new Uint8Array(), contentType: 'video/mp4', layout: 'side-by-side', width: 1080, height: 608 })
+  videoWatermark.applyVideoWatermark.mockReset().mockResolvedValue({ applied: false })
 }
 
 describe('generate_video 参数与编排', () => {
@@ -154,6 +159,30 @@ describe('generate_video 参数与编排', () => {
     const rendered = tool.output.render({}, value) as Array<{ type: string }>
     expect(rendered.length).toBeGreaterThan(0)
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/clip.mp4' })
+  })
+
+  it('视频水印默认关闭；启用并填写名称后调用后处理并更新字节/notes', async () => {
+    reset()
+    const watermarkConfig = (): WatermarkConfig => ({
+      enabled: true, text: '我的水印', opacity: 0.68, position: 'bottom-right', fontSizeRatio: 0.032,
+      marginXRatio: 0.028, marginYRatio: 0.012, glowEnabled: true, glowColor: '#ffffff', glowBlurRatio: 0.18,
+    })
+    videoWatermark.applyVideoWatermark.mockResolvedValue({ applied: true, bytes: 4096 })
+    const { tool } = harness({ config: { watermark: watermarkConfig() }, watermarkConfig })
+    const value = await tool.execute({ prompt: '猫奔跑' }, exec) as Record<string, unknown>
+    expect(videoWatermark.applyVideoWatermark).toHaveBeenCalledTimes(1)
+    expect(videoWatermark.applyVideoWatermark.mock.calls[0]![0]).toBe('/out/clip.mp4')
+    expect(videoWatermark.applyVideoWatermark.mock.calls[0]![1]).toMatchObject({ enabled: true, text: '我的水印' })
+    expect(value.bytes).toBe(4096)
+    expect((value.notes as string[]).join(' ')).toContain('品牌水印 我的水印')
+  })
+
+  it('视频水印默认关闭时不调用后处理', async () => {
+    reset()
+    const { tool } = harness()
+    const value = await tool.execute({ prompt: '猫奔跑' }, exec) as Record<string, unknown>
+    expect(videoWatermark.applyVideoWatermark).not.toHaveBeenCalled()
+    expect(value.bytes).toBe(2048)
   })
 
   it('未显式指定模型/分辨率时使用运行时默认，显式值优先', async () => {
