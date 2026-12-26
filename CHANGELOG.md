@@ -1,3 +1,12 @@
+## 别名：插件市场搜索「三视AI制片厂」，GitHub 源码安装补 prepare（2026-12-26）
+
+- 用户要求：给仓库/插件一个中文别名，让用户能搜「三视AI制片厂」安装，也能用 GitHub 地址安装。
+- 事实：GitHub 仓库名只支持 ASCII 字母、数字和 `.`、`-`、`_`；中文名会被替换成 `-`，`https://github.com/ihero3/三视AI制片厂.git` 返回 404。中文名只能做显示名/搜索名，不能做 github.com 仓库路径；当前仓库 URL 保留 `https://github.com/ihero3/dsh-image-video`。
+- 插件市场：awesome-dsh-plugin 的格式 1 索引 title 取条目 `name`，但投稿约定要求 `name` 写 `owner/repo`（链接文字要指明仓库）；因此不改 `name`，在中英 `description` 里补「三视AI制片厂 / Three Video AI Studio」。DSH Discover 与 dshmarket 的搜索都索引描述，用户搜中文名能命中并安装（安装仍走 npm `dsh-image-video`）。已准备 fork 分支 `ihero3/awesome-dsh-plugin:alias-sanshi-ai-zhizuochang`，待开 PR。
+- 包内元数据：新增 `locale/zh.json` / `locale/en.json`（`meta.title`、`meta.description`），`package.json` 的 `exports` / `files` 暴露并随包携带，`description` 与 `keywords` 补「三视AI制片厂 / Three Video AI Studio / 三视 / AI制片厂 / sanshi-ai」；其他读取 npm 元数据的市场也能显示中文名。
+- GitHub 源码安装：补 `prepare: pnpm run build`（npm 包仍走预构建 `lib/`，不执行构建）；更正 README 里「`lib/` 已随仓库提交」的旧说法。Git 源码安装会执行 `prepare`，需要允许该包的构建脚本。
+- 验证：`typecheck` 0 错；`manifest-contract` 7 + `version-consistency` 3 通过；`npm pack --dry-run`（84 files）确认 `locale/en.json`、`locale/zh.json`、`lib/index.js` 进包；`pnpm run prepare` 成功；全量 348 文件通过 / 7 跳过，2728 通过 / 14 跳过 / 0 失败；`build` / `check:bundle` 通过（raw 2,501,943 / gzip 578,562，预算 raw 2,508,000 / gzip 588,000）；awesome 条目 `validateEntries` 0 problems（17,549 条）。
+
 ## 水印：默认关闭 + 自定义水印名称，图片和视频都生效（2026-12-26）
 
 - 用户要求：删掉默认加水印，只有用户主动启用才加；配置里增加水印名称输入，勾选保存后生成的图片和视频都加自己的水印。

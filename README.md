@@ -85,20 +85,22 @@
 ### 1. 安装
 
 ```sh
-# npm 安装（推荐）
+# npm 安装（推荐；走预构建包，不需要本机构建）
 dsh plugin --profile web add dsh-image-video
 
-# GitHub 远程安装
+# GitHub 远程安装（会执行 prepare 构建，需要允许该包的构建脚本）
 dsh plugin --profile <profile> add github:ihero3/dsh-image-video
 ```
 
-> 构建产物 `lib/` 已随仓库提交，安装过程不执行任何构建脚本，无需 pnpm 的 `allowBuilds` 授权。
+- 插件市场搜索「三视AI制片厂」或「Three Video AI Studio」即可找到并安装，npm 包名仍是 `dsh-image-video`。
+- 现有 npm 别名：`video-gen`、`image-video`、`dsh-generate-video`（安装别名即安装主包）。
+- GitHub 仓库地址是 <https://github.com/ihero3/dsh-image-video>；GitHub 仓库名只支持 ASCII 字母、数字和 `.`、`-`、`_`，所以中文名只能做显示名/搜索名，不能作为 `github.com` 的仓库路径。中文名 `三视AI制片厂` 由插件市场显示名与关键词提供，不需要用户输入中文 URL。
 
 ### 1.1 桌面端界面（1.0 起）
 
 1.0 起插件带前端工作台（`package.json` 的 `dsh.client`，Web 与 Desktop 共用同一份产物）：
 
-- 侧栏入口「三视dsh-image-video」打开创作工作台：剧集 / 素材 / 任务 / 导出，以及对话里的生成结果卡；
+- 侧栏入口「三视AI制片厂」打开创作工作台：剧集 / 素材 / 任务 / 导出，以及对话里的生成结果卡；
 - 工作台右上角的**连接服务**（链条图标）就是填 Key 的地方：账号登录，或「自带 Key」页签粘贴后点「测试连接」；界面只显示余额与 Key 末四位，明文不下发；
 - 头部条带与「当前生效参数」条都当窗口标题条用：双击空白处进入 / 退出全屏。
 
@@ -336,9 +338,10 @@ dsh --profile <profile>
 
 ```
 dsh-image-video/
-├── package.json              # 依赖定义 + dsh.bundle manifest + build/prepublishOnly 脚本
+├── package.json              # 依赖定义 + dsh.bundle manifest + build/prepare/prepublishOnly 脚本
 ├── cordis.patch.yml          # bundle 层插件清单（image-video 行 + 默认 config）
-├── lib/                      # 构建产物，随仓库提交（安装方无需构建）
+├── locale/                   # npm / 插件市场本地化显示名（meta.title、meta.description）
+├── lib/                      # 构建产物（npm 包包含；Git 源码安装由 prepare 构建）
 ├── tsconfig.json             # TypeScript 配置
 ├── tsdown.config.ts          # 构建配置（build 脚本调用）
 ├── README.md
@@ -516,7 +519,7 @@ dsh --profile <profile> --dump-config | grep -A3 "dsh-image-video"
 |---|---|
 | `pnpm run test` 报 lockfile out of date | 重跑 `pnpm install --ignore-workspace --no-frozen-lockfile` |
 | vitest 里 fetch 真实发网请求 | 用 `vi.stubGlobal('fetch', ...)`，`afterEach` 调 `vi.unstubAllGlobals()` |
-| DSH 启动报 `cannot find module dsh-image-video` | 若用 `link:` 本地路径安装，改过 `src/` 后需跑 `pnpm run build` 让 `lib/` 与源码同步；从 git/npm 安装无需构建，产物已随包提交 |
+| DSH 启动报 `cannot find module dsh-image-video` | 若用 `link:` 本地路径安装，改过 `src/` 后需跑 `pnpm run build` 让 `lib/` 与源码同步；npm 安装无需构建（包内已有 `lib/`），Git 源码安装会执行 `prepare` 构建，需允许构建脚本 |
 | 生成图片但对话无内嵌渲染 | 确认 profile 包含 `attachment-local`；图片文件始终可在 `outputs/` 查看 |
 | 装了插件但界面里没有入口 / 调用报「没有任何已配置 API Key 的服务商」 | 0.3.x 没有前端产物；1.0.x 请在工作台右上角「连接服务」里填 Key，或在 `cordis.patch.yml` 配 `apiKey` / `apiKeyEnv`。插件加载时也会 warn 这一条 |
 | 「已安装插件」里开关已打开，左栏仍没有入口 | 先确认装的是 1.0.x（0.3.x 没有前端产物）。1.0.2 及更早版本在部分宿主上会因旧右栏服务的注册时机卡住浏览器启动，升级到 **1.0.3** 后重启 DSH 即可 |

@@ -14,8 +14,11 @@ import { describe, expect, it } from 'vitest'
 import { inject } from '../src/client/plugin.ts'
 
 interface Manifest {
-  exports: Record<string, Record<string, string>>
+  description: string
+  keywords: string[]
+  exports: Record<string, unknown>
   files: string[]
+  scripts: Record<string, string>
   dependencies: Record<string, string>
   peerDependencies: Record<string, string>
   peerDependenciesMeta: Record<string, { optional?: boolean }>
@@ -72,6 +75,29 @@ describe('package.json contract', () => {
     expect(existsSync(resolve(ROOT, 'lib/client/plugin.js')), 'lib/client/plugin.js 缺失：先跑 pnpm run build').toBe(true)
     expect(existsSync(resolve(ROOT, 'lib/types/client/plugin.d.ts')), 'lib/types/client/plugin.d.ts 缺失：先跑 pnpm run build').toBe(true)
     expect(existsSync(resolve(ROOT, 'lib/index.js'))).toBe(true)
+  })
+
+  it('ships the localized marketplace alias metadata', () => {
+    expect(manifest.exports['./locale/zh.json']).toBe('./locale/zh.json')
+    expect(manifest.exports['./locale/en.json']).toBe('./locale/en.json')
+    expect(manifest.files).toContain('locale/**')
+    const zh = JSON.parse(readFileSync(resolve(ROOT, 'locale/zh.json'), 'utf8')) as {
+      meta?: { title?: string; description?: string }
+    }
+    const en = JSON.parse(readFileSync(resolve(ROOT, 'locale/en.json'), 'utf8')) as {
+      meta?: { title?: string; description?: string }
+    }
+    expect(zh.meta?.title).toBe('三视AI制片厂')
+    expect(zh.meta?.description).toContain('三视AI制片厂')
+    expect(en.meta?.title).toBe('Three Video AI Studio')
+    expect(manifest.keywords).toContain('三视AI制片厂')
+    expect(manifest.keywords).toContain('Three Video AI Studio')
+    expect(manifest.description).toContain('三视AI制片厂')
+  })
+
+  it('runs the build when installed from a Git source', () => {
+    // Git 源码安装没有 npm 包内的 lib/，pnpm 依赖 prepare 生成构建产物。
+    expect(manifest.scripts.prepare).toContain('build')
   })
 
   it('keeps runtime dependencies in dependencies, not devDependencies', () => {
