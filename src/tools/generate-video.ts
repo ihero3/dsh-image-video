@@ -12,7 +12,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ApiKeyResolver, NormalizedConfig, Provider } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, REFERENCE_VIDEO_EXPLICIT_MODELS } from '../runtime-defaults.ts'
+import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
 import { builtinVideoModel } from '../media/builtin-models.ts'
 import { isRetiredModel } from '../media/model-catalog.ts'
 import { canTryNextModel, fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
@@ -269,11 +269,9 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         : undefined
       // 模型取值链：调用参数 model > 运行时默认 videoModel（工作台「当前生效参数」）
       // > 配置 defaultVideoModel > 能力自动路由 > adapter 内置默认。
-      // 参考视频只有能力清单内的模型可用：显式选错的仍响亮报错；未显式指定时
-      // 若运行时默认本身支持参考视频就尊重它，否则落到能力清单首项，不盲目套用默认。
-      // 另有「仅显式选择才放行」的模型（REFERENCE_VIDEO_EXPLICIT_MODELS，待真机复验），
-      // 只在显式传 model 时通过下方能力校验，不参与自动路由。
-      const explicitVideoModel = typedArgs.model?.trim() ?? ''
+      // 参考视频只使用能力清单内的模型：显式选错的仍响亮报错；未显式指定时若运行时
+      // 默认本身支持参考视频就尊重它（用户全局换成什么就用什么），否则落到清单首项
+      // seedance-2.0-mini（系统默认，不再默认 happywan）。
       const configuredVideoModel = (runtime.videoModel || config.defaultVideoModel || '').trim()
       let model = typedArgs.model
         || (hasRefVideo
@@ -295,13 +293,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       // 参考素材能力校验：参考视频与多关键帧要求不同，分别响亮报错，不静默失败。
       if (hasRefVideo) {
         if (model && !REFERENCE_VIDEO_CAPABLE_MODELS.includes(model)) {
-          // 仅显式选择才放行的待验证模型（如 seedance-2.0-mini）原样提交，让上游给出真机结论；
-          // 自动模式永远不会走到这里（model 推导只用 REFERENCE_VIDEO_CAPABLE_MODELS）。
-          const explicitPending = explicitVideoModel !== '' && explicitVideoModel === model
-            && REFERENCE_VIDEO_EXPLICIT_MODELS.includes(model)
-          if (!explicitPending) {
-            throw new Error(`模型「${model}」不支持参考视频（视频编辑）。请使用 ${REFERENCE_VIDEO_CAPABLE_MODELS.join('、')}`)
-          }
+          throw new Error(`模型「${model}」不支持参考视频（视频编辑）。请使用 ${REFERENCE_VIDEO_CAPABLE_MODELS.join('、')}`)
         }
       } else if (hasMedia) {
         if (model && !MULTI_FRAME_CAPABLE_MODELS.includes(model)) {

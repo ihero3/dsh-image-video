@@ -324,32 +324,16 @@ export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
 
 /**
  * 支持参考视频（视频编辑/延长）的视频模型列表，按优先序排列。
- * HappyWan 与 wan3.0-video 都是 All-in-One 视频模型：按 `input.media[].type`
- * 与提示词意图自动路由任务类型，`reference_video` 素材 + 编辑意图提示词
- * （"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」。
- * 未显式指定模型时用首项 HappyWan：默认视频模型 seedance-2.0-mini 不在此
- * 能力清单里，参考视频/续写仍由支持该能力的模型兜底。
+ * 首项是系统默认视频模型 seedance-2.0-mini；HappyWan 与 wan3.0-video 是
+ * All-in-One 备选：按 `input.media[].type` 与提示词意图自动路由任务类型，
+ * `reference_video` 素材 + 编辑意图提示词（"替换""改成""去掉"等）即
+ * 「保留原片构图与动作、只改写指定元素」。
  *
- * 注意这里只列「自动模式可直接用」的模型；显式选择才放行的模型见
- * {@link REFERENCE_VIDEO_EXPLICIT_MODELS}。
+ * 取值口径：显式 `model` 优先；未显式指定时，若用户配置的全局默认视频模型在
+ * 本清单内就用它，否则落到首项 seedance-2.0-mini（系统默认，不再默认 happywan）。
+ * 其它 Seedance 2.x（fast / 2.5）仍未列入，待真机证据。
  */
-export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['happywan', 'wan3.0-video']
-
-/**
- * 仅显式选择时才允许参考视频的模型（待真机复验）。
- *
- * seedance-2.0-mini 的卡片、定价表（「含视频」档）与探测目录都按支持视频输入登记，
- * 但 2026-12-24 曾把它从参考视频能力清单移出，依据是「默认改 seedance 后参考视频被
- * 上游报不支持」。2026-12-26 Threevideo 侧只读核对（uid=2，两次复现窗口）确认
- * `POST /v1/media/generations` 从未收到请求、`media_tasks` 全 0 —— 该报错实际来自
- * 本地拦截（`generate-video.ts` 的能力校验），不是上游证据。因此先放开「显式选择」
- * 做真机验证：显式值原样提交，自动模式仍回落到 {@link REFERENCE_VIDEO_CAPABLE_MODELS}
- * 首项 happywan，避免未经验证的能力影响默认链路。
- *
- * 真机确认可用后移入 REFERENCE_VIDEO_CAPABLE_MODELS；若上游明确拒绝，则移除本项、
- * 恢复响亮报错并补 UI 提示。修改任何一侧都要同步 `model-catalog.ts` 的卡片与自检。
- */
-export const REFERENCE_VIDEO_EXPLICIT_MODELS: ReadonlyArray<string> = ['seedance-2.0-mini']
+export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['seedance-2.0-mini', 'happywan', 'wan3.0-video']
 
 /**
  * 构建候选服务商序列（工具层按序尝试提交，回退语义见工具实现）：

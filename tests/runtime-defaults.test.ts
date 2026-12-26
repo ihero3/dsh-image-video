@@ -27,7 +27,6 @@ import {
   MODEL_FAMILY_RULES,
   MULTI_FRAME_CAPABLE_MODELS,
   REFERENCE_VIDEO_CAPABLE_MODELS,
-  REFERENCE_VIDEO_EXPLICIT_MODELS,
   parseDefaultsPatch,
   PROVIDERS,
   registerDefaultsRoute,
@@ -350,12 +349,12 @@ describe('POST 协议校验', () => {
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0-mini')
   })
 
-  it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为 happywan，且保留 wan3.0-video；待复验的 seedance-2.0-mini 只在显式名单', () => {
-    expect(REFERENCE_VIDEO_CAPABLE_MODELS[0]).toBe('happywan')
+  it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，保留 happywan / wan3.0-video', () => {
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS[0]).toBe('seedance-2.0-mini')
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('happywan')
     expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('wan3.0-video')
-    // 自动模式绝不把 seedance-2.0-mini 当参考视频默认；只有显式选择才放行（2026-12-26 修正）
-    expect(REFERENCE_VIDEO_CAPABLE_MODELS).not.toContain('seedance-2.0-mini')
-    expect(REFERENCE_VIDEO_EXPLICIT_MODELS).toContain('seedance-2.0-mini')
+    // 其它 Seedance 2.x 仍未列入（待真机证据）
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS).not.toContain('seedance-2.0-fast')
   })
 
   it('imageStyle 仅接受白名单风格', () => {

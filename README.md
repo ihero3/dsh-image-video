@@ -67,7 +67,7 @@
 候选序列 = **配置链服务商**（composer 会话选定 > 配置默认 > 激活服务商，配置优先）→ 家族直连商 → **threevideo 聚合器兜底**（其目录覆盖所有家族的模型）。回退规则：
 
 - 提交阶段「模型不被该服务商接受」类错误（模型不存在 / 能力缺失，判定见 `isModelNotAcceptedError`）会先在同一服务商内换能力兼容的备选模型，再（图片链路）换下一候选服务商；
-- **上游明确额度 / 余额不足**（HTTP 402、429，或 400 / 403 明确返回 `insufficient_quota` / 余额不足文案，判定见 `isQuotaExhaustedError`）且服务端在创建任务前已拒绝（4xx、非 409）时，同样自动切换备选模型：视频默认模型为 threevideo 内置 `seedance-2.0-mini`（2026-12-24 起），换模型固定在同一服务商 threevideo 内按能力兼容顺序（happywan → wan3.0-video → minimax-h3 …，参考视频只换 wan3.0-video，带分辨率/宽高比/多关键帧约束时只换支持该约束的模型）；图片先换同服务商兼容模型，再按候选服务商序列兜底；
+- **上游明确额度 / 余额不足**（HTTP 402、429，或 400 / 403 明确返回 `insufficient_quota` / 余额不足文案，判定见 `isQuotaExhaustedError`）且服务端在创建任务前已拒绝（4xx、非 409）时，同样自动切换备选模型：视频默认模型为 threevideo 内置 `seedance-2.0-mini`（2026-12-24 起），换模型固定在同一服务商 threevideo 内按能力兼容顺序（happywan → wan3.0-video → minimax-h3 …；参考视频只换支持参考视频的 happywan → wan3.0-video，带分辨率/宽高比/多关键帧约束时只换支持该约束的模型）；图片先换同服务商兼容模型，再按候选服务商序列兜底；
 - 403 **分组/模型未开通该能力**（threevideo 实测：`permission_error`「Image generation is not enabled for this group」，文档语义 403=无该分组/模型权限或未开通生图 `allow_image_generation`）视为「该候选无法服务此请求」，同样回退下一候选；
 - 鉴权 Key 无效（401）、无权限语义的 403、网络 / 超时错误、5xx、提交状态未知**响亮失败不回退**，不掩盖配置错误，也绝不重复扣费；
 - 拿到任务 ID 之后的任何失败**不回退**，绝不重复生成、双重扣费；
@@ -250,7 +250,7 @@ dsh --profile <profile>
     { image: "/path/person.png", type: "reference_image" }
   ]
 
-→ 存在参考视频且未显式指定 model 时按能力清单回落 `happywan`（自动模式首项），aspectRatio=adaptive、duration=-1（保持原片时长）；显式选择 `seedance-2.0-mini` 时原样提交（待真机复验，见 `REFERENCE_VIDEO_EXPLICIT_MODELS`）
+→ 存在参考视频且未显式指定 model 时：用户全局默认视频模型在能力清单内就按配置（系统默认 `seedance-2.0-mini`），否则回落清单首项 `seedance-2.0-mini`；aspectRatio=adaptive、duration=-1（保持原片时长）
 → 本地素材在客户端预处理：图片按需压到长边 1600 的 JPEG，视频压到 ≤15 秒 / 720p / CRF 32
 → 完成后视频保存到 outputs/，并缺省额外产出一条「原片 / 复刻」对比片
 ```
@@ -382,7 +382,7 @@ dsh-image-video/
 | `defaultImageProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认图片服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultVideoProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认视频服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultImageModel` | `string` | `''` | 默认图片模型，留空用服务商内置默认（模型取值链：调用参数 > 工作台运行时默认 > 此配置 > 内置默认） |
-| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `seedance-2.0-mini`；调用参数 > 工作台运行时默认 > 此配置 > 能力自动路由 > 内置默认；参考视频/续写自动模式只使用 `REFERENCE_VIDEO_CAPABLE_MODELS` 内的模型；显式选择 `seedance-2.0-mini` 可提交参考视频，待真机复验） |
+| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `seedance-2.0-mini`；调用参数 > 工作台运行时默认 > 此配置 > 能力自动路由 > 内置默认；参考视频/续写自动模式只使用 `REFERENCE_VIDEO_CAPABLE_MODELS` 内的模型，未显式时按该配置（在清单内），否则清单首项 `seedance-2.0-mini`；显式选择优先） |
 | `reaVideo.command` | `string` | `'rea-video'` | 提取提示词深度逆向用的 rea-video CLI；留空停用 CLI 取证（仍走模型同口径分析） |
 | `reaVideo.vlm` | `boolean` | `false` | 是否给 rea-video `decompose` 传 `--vlm`（需要 rea-video 自己的 VLM 环境变量） |
 | `videoDownloader.script` | `string` | `''` | 视频 URL 下载用的 `video-downloader` 脚本/目录；留空自动查找（`.tools/kangarooking-skills` 等）；安装见 [docs/url-video-source.md](docs/url-video-source.md) |

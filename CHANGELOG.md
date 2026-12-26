@@ -1,3 +1,9 @@
+## 调整：参考视频自动模式默认 `seedance-2.0-mini`，不再回落 happywan（2026-12-26）
+
+- 用户确认：自动模式带参考视频也直接用 `seedance-2.0-mini`；全局默认视频模型换成别的（在参考视频能力清单内）自动就按配置；显式选择哪个用哪个；系统默认 `seedance-2.0-mini`，不要默认 happywan。
+- 改法：`REFERENCE_VIDEO_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','wan3.0-video']`（首项即系统默认）；删除上一轮的 `REFERENCE_VIDEO_EXPLICIT_MODELS` 与仅显式放行分支，参考视频能力校验回到单一清单。取值口径：显式 `model` > 运行时/配置默认（在清单内）> 清单首项 `seedance-2.0-mini`。`model-catalog` 卡片/自检、README 同步；其它 Seedance 2.x 仍未列入。
+- 验证：`typecheck` 0 错；定向 `tools-generate-video` 25/25、`runtime-defaults` 59/59、`model-catalog-safety` 23/23、`model-fallback` 7/7，共 114/114；全量 `npx vitest run --maxWorkers=2 --retry=0` 347 文件通过 / 7 跳过，2723 通过 / 14 跳过 / 0 失败；`pnpm run build`、`check:bundle` 通过。
+
 ## 界面：恢复「当前生效参数」分组条（2026-12-26）
 
 - 用户反馈：快速创作页 UI 变了，红框框住「内容生产 / 提取提示词」，要求把昨天发布的 UI 恢复，界面不能乱改。

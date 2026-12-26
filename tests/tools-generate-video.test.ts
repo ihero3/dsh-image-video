@@ -175,7 +175,7 @@ describe('generate_video 参数与编排', () => {
     })
   })
 
-  it('参考视频在运行时默认支持时沿用默认；不支持的默认回落到能力清单首项', async () => {
+  it('参考视频尊重运行时默认；无默认或默认不支持时回落到清单首项 seedance-2.0-mini', async () => {
     reset()
     const frames = [{ video: '/out/src.mp4', type: 'reference_video' }]
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
@@ -185,12 +185,18 @@ describe('generate_video 参数与编排', () => {
 
     reset()
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
-    const incompatible = harness({ runtime: { videoModel: 'seedance-2.0-mini' } })
+    const systemDefault = harness()
+    await systemDefault.tool.execute({ prompt: '把猫换成狗', media: frames }, exec)
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'seedance-2.0-mini' })
+
+    reset()
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
+    const incompatible = harness({ runtime: { videoModel: 'minimax-h3' } })
     await incompatible.tool.execute({ prompt: '把猫换成狗', media: frames }, exec)
-    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'happywan' })
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'seedance-2.0-mini' })
   })
 
-  it('显式选择 seedance-2.0-mini 时参考视频原样提交（待真机复验，自动模式不受影响）', async () => {
+  it('显式选择 seedance-2.0-mini 时参考视频原样提交（自动模式也默认 seedance-2.0-mini）', async () => {
     reset()
     const frames = [
       { video: '/out/src.mp4', type: 'reference_video' },
@@ -284,19 +290,20 @@ describe('generate_video 参数与编排', () => {
     await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/可改用其它可用模型/)
   })
 
-  it('参考视频请求额度不足时只切到支持参考视频的 wan3.0-video', async () => {
+  it('参考视频默认走 seedance-2.0-mini；额度不足时回退支持参考视频的 happywan', async () => {
     reset()
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
     const { tool } = harness()
     adapters.threevideo.submitVideo
       .mockRejectedValueOnce(new GenerationError('quota', '额度不足（HTTP 402）', false, 402))
-      .mockResolvedValueOnce(okSubmit({ model: 'wan3.0-video' }))
+      .mockResolvedValueOnce(okSubmit({ model: 'happywan' }))
     const value = await tool.execute({
       prompt: '接着拍', media: [{ video: '/out/src.mp4', type: 'reference_video' }], compare: false,
     }, exec) as Record<string, unknown>
     expect(adapters.threevideo.submitVideo).toHaveBeenCalledTimes(2)
-    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('wan3.0-video')
-    expect(value.model).toBe('wan3.0-video')
+    expect((adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>).model).toBe('seedance-2.0-mini')
+    expect((adapters.threevideo.submitVideo.mock.calls[1]![0] as Record<string, unknown>).model).toBe('happywan')
+    expect(value.model).toBe('happywan')
   })
 
   it('提交未返回 task_id 时响亮失败，不轮询', async () => {
