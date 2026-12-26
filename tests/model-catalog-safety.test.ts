@@ -53,7 +53,7 @@ describe('模型能力卡', () => {
     expect(catalogConsistencyIssues()).toEqual([])
   })
 
-  it('seedance 2.0 系列按运行时白名单标注多关键帧/不支持参考视频，并接受目录卡片自检；已下线的 seedance-2.0 被过滤', () => {
+  it('seedance 2.0 系列按运行时白名单标注多关键帧/参考视频（mini 显式放行、fast 未列入），并接受目录卡片自检；已下线的 seedance-2.0 被过滤', () => {
     const cards = cardsForProviderCatalog({
       ok: true,
       ids: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini'],
@@ -63,8 +63,10 @@ describe('模型能力卡', () => {
     for (const card of cards) {
       // 上游 9349e37 已把 Seedance 2.x 登记为正式能力卡，不再走自动补最小卡分支
       expect(card.features.multiFrame.supported).toBe(true)
-      expect(card.features.referenceVideo.supported).toBe(false)
     }
+    // seedance-2.0-mini 仅显式选择时放行参考视频（待真机复验）；fast 仍未列入
+    expect(cards.find(card => card.id === 'seedance-2.0-mini')?.features.referenceVideo).toMatchObject({ supported: true })
+    expect(cards.find(card => card.id === 'seedance-2.0-fast')?.features.referenceVideo).toMatchObject({ supported: false })
     expect(catalogConsistencyIssues(cards)).toEqual([])
   })
 

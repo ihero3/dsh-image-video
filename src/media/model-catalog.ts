@@ -5,7 +5,8 @@
  * （首尾帧/参考图/参考视频）、时长与分辨率上限、成本档位、提示词怎么写。
  *
  * 硬约束（与代码事实保持一致，见 `runtime-defaults.ts`）：
- * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['happywan','wan3.0-video']` —— 支持参考视频/编辑/续写；
+ * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['happywan','wan3.0-video']` —— 自动模式可直接用于参考视频/编辑/续写；
+ * - `REFERENCE_VIDEO_EXPLICIT_MODELS = ['seedance-2.0-mini']` —— 仅显式选择时放行（待真机复验，自动模式不参与）；
  * - `MULTI_FRAME_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3.0-video','seedance-2.0','seedance-2.0-fast','seedance-2.5','seedance-2.5-flash']` —— 多关键帧/参考素材；
  * - `VIDEO_DURATION_UNSUPPORTED` 里的模型**不能**自定义时长（传了会被上游拒绝）；
  * - 能力卡只描述"我们实际接入并验证过"的模型，不写没验证过的猜测（`verified` 字段）；
@@ -17,7 +18,7 @@
  * @module dsh-image-video/media/model-catalog
  */
 import {
-  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, VIDEO_DURATION_UNSUPPORTED,
+  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS, REFERENCE_VIDEO_EXPLICIT_MODELS, VIDEO_DURATION_UNSUPPORTED,
 } from '../runtime-defaults.ts'
 
 /** 卡片描述的一个能力项：支持/不支持 + 人话说明。 */
@@ -238,9 +239,13 @@ function seedanceVideoCards(): readonly ModelCapabilityCard[] {
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true },
-      // 参考视频/续写需走 `REFERENCE_VIDEO_CAPABLE_MODELS` 白名单（当前仅 HappyWan / wan3.0-video）：
-      // Seedance 2.x 未列入（2026-12-24 真机：默认 seedance 时提交参考视频被上游拒绝）。
-      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
+      // 参考视频/续写的路由口径：自动模式只看 `REFERENCE_VIDEO_CAPABLE_MODELS`（HappyWan / wan3.0-video），
+      // 显式选择时对 `REFERENCE_VIDEO_EXPLICIT_MODELS` 放行（当前 seedance-2.0-mini，待真机复验）。
+      // 其他 Seedance 2.x 仍未列入——2026-12-24 的「真机拒绝」经 Threevideo 2026-12-26 只读核对
+      // 实为本地拦截（请求从未到达），先只放开正在复验的 mini，其余待证据再动。
+      referenceVideo: listedIn(REFERENCE_VIDEO_EXPLICIT_MODELS, id)
+        ? { supported: true, note: '显式选择时可提交参考视频（待真机复验）；自动模式仍回落 HappyWan' }
+        : { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
       audio: { supported: true },
       video: {
         textToVideo: { supported: true },
@@ -795,8 +800,9 @@ export function catalogConsistencyIssues(cards: readonly ModelCapabilityCard[] =
   for (const card of cards) {
     if (!card.kinds.includes('video')) continue
     const supportsRefVideo = listedIn(REFERENCE_VIDEO_CAPABLE_MODELS, card.id)
+      || listedIn(REFERENCE_VIDEO_EXPLICIT_MODELS, card.id)
     if (card.features.referenceVideo.supported !== supportsRefVideo) {
-      issues.push(`${card.id}: referenceVideo 能力与 REFERENCE_VIDEO_CAPABLE_MODELS 不一致`)
+      issues.push(`${card.id}: referenceVideo 能力与参考视频能力清单（自动 + 显式）不一致`)
     }
     const supportsMulti = listedIn(MULTI_FRAME_CAPABLE_MODELS, card.id)
     if (card.features.multiFrame.supported !== supportsMulti) {
