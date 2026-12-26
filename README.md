@@ -92,9 +92,9 @@ dsh plugin --profile web add dsh-image-video
 dsh plugin --profile <profile> add github:ihero3/dsh-image-video
 ```
 
-- 插件市场搜索「三视AI制片厂」或「Three Video AI Studio」即可找到并安装，npm 包名仍是 `dsh-image-video`。
+- 插件市场（awesome-dsh-plugin，合并/索引刷新后生效）搜索「三视AI制片厂」或「Three Video AI Studio」即可找到并安装，npm 包名仍是 `dsh-image-video`。
 - 现有 npm 别名：`video-gen`、`image-video`、`dsh-generate-video`（安装别名即安装主包）。
-- GitHub 仓库地址是 <https://github.com/ihero3/dsh-image-video>；GitHub 仓库名只支持 ASCII 字母、数字和 `.`、`-`、`_`，所以中文名只能做显示名/搜索名，不能作为 `github.com` 的仓库路径。中文名 `三视AI制片厂` 由插件市场显示名与关键词提供，不需要用户输入中文 URL。
+- GitHub 仓库地址是 <https://github.com/ihero3/dsh-image-video>；GitHub 仓库名只支持 ASCII 字母、数字和 `.`、`-`、`_`，所以中文名只能做显示名/搜索名，不能作为 `github.com` 的仓库路径。中文名 `三视AI制片厂` 由插件市场条目描述与包内显示名/关键词提供，不需要用户输入中文 URL。
 
 ### 1.1 桌面端界面（1.0 起）
 
