@@ -4,14 +4,18 @@
  * 起因：旧 `TASKS.md` 的进度表曾漂过（个别阶段写着 0 完成，其实早就做完了）。
  * 现在把「结论 + 证据」作为台账的硬约束：没有证据的行不允许挂在「已实现」里。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const LEDGER = readFileSync(new URL('../docs/需求功能台账.md', import.meta.url), 'utf8')
+const LEDGER_PATH = new URL('../docs/需求功能台账.md', import.meta.url)
+// `docs/` 已从版本库移除（本地保留）：CI 检出没有台账时整组跳过，
+// 不许因为缺文档就报 ENOENT，也不许在无文档时假装校验过。
+const hasLedger = existsSync(LEDGER_PATH)
+const LEDGER = hasLedger ? readFileSync(LEDGER_PATH, 'utf8') : ''
 const rows = (prefix: string): string[] =>
   LEDGER.split('\n').filter(line => new RegExp(`^\\| ${prefix}-\\d+ \\|`).test(line))
 
-describe('需求功能台账 (docs consistency)', () => {
+describe.skipIf(!hasLedger)('需求功能台账 (docs consistency)', () => {
   it('记录了已实现能力，且每行都有状态、落点与证据', () => {
     const implemented = rows('F')
     expect(implemented.length).toBeGreaterThanOrEqual(10)

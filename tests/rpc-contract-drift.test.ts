@@ -11,6 +11,7 @@
  * 但中间那层入口被流程变更悄悄拿掉。列出来让它们每次跑测试都浮出水面，而不是等体检报告发现。
  */
 import { readFile, readdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -19,6 +20,9 @@ const API_SOURCE = join(import.meta.dirname, '..', 'src', 'client', 'api.ts')
 const CLIENT_DIR = join(import.meta.dirname, '..', 'src', 'client')
 const TOOLS_SOURCE = join(import.meta.dirname, '..', 'src', 'tools', 'workbench.ts')
 const API_DOC = join(import.meta.dirname, '..', 'docs', 'API-SURFACE.md')
+// `docs/` 已从版本库移除（本地保留）：文档不在的克隆里整组跳过，
+// 不因缺文件报 ENOENT，也不假装做过漂移检查。
+const hasApiDoc = existsSync(API_DOC)
 
 /** 端点字面量：两段，段内允许驼峰 / 数字 / 连字符（F4：`suggestCounts` 曾被旧正则漏掉）。 */
 const ENDPOINT_PATTERN = /^ {4}case '([a-z][A-Za-z0-9-]*\/[A-Za-z][A-Za-z0-9-]*)':/gm
@@ -68,7 +72,7 @@ function collectClientFiles(dir: string): Promise<string[]> {
   })
 }
 
-describe('rpc endpoints are documented (A71 / F4)', () => {
+describe.skipIf(!hasApiDoc)('rpc endpoints are documented (A71 / F4)', () => {
   it('every endpoint implemented in rpc.ts appears in API-SURFACE.md', async () => {
     const source = await readFile(RPC_SOURCE, 'utf8')
     const doc = await readFile(API_DOC, 'utf8')
