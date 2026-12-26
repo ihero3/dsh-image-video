@@ -1,3 +1,11 @@
+## 修复：显式选择 `seedance-2.0-mini` 时放行参考视频（待真机复验，2026-12-26）
+
+- 用户反馈：快速创作 → 生视频 → 挂参考视频、模型下拉为 `seedance-2.0-mini`，点生成必报「模型「seedance-2.0-mini」不支持参考视频（视频编辑）」。用户要求只排查/修复这个模型，不切换别的模型。
+- 根因：`src/tools/generate-video.ts` 在发起请求前用 `REFERENCE_VIDEO_CAPABLE_MODELS`（`['happywan','wan3.0-video']`）本地拦截，异常发生在提交前。Threevideo 侧只读核对（2026-12-26 17:10–17:36，uid=2）确认 `POST /v1/media/generations` 从未收到请求、`media_tasks` / `video_tasks` / `ops_error_logs` / `usage_logs` 全 0，不是上游拒绝。2026-12-24 把 seedance 移出清单所依据的「真机被上游报不支持」没有上游证据：本地 workbench 任务里只有本地拦截记录，且该中文文案就是本地 throw。
+- 改法（最小范围）：新增 `REFERENCE_VIDEO_EXPLICIT_MODELS = ['seedance-2.0-mini']`；仅当调用参数**显式**传 `model` 时放行参考视频并原样提交；自动模式仍走 `REFERENCE_VIDEO_CAPABLE_MODELS`（首项 `happywan`），不改自动回退链。`model-catalog.ts` 的 `seedance-2.0-mini` 路由能力与自检同步；`seedance-2.0-fast` 等其它 Seedance 2.x 保持未列入。未改模型下拉文案、未做 UI 提前提示/一键切换。
+- 边界：若上游确实拒绝 `seedance-2.0-mini` 参考视频，下一轮恢复拦截并补 UI 提示；真机确认可用后再并入 `REFERENCE_VIDEO_CAPABLE_MODELS`。自动模式下参考视频仍回落 `happywan`（本轮未改，与 Threevideo 交接口径一致）。
+- 验证：`typecheck` 0 错；定向 `tools-generate-video` 25/25（新增显式 seedance 参考视频提交例）、`model-catalog-safety` 23/23、`runtime-defaults` 59/59、`model-fallback` 7/7，共 114/114；全量 `npx vitest run --maxWorkers=2 --retry=0` 349 文件通过 / 5 跳过，2728 通过 / 9 跳过 / 0 失败（首次不限并发跑出现 2 条客户端时序型假失败，单独重跑与限并发全量均通过）；`npx tsdown` 通过；`check:bundle` 通过（raw 2,499,656 / gzip 578,053，预算 raw 2,502,000 / gzip 588,000）。`lib/` 已重建。
+
 ## [1.1.10] - 2026-12-25
 
 发版收口：同步 `package.json` / `src/version.ts` 至 1.1.10，供宿主 Desktop CI 以明确 tag 打包、更新 GitHub 安装包。包含 1.1.9 之后的三项改动：提示词库行内「归到本集」与「整剧通用」、富化 429 限流与参考视频压缩超限修复、云端技能库来源标签显示 ThreeVideo。

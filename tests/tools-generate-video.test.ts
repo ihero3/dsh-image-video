@@ -190,6 +190,26 @@ describe('generate_video 参数与编排', () => {
     expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'happywan' })
   })
 
+  it('显式选择 seedance-2.0-mini 时参考视频原样提交（待真机复验，自动模式不受影响）', async () => {
+    reset()
+    const frames = [
+      { video: '/out/src.mp4', type: 'reference_video' },
+      { image: '/out/person.png', type: 'reference_image' },
+    ]
+    media.resolveVideoMedia.mockResolvedValue([
+      { type: 'reference_video', url: 'data:video/mp4;base64,AAA' },
+      { type: 'reference_image', url: 'data:image/png;base64,BBB' },
+    ])
+    const { tool } = harness({ runtime: { videoModel: 'seedance-2.0-mini' } })
+    await tool.execute({ prompt: '用参考图替换视频中的女角', model: 'seedance-2.0-mini', media: frames }, exec)
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params).toMatchObject({ model: 'seedance-2.0-mini', aspectRatio: 'adaptive' })
+    expect(params.media).toEqual([
+      { type: 'reference_video', url: 'data:video/mp4;base64,AAA' },
+      { type: 'reference_image', url: 'data:image/png;base64,BBB' },
+    ])
+  })
+
   it('显式 duration/model/aspectRatio/resolution 覆盖默认值，首帧图走图生视频', async () => {
     reset()
     const { tool } = harness()
@@ -386,6 +406,10 @@ describe('generate_video 参数与编排', () => {
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video' }])
     await expect(tool.execute({
       prompt: '改', model: 'wan2.5-t2v', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
+    }, exec)).rejects.toThrow('不支持参考视频')
+    // 只放行正在复验的 seedance-2.0-mini；同系列 fast 仍响亮拒绝，避免无证据扩大能力
+    await expect(tool.execute({
+      prompt: '改', model: 'seedance-2.0-fast', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
     }, exec)).rejects.toThrow('不支持参考视频')
   })
 

@@ -250,7 +250,7 @@ dsh --profile <profile>
     { image: "/path/person.png", type: "reference_image" }
   ]
 
-→ 存在参考视频时缺省 model=wan3.0-video、aspectRatio=adaptive、duration=-1（保持原片时长）
+→ 存在参考视频且未显式指定 model 时按能力清单回落 `happywan`（自动模式首项），aspectRatio=adaptive、duration=-1（保持原片时长）；显式选择 `seedance-2.0-mini` 时原样提交（待真机复验，见 `REFERENCE_VIDEO_EXPLICIT_MODELS`）
 → 本地素材在客户端预处理：图片按需压到长边 1600 的 JPEG，视频压到 ≤15 秒 / 720p / CRF 32
 → 完成后视频保存到 outputs/，并缺省额外产出一条「原片 / 复刻」对比片
 ```
@@ -382,7 +382,7 @@ dsh-image-video/
 | `defaultImageProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认图片服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultVideoProvider` | `'' \| 'threevideo' \| 'wanx' \| 'seedance'` | `''` | 默认视频服务商，留空跟随激活服务商，adapter 用其内置默认模型 |
 | `defaultImageModel` | `string` | `''` | 默认图片模型，留空用服务商内置默认（模型取值链：调用参数 > 工作台运行时默认 > 此配置 > 内置默认） |
-| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `seedance-2.0-mini`；调用参数 > 工作台运行时默认 > 此配置 > 能力自动路由 > 内置默认；参考视频/续写只使用能力清单内的模型） |
+| `defaultVideoModel` | `string` | `''` | 默认视频模型，留空用服务商内置默认（threevideo 内置 `seedance-2.0-mini`；调用参数 > 工作台运行时默认 > 此配置 > 能力自动路由 > 内置默认；参考视频/续写自动模式只使用 `REFERENCE_VIDEO_CAPABLE_MODELS` 内的模型；显式选择 `seedance-2.0-mini` 可提交参考视频，待真机复验） |
 | `reaVideo.command` | `string` | `'rea-video'` | 提取提示词深度逆向用的 rea-video CLI；留空停用 CLI 取证（仍走模型同口径分析） |
 | `reaVideo.vlm` | `boolean` | `false` | 是否给 rea-video `decompose` 传 `--vlm`（需要 rea-video 自己的 VLM 环境变量） |
 | `videoDownloader.script` | `string` | `''` | 视频 URL 下载用的 `video-downloader` 脚本/目录；留空自动查找（`.tools/kangarooking-skills` 等）；安装见 [docs/url-video-source.md](docs/url-video-source.md) |
