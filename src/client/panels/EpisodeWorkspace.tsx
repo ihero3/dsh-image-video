@@ -18,7 +18,7 @@ import type { WorkbenchApi } from '../api.ts'
 import type { TextModelOption } from '../api.ts'
 import type { WorkflowRecord } from '../../workbench/workflow.ts'
 import { shotTakeKindLabel, type WorkbenchLocaleKey } from '../locales.ts'
-import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord } from '../../workbench/records.ts'
+import type { AssetRecord, MediaKind, ResourceKind, ResourceRecord, TaskRecord } from '../../workbench/records.ts'
 import { newWorkbenchId } from '../../workbench/records.ts'
 import {
   composeFinalPrompt, distributeDurationToShots, episodeDurationSec,
@@ -33,8 +33,8 @@ import { ANGLE_PRESETS, BLOCKING_PRESETS, blockingLine, LENS_LANGUAGE_PRESETS, t
 import { checkMultiRole } from '../../workbench/role-consistency.ts'
 import { taskById } from '../../workbench/generation-queue.ts'
 import type { GenerationTask } from '../../workbench/generation-queue.ts'
-import { createProviderHealth, recordProviderResult } from '../../workbench/provider-health.ts'
-import { useGenerationQueue } from '../use-generation-queue.ts'
+import { useGenerationQueue, type GenerationQueueItem } from '../use-generation-queue.ts'
+import { waitForMediaTask } from '../media-task-wait.ts'
 import { ModelPicker } from './ModelPicker.tsx'
 import { planStoryboard } from '../../workbench/storyboard.ts'
 import { fillShotDefaults, fillStoryboardFrames, resizeShotFrames } from '../../workbench/shot-defaults.ts'
@@ -57,6 +57,8 @@ export interface EpisodeWorkspaceProps {
   readonly resources: readonly ResourceRecord[]
   /** 全局素材库（引用选择器的来源）。 */
   readonly assets: readonly AssetRecord[]
+  /** 宿主任务账本（刷新页面后据此把仍在跑的生成任务重新挂回镜头队列）。 */
+  readonly tasks?: readonly TaskRecord[]
   /** 顶部集选择器：节点由父级渲染，切换逻辑仍留在父级。 */
   readonly episodePicker?: ReactNode
   readonly options: WorkbenchOptions | undefined
@@ -553,7 +555,7 @@ export function recordSkillStack(record: { readonly skillId?: string; readonly s
 }
 
 export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
-  const { api, t, projectId, episode, resources, assets, episodePicker, options, defaultVideoModel, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
+  const { api, t, projectId, episode, resources, assets, tasks, episodePicker, options, defaultVideoModel, skills, textModels, textModelKey, textModel, defaults, activeStep, onTextModelChange, onEpisodeChanged, onEpisodeImported, onMediaGenerated, onWorkflowSynced, onPreviewAsset, onNotice, onNeedAuth } = props
   /** 段级模型为空时按宿主默认模型取分辨率三档；旧宿主没有 map 时返回 undefined（界面不显示）。 */
   const resolutionOptionsFor = (model: string | undefined): readonly string[] | undefined => {
     const key = (model ?? '') || defaultVideoModel || ''
@@ -590,21 +592,15 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
    * 生成队列（`P2-1`）：单镜生成与一键生成共用一条队列，并发上限 2。
    * 单镜和批量任务同池，才能保证「点十次单镜」不会绕过并发限制把服务商打满。
    */
-  /** 本批成功回执的服务商分布（`provider -> 条数`），队列行展示用。 */
-  const providerHealthRef = useRef(createProviderHealth())
-  const [providerHealth, setProviderHealth] = useState(providerHealthRef.current)
   /** 这一批连续失败了几条（成功清零）——失败没有 provider 回执，只能按批计数。 */
   const failureStreakRef = useRef(0)
   const generationQueue = useGenerationQueue({
+    // 按 (api 实例, 本集) 保活：切到别的面板再回来，队列与在飞进度还在。
+    owner: api,
+    storeKey: `episode:${episode.id}`,
     onSettled: (task, error) => {
       if (error === undefined) {
         failureStreakRef.current = 0
-        // 只记宿主**回报**了实际服务商的成功：缺失时不拿激活服务商顶替（回退后会标错人）
-        if (task.provider !== undefined && task.provider !== '') {
-          const next = recordProviderResult(providerHealthRef.current, task.provider, { ok: true })
-          providerHealthRef.current = next
-          setProviderHealth(next)
-        }
         return
       }
       // 失败没有 provider 回执，别猜是谁挂的；只数「这一批连续挂了几条」
@@ -617,6 +613,45 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   })
   /** 一键生成进行中的分段与媒体类型（两个按钮互斥）；`total` 是这批的点名总数。 */
   const [generatingAll, setGeneratingAll] = useState<{ segmentId: string; mode: 'image' | 'video'; total: number } | undefined>(undefined)
+
+  /**
+   * 刷新页面 / 新会话的断点接管：宿主账本里仍有 queued / running 的本集生成任务
+   * 时，按「模式:镜 id」挂回队列（队列里已有的不重复挂）。真实执行在宿主，
+   * 这里只补上观察者，让切回页面仍能看到这一镜在跑。
+   */
+  useEffect(() => {
+    if (tasks === undefined) return
+    const shots = new Map<string, ShotRecord>()
+    for (const storyboard of episode.storyboards) {
+      for (const shot of storyboard.shots) shots.set(shot.id, shot)
+    }
+    const items: GenerationQueueItem[] = []
+    for (const task of tasks) {
+      if (task.episodeId !== episode.id || task.shotId === undefined) continue
+      if (task.origin !== 'episode-shot' && task.origin !== 'episode-batch') continue
+      if (task.status !== 'queued' && task.status !== 'running') continue
+      if (task.kind === 'audio') continue
+      const id = `${task.kind}:${task.shotId}`
+      if (taskById(generationQueue.queue, id) !== undefined || items.some(item => item.id === id)) continue
+      const shot = shots.get(task.shotId)
+      if (shot === undefined) continue
+      items.push({
+        id,
+        key: id,
+        label: t('shotName').replace('{n}', String(shot.order)),
+        mode: task.kind,
+        run: async () => {
+          const final = await waitForMediaTask(api, task.id)
+          return {
+            ...final.provider === undefined ? {} : { provider: final.provider },
+            ...final.model === undefined ? {} : { model: final.model },
+            ...final.notes === undefined ? {} : { notes: final.notes },
+          }
+        },
+      })
+    }
+    if (items.length > 0) generationQueue.submit(items)
+  }, [tasks, episode.id, episode.storyboards, generationQueue, api, t])
   /** 分镜呈现方式：默认卡片，表格是叠加视图，老 DOM 契约一个不动。 */
   const [shotViews, setShotViews] = useState<Readonly<Record<string, 'card' | 'table'>>>({})
   /** 后端 `storyboard/replan` 已在跑的镜头（只重写这一镜）。 */
@@ -1518,10 +1553,11 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     taskById(generationQueue.queue, `${mode}:${shotId}`)
 
   /**
-   * 就地生成一镜：图片同步返回，视频进任务列表（`wait:false`）。
+   * 就地生成一镜：统一提交成宿主任务（`wait:false`），再由队列观察终态。
    *
    * 走队列（`P2-1`）：同一镜连点第二次会落到队列的单飞键上被忽略，界面表现为
    * 「排队中 · 点一下取消」；并发由队列统一限流，单镜与批量共用额度。
+   * 真正执行与并发排队都在宿主（`media/generate` 的宿主队列），页面卸载不影响。
    */
   const generateShot = (segment: SegmentRecord, shot: ShotRecord, mode: 'image' | 'video'): void => {
     const taskId = `${mode}:${shot.id}`
@@ -1559,23 +1595,34 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           episodeId: episode.id,
           segmentId: segment.id,
           shotId: shot.id,
+          origin: 'episode-shot',
           ...refArgs,
           ...imageModel === undefined || imageModel === '' ? {} : { model: imageModel },
           ...mode === 'video'
             ? {
-                duration: shot.durationSec, wait: false,
+                duration: shot.durationSec,
                 ...videoModel === undefined || videoModel === '' ? {} : { model: videoModel },
                 ...videoResolution === undefined || videoResolution === '' ? {} : { resolution: videoResolution },
               }
             : {},
+          wait: false,
         })
-        await onMediaGenerated()
-        if (result.pending === true) {
-          onNotice(t('shotVideoQueued').replace('{n}', String(shot.order)), 'info')
-        } else {
-          onNotice(t('shotImageDone').replace('{n}', String(shot.order)), 'info')
+        // 视频提交成功就提示去任务列表；图片等宿主出结果再报完成。
+        if (result.pending === true && result.taskId !== undefined) {
+          if (mode === 'video') onNotice(t('shotVideoQueued').replace('{n}', String(shot.order)), 'info')
+          // 观察宿主任务走到终态：排队/执行都在宿主，页面切走也不影响。
+          const final = await waitForMediaTask(api, result.taskId)
+          await onMediaGenerated()
+          if (mode === 'image') onNotice(t('shotImageDone').replace('{n}', String(shot.order)), 'info')
+          // 回执交给队列（`P2-1`）：界面据此显示「这镜其实是谁跑的」，缺失按未知处理
+          return {
+            ...final.provider === undefined ? {} : { provider: final.provider },
+            ...final.model === undefined ? {} : { model: final.model },
+            ...final.notes === undefined ? {} : { notes: final.notes },
+          }
         }
-        // 回执交给队列（`P2-1`）：界面据此显示「这镜其实是谁跑的」，缺失按未知处理
+        await onMediaGenerated()
+        onNotice(t(mode === 'video' ? 'shotVideoQueued' : 'shotImageDone').replace('{n}', String(shot.order)), 'info')
         return {
           ...result.provider === undefined ? {} : { provider: result.provider },
           ...result.model === undefined ? {} : { model: result.model },
@@ -1605,11 +1652,9 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     // 服务商统计与任务表同口径清空，否则「本批由谁跑」会把上一批的算进来。
     if (generationQueue.isIdle) {
       generationQueue.reset()
-      const fresh = createProviderHealth()
-      providerHealthRef.current = fresh
-      setProviderHealth(fresh)
       failureStreakRef.current = 0
     }
+    const batchId = newWorkbenchId('genbatch')
     const items = storyboard.shots.flatMap(shot => {
       const prompt = (mode === 'image' ? shot.imagePrompt : shot.videoPrompt).trim()
       if (prompt === '') return []
@@ -1636,15 +1681,27 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
             episodeId: episode.id,
             segmentId: segment.id,
             shotId: shot.id,
+            origin: 'episode-batch',
+            batchId,
             ...generateRefArgs(mode, resolveRefImages({ refs: shot.refs, resources, assets }).images),
             ...model === undefined || model === '' ? {} : { model },
             ...mode === 'video'
               ? {
-                  duration: shot.durationSec, wait: false,
+                  duration: shot.durationSec,
                   ...resolution === undefined || resolution === '' ? {} : { resolution },
                 }
               : {},
+            wait: false,
           })
+          // 提交即返回 taskId；观察宿主任务到终态再释放队列槽位。
+          if (result.pending === true && result.taskId !== undefined) {
+            const final = await waitForMediaTask(api, result.taskId)
+            return {
+              ...final.provider === undefined ? {} : { provider: final.provider },
+              ...final.model === undefined ? {} : { model: final.model },
+              ...final.notes === undefined ? {} : { notes: final.notes },
+            }
+          }
           return {
             ...result.provider === undefined ? {} : { provider: result.provider },
             ...result.model === undefined ? {} : { model: result.model },
@@ -1688,10 +1745,19 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
   const segmentBody = (segment: SegmentRecord) => {
     const storyboard = storyboards.find(candidate => candidate.segmentId === segment.id)
     const collapsed = collapsedIds.has(segment.id)
-    /** 本批成功回执的服务商分布，如 `threevideo ×3`；没回执时为空串（不显示）。 */
-    const providerRunSummary = Object.entries(providerHealth.entries)
-      .filter(([, entry]) => entry.attempts > 0)
-      .map(([provider, entry]) => `${provider} ×${entry.attempts}`)
+    /**
+     * 本批成功回执的服务商分布，如 `threevideo ×3`；没回执时为空串（不显示）。
+     *
+     * 直接从持久化队列里的任务算：以前单独一份 `providerHealth` 组件 state，
+     * 切页回来会丢；任务上的 provider 本来就是宿主回报的，队列活着它就在。
+     */
+    const providerCounts = new Map<string, number>()
+    for (const task of generationQueue.queue.tasks) {
+      if (task.status !== 'succeeded' || task.provider === undefined || task.provider === '') continue
+      providerCounts.set(task.provider, (providerCounts.get(task.provider) ?? 0) + 1)
+    }
+    const providerRunSummary = [...providerCounts.entries()]
+      .map(([provider, count]) => `${provider} ×${count}`)
       .join(' · ')
     /** 宿主自述的降级说明去重（如「模型自动路由回退：…」），挂在统计的 `title` 上。 */
     const providerRunDetail = [...new Set(generationQueue.queue.tasks.flatMap(task => [...task.notes ?? []]))].join(' · ')
@@ -2062,7 +2128,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
               type="button"
               className="iv-btn iv-btn--action iv-btn--action--soft"
               data-segment-generate-all-images={segment.id}
-              disabled={busy || generatingAll !== undefined || storyboard === undefined || storyboard.shots.length === 0}
+              disabled={busy || generatingAll !== undefined || !generationQueue.isIdle || storyboard === undefined || storyboard.shots.length === 0}
               onClick={() => { void generateAllShots(segment, 'image') }}
             >
               <Icon name="image" size={11} />

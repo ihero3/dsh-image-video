@@ -12,6 +12,7 @@ import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { CloudPackBundle, CloudPackSummary } from '../src/workbench/skill-cloud.ts'
 import type { CloudSkillSubmissionView } from '../src/client/api.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 
 afterEach(cleanup)
 
@@ -464,13 +465,13 @@ describe('散条技能 API 端点映射（B6）', () => {
     const calls: { endpoint: string; payload: Record<string, unknown> }[] = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
           calls.push({ endpoint, payload })
           const value = endpoint === 'skills/cloud-definitions'
             ? { definitions: [], total: 0 }
             : { skill: { id: 'libtv-a' }, copied: false }
           return { ok: true, value }
-        },
+        }),
       },
     } as never)
     await api.listCloudSkillDefinitions()

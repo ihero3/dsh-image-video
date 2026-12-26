@@ -59,6 +59,7 @@ import { SkillLibrary } from './workbench/skills.ts'
 import { PromptSkillService } from './prompt-skills.ts'
 import { withTaskLedger } from './workbench/ledger.ts'
 import { GenerationRegistry } from './workbench/cancel.ts'
+import { MediaTaskScheduler } from './workbench/media-task-scheduler.ts'
 import { WorkflowRunner, type GenerationTool } from './workbench/runner.ts'
 import { RenderRegistry } from './media/render-registry.ts'
 import { planRetention } from './media/retention.ts'
@@ -190,6 +191,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
 
   // 在飞的生成任务：账本包装器按 taskId 注册可取消句柄，RPC 的 tasks/cancel 掐它。
   const generationRegistry = new GenerationRegistry()
+  // 媒体生成宿主队列：最多两路同时跑，其余排队。页面切走不影响排队与执行。
+  // `media/generate` 的 wait:false 只回任务号；执行体由宿主推进并写账本。
+  const mediaTasks = new MediaTaskScheduler({ maxConcurrent: 2 })
+  ctx.effect(() => () => { mediaTasks.dispose() }, 'dsh-image-video: media task scheduler')
 
   // 上次进程留下的"运行中"条目本进程无法再取消，启动时如实收尾（避免永远显示运行中）。
   void workbenchStore.failStaleRunning('宿主重启中断（无法继续等待该任务）').catch(() => {})
@@ -467,6 +472,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     registerWorkbenchRpc(rpcCtx, {
     diagnostics,
       provider: config.provider, outputsDir, store: workbenchStore, registry: generationRegistry,
+      mediaTasks,
       runner: workflowRunner, renders: renderRegistry,
       // 工作台技能库与提示词辅助 skill 管道（含云端/本地 production 技能）
       skills: skillLibrary,

@@ -96,6 +96,13 @@ export interface TaskRecord {
   readonly episodeId?: string
   readonly segmentId?: string
   readonly shotId?: string
+  /**
+   * 发起面（如 `quick-image`、`episode-shot`、`task-regenerate`）。
+   * 页面卸载后靠它把宿主任务重新挂回原来的界面状态。
+   */
+  readonly origin?: string
+  /** 批量提交批次标识：同一批的收尾统计 / 取消按它归组。 */
+  readonly batchId?: string
   /** 宿主自述的降级 / 自动切换说明（如模型额度不足切换到备选模型）。 */
   readonly notes?: readonly string[]
   /** Failure message for `failed` (and the reason for `cancelled`). */

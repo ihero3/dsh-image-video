@@ -21,6 +21,9 @@ import {
 import { normalizeGraph, type WorkflowRecord, type WorkflowRunNodeRecord, type WorkflowRunRecord } from './workflow.ts'
 import { MAX_NODE_CACHE, type CachedNodeResult } from './node-cache.ts'
 import type { ExportPresetRecord, GenerationJob, GenerationJobItem, ResourceUsageRecord } from './records.ts'
+import type {
+  BackgroundJobInput, BackgroundJobLane, BackgroundJobRecord, BackgroundJobStatus,
+} from './background-jobs.ts'
 import { appendReviewShare } from './review-package.ts'
 import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
@@ -108,6 +111,8 @@ interface WorkbenchDocument {
   reviewShares: ReviewSharesRecord[]
   /** 批量生成任务（两阶段流水线），按创建顺序存放。 */
   generationJobs: GenerationJob[]
+  /** 通用后台任务（文本 / 媒体 / 文件云同步），按创建顺序存放。 */
+  backgroundJobs: BackgroundJobRecord[]
 }
 
 /** Facts the store is constructed with. */
@@ -131,11 +136,34 @@ export interface TaskInput {
   readonly episodeId?: string
   readonly segmentId?: string
   readonly shotId?: string
+  /** 发起面 / 批次标识（页面卸载后找回任务状态用）。 */
+  readonly origin?: string
+  readonly batchId?: string
   readonly error?: string
   /** 宿主自述的降级 / 自动切换说明。 */
   readonly notes?: readonly string[]
   /** When the call started (defaults to now). */
   readonly startedAt?: string
+}
+
+/** 新建后台任务的输入：在客户端提交字段上补上宿主决定的 lane / 状态。 */
+export interface BackgroundJobCreate extends BackgroundJobInput {
+  readonly lane?: BackgroundJobLane
+  readonly kind?: BackgroundJobLane
+  readonly status?: BackgroundJobStatus
+}
+
+/** 后台任务允许更新的字段（只增不删，终态一经写入不再退回 running）。 */
+export interface BackgroundJobPatch {
+  readonly status?: BackgroundJobStatus
+  readonly startedAt?: string
+  readonly finishedAt?: string
+  readonly error?: string
+  readonly errorCode?: string
+  readonly errorDetails?: Record<string, unknown>
+  readonly result?: unknown
+  readonly attempts?: number
+  readonly summary?: string
 }
 
 /** What may be changed on an existing task afterwards. */
@@ -147,6 +175,8 @@ export interface TaskPatch {
   readonly episodeId?: string
   readonly segmentId?: string
   readonly shotId?: string
+  readonly origin?: string
+  readonly batchId?: string
   readonly error?: string
   /**
    * 结算时补的**实际**服务商/模型。开跑时只能写装配时的激活服务商，遇到模型自动
@@ -174,13 +204,21 @@ export interface AssetInput {
  */
 /** 任务账本最多保留多少条（规模化：账本只留最近这批，避免 JSON 无界膨胀）。 */
 export const MAX_TASKS = 1000
+/** 通用后台任务保留条数（带完整 payload/result，比媒体账本更重，留最近 100 条）。 */
+export const MAX_BACKGROUND_JOBS = 100
+/**
+ * 后台任务载荷落盘上限（JSON 字符数）。超过这个大小的请求（base64 音频 / 整份
+ * 剧本导入等）只在本进程 map 里保留，不复制进 workbench.json；重启后这类
+ * queued 任务会如实标记失败，而不是带着空载荷乱跑。
+ */
+export const MAX_BACKGROUND_PAYLOAD_CHARS = 64_000
 
 /** 空文档（首次启动、旧版本留证后重开、坏文件兜底共用一份定义）。 */
 function emptyDocument(): WorkbenchDocument {
   return {
     schemaVersion: WORKBENCH_SCHEMA_VERSION, projects: [], assets: [], tasks: [], resources: [], workflows: [],
     runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
-    reviewShares: [], generationJobs: [],
+    reviewShares: [], generationJobs: [], backgroundJobs: [],
   }
 }
 
@@ -1268,6 +1306,8 @@ export class WorkbenchStore {
       ...input.episodeId === undefined ? {} : { episodeId: input.episodeId },
       ...input.segmentId === undefined ? {} : { segmentId: input.segmentId },
       ...input.shotId === undefined ? {} : { shotId: input.shotId },
+      ...input.origin === undefined ? {} : { origin: input.origin },
+      ...input.batchId === undefined ? {} : { batchId: input.batchId },
       ...input.error === undefined ? {} : { error: input.error },
       ...input.notes === undefined || input.notes.length === 0 ? {} : { notes: [...input.notes] },
     }
@@ -1296,6 +1336,8 @@ export class WorkbenchStore {
       ...patch.episodeId === undefined ? {} : { episodeId: patch.episodeId },
       ...patch.segmentId === undefined ? {} : { segmentId: patch.segmentId },
       ...patch.shotId === undefined ? {} : { shotId: patch.shotId },
+      ...patch.origin === undefined ? {} : { origin: patch.origin },
+      ...patch.batchId === undefined ? {} : { batchId: patch.batchId },
       ...patch.error === undefined ? {} : { error: patch.error },
       ...patch.provider === undefined || patch.provider === '' ? {} : { provider: patch.provider },
       ...patch.model === undefined || patch.model === '' ? {} : { model: patch.model },
@@ -1305,6 +1347,16 @@ export class WorkbenchStore {
     document.tasks = document.tasks.map(task => (task.id === id ? updated : task))
     await this.save(document)
     return updated
+  }
+
+  /**
+   * 取一条生成任务（按 id）。客户端跟踪 `wait:false` 的宿主任务时用。
+   * @param id - 任务 id。
+   * @returns 记录；不存在时为 `undefined`。
+   */
+  async getTask(id: string): Promise<TaskRecord | undefined> {
+    const document = await this.load()
+    return document.tasks.find(task => task.id === id)
   }
 
   /**
@@ -1321,6 +1373,141 @@ export class WorkbenchStore {
       .filter(task => episodeId === undefined || task.episodeId === episodeId)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .slice(0, Math.max(0, limit))
+  }
+
+  /**
+   * 新建一条通用后台任务。
+   *
+   * 只负责落记录；执行与状态推进由 `BackgroundJobManager` 负责。保留的
+   * `payload` 让宿主重启后可以恢复尚未开始的任务，`result` 让切回页面的
+   * 客户端无需重新执行即可取回结果。
+   * @param input - 端点、载荷与归属信息。
+   * @returns 新建的记录（id 与时间戳由这里生成）。
+   */
+  async createBackgroundJob(input: BackgroundJobCreate): Promise<BackgroundJobRecord> {
+    const document = await this.load()
+    const stamp = this.now().toISOString()
+    const lane = input.lane ?? input.kind ?? 'io'
+    let payloadStored: unknown = input.payload
+    let payloadOmitted = false
+    try {
+      const serialized = JSON.stringify(input.payload)
+      if (serialized === undefined || serialized.length > MAX_BACKGROUND_PAYLOAD_CHARS) {
+        payloadStored = null
+        payloadOmitted = true
+      }
+    } catch {
+      payloadStored = null
+      payloadOmitted = true
+    }
+    const job: BackgroundJobRecord = {
+      schemaVersion: WORKBENCH_SCHEMA_VERSION,
+      id: newWorkbenchId('bg'),
+      endpoint: input.endpoint,
+      payload: payloadStored,
+      ...payloadOmitted ? { payloadOmitted: true } : {},
+      kind: lane,
+      lane,
+      status: input.status ?? 'queued',
+      createdAt: stamp,
+      updatedAt: stamp,
+      ...input.summary === undefined || input.summary === '' ? {} : { summary: input.summary },
+      ...input.projectId === undefined ? {} : { projectId: input.projectId },
+      ...input.episodeId === undefined ? {} : { episodeId: input.episodeId },
+      ...input.segmentId === undefined ? {} : { segmentId: input.segmentId },
+      ...input.shotId === undefined ? {} : { shotId: input.shotId },
+      ...input.origin === undefined ? {} : { origin: input.origin },
+      ...input.dedupeKey === undefined ? {} : { dedupeKey: input.dedupeKey },
+      attempts: 1,
+    }
+    document.backgroundJobs.push(job)
+    this.pruneBackgroundJobs(document)
+    await this.save(document)
+    return job
+  }
+
+  /**
+   * 改一条后台任务的状态 / 结果 / 错误。
+   * @param id - 任务 id。
+   * @param patch - 允许更新的字段。
+   * @returns 更新后的记录；不存在时为 `undefined`。
+   */
+  async updateBackgroundJob(
+    id: string,
+    patch: BackgroundJobPatch,
+    options: { readonly ifStatus?: readonly BackgroundJobStatus[] } = {},
+  ): Promise<BackgroundJobRecord | undefined> {
+    const document = await this.load()
+    const current = document.backgroundJobs.find(job => job.id === id)
+    if (current === undefined) return undefined
+    // 条件更新：终态一旦写入，迟到的 running / succeeded / failed 都不能再覆盖它。
+    // 取消与执行完成同时到达时，store 里的先到者胜出，调用方据返回值对齐内存。
+    if (options.ifStatus !== undefined && !options.ifStatus.includes(current.status)) return current
+    const updated: BackgroundJobRecord = {
+      ...current,
+      ...patch.status === undefined ? {} : { status: patch.status },
+      ...patch.startedAt === undefined ? {} : { startedAt: patch.startedAt },
+      ...patch.finishedAt === undefined ? {} : { finishedAt: patch.finishedAt },
+      ...patch.error === undefined ? {} : { error: patch.error },
+      ...patch.errorCode === undefined ? {} : { errorCode: patch.errorCode },
+      ...patch.errorDetails === undefined ? {} : { errorDetails: patch.errorDetails },
+      ...patch.result === undefined ? {} : { result: patch.result },
+      ...patch.attempts === undefined ? {} : { attempts: patch.attempts },
+      ...patch.summary === undefined ? {} : { summary: patch.summary },
+      updatedAt: this.now().toISOString(),
+    }
+    document.backgroundJobs = document.backgroundJobs.map(job => (job.id === id ? updated : job))
+    await this.save(document)
+    return updated
+  }
+
+  /** 取一条后台任务。 */
+  async getBackgroundJob(id: string): Promise<BackgroundJobRecord | undefined> {
+    const document = await this.load()
+    return document.backgroundJobs.find(job => job.id === id)
+  }
+
+  /**
+   * 列后台任务（最新在前）。
+   * @param filter - 可选项目 / 状态 / 数量过滤。
+   * @returns 记录列表。
+   */
+  async listBackgroundJobs(filter: {
+    readonly projectId?: string
+    readonly statuses?: readonly BackgroundJobStatus[]
+    readonly limit?: number
+  } = {}): Promise<BackgroundJobRecord[]> {
+    const document = await this.load()
+    const allowed = filter.statuses === undefined ? undefined : new Set(filter.statuses)
+    return document.backgroundJobs
+      .filter(job => filter.projectId === undefined || job.projectId === filter.projectId)
+      .filter(job => allowed === undefined || allowed.has(job.status))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, Math.max(0, filter.limit ?? 200))
+  }
+
+  /** 找同单飞键、仍在排队 / 运行中的任务。 */
+  async findActiveBackgroundJob(dedupeKey: string): Promise<BackgroundJobRecord | undefined> {
+    const document = await this.load()
+    return document.backgroundJobs.find(job => job.dedupeKey === dedupeKey
+      && (job.status === 'queued' || job.status === 'running'))
+  }
+
+  /**
+   * 只保留最近的任务：活动任务永不淘汰，完成后最多留 `MAX_BACKGROUND_JOBS` 条，
+   * 避免带大结果的旧任务把整份 JSON 拖肥。
+   */
+  private pruneBackgroundJobs(document: WorkbenchDocument): void {
+    if (document.backgroundJobs.length <= MAX_BACKGROUND_JOBS) return
+    const active = document.backgroundJobs.filter(job => job.status === 'queued' || job.status === 'running')
+    const room = Math.max(0, MAX_BACKGROUND_JOBS - active.length)
+    const done = room === 0
+      ? []
+      : document.backgroundJobs
+        .filter(job => job.status !== 'queued' && job.status !== 'running')
+        .slice(-room)
+    const keep = new Set([...active, ...done])
+    document.backgroundJobs = document.backgroundJobs.filter(job => keep.has(job))
   }
 
   /**
@@ -1919,7 +2106,9 @@ export class WorkbenchStore {
     const stamp = this.now().toISOString()
     let closed = 0
     document.tasks = document.tasks.map(task => {
-      if (task.status !== 'running') return task
+      // 排队中的任务也属于上一个进程：本进程没有它的执行体，留在界面上只会
+      // 永远显示「排队中」却永远不会开跑。与 running 一样如实收尾。
+      if (task.status !== 'running' && task.status !== 'queued') return task
       closed += 1
       return { ...task, status: 'failed' as TaskStatus, error: reason, updatedAt: stamp }
     })
@@ -1949,6 +2138,9 @@ export class WorkbenchStore {
       // 批量生成任务：旧工作台没有这个字段，缺就当空
       generationJobs: (raw.generationJobs ?? []).filter(record => typeof record?.id === 'string'
         && Array.isArray(record.slices) && Array.isArray(record.items)),
+      // 通用后台任务：旧工作台没有这个字段，形状不对的条目不进内存（免得执行时读空端点）
+      backgroundJobs: (raw.backgroundJobs ?? []).filter(record => typeof record?.id === 'string'
+        && typeof record?.endpoint === 'string'),
     }
   }
 

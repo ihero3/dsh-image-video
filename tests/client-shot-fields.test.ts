@@ -9,6 +9,7 @@ import { createWorkbenchApi } from '../src/client/api.ts'
 import { withShotFieldFallback as clientFallback } from '../src/client/shot-fields.ts'
 import { withShotFieldFallback as workbenchFallback } from '../src/workbench/episodes.ts'
 import type { EpisodeRecord, StoryboardRecord } from '../src/workbench/episodes.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 
 interface Call { endpoint: string, payload: Record<string, unknown> }
 
@@ -41,7 +42,7 @@ function fakeApi(overrides: (endpoint: string, payload: Record<string, unknown>)
   const calls: Call[] = []
   const api = createWorkbenchApi({
     rpc: {
-      call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+      call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
         calls.push({ endpoint, payload })
         const custom = overrides(endpoint, payload)
         if (custom !== undefined) return custom
@@ -56,7 +57,7 @@ function fakeApi(overrides: (endpoint: string, payload: Record<string, unknown>)
         }
         if (endpoint === 'storyboards/save') return { ok: true, value: { storyboard: makeStoryboard() } }
         return { ok: true, value: {} }
-      },
+      }),
     },
   } as never)
   return { api, calls }

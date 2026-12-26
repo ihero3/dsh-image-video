@@ -12,6 +12,7 @@ import { createWorkbenchApi } from '../src/client/api.ts'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 import type { EpisodeRecord } from '../src/workbench/episodes.ts'
 
 afterEach(cleanup)
@@ -23,10 +24,10 @@ describe('episodes/suggestCounts 端点映射（假 rpc）', () => {
     const calls: Array<{ endpoint: string, payload: Record<string, unknown> }> = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
           calls.push({ endpoint, payload })
           return { ok: true, value: { episodes: 6, segments: 3, shots: 5 } }
-        },
+        }),
       },
     } as never)
     const result = await api.suggestEpisodeCounts({ script: '第一场…', provider: 'p', model: 'm' })

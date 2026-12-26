@@ -126,6 +126,12 @@ import { exportProjectPackage, exportResourcePackage, importProjectPackage, impo
 import { buildLocalSyncSnapshot, readSyncBase, writeSyncBase } from '../workbench/project-sync-local.ts'
 import type { GenerationRegistry } from '../workbench/cancel.ts'
 import type { GenerationTool, WorkflowRunner } from '../workbench/runner.ts'
+import { BackgroundJobManager } from '../workbench/background-job-manager.ts'
+import { MediaTaskCancelledError, MediaTaskScheduler } from '../workbench/media-task-scheduler.ts'
+import {
+  BACKGROUND_JOB_STATUSES, isBackgroundEndpoint,
+  type BackgroundJobRecord, type BackgroundJobStatus, type BackgroundJobSummary,
+} from '../workbench/background-jobs.ts'
 import type { RenderRegistry } from '../media/render-registry.ts'
 import {
   normalizeMediaKind, normalizeProjectName, normalizeResourceKind,
@@ -231,6 +237,16 @@ export interface WorkbenchRpcDeps {
   runner: WorkflowRunner
   /** 导出任务表（`T5-5`）。 */
   renders: RenderRegistry
+  /**
+   * 媒体生成排队器：缺省时 `media/generate` 保持原来的直接开跑（测试宿主
+   * 可以不带并发队列）；插件运行时由 index 注入，页面切走也不影响排队。
+   */
+  readonly mediaTasks?: MediaTaskScheduler
+  /**
+   * 通用后台任务调度器。缺省时由 {@link createWorkbenchHandler} 自己建一个
+   * （挂在本 handler 的 store 上），`background/*` 端点始终可用。
+   */
+  background?: BackgroundJobManager
   /**
    * 生成适配器（`A145`）：与对话里的 `generate_image` / `generate_video` **是同一对工具**
    * （由 index 用 `proxyTool` 注入），所以参数语义、计费口径、账本与取消完全一致。
@@ -868,8 +884,98 @@ class WorkbenchEndpointError extends Error {
   }
 }
 
-export function createWorkbenchHandler(deps: WorkbenchRpcDeps): ConnectionRpcHandler {
-  return async (endpoint, payload, signal) => {
+/** 一个 handler 实例对应的后台任务调度器（按 deps 对象挂，不污染传入对象/不冻结 getter）。 */
+const backgroundManagers = new WeakMap<WorkbenchRpcDeps, BackgroundJobManager>()
+
+/** 取 handler 的后台任务调度器；`background/*` 端点没有它时应报错而不是静默无效。 */
+function backgroundManagerOf(deps: WorkbenchRpcDeps): BackgroundJobManager {
+  const manager = deps.background ?? backgroundManagers.get(deps)
+  if (manager === undefined) throw new Error('当前宿主未装配后台任务调度器')
+  return manager
+}
+
+/** 列表视图：去掉 payload/result，轮询不需要把大结果反复搬过通道。 */
+function summarizeBackgroundJob(job: BackgroundJobRecord): BackgroundJobSummary {
+  return {
+    schemaVersion: job.schemaVersion,
+    id: job.id,
+    kind: job.kind,
+    lane: job.lane,
+    endpoint: job.endpoint,
+    status: job.status,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    ...job.summary === undefined ? {} : { summary: job.summary },
+    ...job.projectId === undefined ? {} : { projectId: job.projectId },
+    ...job.episodeId === undefined ? {} : { episodeId: job.episodeId },
+    ...job.segmentId === undefined ? {} : { segmentId: job.segmentId },
+    ...job.shotId === undefined ? {} : { shotId: job.shotId },
+    ...job.origin === undefined ? {} : { origin: job.origin },
+    ...job.dedupeKey === undefined ? {} : { dedupeKey: job.dedupeKey },
+    ...job.startedAt === undefined ? {} : { startedAt: job.startedAt },
+    ...job.finishedAt === undefined ? {} : { finishedAt: job.finishedAt },
+    ...job.error === undefined ? {} : { error: job.error },
+    ...job.errorCode === undefined ? {} : { errorCode: job.errorCode },
+    ...job.errorDetails === undefined ? {} : { errorDetails: job.errorDetails },
+    ...job.attempts === undefined ? {} : { attempts: job.attempts },
+  }
+}
+
+/** 从请求载荷里取一句可展示的摘要（客户端只发 endpoint + payload）。 */
+function backgroundSummaryFrom(endpoint: string, payload: unknown): string {
+  if (typeof payload === 'object' && payload !== null) {
+    const record = payload as Record<string, unknown>
+    for (const key of ['prompt', 'script', 'text', 'name', 'title', 'path', 'packageDir', 'fileName', 'source', 'slug']) {
+      const value = record[key]
+      if (typeof value === 'string' && value.trim() !== '') {
+        const line = value.replace(/\s+/gu, ' ').trim()
+        return line.length > 72 ? `${line.slice(0, 72)}…` : line
+      }
+    }
+    if (Array.isArray(record['paths'])) {
+      const first = record['paths'].find((item): item is string => typeof item === 'string')
+      if (first !== undefined) return first
+    }
+  }
+  return endpoint
+}
+
+/** 从载荷里抄出项目 / 集 / 段 / 镜归属，列表可按项目过滤。 */
+function backgroundMetaFrom(payload: unknown): {
+  readonly projectId?: string
+  readonly episodeId?: string
+  readonly segmentId?: string
+  readonly shotId?: string
+} {
+  if (typeof payload !== 'object' || payload === null) return {}
+  const record = payload as Record<string, unknown>
+  const pick = (key: string): string | undefined => {
+    const value = record[key]
+    return typeof value === 'string' && value !== '' ? value : undefined
+  }
+  const projectId = pick('projectId')
+  const episodeId = pick('episodeId')
+  const segmentId = pick('segmentId')
+  const shotId = pick('shotId')
+  return {
+    ...projectId === undefined ? {} : { projectId },
+    ...episodeId === undefined ? {} : { episodeId },
+    ...segmentId === undefined ? {} : { segmentId },
+    ...shotId === undefined ? {} : { shotId },
+  }
+}
+
+/** 带 `dispose` 的 handler：注册方在解析/卸载时释放后台任务。 */
+export type WorkbenchRpcHandler = ConnectionRpcHandler & { readonly dispose: () => void }
+
+export function createWorkbenchHandler(deps: WorkbenchRpcDeps): WorkbenchRpcHandler {
+  const ownsManager = deps.background === undefined
+  const manager = deps.background ?? new BackgroundJobManager({
+    store: deps.store,
+    run: (endpoint, payload, signal) => answer(deps, endpoint, payload, signal),
+  })
+  if (ownsManager) backgroundManagers.set(deps, manager)
+  const handler = (async (endpoint: string, payload: unknown, signal?: AbortSignal) => {
     try {
       const value = await answer(deps, endpoint, payload, signal)
       return { ok: true, value }
@@ -890,7 +996,9 @@ export function createWorkbenchHandler(deps: WorkbenchRpcDeps): ConnectionRpcHan
         },
       }
     }
-  }
+  }) as unknown as WorkbenchRpcHandler
+  ;(handler as { dispose: () => void }).dispose = () => { manager.dispose() }
+  return handler as WorkbenchRpcHandler
 }
 
 /**
@@ -3097,6 +3205,52 @@ async function probedAssetDurationMs(deps: WorkbenchRpcDeps, relative: string): 
 
 async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
   switch (endpoint) {
+    // ---- 通用后台任务：提交秒回、宿主执行、切页/断线不丢状态 ---------------------
+    case 'background/submit': {
+      const manager = backgroundManagerOf(deps)
+      const target = text(payload, 'endpoint')
+      if (!isBackgroundEndpoint(target)) {
+        throw new Error(`invalid workbench payload: endpoint ${target} 不能作为后台任务执行`)
+      }
+      const jobPayload = field(payload, 'payload')
+      if (jobPayload === undefined) throw new Error('invalid workbench payload: payload is required')
+      const meta = backgroundMetaFrom(jobPayload)
+      const summary = optionalText(payload, 'summary') ?? backgroundSummaryFrom(target, jobPayload)
+      const projectId = optionalText(payload, 'projectId') ?? meta.projectId
+      const episodeId = optionalText(payload, 'episodeId') ?? meta.episodeId
+      const segmentId = optionalText(payload, 'segmentId') ?? meta.segmentId
+      const shotId = optionalText(payload, 'shotId') ?? meta.shotId
+      const job = await manager.submit({
+        endpoint: target,
+        payload: jobPayload,
+        summary,
+        ...projectId === undefined ? {} : { projectId },
+        ...episodeId === undefined ? {} : { episodeId },
+        ...segmentId === undefined ? {} : { segmentId },
+        ...shotId === undefined ? {} : { shotId },
+        ...optionalText(payload, 'origin') === undefined ? { origin: target } : { origin: optionalText(payload, 'origin') as string },
+        ...optionalText(payload, 'dedupeKey') === undefined ? {} : { dedupeKey: optionalText(payload, 'dedupeKey') as string },
+      })
+      return { job }
+    }
+    case 'background/get':
+      return { job: await backgroundManagerOf(deps).get(text(payload, 'id')) }
+    case 'background/list': {
+      const raw = optionalStringArray(payload, 'statuses')
+      const statuses = raw === undefined
+        ? undefined
+        : raw.filter((value): value is BackgroundJobStatus => (BACKGROUND_JOB_STATUSES as readonly string[]).includes(value))
+      const jobs = await backgroundManagerOf(deps).list({
+        ...optionalText(payload, 'projectId') === undefined ? {} : { projectId: optionalText(payload, 'projectId') as string },
+        ...statuses === undefined ? {} : { statuses },
+        ...optionalNumber(payload, 'limit') === undefined ? {} : { limit: optionalNumber(payload, 'limit') as number },
+      })
+      return { jobs: jobs.map(summarizeBackgroundJob) }
+    }
+    case 'background/cancel':
+      return { cancelled: await backgroundManagerOf(deps).cancel(text(payload, 'id')) }
+    case 'background/retry':
+      return { job: await backgroundManagerOf(deps).retry(text(payload, 'id')) }
     case 'health': {
       const value: WorkbenchHealth = {
         plugin: 'dsh-image-video',
@@ -4219,6 +4373,16 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const task = await service.submitAsync(ttsRequest(payload), signal)
       return { task }
     }
+    // 长文本合成的「提交 + 轮询到落盘」整段交给宿主后台任务：客户端切页/刷新
+    // 都不影响它继续跑；任务中心与统一账本能看到状态。
+    case 'voice/synthesize-wait': {
+      const service = requireTts(deps)
+      const task = await service.synthesizeAsync(ttsRequest(payload), signal)
+      if (task.status !== 'succeeded' || task.audio === undefined) {
+        throw new Error(task.error ?? `语音任务状态：${task.status}`)
+      }
+      return { audio: task.audio }
+    }
     case 'voice/async-status': {
       const service = requireTts(deps)
       const taskId = text(payload, 'taskId')
@@ -4593,21 +4757,34 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const taskEpisodeId = optionalText(payload, 'episodeId')
       const taskSegmentId = optionalText(payload, 'segmentId')
       const taskShotId = optionalText(payload, 'shotId')
+      const taskOrigin = optionalText(payload, 'origin')
+      const taskBatchId = optionalText(payload, 'batchId')
+      // 宿主侧并发队列：先落 `queued`，轮到槽位才真正开跑。页面切走 / RPC 断开都不影响
+      // 排队与执行；客户端只读任务账本。没有注入队列时（测试宿主）保持原来的直接开跑。
+      const scheduler = deps.mediaTasks
       let task: { id: string } | undefined
       if (tracked) {
         task = await deps.store.recordTask({
-          kind: mediaMode, status: 'running', provider: deps.provider, prompt,
+          kind: mediaMode, status: scheduler === undefined ? 'running' : 'queued', provider: deps.provider, prompt,
           projectId, startedAt,
           ...taskEpisodeId === undefined ? {} : { episodeId: taskEpisodeId },
           ...taskSegmentId === undefined ? {} : { segmentId: taskSegmentId },
           ...taskShotId === undefined ? {} : { shotId: taskShotId },
+          ...taskOrigin === undefined ? {} : { origin: taskOrigin },
+          ...taskBatchId === undefined ? {} : { batchId: taskBatchId },
         })
       }
       // `A146`：把这次生成登记进取消表 —— 面板用 `tasks/cancel`（或 `tasks/running` 找到它）就能中断，
       // 取消后任务落 `cancelled` 而不是一直转圈。未绑定项目时也能取消，只是不写账本。
+      // 取消表只在**真正开跑**时登记：排队中的任务没有 controller，取消走调度器。
       const generationId = task?.id ?? newWorkbenchId('gen')
-      const controller = deps.registry.register(generationId, mediaMode, startedAt)
+      let controller: AbortController | undefined
       const run = async (): Promise<Record<string, unknown>> => {
+      const runStartedAt = new Date().toISOString()
+      controller = deps.registry.register(generationId, mediaMode, runStartedAt)
+      if (task !== undefined) {
+        await deps.store.updateTask(task.id, { status: 'running' }).catch(() => undefined)
+      }
       try {
         const value = await tool.execute(args, { signal: controller.signal })
         const outcome = extractOutcome(value)
@@ -4652,7 +4829,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        const cancelled = controller.signal.aborted
+        const cancelled = controller?.signal.aborted === true || error instanceof MediaTaskCancelledError
         if (task !== undefined) {
           await deps.store.updateTask(task.id, {
             status: cancelled ? 'cancelled' : 'failed',
@@ -4663,6 +4840,15 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       } finally {
         deps.registry.release(generationId)
       }
+      }
+      if (scheduler !== undefined) {
+        const scheduled = scheduler.submit(generationId, run)
+        if (!wait) {
+          // 后台跑：失败只落账本，不冒泡到 RPC（调用方已经拿到 taskId 了）
+          void scheduled.catch(() => undefined)
+          return { pending: true, taskId: generationId, mediaMode }
+        }
+        return await scheduled
       }
       if (!wait) {
         // 后台跑：失败只落账本，不冒泡到 RPC（因为调用方已经拿到 taskId 了）
@@ -5523,8 +5709,17 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     }
     case 'maintenance/compact':
       return { removed: await deps.store.compactAssets() }
-    case 'tasks/cancel':
-      return { cancelled: deps.registry.cancel(text(payload, 'id')) }
+    case 'tasks/get':
+      return { task: await deps.store.getTask(text(payload, 'id')) }
+    case 'tasks/cancel': {
+      const id = text(payload, 'id')
+      // 排队中的任务还没进取消表：先让宿主队列摘掉它，并把账本如实写「排队时已取消」。
+      if (deps.mediaTasks?.cancel(id) === true) {
+        await deps.store.updateTask(id, { status: 'cancelled', error: '排队时已取消' }).catch(() => undefined)
+        return { cancelled: true }
+      }
+      return { cancelled: deps.registry.cancel(id) }
+    }
     case 'tasks/running':
       return { running: deps.registry.list() }
     case 'tasks/assign': {
@@ -5873,6 +6068,7 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
       status = { channel: WORKBENCH_RPC_CHANNEL, registered: true, awaiting: false, via: registered.via }
       return () => {
         status = { channel: WORKBENCH_RPC_CHANNEL, registered: false, awaiting: false }
+        workbench.dispose()
         void registered.remove()
       }
     } catch (error) {

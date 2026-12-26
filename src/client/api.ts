@@ -39,6 +39,9 @@ import type {
   ReviewManifest, ReviewNote, ReviewNoteImport, ReviewShare,
 } from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
+import type {
+  BackgroundJobRecord, BackgroundJobStatus, BackgroundJobSummary,
+} from '../workbench/background-jobs.ts'
 // Type-only: the host half owns the auth value shapes; importing them keeps the client
 // face and the dispatcher from drifting (the names never reach the bundle).
 import type {
@@ -1274,6 +1277,8 @@ export interface WorkbenchApi {
     readonly skipped: readonly { readonly path: string; readonly reason: string }[]
   }>
   listTasks: (limit?: number, projectId?: string, episodeId?: string) => Promise<TaskRecord[]>
+  /** 按 id 取一条任务（跟踪 `wait:false` 的宿主任务用）。 */
+  getTask: (id: string) => Promise<TaskRecord | undefined>
   /** 剧集下的集；空剧集首次访问会自动补建第 0 集。 */
   listEpisodes: (projectId: string) => Promise<EpisodeRecord[]>
   /** 新建一集；集号冲突如实报错。 */
@@ -1417,6 +1422,18 @@ export interface WorkbenchApi {
    * 生成进度条没有百分比时，用它算"已用时"（`生成中 · 12s`）。
    */
   listRunningTasks: () => Promise<RunningGeneration[]>
+  /** 后台任务列表（文本 / 媒体 / 文件云同步）；宿主账本，切页/刷新后仍可读。 */
+  listBackgroundJobs: (filter?: {
+    readonly projectId?: string
+    readonly statuses?: readonly BackgroundJobStatus[]
+    readonly limit?: number
+  }) => Promise<readonly BackgroundJobSummary[]>
+  /** 单条后台任务（断点续看 / 任务中心点开）。 */
+  getBackgroundJob: (id: string) => Promise<BackgroundJobRecord | undefined>
+  /** 取消一个排队中或运行中的后台任务。 */
+  cancelBackgroundJob: (id: string) => Promise<boolean>
+  /** 重试一个失败 / 已取消的后台任务（新建一条，保留旧记录）。 */
+  retryBackgroundJob: (id: string) => Promise<BackgroundJobRecord | undefined>
   /**
    * 工作台内直接生成（`A145`）：图片走同步；视频建议 `wait:false`，
    * 立刻拿 `taskId` 再轮询 `listTasks`，生成中可用 `cancelTask` 取消。
@@ -1448,6 +1465,10 @@ export interface WorkbenchApi {
     readonly episodeId?: string
     readonly segmentId?: string
     readonly shotId?: string
+    /** 发起面（切回页面后把宿主任务重新挂回对应界面的依据）。 */
+    readonly origin?: string
+    /** 批量提交批次标识（同一批的统计/取消按它归组）。 */
+    readonly batchId?: string
   }) => Promise<MediaGenerateResult>
   /**
    * 融合生图（`G3`/`A-4`）：把选中的角色/场景/物品**资源 id**连同提示词交宿主，
@@ -1762,6 +1783,8 @@ export interface WorkbenchApi {
   voicePlan: (timelineId: string) => Promise<{ plan: DubPlanView; voice: VoiceStatus }>
   /** 同步合成一段语音（落盘到 outputs/）。 */
   voiceSynthesize: (input: VoiceSynthesizeInput) => Promise<{ audio: SpeechAudioView }>
+  /** 长文本合成：宿主提交并轮询到落盘，整段作为后台任务执行。 */
+  voiceSynthesizeWait: (input: VoiceSynthesizeInput) => Promise<{ audio: SpeechAudioView }>
   /**
    * 语音克隆：上传样本（`audioPath` 宿主路径或 `audioBase64` 浏览器上传）复刻成音色。
    * @param input - 样本与可选的音色名/试听文本。
@@ -1852,14 +1875,78 @@ export type ProjectCloudConflictDetails = { readonly conflict: ProjectSyncConfli
 const BACKFILL_CONCURRENCY = 4
 
 export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
-  /** Call one endpoint and unwrap the connection result envelope. */
-  async function call<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
+  /** 轮询后台任务状态的间隔（毫秒）。宿主在跑，客户端只是读账本，不需要更密。 */
+  const BACKGROUND_POLL_MS = 700
+
+  /** 打个原始端点（不经过后台任务包装；后台端点自身也走这里）。 */
+  async function rawCall<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
     const result = await connection.rpc.call(WORKBENCH_RPC_CHANNEL, endpoint, payload, signal)
     if (!result.ok) {
       const error = result.error as { code?: string; message?: string; details?: Record<string, unknown> } | undefined
       throw new WorkbenchRpcError(error?.message ?? `workbench ${endpoint} failed`, error?.code, error?.details)
     }
     return result.value as T
+  }
+
+  /** 睡一会儿；页面切换/标签隐藏都不影响宿主任务，这里只是客户端读取节奏。 */
+  function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => { setTimeout(resolve, ms) })
+  }
+
+  /**
+   * 等一个后台任务终态。只读宿主账本；支持显式 abort（用户取消动作），
+   * 组件卸载本身不会走到这里——调用方不要把 unmount 的 signal 传进来。
+   */
+  async function waitBackgroundJob<T>(jobId: string, signal?: AbortSignal): Promise<T> {
+    let failures = 0
+    // 显式读一次：TS 的控制流会把 `aborted` 收窄成 false 后不再放宽，这里每轮重新问。
+    const aborted = (): boolean => signal?.aborted === true
+    for (;;) {
+      if (aborted()) {
+        await rawCall('background/cancel', { id: jobId }).catch(() => undefined)
+        throw new WorkbenchRpcError('后台任务已取消')
+      }
+      let job: BackgroundJobRecord | undefined
+      try {
+        job = (await rawCall<{ job: BackgroundJobRecord | undefined }>('background/get', { id: jobId }, signal)).job
+        failures = 0
+      } catch (error) {
+        if (aborted()) {
+          await rawCall('background/cancel', { id: jobId }).catch(() => undefined)
+          throw error
+        }
+        failures += 1
+        if (failures >= 10) throw error
+        await sleep(BACKGROUND_POLL_MS)
+        continue
+      }
+      if (job === undefined) throw new WorkbenchRpcError('后台任务不存在（可能已被清理）')
+      if (job.status === 'succeeded') return job.result as T
+      if (job.status === 'failed') {
+        throw new WorkbenchRpcError(job.error ?? '后台任务失败', job.errorCode, job.errorDetails)
+      }
+      if (job.status === 'cancelled') {
+        throw new WorkbenchRpcError(job.error ?? '后台任务已取消', job.errorCode, job.errorDetails)
+      }
+      await sleep(BACKGROUND_POLL_MS)
+    }
+  }
+
+  /**
+   * 对白名单里的长端点：先提交成宿主后台任务再等结果。
+   *
+   * 页面卸载 / 网络瞬断都不会取消宿主任务；只有调用方显式 abort 才取消。
+   * 哪些方法是长任务由每个 API 方法自己声明（调用点写着 `callBackground`），
+   * 客户端不再背一份端点清单；宿主仍按白名单复核。
+   */
+  async function callBackground<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
+    const job = await rawCall<{ job: BackgroundJobRecord }>('background/submit', { endpoint, payload })
+    return await waitBackgroundJob<T>(job.job.id, signal)
+  }
+
+  /** 普通（短）端点：直接调用。 */
+  async function call<T>(endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
+    return await rawCall<T>(endpoint, payload, signal)
   }
 
   /**
@@ -1937,8 +2024,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     listCloudProjects: async () => (await call<{ projects: readonly CloudProject[] }>('projects/cloud-list', {})).projects,
     createCloudProject: async input =>
       (await call<{ project: CloudProject }>('projects/cloud-create', input)).project,
-    pullCloudProjectSync: input => call<ProjectCloudPullView>('projects/cloud-pull', input),
-    pushCloudProjectSync: input => call<ProjectCloudPushView>('projects/cloud-push', input),
+    pullCloudProjectSync: input => callBackground<ProjectCloudPullView>('projects/cloud-pull', input),
+    pushCloudProjectSync: input => callBackground<ProjectCloudPushView>('projects/cloud-push', input),
     listCloudProjectRevisions: async projectId =>
       (await call<{ revisions: readonly CloudProjectRevision[] }>('projects/cloud-revisions', { projectId })).revisions,
     addCloudProjectMember: async input =>
@@ -1946,9 +2033,9 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     listCloudProjectMedia: async projectId =>
       call<ProjectCloudMediaView>('projects/cloud-media-list', { projectId }),
     uploadCloudProjectMedia: async input =>
-      (await call<{ media: CloudProjectMedia }>('projects/cloud-media-upload', input)).media,
+      (await callBackground<{ media: CloudProjectMedia }>('projects/cloud-media-upload', input)).media,
     deleteCloudProjectMedia: async input =>
-      (await call<{ deleted: boolean }>('projects/cloud-media-delete', input)).deleted,
+      (await callBackground<{ deleted: boolean }>('projects/cloud-media-delete', input)).deleted,
     buildCloudProjectSnapshot: async projectId =>
       (await call<{ snapshot: LocalSyncSnapshot }>('projects/cloud-local', { projectId })).snapshot,
     readCloudProjectBase: async projectId =>
@@ -1956,15 +2043,15 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     saveCloudProjectBase: async input =>
       (await call<{ saved: boolean }>('projects/cloud-base-save', input)).saved,
     duplicateProject: async input =>
-      (await call<{ project: ProjectRecord }>('projects/duplicate', input)).project,
+      (await callBackground<{ project: ProjectRecord }>('projects/duplicate', input)).project,
     importCloudProjectSync: async input =>
-      (await call<{ imported: PackageImportResult }>('projects/cloud-import', input)).imported,
+      (await callBackground<{ imported: PackageImportResult }>('projects/cloud-import', input)).imported,
     inspectProjectPackage: async (packageDir, verifyFiles) =>
-      (await call<{ inspection: PackageInspection }>(
+      (await callBackground<{ inspection: PackageInspection }>(
         'packages/inspect', { packageDir, ...verifyFiles === true ? { verifyFiles: true } : {} },
       )).inspection,
     importProjectPackage: async input =>
-      (await call<{ imported: PackageImportResult }>('packages/import', input)).imported,
+      (await callBackground<{ imported: PackageImportResult }>('packages/import', input)).imported,
     removeProject: async id => (await call<{ removed: boolean }>('projects/remove', { id })).removed,
     listAssets: async projectId => (await call<{ assets: AssetRecord[] }>(
       'assets/list', projectId === undefined ? {} : { projectId },
@@ -1990,6 +2077,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     }>('timelines/render-ratios', input),
     createResource: async input => (await call<{ resource: ResourceRecord }>('resources/create', input)).resource,
     removeResource: async (id, force) => (await call<{ removed: boolean }>('resources/remove', force === true ? { id, force: true } : { id })).removed,
+    getTask: async id => (await rawCall<{ task: TaskRecord | undefined }>('tasks/get', { id })).task,
     listTasks: async (limit, projectId, episodeId) => (await call<{ tasks: TaskRecord[] }>('tasks/list', {
       ...limit === undefined ? {} : { limit },
       ...projectId === undefined ? {} : { projectId },
@@ -2016,14 +2104,14 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     removeSegment: async id => (await call<{ removed: SegmentRecord }>('segments/remove', { id })).removed,
     listTextModels: () => call<TextModelCatalog>('llm/models'),
     splitEpisode: async input => {
-      const result = await call<SplitEpisodeResult>('episodes/split', input)
+      const result = await callBackground<SplitEpisodeResult>('episodes/split', input)
       // 回填要用宿主原样返回的镜头比对，先用归一化结果就永远「没变化」了。
       // 回填失败只影响兜底字段，不阻断已完成的拆分。
       await backfillEpisodeShots([result.episode])
       return { ...result, episode: normalizeEpisode(result.episode) }
     },
     generateEpisodes: async (input, signal) => {
-      const result = await call<GenerateEpisodesResult>('episodes/generate', { ...input }, signal)
+      const result = await callBackground<GenerateEpisodesResult>('episodes/generate', { ...input }, signal)
       // 收尾补全失败不该让"剧本已生成"变成 Failed to fetch——backfill 内部已吞掉单条失败。
       await backfillEpisodeShots(result.episodes)
       return { ...result, episodes: result.episodes.map(normalizeEpisode) }
@@ -2040,11 +2128,11 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     stopGenerationJob: async jobId => (await call<{ job: GenerationJobView }>('jobs/stop', { jobId })).job,
     reviewGenerationJob: async jobId => (await call<{ review: readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[] }>('jobs/review', { jobId })).review,
     enrichEpisodeAssets: (input, signal) =>
-      call<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
-    suggestEpisodeCounts: input => call<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
-    outlineEpisodes: input => call<OutlineEpisodesResult>('episodes/outline', { ...input }),
+      callBackground<EnrichEpisodeAssetsResult>('episodes/enrich-assets', { ...input }, signal),
+    suggestEpisodeCounts: input => callBackground<EpisodeCountSuggestion>('episodes/suggestCounts', { ...input }),
+    outlineEpisodes: input => callBackground<OutlineEpisodesResult>('episodes/outline', { ...input }),
     rhythmCheck: input => call<RhythmReport>('episodes/rhythm-check', { ...input }),
-    extractEntities: input => call<ExtractEntitiesResult>('entities/extract', { ...input }),
+    extractEntities: input => callBackground<ExtractEntitiesResult>('entities/extract', { ...input }),
     listStoryboards: async episodeId =>
       (await call<{ storyboards: StoryboardRecord[] }>('storyboards/list', { episodeId })).storyboards.map(storyboard => ({
         ...storyboard,
@@ -2074,32 +2162,40 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     toggleSkill: async (id, enabled) => (await call<{ skill: SkillRecord }>('skills/toggle', { id, enabled })).skill,
     removeSkill: async id => (await call<{ removed: boolean }>('skills/remove', { id })).removed,
     revealSkill: async id => (await call<{ reveal: RevealResultView }>('skills/reveal', { id })).reveal,
-    exportSkillPack: async input => (await call<{ pack: SkillPackExportView }>('skills/export-pack', input)).pack,
-    inspectSkillPack: async input => (await call<{ inspection: SkillPackInspection }>('skills/inspect-pack', input)).inspection,
-    importSkillPack: async input => (await call<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
+    exportSkillPack: async input => (await callBackground<{ pack: SkillPackExportView }>('skills/export-pack', input)).pack,
+    inspectSkillPack: async input => (await callBackground<{ inspection: SkillPackInspection }>('skills/inspect-pack', input)).inspection,
+    importSkillPack: async input => (await callBackground<{ imported: SkillPackImportView }>('skills/import-pack', input)).imported,
     listCloudSkillPacks: async () => (await call<{ packs: readonly CloudPackSummary[] }>('skills/cloud-list', {})).packs,
     listCloudSkillDefinitions: async input => (await call<{ definitions: readonly CloudSkillDefinitionView[] }>(
       'skills/cloud-definitions', input ?? {},
     )).definitions,
-    importCloudSkillDefinition: async input => call<CloudSkillDefinitionImportView>('skills/cloud-import-definition', input),
-    syncCloudSkillPack: async input => call<CloudSkillPackSyncView>('skills/cloud-sync', input),
+    importCloudSkillDefinition: async input => callBackground<CloudSkillDefinitionImportView>('skills/cloud-import-definition', input),
+    syncCloudSkillPack: async input => callBackground<CloudSkillPackSyncView>('skills/cloud-sync', input),
     listCloudSkillSubscriptions: async () =>
       (await call<{ subscriptions: readonly CloudSubscription[] }>('skills/cloud-subscriptions', {})).subscriptions,
     listCloudSkillTeams: async () => (await call<{ teams: readonly CloudTeam[] }>('skills/cloud-teams', {})).teams,
-    submitCloudSkillPack: async input => call<CloudSkillSubmitView>('skills/cloud-submit', input),
+    submitCloudSkillPack: async input => callBackground<CloudSkillSubmitView>('skills/cloud-submit', input),
     listCloudSkillSubmissions: async input =>
       (await call<{ submissions: readonly CloudPackSummary[] }>('skills/cloud-submissions', input)).submissions,
     getCloudSkillSubmission: async id =>
       (await call<{ submission: CloudSkillSubmissionView }>('skills/cloud-submission', { id })).submission,
-    reviewCloudSkillSubmission: async input => call<CloudSkillReviewView>('skills/cloud-review', input),
-    promoteCloudSkillPack: async input => call<CloudSkillReviewView>('skills/cloud-promote', input),
-    exportEpisode: async episodeId => (await call<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
+    reviewCloudSkillSubmission: async input => callBackground<CloudSkillReviewView>('skills/cloud-review', input),
+    promoteCloudSkillPack: async input => callBackground<CloudSkillReviewView>('skills/cloud-promote', input),
+    exportEpisode: async episodeId => (await callBackground<{ export: EpisodeExportResult }>('episodes/export', { episodeId })).export,
     exportScreenplay: async projectId =>
-      (await call<{ screenplay: ScreenplayExportResult }>('episodes/export-screenplay', { projectId })).screenplay,
-    importEpisode: async input => (await call<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
+      (await callBackground<{ screenplay: ScreenplayExportResult }>('episodes/export-screenplay', { projectId })).screenplay,
+    importEpisode: async input => (await callBackground<{ imported: EpisodeImportResult }>('episodes/import', input)).imported,
     syncEpisodeWorkflow: async episodeId => (await call<{ workflow: WorkflowRecord }>('workflows/sync-episode', { episodeId })).workflow,
     syncShotFields: async workflowId => (await call<{ updated: number }>('workflows/sync-shot-fields', { workflowId })).updated,
     listRunningTasks: async () => (await call<{ running: RunningGeneration[] }>('tasks/running')).running,
+    listBackgroundJobs: async filter => (await rawCall<{ jobs: BackgroundJobSummary[] }>('background/list', {
+      ...filter?.projectId === undefined ? {} : { projectId: filter.projectId },
+      ...filter?.statuses === undefined ? {} : { statuses: filter.statuses },
+      ...filter?.limit === undefined ? {} : { limit: filter.limit },
+    })).jobs,
+    getBackgroundJob: async id => (await rawCall<{ job: BackgroundJobRecord | undefined }>('background/get', { id })).job,
+    cancelBackgroundJob: async id => (await rawCall<{ cancelled: boolean }>('background/cancel', { id })).cancelled,
+    retryBackgroundJob: async id => (await rawCall<{ job: BackgroundJobRecord | undefined }>('background/retry', { id })).job,
     probeFfmpeg: async path => (await call<{ ffmpeg: FfmpegProbe }>('media/ffmpeg', path === undefined ? {} : { path })).ffmpeg,
     probeAsset: async path => call<AssetProbeView>('assets/probe', { path }),
     saveDefaults: async patch => {
@@ -2122,13 +2218,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         ...(options !== undefined ? { resolution: options.resolution, fps: options.fps, aspect: options.aspect } : {}),
         ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
-    reviewExport: async timelineId => call<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),
+    reviewExport: async timelineId => callBackground<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),
     listReviewNotes: async timelineId =>
       (await call<{ notes: ReviewNote[] }>('review/notes', { timelineId })).notes,
-    importReviewNotes: async input => call<ReviewNoteImport>('review/notes-import', input),
+    importReviewNotes: async input => callBackground<ReviewNoteImport>('review/notes-import', input),
     saveReviewNotes: async (timelineId, notes) =>
       (await call<{ notes: ReviewNote[] }>('review/notes-save', { timelineId, notes })).notes,
-    reviewUpload: async input => await call<{
+    reviewUpload: async input => await callBackground<{
       share: ReviewShare; shares: ReviewShare[]; reviewUrl: string; uploadedBytes: number
       subtitleUploaded: boolean; notesImported: number
       notesSkipped: Array<{ index: number; reason: string }>; warnings: string[]
@@ -2148,18 +2244,18 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       custom: true,
     }),
     removeExportPreset: async id => (await call<{ removed: boolean }>('presets/remove', { id })).removed,
-    preflightTimeline: async (timelineId, options) => call<TimelinePreflightView>(
+    preflightTimeline: async (timelineId, options) => callBackground<TimelinePreflightView>(
       'timelines/preflight',
       { timelineId, ...options?.qc === true ? { qc: true } : {} },
     ),
-    detectBeats: async input => call<{
+    detectBeats: async input => callBackground<{
       bpm: number; offsetMs: number; confidence: number
     }>('timelines/detect-beats', input),
     listWorkflows: async projectId =>
       (await call<{ workflows: WorkflowRecord[] }>('workflows/list', { projectId })).workflows,
     saveWorkflow: async input => (await call<{ workflow: WorkflowRecord }>('workflows/save', input)).workflow,
     removeWorkflow: async id => (await call<{ removed: boolean }>('workflows/remove', { id })).removed,
-    compactAssets: async () => (await call<{ removed: number }>('maintenance/compact', {})).removed,
+    compactAssets: async () => (await callBackground<{ removed: number }>('maintenance/compact', {})).removed,
     runWorkflow: async (workflowId, only, exactOnly) =>
       (await call<{ run: WorkflowRunRecord }>('workflows/run', {
         workflowId,
@@ -2167,13 +2263,14 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         ...exactOnly === true ? { exactOnly: true } : {},
       })).run,
     composePipeline: (input, signal) =>
-      call<{ pipeline: PipelineResult }>('pipelines/compose', input, signal).then(result => result.pipeline),
-    runPipeline: input => call<{ pipeline: PipelineResult; run: WorkflowRunRecord }>('pipelines/run', input),
-    transcribeMedia: input => call<TranscriptionView>('media/transcribe', input),
+      callBackground<{ pipeline: PipelineResult }>('pipelines/compose', input, signal).then(result => result.pipeline),
+    runPipeline: input => callBackground<{ pipeline: PipelineResult; run: WorkflowRunRecord }>('pipelines/run', input),
+    transcribeMedia: input => callBackground<TranscriptionView>('media/transcribe', input),
     voiceStatus: async () => (await call<{ voice: VoiceStatus }>('voice/status', {})).voice,
     voicePlan: input => call<{ plan: DubPlanView; voice: VoiceStatus }>('voice/plan', { timelineId: input }),
-    voiceSynthesize: input => call<{ audio: SpeechAudioView }>('voice/synthesize', input),
-    voiceClone: input => call<{ clone: VoiceCloneView }>('voice/clone', input),
+    voiceSynthesize: input => callBackground<{ audio: SpeechAudioView }>('voice/synthesize', input),
+    voiceSynthesizeWait: input => callBackground<{ audio: SpeechAudioView }>('voice/synthesize-wait', input),
+    voiceClone: input => callBackground<{ clone: VoiceCloneView }>('voice/clone', input),
     voiceSubmitAsync: input => call<{ task: VoiceTaskView }>('voice/synthesize-async', input),
     voiceAsyncStatus: input => call<{ task: VoiceTaskView }>('voice/async-status', input),
     listRuns: async (projectId, workflowId) =>
@@ -2183,27 +2280,27 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     cancelTask: async id => (await call<{ cancelled: boolean }>('tasks/cancel', { id })).cancelled,
     attachAssets: input => call<{ created: number; assets: AssetRecord[] }>('assets/attach-many', input),
     updateResource: input => call<{ resource: ResourceRecord }>('resources/update', input).then(result => result.resource),
-    importMedia: input => call<{ imported: number; assets: AssetRecord[]; skipped: Array<{ path: string; reason: string }> }>('media/import', input),
+    importMedia: input => callBackground<{ imported: number; assets: AssetRecord[]; skipped: Array<{ path: string; reason: string }> }>('media/import', input),
     generateMedia: input => call<MediaGenerateResult>('media/generate', input),
-    composeMedia: input => call<ComposeMediaResult>('media/compose', input),
-    extractPrompt: (input, signal) => call<ExtractedPrompt>('prompts/extract', input, signal),
-    generatePrompt: input => call<{ text: string }>('prompts/generate', input),
-    generateFramePrompts: input => call<{
+    composeMedia: input => callBackground<ComposeMediaResult>('media/compose', input),
+    extractPrompt: (input, signal) => callBackground<ExtractedPrompt>('prompts/extract', input, signal),
+    generatePrompt: input => callBackground<{ text: string }>('prompts/generate', input),
+    generateFramePrompts: input => callBackground<{
       frames: { second: number; framePrompt: string }[]
       finalPrompt: string
       source: 'llm' | 'rule'
       warnings: string[]
     }>('storyboard/frame-prompts', input),
-    rewriteMediaPrompt: input => call<{ text: string }>('media/rewrite-prompt', input),
+    rewriteMediaPrompt: input => callBackground<{ text: string }>('media/rewrite-prompt', input),
     planStoryboard: async input => {
-      const plan = await call<StoryboardPlan>('storyboard/plan', input)
+      const plan = await callBackground<StoryboardPlan>('storyboard/plan', input)
       return { ...plan, shots: plan.shots.map(shot => withShotFieldFallback(shot)) }
     },
     replanStoryboard: async input => ({
-      shots: (await call<{ shots: StoryboardShot[] }>('storyboard/replan', input)).shots
+      shots: (await callBackground<{ shots: StoryboardShot[] }>('storyboard/replan', input)).shots
         .map(shot => withShotFieldFallback(shot)),
     }),
-    importScript: async input => (await call<{ script: ImportedScriptView }>('scripts/import', input)).script,
+    importScript: async input => (await callBackground<{ script: ImportedScriptView }>('scripts/import', input)).script,
     listPrompts: async filter => (await call<{ prompts: PromptRecord[] }>('prompts/list', {
       ...filter?.projectId === undefined ? {} : { projectId: filter.projectId },
       ...filter?.episodeId === undefined ? {} : { episodeId: filter.episodeId },
@@ -2223,12 +2320,12 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     assignTask: async (id, projectId) => (await call<{ task: TaskRecord }>('tasks/assign', { id, projectId })).task,
     revealOutputs: async () => (await call<{ reveal: RevealResultView }>('outputs/reveal', {})).reveal,
     assetSizeReport: async topN =>
-      (await call<{ size: AssetSizeReport }>('assets/size-report', topN === undefined ? {} : { topN })).size,
+      (await callBackground<{ size: AssetSizeReport }>('assets/size-report', topN === undefined ? {} : { topN })).size,
     assetDuplicates: async maxHashFiles =>
-      (await call<{ duplicates: AssetDuplicatesReport }>('assets/duplicates', maxHashFiles === undefined ? {} : { maxHashFiles })).duplicates,
-    assetProjectStats: async () => (await call<{ stats: AssetProjectStats }>('assets/project-stats')).stats,
+      (await callBackground<{ duplicates: AssetDuplicatesReport }>('assets/duplicates', maxHashFiles === undefined ? {} : { maxHashFiles })).duplicates,
+    assetProjectStats: async () => (await callBackground<{ stats: AssetProjectStats }>('assets/project-stats')).stats,
     listOutputs: async limit => (await call<{ outputs: OutputFile[] }>('outputs/list', { limit })).outputs,
     getDiagnostics: () => call<WorkbenchDiagnostics>('diagnostics'),
-    checkIntegrity: async () => (await call<{ integrity: IntegrityReport }>('maintenance/integrity', {})).integrity,
+    checkIntegrity: async () => (await callBackground<{ integrity: IntegrityReport }>('maintenance/integrity', {})).integrity,
   }
 }

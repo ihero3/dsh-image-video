@@ -12,6 +12,7 @@ import { Workbench } from '../src/client/Workbench.tsx'
 import { createWorkbenchApi } from '../src/client/api.ts'
 import type { IntegrityReport } from '../src/workbench/integrity.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 
 afterEach(cleanup)
 
@@ -19,10 +20,10 @@ function machine(reply: (endpoint: string, payload: Record<string, unknown>) => 
   const calls: Array<{ endpoint: string; payload: Record<string, unknown> }> = []
   const api = createWorkbenchApi({
     rpc: {
-      call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+      call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
         calls.push({ endpoint, payload })
         return reply(endpoint, payload)
-      },
+      }),
     },
   } as never)
   return { api, calls }

@@ -134,7 +134,13 @@ export function VoiceCard(props: VoiceCardProps) {
   const failedEntries = entries.filter(line => runtime[line.id]?.state === 'failed' && runtime[line.id]?.error !== undefined)
   const available = status?.available === true
 
-  /** 合成一句：超过异步阈值（且宿主支持）时提交任务并轮询到结束。 */
+  /**
+   * 合成一句：超过异步阈值时走宿主长文本入口。
+   *
+   * 新宿主把「提交 + 轮询到落盘」整段放在后台任务里（`voice/synthesize-wait`），
+   * 页面切走/刷新都不影响它继续跑；老宿主没有该端点的，仍回落到「提交 task_id
+   * + 客户端轮询」的旧路径，行为不变。
+   */
   async function synthesizeLine(line: DubLine, card: VoiceCardModel | undefined): Promise<SpeechAudioView> {
     const chosenVoice = card?.voiceId.trim() ?? ''
     const input = {
@@ -147,6 +153,9 @@ export function VoiceCard(props: VoiceCardProps) {
     const wantsAsync = threshold > 0 && [...line.text].length > threshold && typeof api.voiceSubmitAsync === 'function'
     if (!wantsAsync) {
       return (await api.voiceSynthesize(input)).audio
+    }
+    if (typeof api.voiceSynthesizeWait === 'function') {
+      return (await api.voiceSynthesizeWait(input)).audio
     }
     let task = (await api.voiceSubmitAsync(input)).task
     const deadline = Date.now() + ASYNC_TIMEOUT_MS

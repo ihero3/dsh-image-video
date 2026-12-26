@@ -22,6 +22,7 @@ import { withPrimaryViewFirst } from '../../workbench/shot-refs.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 import type { RoleCard } from '../workbench-store.ts'
 import { readAssetDragData } from '../asset-drag.ts'
+import { waitForMediaTask } from '../media-task-wait.ts'
 import { LENS_PRESETS, normalizeComposeCrop, POSE_PRESETS } from '../../workbench/compose.ts'
 import { Icon } from '../icons.tsx'
 import { SkillTokenSelect, activeSkillIds, stripSkillTokens } from '../skill-tokens.tsx'
@@ -311,10 +312,19 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
           prompt,
           projectId,
           episodeId,
+          origin: 'role-card',
           ...modelPart,
           ...sizePart,
+          wait: false,
         })
-      const path = result.asset?.path ?? result.path
+      let path = result.asset?.path ?? result.path
+      // 非阻塞提交后观察宿主任务到终态，再落资源；页面切走时宿主继续跑，
+      // 本组件卸载前发出的 promise 仍会在完成后把结果写回资源。
+      const pendingTaskId = 'pending' in result && result.pending === true ? result.taskId : undefined
+      if (pendingTaskId !== undefined) {
+        const final = await waitForMediaTask(api, pendingTaskId)
+        path = final.outputPath
+      }
       if (path === undefined) throw new Error('生成结果里没有图片路径')
       // 用户先设了主参考、再出图时也要生效：把主参考排在生成图前面，
       // 否则 resource 只有 assetPath=新图，"主参考"这块设置等于没填。

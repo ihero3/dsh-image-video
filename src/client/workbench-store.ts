@@ -16,6 +16,19 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { MediaKind, MotionKeyframe, TaskRecord } from '../workbench/records.ts'
+import type { GenerateKind } from '../workbench/generate-guard.ts'
+
+/**
+ * 快速创作里一项在飞生成（生图 / 生视频各一份）。
+ *
+ * 进度条起点先记本地点击时间，拿到宿主 `tasks/running` 的 `startedAt` 后校正；
+ * `taskId` 是 `wait:false` 返回的宿主任务号，取消与切回页面都靠它。
+ */
+export interface GenerateJobState {
+  readonly startedAt: number
+  readonly taskId?: string
+  readonly cancelling: boolean
+}
 
 /** 工作台的四种模式。 */
 export type WorkbenchModeName = 'quick' | 'script' | 'workflow' | 'timeline'
@@ -154,6 +167,8 @@ export interface WorkbenchUiState {
   readonly previewPath: WorkbenchPreviewTarget | undefined
   /** 最近一次任务列表快照（生成进度的显示来源）。 */
   readonly tasks: readonly TaskRecord[]
+  /** 快速创作在飞的生图 / 生视频任务（切页后据此重新接回进度与结果）。 */
+  readonly generateJobs: Partial<Record<GenerateKind, GenerateJobState>>
   /** 生图页最近一次生成结果（结果卡；与生视频页各自独立）。 */
   readonly lastResultImage: WorkbenchPreviewTarget | undefined
   /** 生视频页最近一次生成结果（结果卡；与生图页各自独立）。 */
@@ -239,6 +254,7 @@ const INITIAL: WorkbenchUiState = {
   selectedAssetIds: [],
   previewPath: undefined,
   tasks: [],
+  generateJobs: {},
   lastResultImage: undefined,
   lastResultVideo: undefined,
   generateImagePrompt: '',

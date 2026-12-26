@@ -200,4 +200,26 @@ describe('voice 端点', () => {
     expect((result.value as { audio: { audioPath: string } }).audio.audioPath).toBe('/tmp/outputs/speech.mp3')
     expect(seen[0]).toMatchObject({ text: '你好', voiceId: 'stella', speed: 0.9, instruction: '温柔', responseFormat: 'wav' })
   })
+
+  it('voice/synthesize-wait 把「提交 + 轮询到落盘」收进一个宿主调用，成功回传音频', async () => {
+    const store = new WorkbenchStore({ directory: await temp('dsh-voice-wait-') })
+    const audio = {
+      audioPath: '/tmp/outputs/long.mp3', bytes: 34, durationMs: 5000, durationEstimated: false,
+      contentType: 'audio/mpeg', format: 'mp3', model: 'm', voiceId: 'v',
+    }
+    const voice: TtsService = {
+      status: async () => ({ available: true, provider: 'threevideo', voices: [] }),
+      synthesize: async () => { throw new Error('unused') },
+      clone: async () => { throw new Error('unused') },
+      submitAsync: async () => { throw new Error('synthesizeAsync 应自己提交') },
+      queryAsync: async () => { throw new Error('synthesizeAsync 应自己轮询') },
+      synthesizeAsync: async () => ({ taskId: 't', status: 'succeeded', model: 'm', audio }),
+    }
+    const result = await handler(store, voice)('voice/synthesize-wait', {
+      text: '很长的旁白', voiceId: 'v',
+    }, new AbortController().signal, {} as never)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect((result.value as { audio: { audioPath: string } }).audio.audioPath).toBe('/tmp/outputs/long.mp3')
+  })
 })

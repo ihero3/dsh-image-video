@@ -748,6 +748,11 @@ export function fakeApi(options: {
       return true
     },
     listTasks: async () => { calls.push('tasks/list'); return [...tasks] },
+    getTask: async id => tasks.find(task => task.id === id),
+    listBackgroundJobs: async () => [],
+    getBackgroundJob: async () => undefined,
+    cancelBackgroundJob: async () => false,
+    retryBackgroundJob: async () => undefined,
     listEpisodes: async projectId => episodeRecords.filter(episode => episode.projectId === projectId),
     createEpisode: async (projectId, input) => {
       const no = episodeRecords.filter(episode => episode.projectId === projectId).length + 1

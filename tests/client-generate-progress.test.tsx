@@ -81,7 +81,7 @@ describe('F3 generation progress (B-2)', () => {
       id: 'tsk-run-1', kind: 'video', startedAt: new Date(Date.now() - 60_000).toISOString(),
     }
     await waitFor(() => {
-      const text = document.querySelector('.iv-chip--run')?.textContent ?? ''
+      const text = document.querySelector('[data-generate-progress] .iv-chip--run')?.textContent ?? ''
       const seconds = new RegExp(en.generateElapsed.replace('{sec}', '(\\d+)')).exec(text)?.[1]
       expect(Number(seconds)).toBeGreaterThanOrEqual(58)
     }, { timeout: 12_000 })

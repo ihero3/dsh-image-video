@@ -1,3 +1,16 @@
+## 后台任务：所有工作台长任务改宿主执行，切页/刷新不中断、状态能接回（2026-12-26）
+
+- 用户要求原话：「以后这些都要后台执行，前台切换页面不能影响后台执行，不能随意中断……多线程任务执行，所有的任务执行地方你都要检测一下，都要按照这个规则重构」。
+- 现状根因：工作台不少长操作仍是「客户端发一个长 RPC、宿主从头等到尾」；快速创作的在飞状态与分集队列放在组件 `useState`，主面板切走时 Workbench 整体卸载，任务其实还在宿主跑、界面却把「生成中/队列/本批计数」一起丢了；`media/generate` 的图片在分集、宫格、角色卡、任务重跑几处仍走同步，宿主也没有并发队列；文本/转写/云同步类端点在客户端断开时可能跟着调用方一起结束。
+- 宿主侧新增：`BackgroundJobManager`（文本/媒体/文件三道各 2 路并发）与 `background/submit|get|list|cancel|retry`；任务记录落 `WorkbenchStore.backgroundJobs`（保留最近 100 条），状态 queued/running/succeeded/failed/cancelled、结构化 errorCode/errorDetails、dedupeKey、重试、取消、运行结果持久化。重启恢复：queued 重新排队，running 如实收尾为失败；插件卸载时在飞写失败、排队留待下次恢复。超过 64KB 的请求载荷（base64 音频/整份剧本导入）只保留在进程内、不复制进 `workbench.json`，重启后这类 queued 任务如实标失败而不是拿空载荷执行。
+- 媒体任务：新增宿主 `MediaTaskScheduler`（默认 2 路并发），`media/generate` 先落 `queued` 再排队执行，`wait:false` 立即返回 taskId；新增 `tasks/get`；`tasks/cancel` 同时支持取消排队中的任务；`failStaleRunning` 连带收尾上一个进程留下的 queued 任务。图片现在与视频同口径：快速创作、分集单镜/一键生成、宫格重拍、角色定妆、任务卡重跑都改 `wait:false` + 读宿主任务终态。
+- 客户端：API 边界新增 `callBackground` + `waitBackgroundJob`，50 个明确的长端点方法改走宿主后台任务并按账本轮询；页面卸载不传 abort，只有显式取消才发 `background/cancel`；列表视图剥离 payload/result，轮询不再搬大结果。新增 `listBackgroundJobs/getBackgroundJob/cancelBackgroundJob/retryBackgroundJob`；`media/generate` 任务记录新增 `origin` / `batchId` 便于切回页面按发起面找回。
+- 界面：顶栏新增「后台任务（N）」常驻入口，任务面板新增「后台任务」分区（在飞优先、最多 8 条、可取消），中英字典新增 4 个 key。快速创作的 `generateJobs` 移入模块级 `workbench-store`（卸载不丢），并按 `origin` 接回仍在排队/运行的宿主任务；本集工作区的生成队列移入按 `(api, 集 id)` 分桶的模块级 holder，卸载后异步收尾继续推进，重新挂载直接读回计数与服务商；刷新后的页面从任务账本重新挂回本集在飞镜头（`tasks` prop）。服务商统计改为从队列任务上的宿主回执推导，不再依赖会随卸载丢失的组件 state。
+- 语音长文本：新增 `voice/synthesize-wait`（宿主内部 `synthesizeAsync` 提交 + 轮询到落盘，整段作为后台任务），`VoiceCard` 新宿主优先走它，老宿主仍回落「voiceSubmitAsync + 客户端轮询」；`voice/synthesize` 与 `voice/clone` 同样改走通用后台任务。
+- 审计范围：`media/generate`、`media/compose`、文本/分镜/分集/富化、提示词提取与改写、转写、语音合成/克隆/长文本、剧本与剪辑包导入导出、审片导出上传、云端项目/技能同步、维护与素材体检等长端点都已进白名单或显式 `callBackground`；工作流运行（WorkflowRunner）与时间轴导出（RenderRegistry）本来就由宿主推进、有自己的运行/渲染记录，本轮核对后保持原状，没有重复塞进通用任务表。
+- 体积：入口基线 raw 33,000 → 36,000、gzip 11,000 → 11,400；总产物 raw 基线 2,090,000 → 2,100,000（理由与实测值写进 `scripts/bundle-budget.mjs`）。
+- 验证：`pnpm run typecheck` 0 错；新增/更新定向 `background-job-manager`（10）、`media-task-scheduler`（3）、`host-background-jobs`（2）、`host-media-task-queue`（2）、`client-background-wait`（2）、`client-background-survives-switch`（3）与既有端点映射测试全绿；全量 `npx vitest run --maxWorkers=2 --retry=0`：**354 文件通过 / 7 跳过（361），2751 通过 / 14 跳过（2765），0 失败**；`pnpm run build` 通过，`pnpm run check:bundle` 通过（入口 raw 42,741 / gzip 13,582，预算 43,200 / 13,680；总产物 raw 2,517,773 / gzip 583,038，预算 2,520,000 / 588,000）；`check:emphasis` 因本机缺 playwright 未跑。付费真机生成未跑（本轮用假工具与假网关验证协议/状态机）；Windows 未实机运行。`docs/` 目录已被仓库移除，本轮接口变更记录在 README 与 CHANGELOG。
+
 ## 别名：插件市场搜索「三视AI制片厂」，GitHub 源码安装补 prepare（2026-12-26）
 
 - 用户要求：给仓库/插件一个中文别名，让用户能搜「三视AI制片厂」安装，也能用 GitHub 地址安装。

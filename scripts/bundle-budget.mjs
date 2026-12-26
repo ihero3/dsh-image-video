@@ -70,7 +70,13 @@
 // 逐集锁）接进入口，并补了引用区壳文案；实测入口 38,762 B / 12,479 B，已压到/超过原预算
 // （raw 104% / gzip 100%）。仍无新增依赖，增长属于可解释的功能增量而非打包失控；
 // 总产物 2,431,713 / 560,643 仍在预算内（98% / 97%）。按既有「实测 + 约 1~2% 余量」口径抬。
-export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
+// **2026-12-26 抬入口基线（33_000 → 36_000，gzip 11_000 → 11_400）**：
+// 后台任务体系把「提交长任务 → 轮询宿主账本 → 保留结果」接进客户端 API 边界
+// （`callBackground` + `waitBackgroundJob` + `tasks/get` / `background/list|cancel|retry` 转发），
+// 实测入口 42,741 B / 13,582 B，对上一条预算 raw 超 3,141 B、gzip 超 382 B。
+// 没有新增依赖，长端点清单已从客户端移到宿主（客户端只显式标注 `callBackground`），
+// 增长仍属于用户要求的功能增量；按「实测 + 约 1.3% / 0.8% 余量」抬。
+export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_400 })
 // 2026-11-05 抬总产物基线（raw 905_920 → 915_000，gzip 194_780 → 200_000）：
 // 这一轮按产品清单砍掉一批界面（三步引导 / 风控预检 / 花费提示 / 产出统计 / 严格模式），
 // 但同时**新增**了「生成分镜可编辑」「生成画布」「就地生成」「视频生视频」「参考图缩略图预览」
@@ -193,7 +199,10 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
 // 默认参数条恢复成「当前生效参数」分组条（服务商 / 模型 / 水印 / 文本下拉 + 已覆盖徽章），
 // 实测 2,502,332 / 578,109，对上一条预算 raw 超 332 B（gzip 未超）。没有新增依赖，入口 38,989 B
 // 未变，增长全在懒加载 client.Workbench.js；属于用户确认的 UI 回退，不是打包失控，按同一口径抬 raw 基线。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_090_000, gzip: 490_000 })
+// 2026-12-26 再抬总产物 raw 基线（2_090_000 → 2_100_000）：本轮后台任务体系新增任务中心、
+// 切页保活的生成队列 / 快速创作在飞状态与宿主任务恢复用例，实测 2,517,773 / 583,038，
+// 对上一条预算 raw 超 9,773 B（gzip 未超）。没有新增依赖，增长是后台任务 UI 与状态持久化。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_100_000, gzip: 490_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

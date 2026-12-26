@@ -17,6 +17,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 // Type-only: the main-panel slot declarations this body registers under.
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
+import type { BackgroundJobSummary } from '../workbench/background-jobs.ts'
 import { newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { mediaKindForPreview as kindForPath } from './media-kind.ts'
@@ -94,7 +95,7 @@ import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
 import { useModernTheme } from './modern-theme.ts'
 import { setWorkbenchField, switchPipelineEpisode, switchPipelineProject, useWorkbenchField } from './workbench-store.ts'
-import type { WorkbenchScriptTab } from './workbench-store.ts'
+import type { GenerateJobState, WorkbenchScriptTab } from './workbench-store.ts'
 import { readAssetDragData } from './asset-drag.ts'
 import {
   DEMO_QUICK_PROMPT, DEMO_SCRIPT,
@@ -449,16 +450,6 @@ function resourceRefs(resource: ResourceRecord): readonly string[] {
  * 请求体先变大），不是宿主限制。
  */
 const MAX_REFERENCE_IMAGES = 8
-
-/** 单条生成的在飞状态：生图 / 生视频各记一份，各自显示进度与取消，互不干扰。 */
-interface GenerateJob {
-  /** 进度条起点（本地点击时间）；拿到宿主任务后再用 `tasks/running` 的 startedAt 校正。 */
-  readonly startedAt: number
-  /** 宿主任务 id（非阻塞返回时）；没有就不能取消。 */
-  readonly taskId?: string
-  /** 取消已发出，等待宿主终态。 */
-  readonly cancelling: boolean
-}
 
 /** 参考图 / 首帧选择弹层的期望宽度（px）；实际宽度按视口夹紧，贴边时不溢出。 */
 const REF_PICKER_WIDTH = 340
@@ -1244,6 +1235,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const setTasks = (value: readonly TaskRecord[]): void => {
     setTasksRaw(value)
   }
+  // 通用后台任务（文本 / 媒体 / 文件云同步）：状态在宿主账本，切页/刷新后重读。
+  const [backgroundJobs, setBackgroundJobs] = useState<readonly BackgroundJobSummary[]>([])
   const [resources, setResources] = useState<readonly ResourceRecord[]>([])
   const [assetFilter, setAssetFilter] = useState<'all' | MediaKind>('all')
   /** 本地产物体积（媒体素材面板顶部的"占了多少磁盘"；只展示，清理交给人自己做）。 */
@@ -1303,7 +1296,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 提交前的文本改写阶段：这期间按钮禁用，避免同一份创意重复提交。 */
   const [rewritingPrompt, setRewritingPrompt] = useState(false)
   // 生成中状态按生图/生视频各记一份：一个页签在跑不会挡住另一个页签，也不会显示对方的进度。
-  const [generateJobs, setGenerateJobs] = useState<Partial<Record<GenerateKind, GenerateJob>>>({})
+  // 放在模块级 store 里：切到别的面板再回来，宿主还在跑的任务能重新接回进度与取消。
+  const [generateJobs, setGenerateJobs] = useWorkbenchField(api, 'generateJobs')
   // `F2`：多参考图（**按序**）：首图=底图，其余=风格/脸部参考。
   // 图片走 `images[]`（≥2 张）或 `image`（1 张，兼容 A151）。
   const [generateImages, setGenerateImages] = useWorkbenchField(api, 'generateImages')
@@ -1836,7 +1830,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
 
   /** 更新某个页签的在飞状态（只动这一种，另一个页签不受影响）。 */
-  const patchGenerateJob = (kind: GenerateKind, patch: Partial<GenerateJob>): void => {
+  const patchGenerateJob = (kind: GenerateKind, patch: Partial<GenerateJobState>): void => {
     setGenerateJobs(current => {
       const existing = current[kind]
       if (existing === undefined) return current
@@ -1914,6 +1908,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             },
         // 图片与视频**都**走非阻塞：只有立刻拿到 `taskId`，「生成中」的取消按钮才有 id 可发。
         // 图片以前是同步等待（wait 缺省 true），取消按钮点了只能空转（2026-11-26 真机反馈）。
+        // 刷新页面后凭 `origin` 把仍在跑的任务接回对应页签。
+        origin: mediaMode === 'video' ? 'quick-video' : 'quick-image',
         wait: false,
       })
       if (result.pending === true && result.taskId !== undefined) {
@@ -1983,13 +1979,40 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     node.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [activeLastResult])
 
+  /**
+   * 断点接管：刷新页面 / 新会话后，宿主账本里仍在排队或运行的快速创作任务
+   * 按 `origin` 接回对应页签。任务在宿主跑，界面的在飞状态不能因为客户端重开就没了。
+   */
+  useEffect(() => {
+    for (const kind of ['image', 'video'] as const) {
+      if (generateJobs[kind] !== undefined) continue
+      const origin = kind === 'image' ? 'quick-image' : 'quick-video'
+      const row = tasks.find(task => task.origin === origin
+        && (task.status === 'queued' || task.status === 'running')
+        && (activeId === undefined || task.projectId === activeId))
+      if (row === undefined) continue
+      const started = Date.parse(row.createdAt)
+      setGenerateJobs(current => current[kind] === undefined
+        ? {
+            ...current,
+            [kind]: {
+              startedAt: Number.isFinite(started) ? started : Date.now(),
+              taskId: row.id,
+              cancelling: false,
+            },
+          }
+        : current)
+    }
+  }, [tasks, generateJobs, activeId, setGenerateJobs])
+
   /** 追踪非阻塞生成：任务结束（成功/失败/取消）时收尾，只清对应页签。 */
   useEffect(() => {
     for (const kind of ['image', 'video'] as const) {
       const taskId = generateJobs[kind]?.taskId
       if (taskId === undefined) continue
       const row = tasks.find(task => task.id === taskId)
-      if (row === undefined || row.status === 'running') continue
+      // 排队与运行都算在飞：宿主队列会让任务先落 queued，不能当它已经结束。
+      if (row === undefined || row.status === 'running' || row.status === 'queued') continue
       clearGenerateJob(kind)
       if (row.status === 'succeeded') {
         // `T3`：非阻塞返回的产物路径从任务账本拿，同样就地展示到对应页签
@@ -2039,7 +2062,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   // `F3`：已用时起点——优先 `tasks/running` 的 startedAt（宿主口径），
   // 退化到本地点击时间（图片同步生成没有 taskId 可对）。
-  const elapsedStartedAt = (job: GenerateJob | undefined): number | undefined => {
+  const elapsedStartedAt = (job: GenerateJobState | undefined): number | undefined => {
     if (job === undefined) return undefined
     const stamp = runningGenerations.find(entry => entry.id === job.taskId)?.startedAt
     const parsed = stamp === undefined ? Number.NaN : Date.parse(stamp)
@@ -2811,8 +2834,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /**
    * 单镜重生成：供画布节点重拍与时间轴检视器重拍共用。
    *
-   * 图片是同步结果，直接登记成 take（这一格立刻换图）；视频进任务队列，
-   * 由轮询按 `taskId` 幂等登记（与分镜卡同一个口径）。只提交这一镜，其他格不动。
+   * 统一提交为宿主后台任务（`wait:false`）：图片 / 视频都由宿主排队执行，
+   * 回执由任务轮询按 `taskId` 幂等登记成 take（与分镜卡同一个口径）。
+   * 只提交这一镜，其他格不动；页面切走不影响宿主继续跑。
    */
   const regenerateGridShot = (shot: ShotRecord, mode: 'image' | 'video'): void => {
     const project = activeProject
@@ -2847,15 +2871,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           episodeId: episode.id,
           segmentId,
           shotId: shot.id,
+          origin: 'grid-regenerate',
           ...generateRefArgs(mode, refImages.images),
           ...model === undefined || model.trim() === '' ? {} : { model },
           ...mode === 'video'
             ? {
-                duration: shot.durationSec, wait: false,
+                duration: shot.durationSec,
                 ...resolution === undefined || resolution === '' ? {} : { resolution },
               }
             : {},
+          wait: false,
         })
+        if (result.pending === true && result.taskId !== undefined) {
+          // 宿主后台执行；结果由统一任务轮询按 taskId 登记成 take。
+          await loadTasks()
+          await loadOutputs()
+          setNotice({
+            text: t(mode === 'image' ? 'shotImageQueued' : 'shotVideoQueued').replace('{n}', String(shot.order)),
+            tone: 'info',
+          })
+          return
+        }
+        // 兼容老宿主 / 测试替身的同步返回：产物已经在手，直接登记 take。
         if (mode === 'image' && result.path !== undefined) {
           const storyboards = await apiRef.current.listStoryboards(episode.id)
           const owner = storyboards.find(storyboard => storyboard.shots.some(candidate => candidate.id === shot.id))
@@ -4080,6 +4117,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     void syncShotTakes(resolved)
   }, [syncShotTakes])
 
+  /**
+   * 读后台任务账本（宿主持久化）。列表接口缺省（老宿主 / 测试替身）时静默跳过，
+   * 不影响任务面板原有的媒体任务显示。
+   */
+  const loadBackgroundJobs = useCallback(async () => {
+    const list = apiRef.current.listBackgroundJobs
+    if (typeof list !== 'function') return
+    try {
+      setBackgroundJobs(await list({ limit: 200 }))
+    } catch {
+      // 轮询下一跳会重试；不把一次读取失败弹成用户错误
+    }
+  }, [])
+
   const loadResources = useCallback(async (projectId: string) => {
     setResources(await apiRef.current.listResources(projectId))
   }, [])
@@ -4446,9 +4497,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         await loadProjects()
         await loadOutputs()
         await loadTasks()
+        await loadBackgroundJobs()
       })
     })()
-  }, [fillDemoDrafts, hostErrorMessage, loadOutputs, loadProjects, loadTasks, run, seedDemo, t])
+  }, [fillDemoDrafts, hostErrorMessage, loadBackgroundJobs, loadOutputs, loadProjects, loadTasks, run, seedDemo, t])
 
   // B1 统一轮询：原「导出 2s / 运行 2.5s / 项目 5s」三个定时器收敛成**一个**定时器链
   // （有 running 任务 2s、否则 5s、±20% 抖动、`document.hidden` 停表、恢复可见立即补跳）。
@@ -4457,6 +4509,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 线上，不会被轮询数据覆盖。
   const pollingActive = runningRun || renderRunning || hasGeneratingJob
     || tasks.some(task => task.status === 'running' || task.status === 'queued')
+    || backgroundJobs.some(job => job.status === 'queued' || job.status === 'running')
   const modeRef = useRef(mode)
   modeRef.current = mode
   const activeProjectRef = useRef(activeProject)
@@ -4475,6 +4528,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         try {
           await loadProjects()
           await loadTasks()
+          await loadBackgroundJobs()
           const project = activeProjectRef.current
           if (project !== undefined) setAssets(await apiRef.current.listAssets(project.id))
           if ((modeRef.current === 'timeline' || exportRecordIdRef.current !== undefined) && project !== undefined) {
@@ -4824,6 +4878,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         }
       })()
   const dupeGroups = duplicateSeriesGroups(projects)
+  /** 顶栏的「后台运行中」计数：媒体任务账本 + 通用后台任务（文本/文件/云端）。 */
+  const activeBackgroundCount = tasks.filter(task => task.status === 'running' || task.status === 'queued').length
+    + backgroundJobs.filter(job => job.status === 'running' || job.status === 'queued').length
+  /** 任务面板里优先展示排队/运行中的任务，其次按时间倒序；最多 8 条。 */
+  const visibleBackgroundJobs = [...backgroundJobs]
+    .sort((left, right) => {
+      const leftActive = left.status === 'queued' || left.status === 'running'
+      const rightActive = right.status === 'queued' || right.status === 'running'
+      if (leftActive !== rightActive) return leftActive ? -1 : 1
+      return right.createdAt.localeCompare(left.createdAt)
+    })
+    .slice(0, 8)
 
   // ---- 导演2 派生：本集角色卡的连续性检查提示（无参考图 / 角色过多只提示不阻断）----
   const continuityIssues = continuityRoleCards.flatMap(card => checkRoleConsistency(card))
@@ -5102,6 +5168,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             不会出现「工具被甩到下一行最左边」的错位。 */}
         <div className="iv-top-end">
           <div className="iv-top-meta">
+            {/* 后台任务常驻入口：不展开任务面板也知道还有事在跑；点一下展开并打开任务区。 */}
+            {activeBackgroundCount > 0 ? (
+              <button
+                type="button"
+                className="iv-chip iv-chip--run"
+                data-workbench-background-chip="true"
+                title={t('backgroundActiveHint')}
+                onClick={() => {
+                  setDockOpen(true)
+                  setDockFolded(current => ({ ...current, tasks: false }))
+                }}
+              >
+                <i className="iv-dot" aria-hidden="true" />
+                {t('backgroundActive').replace('{n}', String(activeBackgroundCount))}
+              </button>
+            ) : null}
             <span className={saveChipClass(saveState)} title={saveState === 'failed' ? t('saveFailed') : undefined}>
               <i className="iv-dot" aria-hidden="true" />
               {t(saveState === 'dirty' ? 'saveDirty' : saveState === 'saving' ? 'saveSaving' : saveState === 'failed' ? 'saveFailed' : 'saveSaved')}
@@ -6754,6 +6836,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             activeStep={scriptStep.next}
                             resources={resources}
                             assets={assets}
+                            tasks={tasks}
                             options={options}
                             defaultVideoModel={defaultVideoModel}
                             skills={directorSkills}
@@ -10069,7 +10152,51 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 </div>
               </div>
               <>
-                {tasks.length === 0
+                {/* 通用后台任务：文本 / 媒体 / 文件云同步。任务中心只读宿主账本，
+                    切页回来与刷新后状态都还在。 */}
+                {backgroundJobs.length > 0
+                  ? (
+                    <div className="iv-bg-jobs" data-background-jobs="true">
+                      <div className="iv-pane-head">
+                        <h4 className="iv-pane-title">{t('backgroundJobsSection')}</h4>
+                      </div>
+                      <ul className="iv-list" data-background-job-list="true">
+                        {visibleBackgroundJobs.map(job => (
+                          <li
+                            key={job.id}
+                            className="iv-row"
+                            data-background-job={job.id}
+                            data-background-job-status={job.status}
+                          >
+                            <span className={taskDotClass(job.status as TaskStatus)} aria-hidden="true" />
+                            <span className="iv-ellipsis" title={job.error ?? job.summary ?? job.endpoint}>
+                              {t(statusKey(job.status as TaskStatus))}{' · '}{job.summary ?? job.endpoint}
+                            </span>
+                            <span className="iv-meta">{clockTime(job.createdAt)}</span>
+                            {job.status === 'queued' || job.status === 'running'
+                              ? (
+                                <button
+                                  type="button"
+                                  className="iv-btn iv-btn--sm"
+                                  data-background-job-cancel={job.id}
+                                  onClick={() => {
+                                    void run(async () => {
+                                      await apiRef.current.cancelBackgroundJob(job.id)
+                                      await loadBackgroundJobs()
+                                    })
+                                  }}
+                                >
+                                  {t('cancelTask')}
+                                </button>
+                              )
+                              : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+                  : null}
+                {tasks.length === 0 && backgroundJobs.length === 0
                   ? (
                     <div className="iv-empty">
                       <span className="iv-empty-tile"><Icon name="clock" size={17} /></span>

@@ -67,7 +67,12 @@ export function TaskCard(props: TaskCardProps) {
     const prompt = task.prompt?.trim() ?? ''
     if (prompt === '') { onNotice(t('regenerateNoPrompt'), 'error'); return }
     void run(async () => {
-      await api.generateMedia({ mediaMode: kind, prompt, projectId, model: task.model })
+      await api.generateMedia({
+        mediaMode: kind, prompt, projectId, model: task.model,
+        origin: 'task-regenerate',
+        // 有项目归属就交给宿主后台任务；没有项目时保持同步，避免结果没地方可查。
+        ...projectId === undefined ? {} : { wait: false },
+      })
       await onTasksChanged()
       await onAssetsChanged()
     })

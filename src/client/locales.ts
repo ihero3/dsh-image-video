@@ -285,6 +285,9 @@ export type WorkbenchLocaleKey =
   | 'paneResourcesNamed'
   | 'panePreview'
   | 'paneTasks'
+  | 'backgroundJobsSection'
+  | 'backgroundActive'
+  | 'backgroundActiveHint'
   | 'paneHealth'
   | 'healthChecking'
   | 'healthFailed'
@@ -1060,6 +1063,7 @@ export type WorkbenchLocaleKey =
   | 'segmentQueueStalling'
   | 'shotRunsOn'
   | 'shotImageDone'
+  | 'shotImageQueued'
   | 'shotVideoQueued'
   | 'shotGenerateFailed'
   | 'refInsertToken'
@@ -2153,6 +2157,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   paneResourcesNamed: '{series} resources',
   panePreview: 'Preview',
   paneTasks: 'Tasks',
+  backgroundJobsSection: 'Background jobs',
+  backgroundActive: 'Background ({n})',
+  backgroundActiveHint: 'Click to open the task pane',
   paneHealth: 'Library health',
   healthChecking: 'Connecting to host…',
   healthFailed: 'Host unavailable',
@@ -2942,6 +2949,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentQueueStalling: 'Last {n} runs failed in a row — check the provider (quota / rate limit / network) before retrying.',
   shotRunsOn: 'Ran on {provider}',
   shotImageDone: 'Shot {n} image generated.',
+  shotImageQueued: 'Shot {n} image queued — follow the task list.',
   shotVideoQueued: 'Shot {n} video queued — follow the task list.',
   shotGenerateFailed: 'Generation failed',
   refInsertToken: 'Append [@{n}] to the prompt',
@@ -4017,6 +4025,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   paneResourcesNamed: '{series}资源',
   panePreview: '预览',
   paneTasks: '任务',
+  backgroundJobsSection: '后台任务',
+  backgroundActive: '后台任务（{n}）',
+  backgroundActiveHint: '点击展开任务区',
   paneHealth: '素材库体检',
   healthChecking: '正在连接宿主…',
   healthFailed: '宿主未就绪',
@@ -4805,6 +4816,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentQueueStalling: '已连续失败 {n} 条：先核对服务商额度 / 限流 / 网络，再点重试。',
   shotRunsOn: '由 {provider} 跑完',
   shotImageDone: '镜头 {n} 图片已生成。',
+  shotImageQueued: '镜头 {n} 图片已提交，去任务列表看进度。',
   shotVideoQueued: '镜头 {n} 视频已提交，去任务列表看进度。',
   shotGenerateFailed: '生成失败',
   refInsertToken: '把 [@{n}] 追加到提示词',

@@ -18,6 +18,7 @@ import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 import type { ReviewNote } from '../src/workbench/review-package.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 
 afterEach(cleanup)
 
@@ -125,10 +126,10 @@ describe('review copy export (P2-3 L1)', () => {
     const endpoints: Array<{ endpoint: string; payload: unknown }> = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: unknown) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: unknown) => {
           endpoints.push({ endpoint, payload })
           return { ok: true, value: { render: { id: 'r-1' }, review: { formatVersion: 1 } } }
-        },
+        }),
       },
     } as never)
     await api.reviewExport('tml-1')
@@ -209,10 +210,10 @@ describe('review copy export (P2-3 L1)', () => {
     const endpoints: Array<{ endpoint: string, payload: unknown }> = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: unknown) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: unknown) => {
           endpoints.push({ endpoint, payload })
           return { ok: true, value: { notes: [], added: 0, duplicates: 0, rejected: [] } }
-        },
+        }),
       },
     } as never)
     expect(await api.listReviewNotes('tml-1')).toEqual([])
@@ -335,10 +336,10 @@ describe('审片意见列表（P2-3 L1 本地侧）', () => {
     const endpoints: Array<{ endpoint: string, payload: unknown }> = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: unknown) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: unknown) => {
           endpoints.push({ endpoint, payload })
           return { ok: true, value: { notes: [] } }
-        },
+        }),
       },
     } as never)
     const notes: ReviewNote[] = [{ id: 'n1', targetKind: 'timeline', targetId: 'timeline', author: '导演', body: '整体偏慢' }]
@@ -407,7 +408,7 @@ describe('上传换链接（P2-3 L1 服务端那一半）', () => {
     const endpoints: Array<{ endpoint: string, payload: unknown }> = []
     const api = createWorkbenchApi({
       rpc: {
-        call: async (_channel: string, endpoint: string, payload: unknown) => {
+        call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: unknown) => {
           endpoints.push({ endpoint, payload })
           return {
             ok: true,
@@ -416,7 +417,7 @@ describe('上传换链接（P2-3 L1 服务端那一半）', () => {
               subtitleUploaded: true, notesImported: 0, notesSkipped: [], warnings: [],
             },
           }
-        },
+        }),
       },
     } as never)
     await api.reviewUpload({ timelineId: 'tml-1', renderId: 'render-1' })

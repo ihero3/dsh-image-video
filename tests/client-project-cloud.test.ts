@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createWorkbenchApi, WorkbenchRpcError } from '../src/client/api.ts'
+import { withBackgroundJobs } from './background-rpc.ts'
 
 interface Call { endpoint: string; payload: Record<string, unknown> }
 
@@ -13,10 +14,10 @@ function machine(reply: (endpoint: string, payload: Record<string, unknown>) => 
   const calls: Call[] = []
   const api = createWorkbenchApi({
     rpc: {
-      call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+      call: withBackgroundJobs(async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
         calls.push({ endpoint, payload })
         return reply(endpoint, payload)
-      },
+      }),
     },
   } as never)
   return { api, calls }
