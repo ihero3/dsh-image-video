@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 「当前生效参数」条的排版契约：
- * 标题独立成块、参数按图像/视频/水印/文本分组、编辑与模型详情作为同一组入口靠右。
- * 只断言结构（jsdom 没有布局）。
+ * 标题独立成块、参数按图像/视频/文本分组；展示内容固定为 1.1.10 的 8 项 + 文本模型只读，
+ * 服务商 / 水印 / 已覆盖徽章只留在「设置」弹层，不放到条上。只断言结构（jsdom 没有布局）。
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@testing-library/react'
@@ -13,7 +13,7 @@ import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 afterEach(cleanup)
 
 describe('生效参数条 · 排版结构', () => {
-  it('标题与参数分开，参数按模态分组，两个入口同组', async () => {
+  it('标题与参数分开，参数按 1.1.10 内容分组，两个入口同组', async () => {
     const host = fakeApi({
       defaults: {
         mediaMode: null, imageProvider: 'threevideo', imageSize: '1024*1024', imageStyle: 'photo',
@@ -42,25 +42,27 @@ describe('生效参数条 · 排版结构', () => {
     expect(body).toBeTruthy()
     expect(actions).toBeTruthy()
 
-    // 参数回归按「图像 / 视频 / 水印」分组（文本组在有文本模型时出现）
+    // 参数按「图像 / 视频 / 文本」分组；水印组不再上条
     const groups = [...body.querySelectorAll('[data-defaults-group]')]
       .map(element => element.getAttribute('data-defaults-group'))
     expect(groups.slice(0, 2)).toEqual(['defaultsGroupImage', 'defaultsGroupVideo'])
-    expect(groups).toContain('defaultsGroupWatermark')
+    expect(groups).not.toContain('defaultsGroupWatermark')
     expect(body.querySelectorAll('.iv-def-group-label').length).toBeGreaterThan(0)
 
-    // 图像组 4 项 + 视频组 5 项 + 水印组 2 项
+    // 1.1.10 内容：图片模型/尺寸/风格/分辨率 + 视频模型/分辨率/时长/比例
     expect([...body.querySelectorAll('[data-workbench-default]')].map(element => element.getAttribute('data-workbench-default')))
       .toEqual([
-        'defaultImageProvider', 'defaultImageModel', 'defaultImageSize', 'defaultImageStyle',
-        'defaultVideoProvider', 'defaultVideoModel', 'defaultVideoResolution', 'defaultVideoAspectRatio', 'defaultVideoDuration',
-        'defaultWatermarkEnabled', 'defaultWatermarkText',
+        'defaultImageModel', 'defaultImageSize', 'defaultImageStyle', 'defaultImageResolution',
+        'defaultVideoModel', 'defaultVideoResolution', 'defaultVideoDuration', 'defaultVideoAspectRatio',
       ])
+    expect(body.querySelector('[data-workbench-default="defaultImageProvider"]')).toBeNull()
+    expect(body.querySelector('[data-workbench-default="defaultVideoProvider"]')).toBeNull()
+    expect(body.querySelector('[data-workbench-default="defaultWatermarkEnabled"]')).toBeNull()
+    expect(strip.querySelectorAll('[data-default-source-label]')).toHaveLength(0)
 
-    // 来源徽章只剩「已覆盖」一档：来自设置（尺寸/时长）与兜底值都不标，不让每行都挂标签
-    const badges = [...strip.querySelectorAll('[data-default-source-label]')]
-    expect(badges).toHaveLength(1)
-    expect(badges[0].getAttribute('data-default-source-label')).toBe('override')
+    // 来源仍只在 data 属性里供排障（1.1.10 口径）
+    const aspect = body.querySelector('[data-workbench-default="defaultVideoAspectRatio"]') as HTMLElement
+    expect(aspect.getAttribute('data-default-source')).toBe('override')
 
     // 两个入口互相相邻、都不在参数区里；模型详情仍保留 marginLeft:auto 的既有契约
     expect(actions.contains(strip.querySelector('[data-workbench-defaults-edit]'))).toBe(true)

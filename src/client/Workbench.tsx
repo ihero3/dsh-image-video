@@ -298,6 +298,17 @@ const DEFAULT_GROUPS: ReadonlyArray<{ key: WorkbenchLocaleKey; fields: readonly 
 ]
 
 /**
+ * 快速创作顶部「当前生效参数」条展示哪些项（内容口径固定为 1.1.10）：
+ * 图像=图片模型/尺寸/风格/分辨率（分辨率由 imageSize 派生），视频=视频模型/分辨率/时长/比例，
+ * 文本=文本模型只读。服务商、水印、已覆盖徽章只在「设置」弹层里，不放到条上。
+ * 样式保持「当前生效参数 · 生成时自动套用」的分组胶囊；改内容前先对照 1.1.10。
+ */
+const BAR_GROUPS: ReadonlyArray<{ key: WorkbenchLocaleKey; fields: readonly string[] }> = [
+  { key: 'defaultsGroupImage', fields: ['imageModel', 'imageSize', 'imageStyle', 'imageResolution'] },
+  { key: 'defaultsGroupVideo', fields: ['videoModel', 'videoResolution', 'videoDuration', 'videoAspectRatio'] },
+]
+
+/**
  * 滚动到某个面板（左栏快捷入口用）。
  *
  * 停靠区四个面板在宽屏下本来就一直可见，`scrollIntoView` 对已在视口内的元素
@@ -4582,6 +4593,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return raw
   }
 
+  /** 顶部参数条按 1.1.10 内容清单投影；图片分辨率复用图片尺寸的原始值（1024*1024）。 */
+  const barRows = BAR_GROUPS.map(group => ({
+    ...group,
+    rows: group.fields.flatMap(field => {
+      if (field === 'imageResolution') {
+        const size = defaultRows.find(row => row.field === 'imageSize')
+        return size === undefined
+          ? []
+          : [{ ...size, key: 'defaultImageResolution' as WorkbenchLocaleKey, field, display: size.value === '' ? t('none') : size.value }]
+      }
+      const row = defaultRows.find(row => row.field === field)
+      return row === undefined ? [] : [row]
+    }),
+  }))
+
   /**
    * `F1`/K3：参数摘要行的展示口径——一眼分清「自动跟随」与「人选」。
    * 空串（自动）显示为「自动（跟随当前生效值）」并带出当前默认值；非空（人选）显示具体值。
@@ -5392,75 +5418,42 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ? null
         : (
           <div className="iv-defaults" data-workbench-defaults="true" onDoubleClick={onWindowStripDoubleClick}>
-            {/* 当前生效参数：标题 +「生成时自动套用」；参数按图像 / 视频 / 水印 / 文本分组，
-                与设置弹层同构；来源徽章只标「已覆盖」（这一轮临时改过）。 */}
+            {/* 当前生效参数：标题 +「生成时自动套用」；参数按图像 / 视频 / 文本分组。
+                展示内容固定为 1.1.10：图片模型/尺寸/风格/分辨率 + 视频模型/分辨率/时长/比例 + 文本模型只读；
+                服务商 / 水印 / 已覆盖徽章只在「设置」弹层里，不放到条上。 */}
             <div className="iv-defaults-head">
               <Icon name="sliders" size={12} />
               <span className="iv-defaults-title">{t('defaultsTitle')}</span>
               <span className="iv-defaults-hint">{t('defaultsStripHint')}</span>
             </div>
             <div className="iv-defaults-body">
-              {DEFAULT_GROUPS.map(group => {
-                const rows = defaultRows.filter(row => group.fields.includes(row.field))
-                if (rows.length === 0) return null
+              {barRows.map(group => {
+                if (group.rows.length === 0) return null
                 return (
                   <div key={group.key} className="iv-def-group" data-defaults-group={group.key}>
                     <span className="iv-def-group-label">{t(group.key)}</span>
                     <div className="iv-def-group-items">
-                      {rows.map(row => (
+                      {group.rows.map(row => (
                         <span key={row.key} className="iv-def" data-workbench-default={row.key} data-default-source={row.source ?? 'none'}>
                           <i>{t(row.key)}</i><b>{row.display}</b>
-                          {row.label && row.source !== undefined
-                            ? (
-                              // 只有「已覆盖」还会渲染：设置里的默认与兜底值都不标（见 `defaultRows`
-                              // 的 `label` 判定），徽章存在的唯一理由是提示"这轮参数被临时改过"。
-                              <em className="iv-def-src" data-default-source-label={row.source}>
-                                {t('defaultsSourceOverride')}
-                              </em>
-                            )
-                            : null}
                         </span>
                       ))}
                     </div>
                   </div>
                 )
               })}
-              {health.status === 'ok' && health.defaults !== undefined
-                ? (
-                  <div className="iv-def-group" data-defaults-group="defaultsGroupWatermark">
-                    <span className="iv-def-group-label">{t('defaultsGroupWatermark')}</span>
-                    <div className="iv-def-group-items">
-                      <span className="iv-def" data-workbench-default="defaultWatermarkEnabled" data-default-source={health.defaultsSources?.watermarkEnabled ?? 'none'}>
-                        <i>{t('defaultWatermarkEnabled')}</i><b>{t(health.defaults.watermarkEnabled === true ? 'watermarkOn' : 'watermarkOff')}</b>
-                      </span>
-                      <span className="iv-def" data-workbench-default="defaultWatermarkText" data-default-source={health.defaultsSources?.watermarkText ?? 'none'}>
-                        <i>{t('defaultWatermarkText')}</i><b>{typeof health.defaults.watermarkText === 'string' && health.defaults.watermarkText !== '' ? health.defaults.watermarkText : t('none')}</b>
-                      </span>
-                    </div>
-                  </div>
-                )
-                : null}
               {scriptModels.length === 0
                 ? null
                 : (
                   <div className="iv-def-group" data-defaults-group="text">
                     <span className="iv-def-group-label">{t('defaultsGroupText')}</span>
                     <div className="iv-def-group-items">
-                      <span className="iv-def iv-def--select" data-workbench-text-model-row="true" data-default-source="none">
+                      <span className="iv-def" data-workbench-text-model-row="true" data-default-source="none">
                         <i>{t('defaultTextModel')}</i>
-                        <select
-                          className="iv-select iv-select--sm"
-                          aria-label={t('defaultTextModel')}
-                          data-workbench-text-model="true"
-                          value={scriptTextModel}
-                          onChange={event => { setScriptTextModel(event.target.value) }}
-                        >
-                          {scriptModels.map(model => (
-                            <option key={`${model.provider}::${model.id}`} value={`${model.provider}::${model.id}`}>
-                              {model.providerName} · {model.name}
-                            </option>
-                          ))}
-                        </select>
+                        <b>{(() => {
+                          const picked = scriptModels.find(model => `${model.provider}::${model.id}` === scriptTextModel)
+                          return picked === undefined ? scriptTextModel : `${picked.providerName} · ${picked.name}`
+                        })()}</b>
                       </span>
                     </div>
                   </div>

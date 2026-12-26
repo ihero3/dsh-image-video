@@ -1,3 +1,10 @@
+## 界面：当前生效参数条内容对齐 1.1.10（2026-12-26）
+
+- 用户要求：保持「当前生效参数 · 生成时自动套用」分组胶囊风格（以后不再改），但条上展示内容按 1.1.10；红框里多出来的水印等不要。
+- 改法：新增 `BAR_GROUPS` 投影，条上只展示 8 项——图像=图片模型/尺寸/风格/分辨率（分辨率由 imageSize 派生），视频=视频模型/分辨率/时长/比例，文本=文本模型只读；服务商、水印、已覆盖徽章只留在「设置」弹层；保留分组样式与标题/提示语。
+- 同步 Skill/MEMORY 固化该风格；测试更新为 1.1.10 内容（8 项、无水印/服务商/徽章、文本模型只读）。
+- 验证：`typecheck` 0 错；定向 `client-defaults-strip` / `workbench.client` / `client-quick-modules` / `client-watermark-defaults` 4 文件 56/56；全量 `npx vitest run --maxWorkers=2 --retry=0` 347 文件通过 / 7 跳过，2723 通过 / 14 跳过 / 0 失败（首轮出现 1 条无关的 `client-publish-panel` 时序假失败，隔离重跑与最终全量均通过）；`pnpm run build`、`check:bundle` 通过（raw 2,501,249 / gzip 578,396，预算 raw 2,508,000 / gzip 588,000）。
+
 ## 调整：参考视频自动模式默认 `seedance-2.0-mini`，不再回落 happywan（2026-12-26）
 
 - 用户确认：自动模式带参考视频也直接用 `seedance-2.0-mini`；全局默认视频模型换成别的（在参考视频能力清单内）自动就按配置；显式选择哪个用哪个；系统默认 `seedance-2.0-mini`，不要默认 happywan。
