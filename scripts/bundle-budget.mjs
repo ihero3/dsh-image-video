@@ -189,7 +189,11 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 33_000, gzip: 11_000 })
 // 能力卡 + 模型详情分框 + 全局默认参数条精简）叠加后实测 2_494_633 / 582_296，对上一条预算
 // gzip 超 296 B（raw 未超）。没有新增依赖，入口 38_989 B 未变，增长仍在懒加载
 // client.Workbench.js；按既有「实测 + 约 1% 余量」口径抬 gzip 基线（预算 588_000）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_085_000, gzip: 490_000 })
+// 2026-12-26 抬总产物 raw 基线（2_085_000 → 2_090_000）：按用户要求把 2026-12-24 精简掉的
+// 默认参数条恢复成「当前生效参数」分组条（服务商 / 模型 / 水印 / 文本下拉 + 已覆盖徽章），
+// 实测 2,502,332 / 578,109，对上一条预算 raw 超 332 B（gzip 未超）。没有新增依赖，入口 38,989 B
+// 未变，增长全在懒加载 client.Workbench.js；属于用户确认的 UI 回退，不是打包失控，按同一口径抬 raw 基线。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_090_000, gzip: 490_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

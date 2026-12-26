@@ -1,3 +1,11 @@
+## 界面：恢复「当前生效参数」分组条（2026-12-26）
+
+- 用户反馈：快速创作页 UI 变了，红框框住「内容生产 / 提取提示词」，要求把昨天发布的 UI 恢复，界面不能乱改。
+- 核对：红框里的 quick tabs 自 `3e8f3a0`（2026-11-26）起就存在；npm `dsh-image-video@1.1.10` 的 `lib/client/client.Workbench.js` 与本地构建 sha256 完全一致。真正的变化是上方默认参数条：1.1.8 的 `3b3b54f` 把 1.1.7 的「当前生效参数 · 生成时自动套用」分组条改成「全局默认参数」平铺条。用户确认恢复分组条。
+- 改法：`Workbench.tsx` 恢复 `DEFAULT_GROUPS` 分组（图像/视频/水印/文本）+ 服务商/模型/尺寸/风格/分辨率/比例/时长 + 文本模型下拉 + 来源「已覆盖」徽章 + 标题/提示语；`locales.ts` 的 `defaultsTitle` 改回「当前生效参数 / Effective defaults」；`workbench-style.ts` 恢复组间距、去掉平铺条的冒号伪元素。设置弹层、快速创作两个标签、模型卡、seedance 放行等其它功能保持不动。
+- 体积：分组条比平铺条大 332 B raw（gzip +56 B），实测 2,502,332 / 578,109；超出一条 raw 预算 332 B、gzip 未超。按口径把总产物 raw 基线 2,085,000 → 2,090,000（预算 2,508,000），理由写进 `scripts/bundle-budget.mjs`。
+- 验证：`typecheck` 0 错；定向 `client-defaults-strip` / `workbench.client` / `client-quick-modules` / `client-watermark-defaults` / `client-video-resolution` / `client-i18n` / `client-design-system` / `client-modern-theme` 8 文件 137/137；全量 `npx vitest run --maxWorkers=2 --retry=0` 347 文件通过 / 7 跳过，2723 通过 / 14 跳过 / 0 失败（docs 目录被远端移除后 2 个文档用例转为跳过）；`pnpm run build`、`check:bundle` 通过；`check:emphasis` 因本机缺 playwright 未跑。
+
 ## 修复：显式选择 `seedance-2.0-mini` 时放行参考视频（待真机复验，2026-12-26）
 
 - 用户反馈：快速创作 → 生视频 → 挂参考视频、模型下拉为 `seedance-2.0-mini`，点生成必报「模型「seedance-2.0-mini」不支持参考视频（视频编辑）」。用户要求只排查/修复这个模型，不切换别的模型。
