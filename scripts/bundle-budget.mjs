@@ -79,7 +79,11 @@
 // **2026-12-28 抬入口 gzip 基线（11_400 → 11_550）**：与远端后台任务合流后，
 // 云端同步去重 / 历史版本选择 / 成片 SHA-256 去重追加三条中英提示文案与协议分支，
 // 实测入口 42,741 B / 13,844 B（raw 未超，gzip 超 164 B），无新增依赖，按同一口径微抬。
-export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_550 })
+// **2026-12-28 抬入口基线（36_000 → 36_600，gzip 11_550 → 11_800）**：P2-5.1a 新增
+// 6 个客户端 API 转发（publish/records|record-save|record-remove、publish/package、
+// publish/open-studio、timelines/cover-candidates），入口实测 43,368 / 13,991；
+// 无新增依赖，按既有「实测 + 约 1% 余量」口径抬。
+export const BUNDLE_BASELINE = Object.freeze({ raw: 36_600, gzip: 11_800 })
 // 2026-11-05 抬总产物基线（raw 905_920 → 915_000，gzip 194_780 → 200_000）：
 // 这一轮按产品清单砍掉一批界面（三步引导 / 风控预检 / 花费提示 / 产出统计 / 严格模式），
 // 但同时**新增**了「生成分镜可编辑」「生成画布」「就地生成」「视频生视频」「参考图缩略图预览」
@@ -210,7 +214,11 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_550 })
 // 无新增依赖；按同一口径微抬（预算 589,200）。
 // 同日再抬 raw / gzip（2_100_000 → 2_105_000、491_000 → 492_000）：成片列表补 8 位内容指纹短码，
 // 实测 2,520,124 / 588,697，raw 超 124 B 且 gzip 仅余 503 B，留一点余量（预算 2,526,000 / 590,400）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_105_000, gzip: 492_000 })
+// **2026-12-28 抬总产物基线（2_105_000 → 2_180_000，gzip 492_000 → 509_000）**：
+// P2-5.1a 发布工作台面板（共享 PublishSpecControls、封面候选/裁切示意、四档检查、
+// 就绪包执行与记录台账）与同构域层 publish-desk.ts、52 条中英文案落在懒加载 chunk，
+// 实测 2,590,190 / 604,529，无新增依赖；按同一口径抬基线（预算 2,616,000 / 610,800）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_180_000, gzip: 509_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

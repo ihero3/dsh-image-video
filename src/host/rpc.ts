@@ -118,6 +118,9 @@ import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
+import { buildPublishPackage, extractCoverCandidates, isInsideOutputs, openStudioUrl } from './publish-desk.ts'
+import type { PublishCopy } from '../workbench/publish-desk.ts'
+import { readPublishRecords, removePublishRecord, savePublishRecord } from '../workbench/publish-ledger.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { RenderJob } from '../media/render-registry.ts'
@@ -282,6 +285,8 @@ export interface WorkbenchRpcDeps {
   revealFile?: (file: string) => Promise<RevealResult>
   /** 在系统文件管理器里打开技能目录（缺省时界面只显示路径）。 */
   revealPath?: (directory: string) => Promise<RevealResult>
+  /** 唤起系统默认浏览器打开平台创作页（可注入替身，生产缺省用白名单实现）。 */
+  readonly openStudio?: typeof openStudioUrl
   /** 双技能库（缺省时按工作台数据目录惰性创建）。 */
   skills?: SkillLibrary
   /** 现场探测服务商模型目录（`GET /models`）；缺省时能力卡只能标「无法校验」。 */
@@ -503,6 +508,11 @@ async function composePipeline(
 
 function exportHistoryFor(deps: WorkbenchRpcDeps): ExportHistory {
   return new ExportHistory({ directory: dirname(deps.outputsDir) })
+}
+
+/** 发布记录账本目录：优先 workbench 数据目录，老布局退回 outputs 父目录。 */
+function publishLedgerDir(deps: WorkbenchRpcDeps): string {
+  return deps.store?.directory ?? dirname(deps.outputsDir)
 }
 
 /**
@@ -5132,6 +5142,99 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         return { reveal: { ok: false, path: outputPath, reason: '宿主未装配文件定位能力' } }
       }
       return { reveal: await deps.revealFile(target) }
+    }
+    // ---- `P2-5.1a` 发布工作台：独立账本 + 就绪包 + 创作页 + 封面候选 ---------------
+    case 'publish/records': {
+      const projectId = optionalText(payload, 'projectId')
+      const timelineId = optionalText(payload, 'timelineId')
+      const all = await readPublishRecords(publishLedgerDir(deps), projectId)
+      return { records: timelineId === undefined || timelineId === ''
+        ? all
+        : all.filter(entry => entry.timelineId === timelineId) }
+    }
+    case 'publish/record-save': {
+      const raw = field(payload, 'record')
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('publish/record-save 需要 record 对象')
+      }
+      const record = raw as Parameters<typeof savePublishRecord>[1]
+      if (typeof record.id !== 'string' || record.id === '' || typeof record.projectId !== 'string') {
+        throw new Error('publish/record-save 的 record 缺少 id / projectId')
+      }
+      return { record: await savePublishRecord(publishLedgerDir(deps), record) }
+    }
+    case 'publish/record-remove': {
+      const recordId = text(payload, 'recordId')
+      return { removed: await removePublishRecord(publishLedgerDir(deps), recordId) }
+    }
+    case 'publish/open-studio': {
+      return await (deps.openStudio ?? openStudioUrl)(text(payload, 'platform'))
+    }
+    case 'publish/package': {
+      const recordId = text(payload, 'recordId')
+      const copyRaw = field(payload, 'copy')
+      let copy: PublishCopy | undefined
+      if (copyRaw !== null && copyRaw !== undefined && typeof copyRaw === 'object') {
+        const value = copyRaw as Record<string, unknown>
+        copy = {
+          title: typeof value.title === 'string' ? value.title : '',
+          description: typeof value.description === 'string' ? value.description : '',
+          tags: Array.isArray(value.tags)
+            ? value.tags.filter((entry): entry is string => typeof entry === 'string')
+            : typeof value.tags === 'string' ? [value.tags] : [],
+        }
+      }
+      const filesRaw = field(payload, 'files')
+      let files: { readonly kind: string, readonly path: string }[] | undefined
+      if (Array.isArray(filesRaw)) {
+        files = filesRaw
+          .filter((entry): entry is { kind: string, path: string } =>
+            typeof entry === 'object' && entry !== null
+            && typeof (entry as { kind?: unknown }).kind === 'string'
+            && typeof (entry as { path?: unknown }).path === 'string')
+          .map(entry => ({ kind: entry.kind, path: entry.path }))
+      } else {
+        // 缺省从该时间轴最近一次成功导出 + 发布记录引用推导，界面不必手拼绝对路径
+        const timelineId = optionalText(payload, 'timelineId')
+        const derived: { kind: string, path: string }[] = []
+        if (timelineId !== undefined && timelineId !== '') {
+          const latest = (await exportHistoryFor(deps).list())
+            .find(entry => entry.timelineId === timelineId && entry.status === 'succeeded' && entry.outputPath !== undefined
+              && isInsideOutputs(entry.outputPath, deps.outputsDir))
+          if (latest?.outputPath !== undefined) derived.push({ kind: 'video', path: latest.outputPath })
+          const saved = (await readPublishRecords(publishLedgerDir(deps))).find(entry => entry.id === recordId)
+          for (const [kind, path] of [
+            ['cover', saved?.artifacts.coverPath],
+            ['manifest', saved?.artifacts.manifestPath],
+          ] as const) {
+            if (path !== undefined && isInsideOutputs(path, deps.outputsDir)) derived.push({ kind, path })
+          }
+        }
+        files = derived
+      }
+      const destDir = optionalText(payload, 'destDir')
+      return await buildPublishPackage({
+        outputsDir: deps.outputsDir,
+        recordId,
+        ...optionalText(payload, 'platform') === undefined ? {} : { platform: optionalText(payload, 'platform') as string },
+        ...copy === undefined ? {} : { copy },
+        files,
+        ...destDir === undefined || destDir === '' ? {} : { destDir },
+      })
+    }
+    case 'timelines/cover-candidates': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      const atMsRaw = field(payload, 'atMs')
+      const atMs = Array.isArray(atMsRaw)
+        ? atMsRaw.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry) && entry >= 0)
+        : undefined
+      return await extractCoverCandidates({
+        outputsDir: deps.outputsDir, timeline,
+        exportsFile: join(dirname(deps.outputsDir), 'exports.json'),
+        ...atMs === undefined ? {} : { atMs },
+      })
     }
     // `A-5`：提示词库（独立 JSON 文件，不动项目 schema）
     case 'prompts/list': {

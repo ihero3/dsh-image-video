@@ -16,7 +16,8 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { PublishRecord } from '../src/workbench/publish-desk.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { IntegrityReport } from '../src/workbench/integrity.ts'
 import { EXPORT_PRESETS } from '../src/workbench/presets.ts'
@@ -112,6 +113,13 @@ export function fakeApi(options: {
   sizeReport?: AssetSizeReport
   /** `outputs/reveal` 的返回（测试替身）：默认成功并回显 outputsDir。 */
   revealResult?: { ok: boolean; path: string; reason?: string }
+  /** `P2-5.1a` 发布工作台替身：让 `renderTimeline` 直接返回完成态（省掉轮询）。 */
+  publishRenderImmediate?: boolean
+  /** `P2-5.1a` 发布工作台替身：记录账本、就绪包、创作页、封面候选。 */
+  publishRecords?: PublishRecord[]
+  publishPackage?: PublishPackageView
+  openStudioResult?: OpenStudioView
+  coverCandidates?: CoverCandidatesView
   duplicates?: AssetDuplicatesReport
   projectStats?: AssetProjectStats
   /** `P2-3`：`reviewExport` 直接返回完成态（省掉轮询；用来断言完成后的界面）。 */
@@ -188,6 +196,7 @@ export function fakeApi(options: {
   let skillPackPath: string | undefined
   const workflows: WorkflowRecord[] = [...(options.workflows ?? [])]
   const runs: WorkflowRunRecord[] = [...(options.runs ?? [])]
+  const fakeApiOptions = options
   const timelines: TimelineRecord[] = [...(options.timelines ?? [])]
   /** `P2-3` L1 审片评论（替身内存态，与宿主同语义：按 timelineId 一份，整份覆盖）。 */
   const noteStores = new Map<string, ReviewNote[]>(
@@ -1594,7 +1603,15 @@ export function fakeApi(options: {
       lastExportOptions = options
       // 批量导出要断言「每条时间轴各自的档位/发布预设」，只留最后一次不够
       renderRequests.push({ timelineId, options })
-      renderJobs = [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
+      renderJobs = fakeApiOptions.publishRenderImmediate === true
+        ? [{
+          id: 'render-1', timelineId, projectId: 'prj-1', status: 'succeeded', percent: 100,
+          startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:02.000Z',
+          outputPath: '/tmp/outputs/成片-douyin.mp4',
+          coverPath: '/tmp/outputs/成片-douyin.jpg',
+          manifestPath: '/tmp/outputs/成片-douyin.json',
+        }]
+        : [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
       return renderJobs[0]!
     },
     // `P2-3` L1：审片包替身。清单用**真实域函数**算（替身要仿真宿主，不能自己编锚点），
@@ -1837,6 +1854,43 @@ export function fakeApi(options: {
       return updated
     },
     listOutputs: async () => { calls.push('outputs/list'); return options.outputs ?? [OUTPUT_IMAGE, OUTPUT_VIDEO] },
+    // `P2-5.1a` 发布工作台端点替身：只记端点与返回空/默认结果，不伪造发布成功
+    listPublishRecords: async input => {
+      calls.push('publish/records')
+      const all = options.publishRecords ?? []
+      return input?.projectId === undefined ? all : all.filter(record => record.projectId === input.projectId)
+    },
+    savePublishRecord: async record => {
+      calls.push('publish/record-save')
+      const all = options.publishRecords ?? []
+      const index = all.findIndex(entry => entry.id === record.id)
+      if (index === -1) all.unshift(record)
+      else all[index] = record
+      return record
+    },
+    removePublishRecord: async recordId => {
+      calls.push('publish/record-remove')
+      const all = options.publishRecords ?? []
+      const index = all.findIndex(entry => entry.id === recordId)
+      if (index === -1) return false
+      all.splice(index, 1)
+      return true
+    },
+    buildPublishPackage: async input => {
+      calls.push('publish/package')
+      return options.publishPackage ?? {
+        packageDir: `/tmp/outputs/publish/${input.recordId}`,
+        files: [], missing: [],
+      }
+    },
+    openPublishStudio: async platform => {
+      calls.push('publish/open-studio')
+      return options.openStudioResult ?? { ok: true, url: `https://studio.example/${platform}` }
+    },
+    coverCandidates: async () => {
+      calls.push('timelines/cover-candidates')
+      return options.coverCandidates ?? { frames: [], reason: '当前没有可抽帧的成片' }
+    },
     getDiagnostics: async () => {
       calls.push('diagnostics')
       return {

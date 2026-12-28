@@ -18,10 +18,20 @@
 import { EXPORT_DIMENSION_RANGE } from './timeline.ts'
 
 /** 平台规格版本（平台调规格时递增，便于排查「为什么和上次不一样」）。 */
-export const PUBLISH_PLATFORM_REV = '2026-12-04'
+export const PUBLISH_PLATFORM_REV = '2026-12-28'
 
 /** 平台 id。 */
 export type PlatformId = 'douyin' | 'channels' | 'xiaohongshu' | 'bilibili' | 'youtube' | 'generic'
+
+/** 创作页交接允许助手代点发布吗（P2-5 v3.4）。 */
+export type PlatformAssistPolicy = 'prefill-only' | 'confirm-to-publish'
+
+/** 平台创作页必填字段清单（就绪卡用）。 */
+export interface PlatformUploadField {
+  readonly key: string
+  readonly label: string
+  readonly required: boolean
+}
 
 /** 一个平台预设。 */
 export interface PlatformPreset {
@@ -55,6 +65,20 @@ export interface PlatformPreset {
   readonly exportSelection?: { readonly resolution: string; readonly aspect: string }
   /** 一条可操作的备注（尺寸/时长/文案的坑）。 */
   readonly note: string
+  /** 单文件体积上限（MB，参考值；发布前检查用，只提示不替用户压缩）。 */
+  readonly maxFileMB?: number
+  /** 单条作品时长上限（秒，参考值）。 */
+  readonly maxDurationSec?: number
+  /** 推荐最低帧率。 */
+  readonly minFps?: number
+  /** 官方定时窗口提示（只记本地计划，不自动发）。 */
+  readonly timingWindowHint?: string
+  /** 创作页入口（https 白名单）；`generic` 留空表示无入口。 */
+  readonly studioUrl?: string
+  /** 就绪卡的上传字段清单。 */
+  readonly uploadFields?: readonly PlatformUploadField[]
+  /** 助手能否在用户二次确认后代点发布；缺省 `prefill-only`。 */
+  readonly assistPolicy?: PlatformAssistPolicy
 }
 
 /**
@@ -69,35 +93,92 @@ export const PUBLISH_PLATFORMS: readonly PlatformPreset[] = [
     coverWidth: 1080, coverHeight: 1440, titleMax: 55, descriptionMax: 1000, tagCountMax: 5,
     fileSuffix: '-douyin', exportSelection: { resolution: '1080', aspect: 'vertical' },
     note: '竖屏 9:16；封面按 3:4 抽帧，标题超过上限会被平台折叠。',
+    maxFileMB: 4000, maxDurationSec: 900, minFps: 24,
+    timingWindowHint: '约 2 小时–14 天，以后台为准',
+    studioUrl: 'https://creator.douyin.com',
+    assistPolicy: 'confirm-to-publish',
+    uploadFields: [
+      { key: 'video', label: '视频文件', required: true },
+      { key: 'cover', label: '封面', required: true },
+      { key: 'title', label: '作品标题', required: true },
+      { key: 'description', label: '作品描述', required: false },
+      { key: 'tags', label: '话题', required: false },
+    ],
   },
   {
     id: 'channels', name: '视频号', ratio: '9:16', width: 1080, height: 1920, frameRate: 30, bitrateKbps: 8000,
     coverWidth: 1080, coverHeight: 1440, titleMax: 22, descriptionMax: 1000, tagCountMax: 10,
     fileSuffix: '-channels', exportSelection: { resolution: '1080', aspect: 'vertical' },
     note: '竖屏 9:16；标题上限比抖音更紧，短句更稳。',
+    maxFileMB: 1000, maxDurationSec: 1800, minFps: 24,
+    timingWindowHint: '约 7 天内，以后台为准',
+    studioUrl: 'https://channels.weixin.qq.com',
+    assistPolicy: 'confirm-to-publish',
+    uploadFields: [
+      { key: 'video', label: '视频文件', required: true },
+      { key: 'cover', label: '封面', required: true },
+      { key: 'title', label: '标题', required: true },
+      { key: 'description', label: '描述', required: false },
+      { key: 'tags', label: '话题', required: false },
+    ],
   },
   {
     id: 'xiaohongshu', name: '小红书', ratio: '3:4', width: 1080, height: 1440, frameRate: 30, bitrateKbps: 8000,
     coverWidth: 1080, coverHeight: 1440, titleMax: 20, descriptionMax: 1000, tagCountMax: 10,
     fileSuffix: '-xhs', exportSelection: { resolution: '1080', aspect: 'portrait' },
     note: '竖屏 3:4；这支画幅不在切片白名单里（16:9/9:16/1:1/4:3），要单独导出。',
+    maxFileMB: 2000, maxDurationSec: 900, minFps: 24,
+    timingWindowHint: '约 1 小时–14 天，以后台为准',
+    studioUrl: 'https://creator.xiaohongshu.com',
+    assistPolicy: 'prefill-only',
+    uploadFields: [
+      { key: 'video', label: '视频文件', required: true },
+      { key: 'cover', label: '封面', required: true },
+      { key: 'title', label: '标题', required: true },
+      { key: 'description', label: '正文', required: false },
+      { key: 'tags', label: '话题', required: false },
+    ],
   },
   {
     id: 'bilibili', name: 'B 站', ratio: '16:9', width: 1920, height: 1080, frameRate: 30, bitrateKbps: 12_000,
     coverWidth: 1920, coverHeight: 1080, titleMax: 80, descriptionMax: 2000, tagCountMax: 10,
     fileSuffix: '-bili', exportSelection: { resolution: '1080', aspect: 'landscape' },
     note: '横屏 16:9；封面横图，标题可长一些。',
+    maxFileMB: 8000, maxDurationSec: 3600, minFps: 24,
+    timingWindowHint: '约 2 小时–15 天，以后台为准',
+    studioUrl: 'https://member.bilibili.com',
+    assistPolicy: 'confirm-to-publish',
+    uploadFields: [
+      { key: 'video', label: '视频文件', required: true },
+      { key: 'cover', label: '封面', required: true },
+      { key: 'title', label: '标题', required: true },
+      { key: 'tags', label: '标签', required: false },
+      { key: 'description', label: '简介', required: false },
+    ],
   },
   {
     id: 'youtube', name: 'YouTube', ratio: '16:9', width: 1920, height: 1080, frameRate: 30, bitrateKbps: 12_000,
     coverWidth: 1280, coverHeight: 720, titleMax: 100, descriptionMax: 5000, tagCountMax: 15,
     fileSuffix: '-yt', exportSelection: { resolution: '1080', aspect: 'landscape' },
     note: '横屏 16:9；封面按 1280×720 抽帧。',
+    maxFileMB: 128_000, maxDurationSec: 43_200, minFps: 24,
+    timingWindowHint: '官方 Studio 支持定时，个人开放 API（videos.insert）为条件触发项',
+    studioUrl: 'https://studio.youtube.com',
+    assistPolicy: 'confirm-to-publish',
+    uploadFields: [
+      { key: 'video', label: '视频文件', required: true },
+      { key: 'cover', label: '缩略图', required: false },
+      { key: 'title', label: '标题', required: true },
+      { key: 'description', label: '描述', required: false },
+      { key: 'tags', label: '标签', required: false },
+    ],
   },
   {
     id: 'generic', name: '通用（跟随时间轴）', ratio: '跟随工程', width: 1280, height: 720, frameRate: 30,
     coverWidth: 1280, coverHeight: 720, titleMax: 100, descriptionMax: 5000, tagCountMax: 15,
     fileSuffix: '', note: '不覆盖时间轴自己的导出规格，只补封面与交付清单。',
+    timingWindowHint: '不提供平台定时窗口提示',
+    assistPolicy: 'prefill-only',
   },
 ]
 

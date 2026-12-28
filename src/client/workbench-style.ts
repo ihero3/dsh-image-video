@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-28.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-28.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -536,6 +536,40 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-dock > [data-dock-order="7"]{order:7}
 .iv-dock > [data-dock-order="8"]{order:8}
 .iv-dock > [data-dock-order="9"]{order:9}
+.iv-dock > [data-dock-order="10"]{order:10}
+/* P2-5.1a 发布工作台：右栏窄宽下纵向分段，颜色/圆角/间距/字重全部走令牌 */
+.iv-desk{display:flex;flex-direction:column;gap:var(--iv-sp-4);min-width:0}
+.iv-desk-section{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-width:0;padding-bottom:var(--iv-sp-4);
+  border-bottom:1px solid var(--iv-line)}
+.iv-desk-section:last-child{border-bottom:none;padding-bottom:0}
+.iv-desk-title{display:flex;align-items:center;justify-content:space-between;gap:var(--iv-sp-3);margin:0;
+  font-size:var(--iv-fs-body);font-weight:var(--iv-fw-bold);color:var(--iv-tx2)}
+.iv-desk-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-3)}
+.iv-desk-exits{gap:var(--iv-sp-2) var(--iv-sp-4)}
+.iv-check--off{opacity:.55}
+.iv-desk-cover{display:flex;flex-direction:column;gap:var(--iv-sp-3)}
+.iv-desk-cover-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--iv-sp-2)}
+.iv-desk-cover-item{display:flex;flex-direction:column;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);
+  border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel);cursor:pointer;min-width:0}
+.iv-desk-cover-item--active{border-color:var(--iv-ok);box-shadow:0 0 0 1px var(--iv-ok)}
+.iv-desk-cover-item img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:var(--iv-r-xs);display:block}
+.iv-desk-cover-item i{font-size:var(--iv-fs-micro);font-style:normal;color:var(--iv-tx3)}
+.iv-desk-crop{display:flex;align-items:center;gap:var(--iv-sp-3)}
+.iv-desk-crop-frame{flex:none;width:34px;height:46px;border:1px dashed var(--iv-ok);border-radius:var(--iv-r-xs);
+  background:color-mix(in srgb,var(--iv-ok) 10%,transparent)}
+.iv-desk-fields,.iv-desk-checks,.iv-desk-steps,.iv-desk-records{display:flex;flex-direction:column;gap:var(--iv-sp-2);
+  margin:0;padding:0;list-style:none;min-width:0}
+.iv-desk-fields li,.iv-desk-checks li,.iv-desk-steps li,.iv-desk-records li{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
+.iv-desk-checks li i,.iv-desk-records li p{width:100%}
+.iv-desk-checks b{color:var(--iv-ok-text)}
+.iv-desk-checks li[data-publish-check-tier="blocked"] b{color:var(--iv-danger-text)}
+.iv-desk-checks li[data-publish-check-tier="limit"] b{color:var(--iv-warn-text)}
+.iv-desk-step-status{font-weight:var(--iv-fw-medium)}
+.iv-desk-record-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2) var(--iv-sp-3);width:100%}
+.iv-desk-record-meta b{color:var(--iv-tx1);font-weight:var(--iv-fw-medium)}
+.iv-desk-record-meta i{font-style:normal;color:var(--iv-tx3)}
+.iv-desk-record-actions{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2)}
 .iv-pane{display:flex;flex-direction:column;gap:var(--iv-sp-4);min-width:0;border:1px solid var(--iv-line);
   border-radius:var(--iv-r-lg);background:var(--iv-panel);padding:var(--iv-sp-4) var(--iv-sp-5);scroll-margin:var(--iv-sp-5)}
 /* 工作流画布独占主栏剩余高度，画布本身再在其中弹性拉伸 */

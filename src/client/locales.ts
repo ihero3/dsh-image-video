@@ -1500,6 +1500,58 @@ export type WorkbenchLocaleKey =
   | 'storyboardImagePromptLabel'
   | 'storyboardEmptyPrompt'
   | 'paneExports'
+  | 'panePublish'
+  | 'deskConfig'
+  | 'deskChecks'
+  | 'deskExecute'
+  | 'deskRecords'
+  | 'deskCoverAt'
+  | 'deskUsePlayhead'
+  | 'deskCoverCandidates'
+  | 'deskCoverApproximate'
+  | 'deskCoverUnavailable'
+  | 'deskCoverCrop'
+  | 'deskExits'
+  | 'deskExitLocal'
+  | 'deskExitPackage'
+  | 'deskExitCloud'
+  | 'deskExitReview'
+  | 'deskPlannedAt'
+  | 'deskTimingHint'
+  | 'deskReadiness'
+  | 'deskReadinessNote'
+  | 'deskCopy'
+  | 'deskCopyDone'
+  | 'deskCopyFailed'
+  | 'deskOpenStudio'
+  | 'deskOpenStudioFailed'
+  | 'deskRun'
+  | 'deskRunFailed'
+  | 'deskRunDone'
+  | 'deskRunPartial'
+  | 'deskRenderFailed'
+  | 'deskRecordSaveFailed'
+  | 'deskPackageMissing'
+  | 'deskPackageFailed'
+  | 'deskOpenFolder'
+  | 'deskRemoveRecord'
+  | 'deskCheckBlocked'
+  | 'deskCheckLimit'
+  | 'deskCheckSuggestion'
+  | 'deskCheckReviewGate'
+  | 'deskChecksOk'
+  | 'deskStale'
+  | 'deskEmptyRecords'
+  | 'deskRefresh'
+  | 'deskCopySuggestion'
+  | 'deskSteps'
+  | 'deskStepPending'
+  | 'deskStepRunning'
+  | 'deskStepSucceeded'
+  | 'deskStepFailed'
+  | 'deskStepSkipped'
+  | 'deskFieldFilled'
+  | 'deskFieldMissing'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -3292,6 +3344,58 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardImagePromptLabel: 'Shot prompt',
   storyboardEmptyPrompt: 'This shot has no shot prompt yet — write one first.',
   paneExports: 'Export history',
+  panePublish: 'Publish',
+  deskConfig: 'Publish setup',
+  deskChecks: 'Pre-publish checks',
+  deskExecute: 'Execution',
+  deskRecords: 'Publish history',
+  deskCoverAt: 'Cover frame (ms)',
+  deskUsePlayhead: 'Use playhead',
+  deskCoverCandidates: 'Candidate frames',
+  deskCoverApproximate: 'Candidate frames are estimated from source media; the final cover is extracted from the rendered video.',
+  deskCoverUnavailable: 'Candidate frames unavailable — enter a timestamp manually.',
+  deskCoverCrop: 'Cover {ratio}; edges outside the safe area will be cropped.',
+  deskExits: 'Outputs',
+  deskExitLocal: 'Local video',
+  deskExitPackage: 'Ready package',
+  deskExitCloud: 'Cloud library (5.1b)',
+  deskExitReview: 'Review link (5.1b)',
+  deskPlannedAt: 'Planned time (local reminder)',
+  deskTimingHint: 'Official timing window: {hint}',
+  deskReadiness: 'Platform readiness card',
+  deskReadinessNote: 'No personal publishing API. Open the studio and copy the text, or ask the assistant to prefill in chat; auto-publish requires explicit authorization plus in-chat confirmation (Xiaohongshu never auto-publishes).',
+  deskCopy: 'Copy copy',
+  deskCopyDone: 'Copy text written to clipboard',
+  deskCopyFailed: 'Clipboard unavailable — copy 文案.txt from the ready package manually',
+  deskOpenStudio: 'Open studio & copy copy',
+  deskOpenStudioFailed: 'Could not open studio: {reason}',
+  deskRun: 'Generate ready package',
+  deskRunFailed: 'Publish run failed',
+  deskRunDone: 'Ready package generated; review it in the studio before publishing',
+  deskRunPartial: 'Finished with failed steps — see details below',
+  deskRenderFailed: 'Render failed',
+  deskRecordSaveFailed: 'Could not save publish record; rendering continues',
+  deskPackageMissing: 'Ready package written, but {n} referenced file(s) are missing',
+  deskPackageFailed: 'Ready package creation failed',
+  deskOpenFolder: 'Open folder',
+  deskRemoveRecord: 'Delete record',
+  deskCheckBlocked: 'Blocker',
+  deskCheckLimit: 'Platform limit',
+  deskCheckSuggestion: 'Suggestion',
+  deskCheckReviewGate: 'Review gate',
+  deskChecksOk: 'All checks passed',
+  deskStale: 'Timeline changed since this snapshot; rerunning uses the current version',
+  deskEmptyRecords: 'No publish records yet',
+  deskRefresh: 'Refresh',
+  deskCopySuggestion: 'Use suggestion',
+  deskSteps: 'Steps',
+  deskStepPending: 'Pending',
+  deskStepRunning: 'Running',
+  deskStepSucceeded: 'Done',
+  deskStepFailed: 'Failed',
+  deskStepSkipped: 'Skipped',
+  deskFieldFilled: 'Ready',
+  deskFieldMissing: 'Missing',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -5165,6 +5269,58 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardImagePromptLabel: '分镜提示词',
   storyboardEmptyPrompt: '这一镜还没有分镜提示词——先写一个。',
   paneExports: '导出历史',
+  panePublish: '发布',
+  deskConfig: '发布配置',
+  deskChecks: '发布前检查',
+  deskExecute: '发布执行',
+  deskRecords: '发布记录',
+  deskCoverAt: '封面取帧（毫秒）',
+  deskUsePlayhead: '用播放头',
+  deskCoverCandidates: '候选帧',
+  deskCoverApproximate: '候选帧按素材推算，最终封面以导出成片为准。',
+  deskCoverUnavailable: '候选帧暂不可用，请手动输入时间码。',
+  deskCoverCrop: '封面 {ratio}，安全区之外的边缘会被裁掉。',
+  deskExits: '发布出口',
+  deskExitLocal: '本地成片',
+  deskExitPackage: '平台就绪包',
+  deskExitCloud: '云端成片库（5.1b）',
+  deskExitReview: '审片链接（5.1b）',
+  deskPlannedAt: '计划发布时间（仅本地提醒）',
+  deskTimingHint: '平台官方定时窗口：{hint}',
+  deskReadiness: '平台就绪卡',
+  deskReadinessNote: '平台没有个人发布 API。可打开创作页并复制文案，或在对话里让助手预填；经授权并在对话里二次确认后可代点（小红书永不代点）。',
+  deskCopy: '复制文案',
+  deskCopyDone: '文案已复制到剪贴板',
+  deskCopyFailed: '剪贴板不可用，请手动复制就绪包里的「文案.txt」',
+  deskOpenStudio: '打开创作页并复制文案',
+  deskOpenStudioFailed: '创作页唤起失败：{reason}',
+  deskRun: '生成就绪包',
+  deskRunFailed: '发布执行失败',
+  deskRunDone: '就绪包已生成，请在创作页核对后发布',
+  deskRunPartial: '已完成但有步骤失败，详见下方',
+  deskRenderFailed: '渲染失败',
+  deskRecordSaveFailed: '发布记录写入失败，渲染照常继续',
+  deskPackageMissing: '就绪包已写，但有 {n} 个引用文件缺失',
+  deskPackageFailed: '就绪包整理失败',
+  deskOpenFolder: '打开文件夹',
+  deskRemoveRecord: '删除记录',
+  deskCheckBlocked: '阻断',
+  deskCheckLimit: '平台硬约束',
+  deskCheckSuggestion: '建议',
+  deskCheckReviewGate: '审片软闸门',
+  deskChecksOk: '检查全部通过',
+  deskStale: '当前时间轴已改动，本条是旧版本快照；重跑会按新版本出片',
+  deskEmptyRecords: '还没有发布记录',
+  deskRefresh: '刷新',
+  deskCopySuggestion: '采纳建议',
+  deskSteps: '步骤',
+  deskStepPending: '待执行',
+  deskStepRunning: '执行中',
+  deskStepSucceeded: '成功',
+  deskStepFailed: '失败',
+  deskStepSkipped: '已跳过',
+  deskFieldFilled: '已填',
+  deskFieldMissing: '待填',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',

@@ -39,6 +39,7 @@ import type {
   ReviewManifest, ReviewNote, ReviewNoteImport, ReviewShare,
 } from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
+import type { PublishCopy, PublishExitKind, PublishRecord } from '../workbench/publish-desk.ts'
 import type {
   BackgroundJobRecord, BackgroundJobStatus, BackgroundJobSummary,
 } from '../workbench/background-jobs.ts'
@@ -690,6 +691,33 @@ export interface PipelineResult {
 export interface RevealResultView {
   readonly ok: boolean
   readonly path: string
+  readonly reason?: string
+}
+
+/** `publish/package` 的结果：只写小文本文件，大产物用绝对路径引用。 */
+export interface PublishPackageView {
+  readonly packageDir: string
+  readonly files: readonly { readonly kind: string, readonly path: string }[]
+  readonly missing: readonly string[]
+}
+
+/** `publish/open-studio` 的结果：只打开平台预设白名单 URL。 */
+export interface OpenStudioView {
+  readonly ok: boolean
+  readonly url: string
+  readonly reason?: string
+}
+
+/** `timelines/cover-candidates` 的结果：候选封面帧。 */
+export interface CoverCandidateView {
+  readonly atMs: number
+  readonly url: string
+  readonly path: string
+}
+
+export interface CoverCandidatesView {
+  readonly frames: readonly CoverCandidateView[]
+  readonly approximate?: boolean
   readonly reason?: string
 }
 
@@ -1826,6 +1854,24 @@ export interface WorkbenchApi {
   assetProjectStats: () => Promise<AssetProjectStats>
   /** Newest media files under the output directory. */
   listOutputs: (limit?: number) => Promise<OutputFile[]>
+  /** `P2-5` 发布记录独立账本（按项目/时间轴过滤，新的在前）。 */
+  listPublishRecords: (input?: { projectId?: string, timelineId?: string }) => Promise<PublishRecord[]>
+  savePublishRecord: (record: PublishRecord) => Promise<PublishRecord>
+  removePublishRecord: (recordId: string) => Promise<boolean>
+  /** 整理发布就绪包（只写文案/说明/manifest，不复制 mp4）。 */
+  buildPublishPackage: (input: {
+    recordId: string
+    timelineId?: string
+    platform?: string
+    copy?: PublishCopy
+    files?: readonly { readonly kind: string, readonly path: string }[]
+    exits?: readonly PublishExitKind[]
+    destDir?: string
+  }) => Promise<PublishPackageView>
+  /** 唤起系统默认浏览器打开平台创作页（白名单 URL）。 */
+  openPublishStudio: (platform: string) => Promise<OpenStudioView>
+  /** 抽取候选封面帧（缺省 0.5s / 25% / 50% / 75%）。 */
+  coverCandidates: (timelineId: string, atMs?: readonly number[]) => Promise<CoverCandidatesView>
   /** 诊断快照：版本、数据规模、渲染队列、输出占用、近错。 */
   getDiagnostics: () => Promise<WorkbenchDiagnostics>
   /** 数据完整性巡检（`A104`）：只读报告悬空引用与孤儿记录，不修复。 */
@@ -2328,6 +2374,15 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await callBackground<{ duplicates: AssetDuplicatesReport }>('assets/duplicates', maxHashFiles === undefined ? {} : { maxHashFiles })).duplicates,
     assetProjectStats: async () => (await callBackground<{ stats: AssetProjectStats }>('assets/project-stats')).stats,
     listOutputs: async limit => (await call<{ outputs: OutputFile[] }>('outputs/list', { limit })).outputs,
+    listPublishRecords: async input => (await call<{ records: PublishRecord[] }>('publish/records', input ?? {})).records,
+    savePublishRecord: async record => (await call<{ record: PublishRecord }>('publish/record-save', { record })).record,
+    removePublishRecord: async recordId => (await call<{ removed: boolean }>('publish/record-remove', { recordId })).removed,
+    buildPublishPackage: async input => await call<PublishPackageView>('publish/package', input),
+    openPublishStudio: async platform => await call<OpenStudioView>('publish/open-studio', { platform }),
+    coverCandidates: async (timelineId, atMs) => await call<CoverCandidatesView>('timelines/cover-candidates', {
+      timelineId,
+      ...atMs === undefined ? {} : { atMs },
+    }),
     getDiagnostics: () => call<WorkbenchDiagnostics>('diagnostics'),
     checkIntegrity: async () => (await callBackground<{ integrity: IntegrityReport }>('maintenance/integrity', {})).integrity,
   }

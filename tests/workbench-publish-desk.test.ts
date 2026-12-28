@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyStepResult, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
+  createPublishRecord, defaultCoverTimes, fingerprintTimeline, fnv1a64Hex, normalizeExits,
+  platformReadinessCard, publishCopyText, publishDedupeKey, splitDraftTags, validatePublishPlan,
+} from '../src/workbench/publish-desk.ts'
+import { buildPublishMeta, PUBLISH_PLATFORMS, resolvePlatform } from '../src/workbench/publish-spec.ts'
+import type { TimelineRecord } from '../src/workbench/timeline.ts'
+
+const timeline: Pick<TimelineRecord, 'id' | 'projectId' | 'name' | 'frameRate' | 'tracks' | 'exportFormat' | 'burnSubtitles' | 'burnLanguage' | 'normalizeLoudness'> = {
+  id: 'tl-1', projectId: 'pj-1', name: '霓虹雨夜-成片', frameRate: 30,
+  tracks: [{ kind: 'video', clips: [{ id: 'c1', assetPath: 'outputs/a.mp4', startMs: 0, durationMs: 5000 }] }],
+  exportFormat: { width: 1080, height: 1920, frameRate: 30 },
+  burnSubtitles: false,
+}
+
+function plan(overrides: Partial<Parameters<typeof buildPublishPlan>[0]['draft']> = {}) {
+  return buildPublishPlan({
+    recordId: 'pub-1', timeline, durationMs: 5000, estimatedBytes: 8 * 1024 * 1024,
+    nowIso: '2026-12-28T10:00:00.000Z',
+    draft: { platform: 'douyin', title: '雨夜', description: '一段描述', tags: '#雨夜 赛博', ...overrides },
+  })
+}
+
+describe('publish-desk 域层（P2-5.1a）', () => {
+  it('canonicalJson 与指纹稳定：键序与 undefined 不影响结果，内容改动会变', () => {
+    expect(canonicalJson({ b: 1, a: undefined, c: { z: 2, a: 3 } }))
+      .toBe('{"b":1,"c":{"a":3,"z":2}}')
+    expect(fnv1a64Hex('hello')).toMatch(/^[0-9a-f]{16}$/u)
+    expect(fingerprintTimeline(timeline)).toBe(fingerprintTimeline({ ...timeline, updatedAt: 'later', name: '改名' } as never))
+    expect(fingerprintTimeline(timeline)).not.toBe(fingerprintTimeline({ ...timeline, burnSubtitles: true }))
+  })
+
+  it('buildPublishPlan 生成不可变快照与幂等键，未知平台不抛错而产出阻断', () => {
+    const first = plan()
+    expect(first.copy).toEqual({ title: '雨夜', description: '一段描述', tags: ['雨夜', '赛博'] })
+    expect(first.platformRev).toBe('2026-12-28')
+    expect(first.dedupeKey).toBe(publishDedupeKey({
+      timelineId: first.timelineId, timelineFingerprint: first.timelineFingerprint,
+      platform: first.platform, specFingerprint: first.specFingerprint,
+    }))
+    expect(buildPublishPlan({
+      recordId: 'pub-1', timeline, durationMs: 5000, nowIso: first.createdAt,
+      draft: { platform: 'douyin', title: '雨夜', description: '一段描述', tags: '#雨夜 赛博' },
+    }).dedupeKey).toBe(first.dedupeKey)
+
+    const unknown = buildPublishPlan({
+      recordId: 'pub-2', timeline, durationMs: 5000, draft: { platform: 'unknown' },
+    })
+    expect(unknown.preset).toBeUndefined()
+    expect(validatePublishPlan(unknown).blocked.map(check => check.code)).toContain('unknown-platform')
+    expect(splitDraftTags(' #a，b  c #a ')).toEqual(['a', 'b', 'c'])
+    expect(normalizeExits(undefined)).toEqual(['local'])
+    expect(normalizeExits(['cloud-library', 'cloud-library'])).toEqual(['cloud-library'])
+    expect(defaultCoverTimes(4000)).toEqual([500, 1000, 2000, 3000])
+    expect(defaultCoverTimes(0)).toEqual([0])
+  })
+
+  it('四档检查：阻断 / 平台硬约束 / 建议 / 审片软闸门', () => {
+    const base = plan({ exits: ['local', 'cloud-library', 'review-link'], plannedAt: '2026-12-28T10:30:00.000Z' })
+    const result = validatePublishPlan(base, {
+      hasVideoClips: true, ffmpegAvailable: true,
+      cloudReady: false, cloudReason: '未登录云端',
+      reviewShareCount: 10, pendingReviewNotes: 3, reviewNotesSyncedAt: '2026-12-28T09:00:00Z',
+      preflightMessages: ['质检：发现 1 处黑屏'],
+      nowIso: '2026-12-28T10:00:00.000Z',
+    })
+    expect(result.canRun).toBe(false)
+    expect(result.blocked.map(check => check.code)).toEqual(['cloud-not-ready', 'review-share-limit'])
+    expect(result.checks.some(check => check.tier === 'suggestion' && check.code === 'preflight')).toBe(true)
+    expect(result.checks.some(check => check.tier === 'review-gate' && check.code === 'review-notes-pending')).toBe(true)
+
+    const ok = validatePublishPlan(plan(), { hasVideoClips: true, ffmpegAvailable: true })
+    expect(ok.canRun).toBe(true)
+  })
+
+  it('平台硬约束：时长/体积/帧率/话题命中，分辨率偏低只给建议', () => {
+    const p = plan({ title: 'x'.repeat(60), tags: 't1 t2 t3 t4 t5 t6' })
+    const hits = checkPlatformLimits(p, {
+      actualDurationMs: 20 * 60 * 1000,
+      actualBytes: 5000 * 1024 * 1024,
+      actualFrameRate: 15,
+      actualWidth: 720, actualHeight: 1280,
+    })
+    expect(hits.filter(check => check.tier === 'limit').map(check => check.code)).toEqual([
+      'duration-exceeded', 'file-too-large', 'fps-too-low', 'tags-exceeded',
+    ])
+    expect(hits.filter(check => check.tier === 'suggestion').map(check => check.code)).toEqual(['resolution-below-recommended'])
+    expect(validatePublishPlan(p).checks.some(check => check.code === 'copy-title')).toBe(true)
+  })
+
+  it('就绪卡与交接文案如实反映字段状态与平台上限', () => {
+    const preset = resolvePlatform('douyin')
+    const meta = buildPublishMeta({ platform: preset, title: '雨夜', tags: ['雨夜'] })
+    const card = platformReadinessCard(preset, meta)
+    expect(card.studioUrl).toBe('https://creator.douyin.com')
+    expect(card.fields.find(field => field.key === 'title')?.filled).toBe(true)
+    expect(card.fields.find(field => field.key === 'description')?.filled).toBe(false)
+    expect(card.limits.join(' ')).toContain('1080×1920')
+    expect(publishCopyText({ title: '雨夜', description: '描述', tags: ['雨夜', '赛博'] }))
+      .toBe('雨夜\n描述\n#雨夜 #赛博')
+    expect(resolvePlatform('xiaohongshu').assistPolicy).toBe('prefill-only')
+    expect(resolvePlatform('generic').studioUrl).toBeUndefined()
+    expect(PUBLISH_PLATFORMS.length).toBe(6)
+  })
+
+  it('步骤结果独立落账、幂等且按失败优先重算状态', () => {
+    const record = createPublishRecord(plan({ exits: ['local', 'ready-package'] }))
+    expect(record.status).toBe('draft')
+    const running = applyStepResult(record, 'render', { status: 'running' })
+    expect(running.status).toBe('running')
+    const failed = applyStepResult(running, 'package', { status: 'failed', error: '文件缺失' })
+    expect(failed.status).toBe('failed')
+    expect(failed.steps.find(step => step.key === 'render')?.status).toBe('running')
+    const done = applyStepResult(failed, 'render', { status: 'succeeded', at: '2026-12-28T10:00:01.000Z' })
+    expect(done.status).toBe('failed')
+    const retried = applyStepResult(done, 'package', { status: 'succeeded', at: '2026-12-28T10:00:02.000Z' })
+    expect(retried.status).toBe('succeeded')
+    expect(retried.steps).toHaveLength(record.steps.length)
+    expect(applyStepResult(retried, 'package', { status: 'succeeded', at: '2026-12-28T10:00:02.000Z' }).steps)
+      .toEqual(retried.steps)
+  })
+
+  it('canAutoPublish 守卫：授权、平台政策与防重复', () => {
+    expect(canAutoPublish('douyin', { mode: 'auto-publish' })).toBe(false)
+    expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(true)
+    expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z', done: true })).toBe(false)
+    expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
+    expect(canAutoPublish('douyin', { mode: 'prefill-only', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
+  })
+})

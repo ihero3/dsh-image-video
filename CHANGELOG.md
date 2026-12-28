@@ -1,3 +1,11 @@
+## P2-5.1a 发布工作台：域层与宿主契约（2026-12-28）
+
+- 新增同构域层 `src/workbench/publish-desk.ts`：发布计划快照、纯 JS 双路 FNV-1a 指纹（不引 `node:crypto`）、四档检查（阻断/平台硬约束/建议/审片软闸门）、就绪卡、交接文案、步骤状态机与授权守卫；`src/workbench/publish-spec.ts` 加法扩 `studioUrl`/`timingWindowHint`/`uploadFields`/`assistPolicy`/体积时长帧率上限，bump `PUBLISH_PLATFORM_REV` 到 `2026-12-28`（小红书 `prefill-only`，其余允许确认后代点）。
+- 新增宿主端点四处同步（`src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md` / 本 CHANGELOG）：`publish/records`、`publish/record-save`、`publish/record-remove`（独立账本 `publishes.json`，tmp+rename 原子写，不进 `timeline.json`/项目包）、`publish/package`（只写 `文案.txt`/`上传说明.md`/`package-manifest.json`，不复制 mp4，缺失产物点名）、`publish/open-studio`（只开平台预设 https 白名单）、`timelines/cover-candidates`（ffmpeg 抽 4 帧，无成片时退回素材并标 `approximate`）。
+- 界面：抽 `PublishSpecControls`（`anchor='timeline'|'publish'`，两侧锚点不撞），dock 插入 `panePublish`（`data-dock-order="1"`，原 1..9 顺移 2..10）；封面候选帧/裁切示意、`plannedAt`、出口勾选、四档检查、就绪包执行与发布记录台账；中英文案 52 键三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.3`。
+- 平台无个人发布 API；默认仅「打开创作页 + 复制文案 + 就绪包」，不保存凭据、不模拟登录、不静默截断文案。
+- 体积门禁：新增面板/域层/文案与 6 个 API 转发落在懒加载 chunk，入口实测 43,368 / 13,991、总产物 2,590,190 / 604,529；无新增依赖，按「实测 + 约 1% 余量」把 `scripts/bundle-budget.mjs` 基线抬到入口 36,600 / 11,800、总产物 2,180,000 / 509,000。
+
 ## 登录网络失败带出真实原因（fetch failed → ECONNREFUSED/DNS）（2026-12-28）
 
 - 用户反馈：本机插件登录弹层只显示「无法连接服务端：fetch failed」，而浏览器打开 https://www.threevideo.com 正常，无法判断该改什么。
