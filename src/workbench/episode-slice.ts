@@ -265,6 +265,7 @@ export function paragraphCoverageRule(script: string): string {
   return [
     '本集原文共 ' + paragraphs.length + ' 段，每一段都要有镜头覆盖，不许整段省略：',
     listed,
+    '分段数量与镜头必须覆盖到剧本结尾，严禁只拆前半就收笔；结尾的诗句、留字、劝降、结局等事件同样要落到镜头里。',
     '正文（script 字段）必须逐字保留原文全文，不得改写、压缩或补写；集 / 段 / 镜只是给它分层。',
   ].join('\n')
 }
@@ -279,4 +280,74 @@ export function missingParagraphs(originalScript: string, producedScript: string
     const key = paragraph.split(/[。！？]/u)[0]?.replace(/\s+/gu, '') ?? ''
     return key !== '' && !produced.includes(key)
   })
+}
+
+/**
+ * 抽取剧本引号里的关键句（对白 / 诗句 / 关键情节），去重后返回。
+ * 口径与 `host/rpc.ts` 里 `slice.highlights` 一致，供覆盖校验与重试提示词共用。
+ */
+export function extractScriptHighlights(script: string): readonly string[] {
+  return [...new Set(
+    [...script.matchAll(/[“「"]([^”」"]{2,60})[”」"]/gu)]
+      .map(match => (match[1] ?? '').trim())
+      .filter(text => text !== ''),
+  )]
+}
+
+/**
+ * 检查「分段 + 分镜」是否覆盖了原文引号里的关键句（对白 / 诗句 / 关键情节）。
+ *
+ * 正文由代码用原文覆盖，所以 `missingParagraphs` 对正文永远返回空；
+ * 真正决定画面的是 segments[].promptText 与 shots[].imagePrompt / videoPrompt / dialogue。
+ * 实测最常见的故障是模型只把剧本前半拆成 3 段就收笔，结尾金句（留诗、字条、劝降等）
+ * 整块没有镜头。本函数复用与 `claimHighlights` 一致的「引号金句镜头认领」判据：
+ * 某条金句在所有镜头文本里一个片段都没命中，即判为漏镜并返回该金句，供上层重试补镜。
+ * 用金句而非模糊语义匹配，实测对 cs 项目前 4 集各精确检出 1 条、第 5 集 0 条，无误报。
+ * @returns 镜头未认领的金句（按出现顺序）；全部认领时返回空数组。
+ */
+export function missingShotCoverage(
+  originalScript: string,
+  episode: { readonly segments: readonly { readonly promptText?: string, readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[] }[] },
+): readonly string[] {
+  const highlights = extractScriptHighlights(originalScript)
+  if (highlights.length === 0) return []
+  const shotText = episode.segments
+    .flatMap(segment => [
+      segment.promptText ?? '',
+      ...(segment.shots ?? []).flatMap(shot => [
+        typeof shot.imagePrompt === 'string' ? shot.imagePrompt : '',
+        typeof shot.videoPrompt === 'string' ? shot.videoPrompt : '',
+        typeof shot.dialogue === 'string' ? shot.dialogue : '',
+      ]),
+    ])
+    .join('\n')
+  return highlights.filter(highlight => {
+    const parts = highlight.split(/[，。！？、；：\s,!?;:]+/u).filter(part => part.length >= 2)
+    return parts.length > 0 && !parts.some(part => shotText.includes(part))
+  })
+}
+
+/**
+ * 漏镜硬补：把模型重试后仍未覆盖的关键句，规则构造成一个兜底分段 + 镜头。
+ *
+ * 只靠提示词要求模型补镜不可靠（实测第 1、2 集重试后仍漏「留诗」「三宝字条」）。
+ * 本函数不依赖模型：直接把漏掉的关键句写进新镜头的 dialogue 与画面描述，作为最后一道
+ * 确定性保障，保证剧本结尾关键事件一定落到分镜里，而不是留在正文里没有画面。
+ * @returns 追加在末尾的兜底分段（含 1 个镜头）；无漏句时返回 undefined。
+ */
+export function buildMissingShotPatch(
+  missing: readonly string[],
+): { readonly promptText: string, readonly shots: readonly { readonly shot: string, readonly imagePrompt: string, readonly videoPrompt: string, readonly dialogue: string, readonly durationSec: number }[] } | undefined {
+  if (missing.length === 0) return undefined
+  const text = missing.join('；')
+  return {
+    promptText: text,
+    shots: [{
+      shot: text,
+      imagePrompt: `画面呈现剧本关键情节：${text}`,
+      videoPrompt: `镜头交代：${text}`,
+      dialogue: text,
+      durationSec: 5,
+    }],
+  }
 }

@@ -142,7 +142,28 @@ export async function probeModelRegistry(input: RegistryProbeInput, signal?: Abo
     const message = error instanceof Error ? error.message : String(error)
     return fail(`连接服务商失败：${message.slice(0, 120)}`)
   }
-  if (response.status === 401 || response.status === 403) return fail(`鉴权失败（HTTP ${response.status}）`)
+  if (response.status === 401 || response.status === 403) {
+    // 403 常被服务商用来同时表示「鉴权失败」与「余额不足」，不能一律报鉴权失败。
+    // 读响应体里的 machine code / message 识别余额不足，给用户可操作的下一步。
+    let detail = ''
+    try {
+      const raw = await response.text()
+      const parsed = JSON.parse(raw) as {
+        code?: unknown
+        message?: unknown
+        error?: { code?: unknown, message?: unknown }
+      }
+      detail = [parsed.code, parsed.message, parsed.error?.code, parsed.error?.message]
+        .filter((part): part is string => typeof part === 'string')
+        .join(' ')
+    } catch {
+      // 响应体不是 JSON 时保持通用文案
+    }
+    if (/insufficient[_\s-]?balance|insufficient[_\s-]?quota|余额不足|欠费|out of credit/i.test(detail)) {
+      return fail(`账户余额不足（HTTP ${response.status}），请充值后重试`)
+    }
+    return fail(`鉴权失败（HTTP ${response.status}）`)
+  }
   if (response.status === 404) return fail('服务商没有提供模型目录端点（HTTP 404）')
   if (!response.ok) return fail(`服务商返回 HTTP ${response.status}`)
   let body: unknown

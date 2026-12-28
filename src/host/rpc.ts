@@ -156,7 +156,8 @@ import {
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
   sliceScriptByOutline, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
-import { highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
+import { buildMissingShotPatch, highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, missingShotCoverage, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
+import { enforceRoleAppearance, inferRoleAppearanceFromPlan } from '../workbench/role-appearance.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory,
   type ExtractItem,
@@ -1333,6 +1334,27 @@ async function draftEpisodePlan(
   const planSkillPrompt = base.prompt ?? ''
   const callPlanModel = async (prompt: string): Promise<string> =>
     callTextOnce(deps, choice, prompt, { maxTokens: EPISODE_PLAN_MAX_TOKENS }, signal)
+  // 统一收尾：先用规则硬补重试仍漏的关键句镜头，再以第一集分镜里的角色外貌为基线，
+  // 强制统一到全部集的所有 imagePrompt（外貌逐字一致、服饰可换）。
+  // 不依赖额外模型调用抽外貌表——实测网关 403/429 会让那一步静默失效、跨集外貌照样漂移。
+  const finalizePlan = (plan: readonly EpisodePlanEpisode[]): readonly EpisodePlanEpisode[] => {
+    const patched = plan.map(episode => {
+      const missing = missingShotCoverage(episode.script, episode)
+      if (missing.length === 0) return episode
+      const patch = buildMissingShotPatch(missing)
+      if (patch === undefined) return episode
+      warnings?.push(`有 ${missing.length} 条关键句无镜头，已按规则补兜底镜头`)
+      return {
+        ...episode,
+        segments: [
+          ...episode.segments,
+          { promptText: patch.promptText, durationSec: 5, shots: patch.shots },
+        ],
+      }
+    })
+    const roles = plan.length > 0 ? inferRoleAppearanceFromPlan(plan[0]!) : []
+    return enforceRoleAppearance(patched, roles)
+  }
   try {
     // 逐集队列的单集锁：payload 带了 lockedEpisode 时，本集边界已由建任务阶段定死，
     // 只构造一个切片走「有标记」路径。绝不能交给下面的无标记分支让模型重新分集。
@@ -1408,10 +1430,35 @@ async function draftEpisodePlan(
               sliceRequest, planSkillPrompt, coverage, roleCardsText,
             ))
           }
+          // 结尾金句漏镜校验：正文由代码用原文覆盖后 missingParagraphs 永远为空，
+          // 但分段 / 分镜是否覆盖到结尾金句（留诗、字条、劝降等）此前无人校验。
+          // 检出未认领金句时，把它们列为强制补镜清单重试一次，仍漏则如实告警。
+          const uncoveredQuotes = (text: string): readonly string[] => {
+            try {
+              const first = parseEpisodePlan(text, sliceRequest)[0]
+              return first === undefined ? [] : missingShotCoverage(slice.script, first)
+            } catch { return [] }
+          }
+          let misses = uncoveredQuotes(raw)
+          if (misses.length > 0) {
+            warnings?.push(`第 ${slice.no} 集分镜漏了 ${misses.length} 条结尾关键句，已重试补镜`)
+            const patchRule = [
+              '上一版分镜漏掉了剧本结尾的以下关键句，本次必须为每个关键句补上对应镜头（台词 / 画面 / 动作）：',
+              ...misses.map((quote, index) => `${index + 1}. ${quote}`),
+            ].join('\n')
+            raw = await callPlanModel(buildEpisodePlanPrompt(
+              sliceRequest, planSkillPrompt, [coverage, patchRule].filter(t => t !== '').join('\n'),
+              roleCardsText,
+            ))
+            misses = uncoveredQuotes(raw)
+          }
           const planned = parseEpisodePlan(raw, sliceRequest)
           const episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
           if (tooThin(raw)) return fallbackForSlice('模型分镜过薄（镜头数或时长明显不足）')
+          if (misses.length > 0) {
+            warnings?.push(`第 ${slice.no} 集重试后仍有 ${misses.length} 条关键句无镜头：${misses.map(q => q.slice(0, 24)).join('；')}`)
+          }
           // 正文由代码填原文，不让模型写——从根上杜绝改写丢段 / 结尾截断。
           const withOriginal = { ...episode, script: slice.script }
           const missing = missingParagraphs(slice.script, episode.script)
@@ -1435,7 +1482,7 @@ async function draftEpisodePlan(
           script: slices[perEpisode.indexOf(entry)]!.script,
           segments: [],
         })
-      return episodes
+      return finalizePlan(episodes)
     }
     // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
     const raw = await callPlanModel(buildEpisodePlanPrompt(request, planSkillPrompt, undefined, roleCardsText))
@@ -1443,7 +1490,7 @@ async function draftEpisodePlan(
     episodes.forEach((episode, index) => {
       warnTargetDeviation(episode, targetSec, warnings, `第 ${index + 1} 集`)
     })
-    return episodes
+    return finalizePlan(episodes)
   } catch (error) {
     // 有剧本就还能按规则拆；只有创意时只能如实报错，不编造内容
     if (request.script.trim() !== '') return rules()

@@ -374,7 +374,10 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
       {live === undefined
         ? null
         : (
-          <span className="iv-meta" data-model-live-probe={live.probe.ok ? 'ok' : 'failed'}>
+          <span
+            className={`iv-meta${!live.probe.ok && /余额不足|充值/u.test(live.probe.reason ?? '') ? ' iv-meta--danger' : ''}`}
+            data-model-live-probe={live.probe.ok ? 'ok' : 'failed'}
+          >
             {live.probe.ok ? `${t('modelLiveProbeOk')} · ${new Date(live.probe.attemptedAt).toLocaleTimeString()}` : `${t('modelLiveProbeFailed')}：${live.probe.reason ?? ''}`}
           </span>
         )}

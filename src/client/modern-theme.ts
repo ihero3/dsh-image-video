@@ -520,6 +520,8 @@ font-size:13px;line-height:1.55;
 .iv .iv-clip-ins-more{border:0;border-top:1px solid var(--iv-line);border-radius:0;background:transparent;margin-top:var(--iv-sp-2)}
 .iv .iv-clip-ins-more>summary{padding:var(--iv-sp-2) 0;font-size:var(--iv-fs-micro)}
 .iv .iv-monitor .iv-meta{color:var(--iv-tx2)}
+/* 余额不足等需要立刻注意的探测失败：红字 + 浅红底 + 红框，避免被当成普通灰色提示忽略 */
+.iv .iv-meta--danger{display:inline-block;padding:var(--iv-sp-1) var(--iv-sp-2);border:1px solid color-mix(in srgb,var(--iv-danger) 55%,transparent);border-radius:6px;background:var(--iv-danger-soft);color:var(--iv-danger-text);font-weight:600}
 .iv .iv-ruler b:last-child{transform:translateX(-100%)}
 /* 剧本生成页：分区头、设置摘要、溢出菜单与折叠区（复用 iv-disclosure 基类） */
 .iv .iv-pane[data-workbench-pane="paneScript"] .iv-pane-head .iv-quick-tabs{margin-left:0}

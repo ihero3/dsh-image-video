@@ -108,7 +108,7 @@ import { useUnifiedPolling } from './use-unified-poll.ts'
 import { useElapsedSeconds } from './use-elapsed.ts'
 import { AssetHealthPanel } from './panels/AssetHealthPanel.tsx'
 import { ModelCardsPanel } from './panels/ModelCardsPanel.tsx'
-import { ModelPicker, notifyModelCatalogRefreshed } from './panels/ModelPicker.tsx'
+import { MODEL_CATALOG_REFRESHED_EVENT, ModelPicker, notifyModelCatalogRefreshed } from './panels/ModelPicker.tsx'
 import { RatioSlicesPanel } from './panels/RatioSlicesPanel.tsx'
 import { TimelineSegmentPreview } from './panels/TimelineSegmentPreview.tsx'
 import { ClipKeyframesEditor, ClipColorEditor, SubtitleStylePresets } from './panels/ClipEffectsEditor.tsx'
@@ -1593,20 +1593,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [scriptTextModel, setScriptTextModel] = useState('')
   const [scriptSkillId, setScriptSkillId] = useState('')
   // 技能选择完全由用户决定：不默认选中任何制作技能（空 = 不套技能）。
-  const scriptModelsLoaded = useRef(false)
 
   useEffect(() => {
-    if (scriptModelsLoaded.current) return
-    scriptModelsLoaded.current = true
-    void apiRef.current.listTextModels()
-      .then(catalog => { setScriptModels(catalog.models) })
-      .catch((error: unknown) => {
-        // 目录拉取失败（宿主未装配文本模型）不重试：手动加段照常可用，重试留给下次挂载
-        setNotice({
-          text: `${t('scriptModelsFailed')}：${error instanceof Error ? error.message : String(error)}`,
-          tone: 'error',
+    let alive = true
+    const load = () => {
+      void apiRef.current.listTextModels()
+        .then(catalog => { if (alive) setScriptModels(catalog.models) })
+        .catch((error: unknown) => {
+          // 目录拉取失败（宿主未装配文本模型）不重试：手动加段照常可用，重试留给下次刷新
+          if (!alive) return
+          setNotice({
+            text: `${t('scriptModelsFailed')}：${error instanceof Error ? error.message : String(error)}`,
+            tone: 'error',
+          })
         })
-      })
+    }
+    load()
+    // 模型详情里点 ↻ 刷新成功（如充值后恢复）会广播刷新事件，文本模型下拉要跟着重拉，
+    // 否则欠费期间挂载后拿到的旧目录会一直卡住，充值了也不出现网关文本模型。
+    window.addEventListener(MODEL_CATALOG_REFRESHED_EVENT, load)
+    return () => { alive = false; window.removeEventListener(MODEL_CATALOG_REFRESHED_EVENT, load) }
   }, [t])
 
   // 文本模型目录只含文本模型；已移除「默认规则」，空值/失效值一律落到第一个真实模型。

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  missingParagraphs, paragraphCoverageRule, splitParagraphs,
+  buildMissingShotPatch, extractScriptHighlights, missingParagraphs, missingShotCoverage, paragraphCoverageRule, splitParagraphs,
 } from '../src/workbench/episode-slice.ts'
 
 const ORIGINAL = [
@@ -35,5 +35,40 @@ describe('正文段落覆盖', () => {
     expect(rule).toContain('共 3 段')
     expect(rule).toContain('颜查散')
     expect(rule).toContain('逐字保留原文全文')
+    expect(rule).toContain('严禁只拆前半就收笔')
+  })
+})
+
+describe('分镜金句覆盖校验', () => {
+  const script = '展昭封御猫。白玉堂夜入开封府，在墙上留诗一首：“五鼠飞腾久，御猫何太骄。”次日众人失色。'
+
+  it('抽取引号金句并去重', () => {
+    expect(extractScriptHighlights(script)).toEqual(['五鼠飞腾久，御猫何太骄。'])
+  })
+
+  it('镜头认领了金句时判为全覆盖', () => {
+    const episode = {
+      segments: [{ promptText: '展昭受封', shots: [{ imagePrompt: '白玉堂在墙上题诗', videoPrompt: '提笔', dialogue: '五鼠飞腾久，御猫何太骄。' }] }],
+    }
+    expect(missingShotCoverage(script, episode)).toEqual([])
+  })
+
+  it('只拆前半、结尾金句无镜头时精确检出', () => {
+    const episode = {
+      segments: [{ promptText: '展昭耀武楼献艺受封御猫', shots: [{ imagePrompt: '展昭受封', videoPrompt: '天子赐号', dialogue: '' }] }],
+    }
+    expect(missingShotCoverage(script, episode)).toEqual(['五鼠飞腾久，御猫何太骄。'])
+  })
+
+  it('没有引号金句的剧本不误报', () => {
+    expect(missingShotCoverage('展昭入京。白玉堂出走。', { segments: [] })).toEqual([])
+  })
+
+  it('硬补兜底镜头把漏掉的关键句写进分镜', () => {
+    const patch = buildMissingShotPatch(['五鼠飞腾久，御猫何太骄。'])
+    expect(patch).toBeDefined()
+    expect(patch!.shots[0]!.dialogue).toContain('五鼠飞腾久')
+    expect(patch!.promptText).toContain('五鼠飞腾久')
+    expect(buildMissingShotPatch([])).toBeUndefined()
   })
 })

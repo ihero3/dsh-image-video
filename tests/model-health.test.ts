@@ -88,6 +88,18 @@ describe('现场探测（probeModelRegistry）', () => {
     expect(missing.reason).toContain('HTTP 404')
   })
 
+  it('403 + INSUFFICIENT_BALANCE 明确提示余额不足，而不是笼统鉴权失败', async () => {
+    const noBalance = await probeModelRegistry({
+      baseUrl: await serve(403, JSON.stringify({ code: 'INSUFFICIENT_BALANCE', message: 'Insufficient account balance' })),
+      apiKey: 'k',
+    })
+    expect(noBalance.ok).toBe(false)
+    expect(noBalance.reason).toContain('余额不足')
+    expect(noBalance.reason).toContain('充值')
+    const plain = await probeModelRegistry({ baseUrl: await serve(403, '{"code":"FORBIDDEN"}'), apiKey: 'k' })
+    expect(plain.reason).toContain('鉴权失败')
+  })
+
   it('坏 JSON / 空目录 / 无凭证都如实失败', async () => {
     expect((await probeModelRegistry({ baseUrl: await serve(200, 'not json'), apiKey: 'k' })).ok).toBe(false)
     expect((await probeModelRegistry({ baseUrl: await serve(200, JSON.stringify({ data: [] })), apiKey: 'k' })).reason).toContain('空')
