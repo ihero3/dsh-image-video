@@ -76,7 +76,10 @@
 // 实测入口 42,741 B / 13,582 B，对上一条预算 raw 超 3,141 B、gzip 超 382 B。
 // 没有新增依赖，长端点清单已从客户端移到宿主（客户端只显式标注 `callBackground`），
 // 增长仍属于用户要求的功能增量；按「实测 + 约 1.3% / 0.8% 余量」抬。
-export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_400 })
+// **2026-12-28 抬入口 gzip 基线（11_400 → 11_550）**：与远端后台任务合流后，
+// 云端同步去重 / 历史版本选择 / 成片 SHA-256 去重追加三条中英提示文案与协议分支，
+// 实测入口 42,741 B / 13,844 B（raw 未超，gzip 超 164 B），无新增依赖，按同一口径微抬。
+export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_550 })
 // 2026-11-05 抬总产物基线（raw 905_920 → 915_000，gzip 194_780 → 200_000）：
 // 这一轮按产品清单砍掉一批界面（三步引导 / 风控预检 / 花费提示 / 产出统计 / 严格模式），
 // 但同时**新增**了「生成分镜可编辑」「生成画布」「就地生成」「视频生视频」「参考图缩略图预览」
@@ -202,7 +205,10 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_400 })
 // 2026-12-26 再抬总产物 raw 基线（2_090_000 → 2_100_000）：本轮后台任务体系新增任务中心、
 // 切页保活的生成队列 / 快速创作在飞状态与宿主任务恢复用例，实测 2,517,773 / 583,038，
 // 对上一条预算 raw 超 9,773 B（gzip 未超）。没有新增依赖，增长是后台任务 UI 与状态持久化。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_100_000, gzip: 490_000 })
+// 2026-12-28 抬总产物 gzip 基线（490_000 → 491_000）：云端同步去重 / 历史版本选择 /
+// 成片内容去重追加面板交互与中英文案，实测 2,519,790 / 588,650，对上一条预算 gzip 超 650 B，
+// 无新增依赖；按同一口径微抬（预算 589,200）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_100_000, gzip: 491_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
