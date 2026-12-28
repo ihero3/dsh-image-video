@@ -134,7 +134,10 @@ describe('提示词库面板', () => {
     ])
     await waitFor(() => { expect(rowIds(view)).toEqual(['prm-1']) })
 
-    fireEvent.click(view.container.querySelector('[data-prompt-library-apply="prm-1"]') as HTMLElement)
+    const apply = view.container.querySelector('[data-prompt-library-apply="prm-1"]') as HTMLElement
+    expect(apply.getAttribute('title')).toBe(en.promptLibraryApplyTitle)
+    expect(zh.promptLibraryApplyTitle).toBe('仅带入生图框，不改变归属')
+    fireEvent.click(apply)
     const promptBox = view.container.querySelector('[data-generate-prompt="true"]') as HTMLTextAreaElement
     await waitFor(() => { expect(promptBox.value).toBe('neon rainy street') })
   })

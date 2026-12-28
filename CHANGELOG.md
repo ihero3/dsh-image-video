@@ -1,3 +1,9 @@
+## 提示词「使用」悬停说明 + 面板标题栏整行可折叠（2026-12-28）
+
+- 用户反馈「在全部提示词中点使用后，本集提示词数量没变」：这是口径差异而非 bug——「使用」只把文本送进内容生产页生图框（`onApplyPrompt`），不改归属；真正改变「本集提示词」计数的是「归到本集」（按原 id 更新 `episodeId`）。按用户要求给「使用」加悬停提示 `promptLibraryApplyTitle`：中文「仅带入生图框，不改变归属」，英文对应说明，字典三处同步。
+- 用户反馈右侧 dock 面板「必须点击文字或展开箭头才能展开或闭合」：8 个可折叠 pane 的 `.iv-pane-head` 统一挂 `data-pane-fold-head` + `onDockHeadClick`，点标题行空白处同样切换折叠；处理中排除 `.iv-pane-toggle` 与 `.iv-pane-actions`（资源筛选框、预览放大等控件按自身语义响应），避免重复翻折或误收起。样式加 `[data-pane-fold-head="true"]{cursor:pointer}`，`WORKBENCH_STYLE_VERSION` 升到 `2026-12-28.2`。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-prompt-library-panel` 11/11、`client-timeline-interaction` 26/26、`client-i18n` 4/4、`client-design-system` 51/51、`client-style-injection` 7/7（99 例）；`tsdown` + `check:bundle` 通过（入口 raw 42,741 / gzip 13,844，总产物 raw 2,522,541 / gzip 589,194）；CDP 真机点标题栏空白折叠/还原、悬停提示与 `style[data-version]` 均生效。
+
 ## 素材统计口径文案与技能库说明精简（2026-12-28）
 
 - 用户截图反馈：「本地产物：29 个文件 · 60.5 MB」却只列出 2 条素材。核对源码：顶部读 `assets/size-report`（**所有项目已登记**且体积 > 0 的素材），列表读 `listAssets(activeProject.id)`（**当前项目**登记素材），口径不同而非文件丢失；点「刷新」会把 outputs 目录里未登记的媒体一次登记进当前项目后即可引用。

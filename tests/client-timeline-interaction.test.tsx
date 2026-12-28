@@ -557,6 +557,22 @@ describe('B5 timeline interaction', () => {
     await waitFor(() => { expect(scrolled).toHaveLength(1) })
   })
 
+  it('点标题栏空白处或文字都能展开/闭合，点动作区不误折叠', async () => {
+    const { view } = await renderTimeline()
+    const head = view.container.querySelector('[data-workbench-pane="paneAssets"] [data-pane-fold-head="true"]') as HTMLElement
+    const pane = (): HTMLElement => view.container.querySelector('[data-workbench-pane="paneAssets"]') as HTMLElement
+    expect(pane().className).not.toContain('iv-pane--folded')
+
+    fireEvent.click(head)
+    expect(pane().className).toContain('iv-pane--folded')
+    fireEvent.click(head.querySelector('[data-pane-toggle="assets"]') as HTMLElement)
+    expect(pane().className).not.toContain('iv-pane--folded')
+
+    // 搜索/筛选等动作区按自身语义响应，不该把整块折叠
+    fireEvent.click(head.querySelector('.iv-pane-actions') as HTMLElement)
+    expect(pane().className).not.toContain('iv-pane--folded')
+  })
+
   it('空音频轨默认收起高级控件，「音频设置」开关能展开（2026-12-20）', async () => {
     const { view } = await renderTimeline()
     const toggle = () => view.container.querySelector('[data-timeline-audio-tools-toggle]') as HTMLButtonElement

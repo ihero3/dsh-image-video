@@ -975,6 +975,7 @@ export type WorkbenchLocaleKey =
   | 'promptLibraryEmpty'
   | 'promptLibraryFilteredEmpty'
   | 'promptLibraryApply'
+  | 'promptLibraryApplyTitle'
   | 'promptLibraryDelete'
   | 'promptLibraryDeleteConfirm'
   | 'promptLibraryCancel'
@@ -2864,6 +2865,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   promptLibraryEmpty: 'No prompts yet. Add one here or save a prompt from elsewhere.',
   promptLibraryFilteredEmpty: 'No prompts match this filter',
   promptLibraryApply: 'Use',
+  promptLibraryApplyTitle: 'Loads into the image prompt box only; does not change library scope',
   promptLibraryDelete: 'Delete',
   promptLibraryDeleteConfirm: 'Delete this prompt? This cannot be undone.',
   promptLibraryCancel: 'Cancel',
@@ -4736,6 +4738,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   promptLibraryEmpty: '还没有提示词。点「新增」或从别处把提示词存进来。',
   promptLibraryFilteredEmpty: '没有匹配的提示词',
   promptLibraryApply: '使用',
+  promptLibraryApplyTitle: '仅带入生图框，不改变归属',
   promptLibraryDelete: '删除',
   promptLibraryDeleteConfirm: '确定删除这条提示词吗？删除后无法恢复。',
   promptLibraryCancel: '取消',

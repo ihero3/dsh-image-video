@@ -1353,6 +1353,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const toggleDockFold = (key: keyof typeof dockFolded): void => {
     setDockFolded(current => ({ ...current, [key]: !current[key] }))
   }
+  /**
+   * 整条标题行都能展开/闭合：点文字、图标或空白处都生效。
+   * 标题按钮与折叠箭头自身已绑 toggle；动作区（筛选框、预览放大等）按各自语义响应，
+   * 因此在 head 的点击处理里排除这两处，避免一次点击翻两次或误折叠。
+   */
+  const onDockHeadClick = (key: keyof typeof dockFolded) => (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    if (target.closest('.iv-pane-actions') !== null || target.closest('.iv-pane-toggle') !== null) return
+    toggleDockFold(key)
+  }
   /** 预览放大态：双击预览舞台或标题行按钮切换，Esc / 点遮罩还原。 */
   const [previewExpanded, setPreviewExpanded] = useState(false)
   /** 视频先显示首帧缩略图，点播放后才挂带控制的播放器。 */
@@ -9002,7 +9013,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('paneExports')} t={t}>
-                <div className="iv-pane-head">
+                <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('exports')}>
                   <h3 className="iv-pane-title">
                     <button
                       type="button"
@@ -9051,7 +9062,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
             <section className={`iv-pane iv-pane--quiet${dockFolded.assets ? ' iv-pane--folded' : ''}`} data-workbench-pane="paneAssets" data-dock-order="3" data-workbench-planned="false">
               <PaneBoundary label={t('paneAssets')} t={t}>
-              <div className="iv-pane-head">
+                <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('assets')}>
                 <h3 className="iv-pane-title">
                   <button
                     type="button"
@@ -9459,7 +9470,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('projectSyncPaneTitle')} t={t}>
-                <div className="iv-pane-head">
+                <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('sync')}>
                   <h3 className="iv-pane-title">
                     <button
                       type="button"
@@ -9507,7 +9518,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('skillsPaneTitle')} t={t}>
-                <div className="iv-pane-head">
+                <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('skills')}>
                   <h3 className="iv-pane-title">
                     <button
                       type="button"
@@ -9552,7 +9563,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('promptLibraryPaneTitle')} t={t}>
-                <div className="iv-pane-head">
+                <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('prompts')}>
                   <h3 className="iv-pane-title">
                     <button
                       type="button"
@@ -9602,7 +9613,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('panePreview')} t={t}>
-              <div className="iv-pane-head">
+              <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('preview')}>
                 <h3 className="iv-pane-title">
                   <button
                     type="button"
@@ -9773,7 +9784,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={resourcePaneTitle} t={t}>
-              <div className="iv-pane-head">
+              <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('resources')}>
                 <h3 className="iv-pane-title" data-resource-pane-title="true">
                   <button
                     type="button"
@@ -10118,7 +10129,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('paneTasks')} t={t}>
-              <div className="iv-pane-head">
+              <div className="iv-pane-head" data-pane-fold-head="true" onClick={onDockHeadClick('tasks')}>
                 <h3 className="iv-pane-title">
                   <button
                     type="button"

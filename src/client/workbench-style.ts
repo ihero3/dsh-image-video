@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-28.1'
+export const WORKBENCH_STYLE_VERSION = '2026-12-28.2'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -549,6 +549,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 }
 @media (prefers-reduced-motion:reduce){.iv-pane--flash{animation:none;border-color:var(--iv-acc)}}
 .iv-pane-head{display:flex;align-items:center;gap:var(--iv-sp-4);flex-wrap:wrap}
+/* 整条标题行都可展开/闭合（动作区按自身控件语义响应）：连空白处也响应，扩大点击目标 */
+.iv-pane-head[data-pane-fold-head="true"]{cursor:pointer}
 .iv-pane-tile{width:22px;height:22px;border-radius:var(--iv-r);display:grid;place-items:center;flex:none;
   color:var(--iv-acc-text);background:var(--iv-acc-soft);border:1px solid color-mix(in srgb,var(--iv-acc) 24%,transparent)}
 .iv-pane-title{margin:0;display:inline-flex;align-items:center;font-size:var(--iv-fs-title);font-weight:var(--iv-fw-medium);letter-spacing:.01em}
