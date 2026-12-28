@@ -218,7 +218,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_600, gzip: 11_800 })
 // P2-5.1a 发布工作台面板（共享 PublishSpecControls、封面候选/裁切示意、四档检查、
 // 就绪包执行与记录台账）与同构域层 publish-desk.ts、52 条中英文案落在懒加载 chunk，
 // 实测 2,590,190 / 604,529，无新增依赖；按同一口径抬基线（预算 2,616,000 / 610,800）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_180_000, gzip: 509_000 })
+// **2026-12-28 抬总产物基线（2_180_000 → 2_200_000，gzip 509_000 → 514_000）**：
+// P2-5.1b 远程出口编排（云端成片库 / 审片链接 / 多比例切片、单步重跑、失败归因、
+// 幂等提示与 30 余条中英文案）全部落在懒加载 chunk，实测 2,611,871 / 610,187，
+// 对上一条预算占 100% / 100%；入口 43,368 / 13,991 未变，无新增依赖。
+// 按既有「实测 + 约 1% 余量」口径抬（预算 2,640,000 / 616,800，实测占 99% / 99%）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_200_000, gzip: 514_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

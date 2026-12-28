@@ -18,6 +18,7 @@ import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
 import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { PublishRecord } from '../src/workbench/publish-desk.ts'
+import type { CloudProject, CloudProjectMedia } from '../src/workbench/project-cloud.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { IntegrityReport } from '../src/workbench/integrity.ts'
 import { EXPORT_PRESETS } from '../src/workbench/presets.ts'
@@ -120,6 +121,13 @@ export function fakeApi(options: {
   publishPackage?: PublishPackageView
   openStudioResult?: OpenStudioView
   coverCandidates?: CoverCandidatesView
+  /** `P2-5.1b`：登录态与云端项目列表（决定云端/审片出口可用性）。 */
+  signedIn?: boolean
+  cloudProjects?: CloudProject[]
+  cloudMediaWebUrl?: string
+  /** `P2-5.1b`：云端上传失败注入或自定义实现（用来测失败不连坐与单步重跑）。 */
+  uploadCloudMediaError?: string
+  uploadCloudMedia?: (input: { projectId: string, path: string, revision?: number }) => Promise<CloudProjectMedia>
   duplicates?: AssetDuplicatesReport
   projectStats?: AssetProjectStats
   /** `P2-3`：`reviewExport` 直接返回完成态（省掉轮询；用来断言完成后的界面）。 */
@@ -555,7 +563,7 @@ export function fakeApi(options: {
     },
     // auth/*：默认是「未登录、凭证缝可用、一个服务商」。连接弹层的用例按需覆盖。
     authHealth: async () => ({
-      ready: true, credentials: true, signedIn: false, hasKey: false, provider: 'threevideo',
+      ready: true, credentials: true, signedIn: options.signedIn === true, hasKey: options.signedIn === true, provider: 'threevideo',
       providers: [{ id: 'threevideo', label: 'Threevideo', settable: true, testable: true }],
     }),
     authLogin: async input => ({
@@ -576,7 +584,7 @@ export function fakeApi(options: {
     authInviteLink: async () => ({ url: 'https://example.com/register' }),
     listProjects: async () => { calls.push('projects/list'); return [...projects] },
     // `P2-3 L2-D`：云同步替身（默认空远端；需要具体形状时用 api 覆写的用例自己包一层）。
-    listCloudProjects: async () => { calls.push('projects/cloud-list'); return [] },
+    listCloudProjects: async () => { calls.push('projects/cloud-list'); return options.cloudProjects ?? [] },
     createCloudProject: async input => {
       calls.push('projects/cloud-create')
       return { id: 'pj_fake', clientKey: input.clientKey, name: input.name, role: 'owner', latestRevision: 0 }
@@ -594,10 +602,12 @@ export function fakeApi(options: {
     // `P2-4 L3-A`：云端成片（默认"云端空、上传直接成功"；具体形状由用例覆写）。
     listCloudProjectMedia: async () => {
       calls.push('projects/cloud-media-list')
-      return { media: [], webUrl: 'https://www.example.test/projects/pj_fake' }
+      return { media: [], webUrl: options.cloudMediaWebUrl ?? 'https://www.example.test/projects/pj_fake' }
     },
     uploadCloudProjectMedia: async input => {
       calls.push('projects/cloud-media-upload')
+      if (options.uploadCloudMediaError !== undefined) throw new Error(options.uploadCloudMediaError)
+      if (options.uploadCloudMedia !== undefined) return options.uploadCloudMedia(input)
       return {
         id: 'md_fake', kind: 'video', fileName: input.path.split(/[\\/]/).pop() ?? 'fake.mp4',
         bytes: 1024, durationMs: 0, width: 0, height: 0, revision: input.revision ?? 0,

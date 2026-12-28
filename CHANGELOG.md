@@ -1,3 +1,10 @@
+## P2-5.1b 发布工作台：远程出口与完整步骤状态机（2026-12-28）
+
+- 开放 D3 四类出口中的远程出口：`cloud-library`（`projects/cloud-media-upload` + 云端项目页面链接，宿主自动探测规格、同版本同内容服务端去重）、`review-link`（`review/export` → 等渲染终态 → `review/upload`，并刷新审片链接列表）、以及 `slices`（`timelines/render-ratios` 多比例切片提交）。云/审片出口按真实登录态、当前项目的云端镜像（`clientKey`）与审片 10 条上限决定是否可用，未就绪只禁用该出口并点名原因，不连坐本地渲染。
+- 步骤执行器统一编排 `render → package → review → cloud → slices`：每步独立落 `publishes.json`，失败不连坐（渲染失败才终止依赖步骤；云失败不影响切片与审片）；新增 `classifyPublishFailure`（auth/network/file/cloud-conflict/render/review/unknown）、`findDuplicatePublishRecord`（同指纹+平台+规格命中只提示不阻断）、`isStepRerunnable` / `stepRequiresOverwriteNotice`；记录台账可按「查看步骤 / 重跑」对历史记录单步重跑，已有产物默认复用，重跑渲染须确认覆盖。
+- 链接交接：云端/审片链接各给打开与复制按钮，剪贴板失败时把 URL 原样贴进提示，不假装成功；执行中步骤按秒显示「已用 Ns」（云上传无进度回调），渲染可取消、已提交的上传如实说明不可中断；`plannedAt` 到期高亮提醒仍不自动发。新增 30 余条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.4`。
+- 验证：`pnpm run typecheck` 0 错；定向 10 个文件 150/150（`workbench-publish-desk` 8/8、`client-publish-desk` 7/7、`host-publish-desk` 5/5、`publish-spec` 17/17、`client-publish-panel` 8/8、`workbench.client` 45/45、`client-design-system` 51/51、`client-i18n` 4/4、`client-style-injection` 7/7、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3）；`tsdown` + `check:bundle` 通过（入口 43,368 / 13,991 未变，总产物 2,611,871 / 610,187，按实测 + 约 1% 余量把总产物基线抬到 2,200,000 / 514,000）。未跑全量（按验证口径）。
+
 ## P2-5.1a 发布工作台：域层与宿主契约（2026-12-28）
 
 - 新增同构域层 `src/workbench/publish-desk.ts`：发布计划快照、纯 JS 双路 FNV-1a 指纹（不引 `node:crypto`）、四档检查（阻断/平台硬约束/建议/审片软闸门）、就绪卡、交接文案、步骤状态机与授权守卫；`src/workbench/publish-spec.ts` 加法扩 `studioUrl`/`timingWindowHint`/`uploadFields`/`assistPolicy`/体积时长帧率上限，bump `PUBLISH_PLATFORM_REV` 到 `2026-12-28`（小红书 `prefill-only`，其余允许确认后代点）。

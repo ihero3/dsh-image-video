@@ -1552,6 +1552,38 @@ export type WorkbenchLocaleKey =
   | 'deskStepSkipped'
   | 'deskFieldFilled'
   | 'deskFieldMissing'
+  | 'deskRunRemote'
+  | 'deskRunDoneRemote'
+  | 'deskReuseExisting'
+  | 'deskReuseCloud'
+  | 'deskReuseReview'
+  | 'deskDedupeHit'
+  | 'deskDismiss'
+  | 'deskCancel'
+  | 'deskCancelDone'
+  | 'deskCancelUploadNote'
+  | 'deskRerun'
+  | 'deskRerunOverwrite'
+  | 'deskStepElapsed'
+  | 'deskStepRunningElapsed'
+  | 'deskStepNameRender'
+  | 'deskStepNamePackage'
+  | 'deskStepNameReview'
+  | 'deskStepNameCloud'
+  | 'deskStepNameSlices'
+  | 'deskFailureRender'
+  | 'deskFailureFile'
+  | 'deskFailureNetwork'
+  | 'deskFailureAuth'
+  | 'deskFailureCloudConflict'
+  | 'deskFailureReview'
+  | 'deskFailureUnknown'
+  | 'deskRecordSteps'
+  | 'deskOpenCloud'
+  | 'deskCopyCloud'
+  | 'deskOpenReview'
+  | 'deskCopyReview'
+  | 'deskPlannedDue'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -3358,20 +3390,22 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskExits: 'Outputs',
   deskExitLocal: 'Local video',
   deskExitPackage: 'Ready package',
-  deskExitCloud: 'Cloud library (5.1b)',
-  deskExitReview: 'Review link (5.1b)',
+  deskExitCloud: 'Cloud library',
+  deskExitReview: 'Review link',
   deskPlannedAt: 'Planned time (local reminder)',
   deskTimingHint: 'Official timing window: {hint}',
   deskReadiness: 'Platform readiness card',
   deskReadinessNote: 'No personal publishing API. Open the studio and copy the text, or ask the assistant to prefill in chat; auto-publish requires explicit authorization plus in-chat confirmation (Xiaohongshu never auto-publishes).',
   deskCopy: 'Copy copy',
   deskCopyDone: 'Copy text written to clipboard',
-  deskCopyFailed: 'Clipboard unavailable — copy 文案.txt from the ready package manually',
+  deskCopyFailed: 'Clipboard unavailable — copy the text from the ready package manually',
   deskOpenStudio: 'Open studio & copy copy',
   deskOpenStudioFailed: 'Could not open studio: {reason}',
   deskRun: 'Generate ready package',
+  deskRunRemote: 'Start publishing',
   deskRunFailed: 'Publish run failed',
   deskRunDone: 'Ready package generated; review it in the studio before publishing',
+  deskRunDoneRemote: 'Publish steps finished; open the links or studio to finish publishing',
   deskRunPartial: 'Finished with failed steps — see details below',
   deskRenderFailed: 'Render failed',
   deskRecordSaveFailed: 'Could not save publish record; rendering continues',
@@ -3396,6 +3430,36 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskStepSkipped: 'Skipped',
   deskFieldFilled: 'Ready',
   deskFieldMissing: 'Missing',
+  deskReuseExisting: 'Ready package already exists — reusing it; rerun to rebuild',
+  deskReuseCloud: 'Already in the cloud library — reusing the existing entry',
+  deskReuseReview: 'Review link already exists — reusing it',
+  deskDedupeHit: 'This exact version was already published to this platform at {time}. Publish again anyway?',
+  deskDismiss: 'Dismiss',
+  deskCancel: 'Cancel',
+  deskCancelDone: 'Render cancellation requested',
+  deskCancelUploadNote: 'Submitted uploads cannot be interrupted; they will finish and be recorded',
+  deskRerun: 'Rerun step',
+  deskRerunOverwrite: 'Confirm overwrite & rerun',
+  deskStepElapsed: '{n}s',
+  deskStepRunningElapsed: 'Elapsed {n}s',
+  deskStepNameRender: 'Render master',
+  deskStepNamePackage: 'Ready package',
+  deskStepNameReview: 'Review link',
+  deskStepNameCloud: 'Cloud library',
+  deskStepNameSlices: 'Ratio slices',
+  deskFailureRender: 'Render',
+  deskFailureFile: 'File',
+  deskFailureNetwork: 'Network',
+  deskFailureAuth: 'Sign-in',
+  deskFailureCloudConflict: 'Cloud conflict',
+  deskFailureReview: 'Review',
+  deskFailureUnknown: 'Error',
+  deskRecordSteps: 'Steps / rerun',
+  deskOpenCloud: 'Open cloud library',
+  deskCopyCloud: 'Copy cloud link',
+  deskOpenReview: 'Open review',
+  deskCopyReview: 'Copy review link',
+  deskPlannedDue: 'Planned time reached — open the studio to publish manually',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -5283,8 +5347,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskExits: '发布出口',
   deskExitLocal: '本地成片',
   deskExitPackage: '平台就绪包',
-  deskExitCloud: '云端成片库（5.1b）',
-  deskExitReview: '审片链接（5.1b）',
+  deskExitCloud: '云端成片库',
+  deskExitReview: '审片链接',
   deskPlannedAt: '计划发布时间（仅本地提醒）',
   deskTimingHint: '平台官方定时窗口：{hint}',
   deskReadiness: '平台就绪卡',
@@ -5295,8 +5359,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOpenStudio: '打开创作页并复制文案',
   deskOpenStudioFailed: '创作页唤起失败：{reason}',
   deskRun: '生成就绪包',
+  deskRunRemote: '开始发布',
   deskRunFailed: '发布执行失败',
   deskRunDone: '就绪包已生成，请在创作页核对后发布',
+  deskRunDoneRemote: '发布步骤已跑完，请打开链接或创作页完成发布',
   deskRunPartial: '已完成但有步骤失败，详见下方',
   deskRenderFailed: '渲染失败',
   deskRecordSaveFailed: '发布记录写入失败，渲染照常继续',
@@ -5321,6 +5387,36 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskStepSkipped: '已跳过',
   deskFieldFilled: '已填',
   deskFieldMissing: '待填',
+  deskReuseExisting: '已有就绪包，直接复用；重跑才会重新整理',
+  deskReuseCloud: '云端已有该成片，直接复用既有条目',
+  deskReuseReview: '已有审片链接，直接复用',
+  deskDedupeHit: '上次已把同一版发布到该平台（{time}），仍要再发吗？',
+  deskDismiss: '知道了',
+  deskCancel: '取消',
+  deskCancelDone: '已请求取消渲染',
+  deskCancelUploadNote: '已提交的上传不会中断，会跑完后落账',
+  deskRerun: '单步重跑',
+  deskRerunOverwrite: '确认覆盖并重跑',
+  deskStepElapsed: '{n}秒',
+  deskStepRunningElapsed: '已用 {n}秒',
+  deskStepNameRender: '渲染主成片',
+  deskStepNamePackage: '就绪包整理',
+  deskStepNameReview: '审片链接',
+  deskStepNameCloud: '云端成片库',
+  deskStepNameSlices: '多比例切片',
+  deskFailureRender: '渲染',
+  deskFailureFile: '文件',
+  deskFailureNetwork: '网络',
+  deskFailureAuth: '登录',
+  deskFailureCloudConflict: '云端冲突',
+  deskFailureReview: '审片',
+  deskFailureUnknown: '其他',
+  deskRecordSteps: '查看步骤 / 重跑',
+  deskOpenCloud: '打开云端成片库',
+  deskCopyCloud: '复制云端链接',
+  deskOpenReview: '打开审片',
+  deskCopyReview: '复制审片链接',
+  deskPlannedDue: '计划时间已到，请到创作页手动发布',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',

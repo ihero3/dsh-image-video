@@ -43,10 +43,12 @@ import {
 } from '../workbench/publish-spec.ts'
 // `P2-5.1a` 发布工作台域层：同构纯函数（指纹/四档检查/就绪卡/交接文案/记录）
 import {
-  buildPublishPlan, createPublishRecord, applyStepResult, platformReadinessCard,
+  buildPublishPlan, createPublishRecord, applyStepResult, classifyPublishFailure,
+  findDuplicatePublishRecord, isStepRerunnable, platformReadinessCard, stepRequiresOverwriteNotice,
   publishCharCount, publishCopyText, validatePublishPlan, type PublishDraftV3, type PublishExitKind,
-  type PublishRecord,
+  type PublishRecord, type PublishStepKey,
 } from '../workbench/publish-desk.ts'
+import type { CloudProject } from '../workbench/project-cloud.ts'
 // 附带切片画幅：与多比例渲染共用同一份可派生表，别手写一份
 import { DERIVABLE_RATIOS } from '../workbench/derive-ratios.ts'
 import type { FfmpegProbe } from '../media/ffmpeg.ts'
@@ -1323,10 +1325,63 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
     return { meta, bundle }
   })()
-  // ---- `P2-5.1a` 发布工作台状态（与精剪导出条共享 publishSpec / 预设 / 规格） ----
+  /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示「欢迎您！用户名（或邮箱）」。 */
+  const [authLabel, setAuthLabel] = useState<{ signedIn: boolean, label?: string } | undefined>(undefined)
+
+  /** 拉一次登录状态；登录弹层关闭后再拉一次，让顶栏立刻换文案。 */
+  const loadAuthLabel = useCallback(async (): Promise<void> => {
+    try {
+      const health = await apiRef.current.authHealth()
+      // 上游可能给空串（本机这个账号 username 就是空），空串不是 nullish，
+      // `??` 不会顺延到 email——按 trim 后的非空优先取一个，避免登录了还显示「登录三视」。
+      const candidates = [health.username, health.email]
+      const label = candidates.map(value => value?.trim()).find(value => value !== undefined && value !== '')
+      setAuthLabel({ signedIn: health.signedIn, ...label === undefined ? {} : { label } })
+    } catch {
+      // 宿主没提供登录服务：保持「未登录」外观，点开弹层能看到具体原因
+      setAuthLabel({ signedIn: false })
+    }
+  }, [])
+
+  useEffect(() => { void loadAuthLabel() }, [loadAuthLabel])
+
+  /**
+   * 登录态是宿主侧异步恢复的：工作台可能比凭证缝先挂上，第一枪 `auth/health`
+   * 会如实回「未登录」，而顶栏只查这一次就永远停在「登录三视」。未登录时按
+   * 0.5s / 1s / 2s / 4s 补查几次（查到就停），窗口重新获得焦点时再补一枪。
+   */
+  const authProbeRef = useRef(0)
+  useEffect(() => {
+    if (authLabel === undefined || authLabel.signedIn || authProbeRef.current >= 4) return undefined
+    const timer = window.setTimeout(() => {
+      authProbeRef.current += 1
+      void loadAuthLabel()
+    }, 500 * 2 ** authProbeRef.current)
+    return () => { window.clearTimeout(timer) }
+  }, [authLabel, loadAuthLabel])
+
+  useEffect(() => {
+    const onFocus = (): void => {
+      authProbeRef.current = 0
+      void loadAuthLabel()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => { window.removeEventListener('focus', onFocus) }
+  }, [loadAuthLabel])
+
+  // ---- `P2-5.1a/1b` 发布工作台状态（与精剪导出条共享 publishSpec / 预设 / 规格） ----
   const [publishRecords, setPublishRecords] = useState<readonly PublishRecord[]>([])
   const [publishCoverFrames, setPublishCoverFrames] = useState<readonly CoverCandidateView[]>([])
   const [publishCoverNote, setPublishCoverNote] = useState<string | undefined>(undefined)
+  /** `P2-5.1b`：当前项目对应的云端项目（clientKey === 本地项目 id）；没有就不能开云端出口。 */
+  const [publishCloudProject, setPublishCloudProject] = useState<CloudProject | undefined>(undefined)
+  const [publishCloudNote, setPublishCloudNote] = useState<string | undefined>(undefined)
+  /** `P2-5.1b`：当前发布的执行记录（步骤状态实时可见）；命中幂等键的上次记录单独提示、不阻断。 */
+  const [publishActiveRecord, setPublishActiveRecord] = useState<PublishRecord | undefined>(undefined)
+  const [publishDedupeHit, setPublishDedupeHit] = useState<PublishRecord | undefined>(undefined)
+  const [publishStepClock, setPublishStepClock] = useState(0)
+  /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
+  const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
   /** 正在等渲染完成并接着整理就绪包的发布记录（渲染轮询驱动，不自己起定时器）。 */
   const [publishPending, setPublishPending] = useState<{ record: PublishRecord, renderId: string } | undefined>(undefined)
   /** 发布计划快照（纯函数，按草稿/规格实时重算；真正生成记录时再换新 id）。 */
@@ -1345,11 +1400,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     : validatePublishPlan(publishPlan, {
       hasVideoClips: timeline?.tracks.some(track => track.kind === 'video' && track.clips.length > 0),
       ffmpegAvailable: ffmpeg === undefined || ffmpeg.available,
-      // 5.1b 才开放远程出口：此刻明确标为「待下一期」，不勾就不阻断
-      cloudReady: publishPlan.exits.includes('cloud-library') ? false : undefined,
-      cloudReason: '云端成片库出口将在 P2-5.1b 开放',
-      reviewReady: publishPlan.exits.includes('review-link') ? false : undefined,
-      reviewReason: '审片链接出口将在 P2-5.1b 开放',
+      // `P2-5.1b`：远程出口按真实登录态/云端项目/审片链接数判定，未就绪只阻断该出口不连坐
+      cloudReady: publishPlan.exits.includes('cloud-library')
+        ? authLabel?.signedIn === true && publishCloudProject !== undefined
+        : undefined,
+      cloudReason: publishCloudNote
+        ?? (authLabel?.signedIn === true ? '当前项目尚未同步到云端，先在「云端同步」面板提交' : '尚未登录，云端成片库出口不可用'),
+      reviewReady: publishPlan.exits.includes('review-link')
+        ? authLabel?.signedIn === true && reviewShares.length < 10
+        : undefined,
+      reviewReason: authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接' : undefined,
+      reviewShareCount: reviewShares.length,
       pendingReviewNotes: reviewNotes.length === 0 || timeline === undefined
         ? undefined
         : reviewNoteStats(buildReviewRows(reviewNotes, planReviewTargets(timeline))).pending,
@@ -1359,6 +1420,39 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     ? undefined
     : platformReadinessCard(publishPlatform, publishPreview.meta)
   const [activeId, setActiveId] = useWorkbenchField(api, 'activeId')
+  /** 云就绪探测：登录态与当前项目都确定后，按 clientKey 找到对应云端项目；读不到只禁用云端出口。 */
+  useEffect(() => {
+    if (authLabel?.signedIn !== true || activeId === undefined) {
+      setPublishCloudProject(undefined)
+      setPublishCloudNote(authLabel?.signedIn === true
+        ? '当前项目尚未同步到云端，先在「云端同步」面板提交'
+        : '尚未登录，云端成片库出口不可用')
+      return undefined
+    }
+    let cancelled = false
+    void apiRef.current.listCloudProjects()
+      .then(list => {
+        if (cancelled) return
+        const found = list.find(item => item.clientKey === activeId)
+        setPublishCloudProject(found)
+        setPublishCloudNote(found === undefined ? '当前项目尚未同步到云端，先在「云端同步」面板提交' : undefined)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPublishCloudProject(undefined)
+          setPublishCloudNote('云端项目列表读取失败，云端成片库出口暂不可用')
+        }
+      })
+    return () => { cancelled = true }
+  }, [authLabel?.signedIn, activeId])
+
+  /** 执行中有 running 步骤时走秒表，给云上传这类无进度回调的步骤显示「已用 Ns」。 */
+  useEffect(() => {
+    if (publishActiveRecord === undefined || !publishActiveRecord.steps.some(step => step.status === 'running')) return undefined
+    const timer = window.setInterval(() => { setPublishStepClock(clock => clock + 1) }, 1000)
+    return () => { window.clearInterval(timer) }
+  }, [publishActiveRecord])
+
   const [assets, setAssets] = useState<readonly AssetRecord[]>([])
   const [outputs, setOutputs] = useState<readonly OutputFile[]>([])
   const [tasks, setTasksRaw] = useWorkbenchField(api, 'tasks')
@@ -1553,49 +1647,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [outputDirOpen, setOutputDirOpen] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
-  /** 顶栏登录状态：未查到/未登录都显示「登录三视」，登录后显示「欢迎您！用户名（或邮箱）」。 */
-  const [authLabel, setAuthLabel] = useState<{ signedIn: boolean, label?: string } | undefined>(undefined)
-
-  /** 拉一次登录状态；登录弹层关闭后再拉一次，让顶栏立刻换文案。 */
-  const loadAuthLabel = useCallback(async (): Promise<void> => {
-    try {
-      const health = await apiRef.current.authHealth()
-      // 上游可能给空串（本机这个账号 username 就是空），空串不是 nullish，
-      // `??` 不会顺延到 email——按 trim 后的非空优先取一个，避免登录了还显示「登录三视」。
-      const candidates = [health.username, health.email]
-      const label = candidates.map(value => value?.trim()).find(value => value !== undefined && value !== '')
-      setAuthLabel({ signedIn: health.signedIn, ...label === undefined ? {} : { label } })
-    } catch {
-      // 宿主没提供登录服务：保持「未登录」外观，点开弹层能看到具体原因
-      setAuthLabel({ signedIn: false })
-    }
-  }, [])
-
-  useEffect(() => { void loadAuthLabel() }, [loadAuthLabel])
-
-  /**
-   * 登录态是宿主侧异步恢复的：工作台可能比凭证缝先挂上，第一枪 `auth/health`
-   * 会如实回「未登录」，而顶栏只查这一次就永远停在「登录三视」。未登录时按
-   * 0.5s / 1s / 2s / 4s 补查几次（查到就停），窗口重新获得焦点时再补一枪。
-   */
-  const authProbeRef = useRef(0)
-  useEffect(() => {
-    if (authLabel === undefined || authLabel.signedIn || authProbeRef.current >= 4) return undefined
-    const timer = window.setTimeout(() => {
-      authProbeRef.current += 1
-      void loadAuthLabel()
-    }, 500 * 2 ** authProbeRef.current)
-    return () => { window.clearTimeout(timer) }
-  }, [authLabel, loadAuthLabel])
-
-  useEffect(() => {
-    const onFocus = (): void => {
-      authProbeRef.current = 0
-      void loadAuthLabel()
-    }
-    window.addEventListener('focus', onFocus)
-    return () => { window.removeEventListener('focus', onFocus) }
-  }, [loadAuthLabel])
 
   // 左下账号胶囊（兄弟插件）登录/登出后会在同一个 window 广播变更事件：
   // 立刻重拉顶栏登录态，不用等窗口重新获得焦点（顶栏与云同步同源凭证）。
@@ -4144,56 +4195,204 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return saved
   }
 
-  /** 渲染终态到达后：更新渲染步，按需整理就绪包，再落账（失败不连坐）。 */
-  const finishPublishRender = async (pending: { record: PublishRecord, renderId: string }, job: RenderJob): Promise<void> => {
-    let record = pending.record
-    if (job.status !== 'succeeded') {
-      record = applyStepResult(record, 'render', {
-        status: 'failed', error: job.error ?? job.code ?? '渲染失败',
-      })
-      await commitPublishRecord(record).catch(() => undefined)
-      setNotice({ text: `${t('deskRunFailed')}：${job.error ?? job.code ?? t('deskRenderFailed')}`, tone: 'error' })
-      return
+  /** 等一条后台渲染任务到终态（审片包用；有界轮询，不自己起全局定时器）。 */
+  const waitForRenderEnd = async (renderId: string): Promise<RenderJob> => {
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      const jobs = await apiRef.current.listRenders()
+      const found = jobs.find(job => job.id === renderId)
+      if (found !== undefined && found.status !== 'running') return found
+      await new Promise<void>(resolve => { window.setTimeout(resolve, 1000) })
     }
-    record = applyStepResult(record, 'render', { status: 'succeeded' })
-    record = {
-      ...record,
-      artifacts: {
-        ...record.artifacts,
-        ...job.outputPath === undefined ? {} : { outputPath: job.outputPath },
-        ...job.coverPath === undefined ? {} : { coverPath: job.coverPath },
-        ...job.manifestPath === undefined ? {} : { manifestPath: job.manifestPath },
-      },
-    }
-    if (record.exits.includes('ready-package')) {
-      try {
-        const files = [
-          ...job.outputPath === undefined ? [] : [{ kind: 'video', path: job.outputPath }],
-          ...job.coverPath === undefined ? [] : [{ kind: 'cover', path: job.coverPath }],
-          ...job.manifestPath === undefined ? [] : [{ kind: 'manifest', path: job.manifestPath }],
-        ]
-        const pkg = await apiRef.current.buildPublishPackage({
-          recordId: record.id, timelineId: record.timelineId,
-          platform: record.platform, copy: record.copy, files, exits: record.exits,
-        })
-        record = applyStepResult(record, 'package', { status: 'succeeded' })
-        record = { ...record, artifacts: { ...record.artifacts, packageDir: pkg.packageDir } }
-        if (pkg.missing.length > 0) {
-          setNotice({ text: t('deskPackageMissing').replace('{n}', String(pkg.missing.length)), tone: 'error' })
-        }
-      } catch (error) {
-        record = applyStepResult(record, 'package', {
-          status: 'failed', error: error instanceof Error ? error.message : String(error),
-        })
-        setNotice({ text: `${t('deskPackageFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
-      }
-    }
-    await commitPublishRecord(record).catch(() => undefined)
-    const failed = record.steps.some(step => step.status === 'failed')
-    setNotice({ text: failed ? t('deskRunPartial') : t('deskRunDone'), tone: failed ? 'error' : 'info' })
+    throw new Error('等待审片包渲染超时')
   }
 
-  /** 发布主流程：先落计划快照，再起渲染；等终态后接着整理就绪包。 */
+  /** 渲染终态落账后，按出口顺序逐条执行后续步骤（每步独立落库，失败不连坐）。 */
+  const continuePublishSteps = async (record: PublishRecord): Promise<PublishRecord> => {
+    let current = record
+    for (const step of ['package', 'review', 'cloud', 'slices'] as const) {
+      if (current.steps.find(entry => entry.key === step)?.status === 'skipped') continue
+      const outcome = await performPublishStep({ record: current, step })
+      current = outcome.record
+      if (outcome.waitingRenderId !== undefined) {
+        setPublishPending({ record: current, renderId: outcome.waitingRenderId })
+        return current
+      }
+    }
+    await commitPublishRecord(current).catch(() => undefined)
+    setPublishActiveRecord(current)
+    const failed = current.steps.some(step => step.status === 'failed')
+    const remote = current.exits.some(kind => kind === 'cloud-library' || kind === 'review-link')
+    setNotice({ text: failed ? t('deskRunPartial') : remote ? t('deskRunDoneRemote') : t('deskRunDone'), tone: failed ? 'error' : 'info' })
+    return current
+  }
+
+  /** 单步执行器：主流程与「单步重跑」共用；已有产物默认复用，rerun 才重做。 */
+  const performPublishStep = async (
+    input: { readonly record: PublishRecord, readonly step: PublishStepKey, readonly rerun?: boolean },
+  ): Promise<{ readonly record: PublishRecord, readonly waitingRenderId?: string }> => {
+    let current = applyStepResult(input.record, input.step, { status: 'running' })
+    setPublishActiveRecord(current)
+    await commitPublishRecord(current).catch(() => undefined)
+    const startedAt = Date.now()
+    const finish = async (
+      status: 'succeeded' | 'failed',
+      error?: string,
+      artifacts?: Partial<PublishRecord['artifacts']>,
+    ): Promise<PublishRecord> => {
+      const reason = error === undefined ? undefined : classifyPublishFailure(input.step, error)
+      let next = applyStepResult(current, input.step, {
+        status, elapsedMs: Date.now() - startedAt,
+        ...error === undefined ? {} : { error, failureReason: reason },
+      })
+      if (artifacts !== undefined) next = { ...next, artifacts: { ...next.artifacts, ...artifacts } }
+      try {
+        next = await commitPublishRecord(next)
+      } catch {
+        // 账本写失败不覆盖步骤结果，界面仍能看见本步状态
+      }
+      setPublishActiveRecord(next)
+      return next
+    }
+    try {
+      if (input.step === 'render') {
+        try {
+          const attempt = await apiRef.current.recordExport({ projectId: current.projectId, timelineId: current.timelineId })
+          setExportRecordId(attempt.id)
+        } catch {
+          // 导出历史只是遥测，不挡发布
+        }
+        const job = await apiRef.current.renderTimeline(current.timelineId, current.projectId, {
+          resolution: exportResolution, fps: exportFps, aspect: exportAspect,
+          publish: {
+            platform: current.platform,
+            ...current.copy.title === '' ? {} : { title: current.copy.title },
+            ...current.copy.description === '' ? {} : { description: current.copy.description },
+            ...current.copy.tags.length === 0 ? {} : { tags: current.copy.tags },
+            coverAtMs: current.coverAtMs,
+          },
+        })
+        setRenderJob(job)
+        const artifacts: Partial<PublishRecord['artifacts']> = {
+          ...job.outputPath === undefined ? {} : { outputPath: job.outputPath },
+          ...job.coverPath === undefined ? {} : { coverPath: job.coverPath },
+          ...job.manifestPath === undefined ? {} : { manifestPath: job.manifestPath },
+        }
+        if (job.status === 'running') {
+          current = { ...current, artifacts: { ...current.artifacts, ...artifacts } }
+          current = applyStepResult(current, 'render', { status: 'running' })
+          setPublishActiveRecord(current)
+          await commitPublishRecord(current).catch(() => undefined)
+          return { record: current, waitingRenderId: job.id }
+        }
+        current = await finish(
+          job.status === 'succeeded' ? 'succeeded' : 'failed',
+          job.status === 'succeeded' ? undefined : job.error ?? job.code ?? t('deskRenderFailed'),
+          artifacts,
+        )
+        if (job.status !== 'succeeded') return { record: current }
+        return { record: await continuePublishSteps(current) }
+      }
+      if (input.step === 'package') {
+        if (current.artifacts.packageDir !== undefined && input.rerun !== true) {
+          setNotice({ text: t('deskReuseExisting'), tone: 'info' })
+          return { record: await finish('succeeded') }
+        }
+        const files = [
+          ...current.artifacts.outputPath === undefined ? [] : [{ kind: 'video', path: current.artifacts.outputPath }],
+          ...current.artifacts.coverPath === undefined ? [] : [{ kind: 'cover', path: current.artifacts.coverPath }],
+          ...current.artifacts.manifestPath === undefined ? [] : [{ kind: 'manifest', path: current.artifacts.manifestPath }],
+        ]
+        const pkg = await apiRef.current.buildPublishPackage({
+          recordId: current.id, timelineId: current.timelineId,
+          platform: current.platform, copy: current.copy, files, exits: current.exits,
+        })
+        current = await finish('succeeded', undefined, { packageDir: pkg.packageDir })
+        if (pkg.missing.length > 0) setNotice({ text: t('deskPackageMissing').replace('{n}', String(pkg.missing.length)), tone: 'error' })
+        return { record: current }
+      }
+      if (input.step === 'review') {
+        if (current.artifacts.reviewUrl !== undefined && input.rerun !== true) {
+          setNotice({ text: t('deskReuseReview'), tone: 'info' })
+          return { record: await finish('succeeded') }
+        }
+        const exported = await apiRef.current.reviewExport(current.timelineId)
+        const done = exported.render.status === 'running' || exported.render.queued === true
+          ? await waitForRenderEnd(exported.render.id)
+          : exported.render
+        if (done.status !== 'succeeded') {
+          return { record: await finish('failed', done.error ?? done.code ?? t('deskRenderFailed')) }
+        }
+        const uploaded = await apiRef.current.reviewUpload({ timelineId: current.timelineId, renderId: done.id })
+        setReviewShares(uploaded.shares)
+        return {
+          record: await finish('succeeded', undefined, {
+            reviewUrl: uploaded.reviewUrl, reviewId: uploaded.share.reviewId,
+          }),
+        }
+      }
+      if (input.step === 'cloud') {
+        if (current.artifacts.cloudUrl !== undefined && input.rerun !== true) {
+          setNotice({ text: t('deskReuseCloud'), tone: 'info' })
+          return { record: await finish('succeeded') }
+        }
+        const cloud = publishCloudProject
+          ?? (await apiRef.current.listCloudProjects().catch(() => [])).find(item => item.clientKey === current.projectId)
+        if (cloud === undefined) throw new Error('UNAUTHORIZED: 当前项目尚未同步到云端')
+        if (current.artifacts.outputPath === undefined) throw new Error('ENOENT: 主成片尚未生成，先重跑渲染步')
+        const media = await apiRef.current.uploadCloudProjectMedia({
+          projectId: cloud.id, path: current.artifacts.outputPath, revision: cloud.latestRevision,
+        })
+        const view = await apiRef.current.listCloudProjectMedia(cloud.id).catch(() => undefined)
+        return {
+          record: await finish('succeeded', undefined, {
+            cloudUrl: view?.webUrl ?? '', cloudMediaId: media.id,
+          }),
+        }
+      }
+      // slices：派生多比例切片是独立渲染任务，提交成功即本步完成；warnings 如实提示
+      const result = await apiRef.current.renderRatioSlices({
+        timelineId: current.timelineId, ratios: [...current.slices],
+      })
+      if (result.warnings.length > 0) setNotice({ text: result.warnings.join('；'), tone: 'error' })
+      return {
+        record: await finish('succeeded', undefined, { sliceJobIds: result.jobs.map(job => job.id) }),
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return { record: await finish('failed', message) }
+    }
+  }
+
+  /** 渲染终态到达后：落渲染步与产物路径，再继续跑后面各出口步骤（不重渲、不自己起定时器）。 */
+  const finishPublishRender = async (pending: { record: PublishRecord, renderId: string }, job: RenderJob): Promise<void> => {
+    const error = job.status === 'succeeded' ? undefined : job.error ?? job.code ?? t('deskRenderFailed')
+    const artifacts: Partial<PublishRecord['artifacts']> = {
+      ...job.outputPath === undefined ? {} : { outputPath: job.outputPath },
+      ...job.coverPath === undefined ? {} : { coverPath: job.coverPath },
+      ...job.manifestPath === undefined ? {} : { manifestPath: job.manifestPath },
+    }
+    let next: PublishRecord = {
+      ...pending.record,
+      artifacts: { ...pending.record.artifacts, ...artifacts },
+    }
+    next = applyStepResult(next, 'render', {
+      status: error === undefined ? 'succeeded' : 'failed',
+      ...error === undefined ? {} : { error, failureReason: 'render' },
+    })
+    try {
+      next = await commitPublishRecord(next)
+    } catch {
+      // 账本写失败不覆盖步骤结果
+    }
+    setPublishActiveRecord(next)
+    if (error !== undefined) {
+      setNotice({ text: `${t('deskRunFailed')}：${error}`, tone: 'error' })
+      return
+    }
+    await continuePublishSteps(next)
+  }
+
+  /** 发布主流程：先落计划快照与幂等提示，再起渲染，终态后逐条跑完出口。 */
   const runPublishDesk = (): void => {
     const current = timeline
     const plan = publishPlan
@@ -4204,6 +4403,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         spec: exportPreviewFormat, durationMs: timelineDurationMs(current.tracks),
         estimatedBytes: preflight?.estimate.estimatedBytes,
       })
+      const duplicate = findDuplicatePublishRecord(publishRecords, realPlan)
+      setPublishDedupeHit(duplicate)
+      if (duplicate !== undefined) setNotice({ text: t('deskDedupeHit').replace('{time}', clockTime(duplicate.createdAt)), tone: 'info' })
       let record = createPublishRecord(realPlan)
       try {
         record = await commitPublishRecord(record)
@@ -4211,51 +4413,88 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         // 账本写失败不挡渲染，但界面要如实提示
         setNotice({ text: t('deskRecordSaveFailed'), tone: 'error' })
       }
-      try {
-        try {
-          const attempt = await apiRef.current.recordExport({ projectId: current.projectId, timelineId: current.id })
-          setExportRecordId(attempt.id)
-        } catch {
-          // 导出历史只是遥测，不挡发布
-        }
-        const job = await apiRef.current.renderTimeline(current.id, current.projectId, {
-          resolution: exportResolution, fps: exportFps, aspect: exportAspect,
-          publish: {
-            platform: realPlan.platform,
-            ...realPlan.copy.title === '' ? {} : { title: realPlan.copy.title },
-            ...realPlan.copy.description === '' ? {} : { description: realPlan.copy.description },
-            ...realPlan.copy.tags.length === 0 ? {} : { tags: realPlan.copy.tags },
-            coverAtMs: realPlan.coverAtMs,
-          },
-        })
-        setRenderJob(job)
-        record = applyStepResult(record, 'render', { status: job.status === 'running' ? 'running' : 'succeeded' })
-        await commitPublishRecord(record).catch(() => undefined)
-        if (job.status === 'running') {
-          setPublishPending({ record, renderId: job.id })
-        } else {
-          await finishPublishRender({ record, renderId: job.id }, job)
-        }
-      } catch (error) {
-        record = applyStepResult(record, 'render', {
-          status: 'failed', error: error instanceof Error ? error.message : String(error),
-        })
-        await commitPublishRecord(record).catch(() => undefined)
-        setNotice({ text: `${t('deskRunFailed')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
-      }
+      setPublishActiveRecord(record)
+      const outcome = await performPublishStep({ record, step: 'render' })
+      if (outcome.waitingRenderId !== undefined) setPublishPending({ record: outcome.record, renderId: outcome.waitingRenderId })
     })
   }
 
-  /** 前端写剪贴板（Node 侧只负责唤起创作页，不碰剪贴板）。 */
-  const copyDeskText = (text: string): void => {
-    const write = navigator.clipboard?.writeText(text)
-    if (write === undefined) {
-      setNotice({ text: t('deskCopyFailed'), tone: 'error' })
+  /** 单步重跑：只重做这一步，成功后不自动连带其它步骤（产物复用口径见 `performPublishStep`）。 */
+  const rerunPublishStep = (record: PublishRecord, step: PublishStepKey): void => {
+    if (!isStepRerunnable(record, step)) return
+    void run(async () => {
+      const outcome = await performPublishStep({ record, step, rerun: true })
+      if (outcome.waitingRenderId !== undefined) setPublishPending({ record: outcome.record, renderId: outcome.waitingRenderId })
+    })
+  }
+
+  /** 取消执行中步骤：渲染可取消；已提交的云/审片上传不可中断，如实说明。 */
+  const cancelPublishRun = (): void => {
+    if (publishPending === undefined) {
+      setNotice({ text: t('deskCancelUploadNote'), tone: 'info' })
       return
     }
+    void run(async () => {
+      await apiRef.current.cancelRender(publishPending.renderId)
+      setPublishPending(undefined)
+      setNotice({ text: t('deskCancelDone'), tone: 'info' })
+    })
+  }
+
+  /** 统一步骤列表：执行中与发布记录共用，展示归因/耗时并支持单步重跑。 */
+  const renderPublishStepList = (record: PublishRecord, interactive: boolean): ReactNode => (
+    <ul className="iv-desk-steps" data-publish-steps="true" data-publish-record-steps={record.id}>
+      {record.steps.map(step => {
+        const rerunnable = interactive && isStepRerunnable(record, step.key)
+        const needsConfirm = rerunnable && stepRequiresOverwriteNotice(record, step.key)
+        const confirming = publishRerunTarget?.recordId === record.id && publishRerunTarget.step === step.key
+        const reasonKey = step.failureReason === undefined
+          ? 'deskFailureUnknown'
+          : `deskFailure${step.failureReason[0]!.toUpperCase()}${step.failureReason.slice(1)}` as WorkbenchLocaleKey
+        return (
+          <li key={step.key} data-publish-step={step.key} data-publish-step-status={step.status}
+            data-publish-failure={step.failureReason}>
+            <b>{t(`deskStep${step.status[0]!.toUpperCase()}${step.status.slice(1)}` as WorkbenchLocaleKey)}</b>
+            <span>{t(`deskStepName${step.key[0]!.toUpperCase()}${step.key.slice(1)}` as WorkbenchLocaleKey)}</span>
+            {step.status === 'running'
+              ? <i className="iv-hint">{t('deskStepRunningElapsed').replace('{n}', String(publishStepClock))}</i>
+              : step.elapsedMs === undefined ? null
+                : <i className="iv-hint">{t('deskStepElapsed').replace('{n}', String(Math.round(step.elapsedMs / 1000)))}</i>}
+            {step.error === undefined ? null
+              : <i className="iv-hint" data-publish-step-error="true">{t(reasonKey)}：{step.error}</i>}
+            {!rerunnable ? null : confirming ? (
+              <button type="button" className="iv-btn iv-btn--sm" data-publish-rerun-confirm={step.key}
+                onClick={() => { setPublishRerunTarget(undefined); rerunPublishStep(record, step.key) }}>
+                {t('deskRerunOverwrite')}
+              </button>
+            ) : (
+              <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-rerun={step.key}
+                onClick={() => {
+                  if (needsConfirm) setPublishRerunTarget({ recordId: record.id, step: step.key })
+                  else rerunPublishStep(record, step.key)
+                }}>
+                {t('deskRerun')}
+              </button>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+
+  /** 前端写剪贴板（Node 侧只负责唤起创作页，不碰剪贴板）；失败时把 URL 原样贴出，不假装成功。 */
+  const copyDeskText = (text: string, fallbackUrl?: string): void => {
+    const fail = (): void => {
+      setNotice({
+        text: fallbackUrl === undefined ? t('deskCopyFailed') : `${t('deskCopyFailed')}：${fallbackUrl}`,
+        tone: 'error',
+      })
+    }
+    const write = navigator.clipboard?.writeText(text)
+    if (write === undefined) { fail(); return }
     void write
       .then(() => { setNotice({ text: t('deskCopyDone'), tone: 'info' }) })
-      .catch(() => { setNotice({ text: t('deskCopyFailed'), tone: 'error' }) })
+      .catch(fail)
   }
 
   /** 打开平台创作页并复制文案；平台无入口或唤起失败时如实提示并仍复制文案。 */
@@ -4269,7 +4508,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     })
   }
 
-  /** 统一轮询回写终态后接上就绪包整理；不自己起第二个定时器。 */
+  /** 统一轮询回写终态后接上后续出口步骤；不自己起第二个定时器。 */
   useEffect(() => {
     const pending = publishPending
     if (pending === undefined || renderJob === undefined || renderJob.id !== pending.renderId || renderJob.status === 'running') return
@@ -9392,7 +9631,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               </p>
                             </div>
                           </div>
-                          {/* 出口勾选：5.1a 仅本地成片 + 就绪包；远程出口 5.1b 明确灰显 */}
+                          {/* 出口勾选（D3 四类）：远程出口按真实登录态/云端项目/审片上限决定可用性 */}
                           <div className="iv-desk-row iv-desk-exits" data-publish-exits="true">
                             <span className="iv-field-label">{t('deskExits')}</span>
                             {(['local', 'ready-package', 'cloud-library', 'review-link'] as const).map(kind => {
@@ -9400,11 +9639,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               const key = kind === 'local' ? 'deskExitLocal'
                                 : kind === 'ready-package' ? 'deskExitPackage'
                                   : kind === 'cloud-library' ? 'deskExitCloud' : 'deskExitReview'
-                              const later = kind === 'cloud-library' || kind === 'review-link'
+                              const exitReady = kind === 'cloud-library'
+                                ? authLabel?.signedIn === true && publishCloudProject !== undefined
+                                : kind === 'review-link'
+                                  ? authLabel?.signedIn === true && reviewShares.length < 10
+                                  : true
+                              const exitReason = kind === 'cloud-library'
+                                ? publishCloudNote
+                                : kind === 'review-link'
+                                  ? authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接'
+                                    : reviewShares.length >= 10 ? '审片链接已达 10 条上限' : undefined
+                                  : undefined
                               return (
-                                <label key={kind} className={`iv-check${later ? ' iv-check--off' : ''}`}>
-                                  <input type="checkbox" data-publish-exit={kind} checked={checked || later}
-                                    disabled={later || renderRunning}
+                                <label key={kind} className={`iv-check${exitReady ? '' : ' iv-check--off'}`}
+                                  title={exitReason}>
+                                  <input type="checkbox" data-publish-exit={kind} checked={checked}
+                                    disabled={!exitReady || renderRunning}
                                     onChange={event => {
                                       const base = publishSpec.exits ?? ['local']
                                       const next = event.target.checked
@@ -9417,6 +9667,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                               )
                             })}
                           </div>
+                          {publishCloudNote === undefined && authLabel?.signedIn === true ? null
+                            : <p className="iv-hint" data-publish-exit-note="true">{publishCloudNote ?? '尚未登录：云端成片库 / 审片链接出口暂不可用'}</p>}
                           <label className="iv-field iv-publish-field">
                             <span className="iv-field-label">{t('deskPlannedAt')}</span>
                             <input type="datetime-local" className="iv-input" data-publish-planned-at="true"
@@ -9506,26 +9758,29 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   {/* ③ 发布执行 */}
                   <div className="iv-desk-section" data-publish-section="execute">
                     <h4 className="iv-desk-title">{t('deskExecute')}</h4>
-                    <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
-                      disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
-                      onClick={runPublishDesk}>
-                      <Icon name="download" size={12} />{t('deskRun')}
-                    </button>
-                    {publishPending === undefined
-                      ? null
-                      : (
-                        <ul className="iv-desk-steps" data-publish-steps="true">
-                          {publishPending.record.steps.map(step => (
-                            <li key={step.key} data-publish-step={step.key} data-publish-step-status={step.status}>
-                              <b>{t(`deskStep${step.status[0]!.toUpperCase()}${step.status.slice(1)}` as WorkbenchLocaleKey)}</b>
-                              <span>{step.key}</span>
-                              {step.error === undefined ? null : <i className="iv-hint">{step.error}</i>}
-                            </li>
-                          ))}
-                        </ul>
+                    {publishDedupeHit === undefined ? null : (
+                      <p className="iv-hint" data-publish-dedupe="true">
+                        {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
+                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-dedupe-dismiss="true"
+                          onClick={() => setPublishDedupeHit(undefined)}>{t('deskDismiss')}</button>
+                      </p>
+                    )}
+                    <div className="iv-desk-row">
+                      <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
+                        disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
+                        onClick={runPublishDesk}>
+                        <Icon name="download" size={12} />
+                        {(publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
+                          ? t('deskRunRemote') : t('deskRun')}
+                      </button>
+                      {publishPending === undefined ? null : (
+                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
+                          onClick={cancelPublishRun}>{t('deskCancel')}</button>
                       )}
+                    </div>
+                    {publishActiveRecord === undefined ? null : renderPublishStepList(publishActiveRecord, true)}
                   </div>
-                  {/* ④ 发布记录最小台账 */}
+                  {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
                   <div className="iv-desk-section" data-publish-section="records">
                     <h4 className="iv-desk-title">
                       {t('deskRecords')}
@@ -9541,15 +9796,24 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           {publishRecords.map(record => {
                             const stale = publishPlan !== undefined && publishPlan.timelineFingerprint !== record.timelineFingerprint
                             const platform = PUBLISH_PLATFORMS.find(item => item.id === record.platform)
+                            const plannedDue = record.plannedAt !== undefined && Date.parse(record.plannedAt) <= Date.now()
+                            const cloudUrl = record.artifacts.cloudUrl
+                            const reviewUrl = record.artifacts.reviewUrl
                             return (
-                              <li key={record.id} data-publish-record={record.id}>
+                              <li key={record.id} data-publish-record={record.id} data-publish-record-status={record.status}>
                                 <div className="iv-desk-record-meta">
                                   <b>{record.timelineName}</b>
                                   <i>{platform?.name ?? record.platform} · {record.timelineFingerprint.slice(0, 8)}</i>
                                   <i>{clockTime(record.createdAt)}</i>
+                                  <i data-publish-record-exits="true">{record.exits.join(' / ')}</i>
                                 </div>
                                 {stale ? <p className="iv-hint" data-publish-stale="true">{t('deskStale')}</p> : null}
+                                {!plannedDue ? null : <p className="iv-hint" data-publish-planned-due="true">{t('deskPlannedDue')}</p>}
                                 <div className="iv-desk-record-actions">
+                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-record-steps="true"
+                                    onClick={() => setPublishActiveRecord(record)}>
+                                    {t('deskRecordSteps')}
+                                  </button>
                                   <button type="button" className="iv-btn iv-btn--sm" data-publish-record-open-folder="true"
                                     onClick={() => {
                                       const path = record.artifacts.packageDir ?? record.artifacts.outputPath
@@ -9562,11 +9826,36 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     onClick={() => openPublishStudioFor(record.platform, record.copy)}>
                                     {t('deskOpenStudio')}
                                   </button>
+                                  {cloudUrl === undefined || cloudUrl === '' ? null : (
+                                    <>
+                                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-cloud="true"
+                                        onClick={() => { window.open(cloudUrl, '_blank', 'noopener,noreferrer') }}>
+                                        {t('deskOpenCloud')}
+                                      </button>
+                                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-cloud="true"
+                                        onClick={() => copyDeskText(cloudUrl, cloudUrl)}>
+                                        {t('deskCopyCloud')}
+                                      </button>
+                                    </>
+                                  )}
+                                  {reviewUrl === undefined || reviewUrl === '' ? null : (
+                                    <>
+                                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-review="true"
+                                        onClick={() => { window.open(reviewUrl, '_blank', 'noopener,noreferrer') }}>
+                                        {t('deskOpenReview')}
+                                      </button>
+                                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-review="true"
+                                        onClick={() => copyDeskText(reviewUrl, reviewUrl)}>
+                                        {t('deskCopyReview')}
+                                      </button>
+                                    </>
+                                  )}
                                   <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-remove="true"
                                     onClick={() => {
                                       void run(async () => {
                                         await api.removePublishRecord(record.id)
                                         setPublishRecords(current => current.filter(entry => entry.id !== record.id))
+                                        if (publishActiveRecord?.id === record.id) setPublishActiveRecord(undefined)
                                       })
                                     }}>
                                     {t('deskRemoveRecord')}

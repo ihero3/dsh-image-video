@@ -53,11 +53,15 @@ export type PublishStepKey = 'render' | 'package' | 'review' | 'cloud' | 'slices
 export type PublishStepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped'
 export type PublishStatus = 'draft' | 'queued' | 'running' | 'partial' | 'succeeded' | 'failed'
 
+/** 失败归因（§6.4）：决定能否单步重跑、要不要提示先去登录。 */
+export type PublishFailureReason = 'render' | 'file' | 'network' | 'auth' | 'cloud-conflict' | 'review' | 'unknown'
+
 /** 一步的结果（独立落库，允许单步重跑）。 */
 export interface PublishStep {
   readonly key: PublishStepKey
   readonly status: PublishStepStatus
   readonly error?: string
+  readonly failureReason?: PublishFailureReason
   readonly elapsedMs?: number
   readonly at?: string
 }
@@ -91,7 +95,10 @@ export interface PublishRecord {
     readonly manifestPath?: string
     readonly packageDir?: string
     readonly cloudUrl?: string
+    readonly cloudMediaId?: string
     readonly reviewUrl?: string
+    readonly reviewId?: string
+    readonly sliceJobIds?: readonly string[]
     readonly postUrl?: string
   }
 }
@@ -627,4 +634,44 @@ export function canAutoPublish(
   if (assist.done === true) return false
   const policy = preset?.assistPolicy ?? PLATFORM_PRESET_BY_ID.get(platform)?.assistPolicy ?? 'prefill-only'
   return policy === 'confirm-to-publish'
+}
+
+/**
+ * 失败归因（§6.4）：用于决定提示语与可重跑性；只按错误文本与步骤归类，不联网、不重试。
+ * @param step - 失败步骤。
+ * @param error - 错误原文（含宿主 code）。
+ * @returns 归因类别。
+ */
+export function classifyPublishFailure(step: PublishStepKey, error: string): PublishFailureReason {
+  if (/\bUNAUTHORIZED\b|\bFORBIDDEN\b|\b401\b|\b403\b|未登录|登录态失效|登录已过期/i.test(error)) return 'auth'
+  if (/\bCONFLICT\b|\b409\b|\b413\b|MEDIA_TOO_LARGE|版本冲突|已存在|超限/i.test(error)) return 'cloud-conflict'
+  if (/fetch failed|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|network|网络|timeout|\b50[0-4]\b/i.test(error)) return 'network'
+  if (/\bENOENT\b|\bEACCES\b|不存在|缺失|不可读|找不到/i.test(error)) return 'file'
+  if (step === 'render') return 'render'
+  if (step === 'review') return 'review'
+  return 'unknown'
+}
+
+/**
+ * 按幂等键找上次同版本、同平台、同规格的记录（提示不阻断）。
+ * @param records - 账本（新的在前）。
+ * @param plan - 本次计划。
+ * @returns 命中的最近一条记录，或 undefined。
+ */
+export function findDuplicatePublishRecord(
+  records: readonly PublishRecord[],
+  plan: Pick<PublishPlan, 'dedupeKey' | 'createdAt'>,
+): PublishRecord | undefined {
+  return records.find(record => record.dedupeKey === plan.dedupeKey)
+}
+
+/** 这一步是否允许单步重跑（跳过与运行中不可重跑）。 */
+export function isStepRerunnable(record: PublishRecord, step: PublishStepKey): boolean {
+  const found = record.steps.find(entry => entry.key === step)
+  return found !== undefined && found.status !== 'skipped' && found.status !== 'running'
+}
+
+/** 重跑渲染步会覆盖既有成片，界面须先提示。 */
+export function stepRequiresOverwriteNotice(record: PublishRecord, step: PublishStepKey): boolean {
+  return step === 'render' && record.artifacts.outputPath !== undefined
 }

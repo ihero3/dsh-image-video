@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyStepResult, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
-  createPublishRecord, defaultCoverTimes, fingerprintTimeline, fnv1a64Hex, normalizeExits,
-  platformReadinessCard, publishCopyText, publishDedupeKey, splitDraftTags, validatePublishPlan,
+  classifyPublishFailure, createPublishRecord, defaultCoverTimes, findDuplicatePublishRecord,
+  fingerprintTimeline, fnv1a64Hex, isStepRerunnable, normalizeExits, platformReadinessCard,
+  publishCopyText, publishDedupeKey, splitDraftTags, stepRequiresOverwriteNotice, validatePublishPlan,
 } from '../src/workbench/publish-desk.ts'
 import { buildPublishMeta, PUBLISH_PLATFORMS, resolvePlatform } from '../src/workbench/publish-spec.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
@@ -127,5 +128,32 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z', done: true })).toBe(false)
     expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
     expect(canAutoPublish('douyin', { mode: 'prefill-only', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
+  })
+
+  it('失败归因、幂等查重与单步重跑判定（P2-5.1b）', () => {
+    expect(classifyPublishFailure('cloud', 'UNAUTHORIZED: 未登录')).toBe('auth')
+    expect(classifyPublishFailure('cloud', 'MEDIA_TOO_LARGE 413')).toBe('cloud-conflict')
+    expect(classifyPublishFailure('cloud', 'fetch failed ECONNREFUSED')).toBe('network')
+    expect(classifyPublishFailure('package', 'ENOENT: 成片不存在')).toBe('file')
+    expect(classifyPublishFailure('review', '审片上传被拒')).toBe('review')
+    expect(classifyPublishFailure('render', '编码失败')).toBe('render')
+    expect(classifyPublishFailure('slices', '未知异常')).toBe('unknown')
+
+    const p = plan({ exits: ['local', 'cloud-library'] })
+    const older = { ...createPublishRecord(p), createdAt: '2026-12-27T10:00:00.000Z' }
+    const newer = { ...createPublishRecord(p), id: 'pub-2', createdAt: '2026-12-28T10:00:00.000Z' }
+    expect(findDuplicatePublishRecord([newer, older], p)?.id).toBe('pub-2')
+    expect(findDuplicatePublishRecord([older], plan({ platform: 'bilibili' }))).toBeUndefined()
+
+    const running = applyStepResult(older, 'cloud', { status: 'running' })
+    expect(isStepRerunnable(running, 'cloud')).toBe(false)
+    expect(isStepRerunnable(running, 'slices')).toBe(false) // skipped 不可重跑
+    const failed = applyStepResult(running, 'cloud', {
+      status: 'failed', error: 'fetch failed', failureReason: 'network',
+    })
+    expect(isStepRerunnable(failed, 'cloud')).toBe(true)
+    expect(stepRequiresOverwriteNotice(older, 'cloud')).toBe(false)
+    const withOutput = { ...failed, artifacts: { outputPath: 'outputs/a.mp4' } }
+    expect(stepRequiresOverwriteNotice(withOutput, 'render')).toBe(true)
   })
 })

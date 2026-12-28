@@ -134,3 +134,106 @@ describe('panePublish (P2-5.1a)', () => {
     expect(host.calls).toContain('publish/record-remove')
   })
 })
+
+describe('panePublish remote exits (P2-5.1b)', () => {
+  const cloudProject = {
+    id: 'pj_fake', clientKey: 'prj-1', name: '霓虹雨夜', role: 'owner', latestRevision: 3,
+  }
+
+  it('runs cloud library, review link and ratio slices with per-step state and shareable links', async () => {
+    const { host, view } = await renderTimeline({
+      signedIn: true, cloudProjects: [cloudProject],
+      cloudMediaWebUrl: 'https://www.threevideo.com/projects/pj_fake',
+      publishRenderImmediate: true, reviewImmediate: true,
+    })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    const cloudExit = view.container.querySelector('[data-publish-exit="cloud-library"]') as HTMLInputElement
+    const reviewExit = view.container.querySelector('[data-publish-exit="review-link"]') as HTMLInputElement
+    await waitFor(() => { expect(cloudExit.disabled).toBe(false) })
+    expect(reviewExit.disabled).toBe(false)
+    expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).textContent).toBe('Generate ready package')
+
+    fireEvent.click(cloudExit)
+    fireEvent.click(reviewExit)
+    fireEvent.click(view.container.querySelector('[data-publish-slice="1:1"]') as HTMLElement)
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).textContent).toBe('Start publishing') })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-step="slices"][data-publish-step-status="succeeded"]')).toBeTruthy()
+    })
+    expect(host.calls).toContain('projects/cloud-media-upload')
+    expect(host.calls).toContain('review/export')
+    expect(host.calls).toContain('review/upload')
+    expect(host.calls).toContain('timelines/render-ratios')
+    expect(host.ratioPayloads.some(payload => payload.ratios.join(',') === '1:1')).toBe(true)
+    expect(view.container.querySelector('[data-publish-record-copy-cloud]')).toBeTruthy()
+    expect(view.container.querySelector('[data-publish-record-copy-review]')).toBeTruthy()
+    expect(view.container.querySelector('[data-publish-record-status]')?.getAttribute('data-publish-record-status')).toBe('succeeded')
+
+    // 幂等提示：同一版本再次点发布只提示、不阻断
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-dedupe]')).toBeTruthy() }, { timeout: 3000 })
+    expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('isolates a network failure and reruns only that step without re-rendering', async () => {
+    let failCloud = true
+    const { host, view } = await renderTimeline({
+      signedIn: true, cloudProjects: [cloudProject],
+      publishRenderImmediate: true, reviewImmediate: true,
+      uploadCloudMedia: async input => {
+        if (failCloud) throw new Error('fetch failed ECONNREFUSED')
+        return {
+          id: 'md_ok', kind: 'video', fileName: 'ok.mp4', bytes: 1024,
+          durationMs: 1000, width: 1080, height: 1920, revision: input.revision ?? 0,
+          accountName: 'fake', createdAt: '2026-12-28T10:00:00.000Z',
+        }
+      },
+    })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    const cloudExit = view.container.querySelector('[data-publish-exit="cloud-library"]') as HTMLInputElement
+    await waitFor(() => { expect(cloudExit.disabled).toBe(false) })
+    fireEvent.click(cloudExit)
+    fireEvent.click(view.container.querySelector('[data-publish-slice="1:1"]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-step="cloud"][data-publish-step-status="failed"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-publish-step="cloud"]')?.getAttribute('data-publish-failure')).toBe('network')
+    expect(view.container.querySelector('[data-publish-step="slices"][data-publish-step-status="succeeded"]')).toBeTruthy()
+    // 整单归因 failed，但其它步骤照跑并各自成功（失败不连坐）
+    expect(view.container.querySelector('[data-publish-record-status]')?.getAttribute('data-publish-record-status')).toBe('failed')
+    const rendersBefore = host.calls.filter(call => call === 'timelines/render').length
+    const uploadsBefore = host.calls.filter(call => call === 'projects/cloud-media-upload').length
+
+    failCloud = false
+    fireEvent.click(view.container.querySelector('[data-publish-record-steps]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-rerun="cloud"]') as HTMLElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-step="cloud"][data-publish-step-status="succeeded"]')).toBeTruthy()
+    })
+    expect(host.calls.filter(call => call === 'projects/cloud-media-upload')).toHaveLength(uploadsBefore + 1)
+    expect(host.calls.filter(call => call === 'timelines/render')).toHaveLength(rendersBefore)
+  })
+
+  it('falls back to the raw URL when clipboard copy fails', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn(async () => { throw new Error('denied') }) }, configurable: true,
+    })
+    const url = 'https://www.threevideo.com/projects/pj_fake'
+    const { view } = await renderTimeline({
+      signedIn: true, cloudProjects: [cloudProject], cloudMediaWebUrl: url,
+      publishRenderImmediate: true,
+    })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    const cloudExit = view.container.querySelector('[data-publish-exit="cloud-library"]') as HTMLInputElement
+    await waitFor(() => { expect(cloudExit.disabled).toBe(false) })
+    fireEvent.click(cloudExit)
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-record-copy-cloud]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-publish-record-copy-cloud]') as HTMLElement)
+    await waitFor(() => { expect(view.container.textContent).toContain(url) })
+  })
+})
