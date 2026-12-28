@@ -3,7 +3,7 @@
 - 用户追问：「云端成片同内容去重是对的，但是不同版本如何区分呢？」——原实现只按 `(项目, kind, SHA-256)` 去重，若提交到新版本 v8 后再传同一部片子，服务端会回 v7 的旧条目，新版本在成片列表里看不到。
 - 去重键收窄为 `(项目, kind, revision, contentHash)`：同一云端版本反复点上传、或只改文件名 → 命中既有条目跳过上传；提交到新版本后同一部片子 → 各留一条 `v7` / `v8` 条目；同版本里重新导出内容不同 → 哈希不同，也各留一条。存量行 `content_hash` 为空仍按同名同字节兜底（不限 revision），避免升级后多收一份。
 - 界面可辨性：插件面板「云端成片」与网页端 `/projects/:id` 在 `v{revision}` 旁补 8 位内容指纹短码（完整 SHA-256 放 title），同一版本内两次不同导出也能一眼分清；`frontend/src/api/projects.ts` 的 `CloudProjectMediaItem` 补 `contentHash?`。
-- 验证：Go `TestProjectMediaVersionsAreDistinguishable`（同版本重复命中 / 跨版本各自留条 / 同版本不同内容各自留条）+ `TestProjectMedia*` 全绿；`typecheck` 与定向 `client-project-cloud-panel` / `rpc-contract-drift` 通过；生产重新发布后真机冒烟。
+- 验证：Go `TestProjectMediaVersionsAreDistinguishable`（同版本重复命中 / 跨版本各自留条 / 同版本不同内容各自留条）+ `TestProjectMedia*` 全绿；`typecheck` 与定向 `client-project-cloud-panel` 36/36、`client-i18n` / `client-design-system` 55/55、`rpc-contract-drift` 通过；`tsdown` + `check:bundle` 通过（总产物 raw 2,520,124 / gzip 588,697，微抬 raw/gzip 基线并写明理由）；`vue-tsc` + `vite build` 通过；生产 123 已切到 `8dc0ed0a…`，`l3-media-acceptance.py` 补两条去重断言后真机 **31/31 通过**（含同版本 duplicate 与跨版本另发直传地址），清理干净。
 
 ## 技能空项文案：改为「选择（可以不选）」（2026-12-28）
 
