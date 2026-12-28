@@ -3,7 +3,8 @@
 - 用户截图反馈：「本地产物：29 个文件 · 60.5 MB」却只列出 2 条素材。核对源码：顶部读 `assets/size-report`（**所有项目已登记**且体积 > 0 的素材），列表读 `listAssets(activeProject.id)`（**当前项目**登记素材），口径不同而非文件丢失；点「刷新」会把 outputs 目录里未登记的媒体一次登记进当前项目后即可引用。
 - 顶部标签 `storageUsageLabel` 中英由「本地产物 / Local outputs」改为「全部项目已登记素材 / All registered assets」，不再让人误以为它等于当前列表的文件数。
 - 技能库说明去重分层：顶部总述由五个库的长定义收成「只列库名（本地四类）+ 云端库来源」一句，各库具体用途继续由页签 title 与当前库下方说明承担；云端库顶部说明只讲来源与登录，「同 id 生成副本、不覆盖本地修改」只在散条区出现一次；新增「云端技能包」分节标题与整包说明，两排筛选分别标「按库 / 按分类」。新增 4 个字典键，中英字典与 `WorkbenchLocaleKey` 三处同步。
-- 验证：`pnpm run typecheck` 0 错；定向 `client-storage` 4/4、`client-skill-cloud` 19/19、`client-skills` 5/5、`client-skill-pack` 6/6、`client-i18n` 4/4、`client-design-system` 51/51 全绿（89 例）。
+- 真机截图复查：新加的「按库 / 按分类」标签与散条说明原是 inline `span`，会与相邻文案挤成一段；改为块级 `div` 后标题、说明、两排筛选标签各自成行。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-storage` 4/4、`client-skill-cloud` 19/19、`client-skills` 5/5、`client-skill-pack` 6/6、`client-i18n` 4/4、`client-design-system` 51/51 全绿（89 例）；排版修正后复跑 `client-skill-cloud` 19/19、`client-skills` 5/5；`tsdown` + `check:bundle` 通过（入口 raw 42,741 / gzip 13,844，总产物 raw 2,520,805 / gzip 588,752）。
 
 ## 云端成片去重按版本收口：同版本去重、跨版本各留一条（2026-12-28）
 
