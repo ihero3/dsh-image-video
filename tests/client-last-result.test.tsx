@@ -96,7 +96,7 @@ describe('本次结果就地展示（T3）', () => {
       schemaVersion: 4, id: 'tsk-v1', kind: 'video', status: 'succeeded',
       provider: 'threevideo', prompt: '海面日落', projectId: 'prj-1',
       outputPath: '/tmp/outputs/last.mp4',
-      notes: ['模型自动切换：happywan 额度不足，已改用 wan3.0-video 生成'],
+      notes: ['模型自动切换：happywan 额度不足，已改用 wan3-video 生成'],
       startedAt: '2026-10-30T00:00:00.000Z',
     } as never)
     const spy = vi.fn(async () => ({ mediaMode: 'video' as const, pending: true, taskId: 'tsk-v1' }))
@@ -111,7 +111,7 @@ describe('本次结果就地展示（T3）', () => {
       expect(card?.getAttribute('data-generate-result')).toBe('/tmp/outputs/last.mp4')
       expect(card?.querySelector('[data-generate-result-media="video"]')).toBeTruthy()
       expect(card?.querySelector('[data-generate-result-notes="true"]')?.textContent)
-        .toContain('模型自动切换：happywan 额度不足，已改用 wan3.0-video 生成')
+        .toContain('模型自动切换：happywan 额度不足，已改用 wan3-video 生成')
     })
   })
 })

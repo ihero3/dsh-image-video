@@ -8,7 +8,7 @@ describe('fallbackModelCandidates（额度不足时的备选模型）', () => {
       kind: 'video', provider: 'threevideo', tried: 'happywan',
       aspectRatio: '16:9', duration: 5,
     })
-    expect(models).toContain('wan3.0-video')
+    expect(models).toContain('wan3-video')
     expect(models).toContain('minimax-h3')
     expect(models).toContain('MiniMax-H3-Highspeed')
     expect(models).not.toContain('happywan')
@@ -20,7 +20,7 @@ describe('fallbackModelCandidates（额度不足时的备选模型）', () => {
       kind: 'video', provider: 'threevideo', tried: 'happywan',
       hasReferenceVideo: true, hasMedia: true, aspectRatio: 'adaptive', duration: -1,
     })
-    expect(models).toEqual(['wan3.0-video'])
+    expect(models).toEqual(['wan3-video'])
   })
 
   it('多关键帧请求只保留支持多关键帧的模型', () => {
@@ -28,7 +28,7 @@ describe('fallbackModelCandidates（额度不足时的备选模型）', () => {
       kind: 'video', provider: 'threevideo', tried: 'happywan',
       hasMedia: true, duration: 5,
     })
-    expect(models).toContain('wan3.0-video')
+    expect(models).toContain('wan3-video')
     expect(models).toContain('minimax-h3')
   })
 
@@ -38,13 +38,13 @@ describe('fallbackModelCandidates（额度不足时的备选模型）', () => {
       resolution: '768P', aspectRatio: '16:9', duration: 5,
     })
     expect(models768).toContain('minimax-h3')
-    expect(models768).not.toContain('wan3.0-video')
+    expect(models768).not.toContain('wan3-video')
 
     const models720 = fallbackModelCandidates({
       kind: 'video', provider: 'threevideo', tried: 'happywan',
       resolution: '720P', aspectRatio: '16:9', duration: 5,
     })
-    expect(models720).toContain('wan3.0-video')
+    expect(models720).toContain('wan3-video')
     expect(models720).not.toContain('minimax-h3')
 
     const models43 = fallbackModelCandidates({

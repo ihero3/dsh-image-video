@@ -214,7 +214,7 @@ describe('PromptSkillService', () => {
       skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: {
-        provider: 'threevideo', model: 'wan3.0-video', aspectRatio: '16:9', duration: 5, resolution: '720P',
+        provider: 'threevideo', model: 'wan3-video', aspectRatio: '16:9', duration: 5, resolution: '720P',
         firstFrame: true, lastFrame: true, referenceImages: 2,
         referenceVideoMode: 'continuation', referenceVideoTailAsFirstFrame: true,
       },
@@ -232,7 +232,7 @@ describe('PromptSkillService', () => {
     expect(systems[0]).toContain('禁止使用 @图片1')
     expect(systems[0]).toContain('Aspect Ratio: 16:9')
     expect(result.prompt).toBe(
-      '视频提示词正文\n\nGeneration Settings\n- Aspect Ratio: 16:9\n- Duration: 5s\n- Resolution: 720P\n- Model: wan3.0-video',
+      '视频提示词正文\n\nGeneration Settings\n- Aspect Ratio: 16:9\n- Duration: 5s\n- Resolution: 720P\n- Model: wan3-video',
     )
   })
 

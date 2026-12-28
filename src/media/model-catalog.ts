@@ -5,8 +5,8 @@
  * （首尾帧/参考图/参考视频）、时长与分辨率上限、成本档位、提示词怎么写。
  *
  * 硬约束（与代码事实保持一致，见 `runtime-defaults.ts`）：
- * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','wan3.0-video']` —— 参考视频/编辑/续写（首项是系统默认视频模型）；
- * - `MULTI_FRAME_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3.0-video','seedance-2.0','seedance-2.0-fast','seedance-2.5','seedance-2.5-flash']` —— 多关键帧/参考素材；
+ * - `REFERENCE_VIDEO_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','wan3-video']` —— 参考视频/编辑/续写（首项是系统默认视频模型）；
+ * - `MULTI_FRAME_CAPABLE_MODELS = ['seedance-2.0-mini','happywan','MiniMax-H3','MiniMax-H3-Highspeed','minimax-h3','wan3-video','seedance-2.0','seedance-2.0-fast','seedance-2.5','seedance-2.5-flash']` —— 多关键帧/参考素材；
  * - `VIDEO_DURATION_UNSUPPORTED` 里的模型**不能**自定义时长（传了会被上游拒绝）；
  * - 能力卡只描述"我们实际接入并验证过"的模型，不写没验证过的猜测（`verified` 字段）；
  *   HappyWan 的能力来自阿里云官方 API 文档，当前网关目录里可探测到。
@@ -30,7 +30,11 @@ export interface CapabilityFlag {
 export interface ModelCapabilityCard {
   /** 模型 id（调用 `model` 参数时用它）。 */
   readonly id: string
-  /** 展示名。 */
+  /**
+   * 展示名。**恒等于服务商 `/models` 返回的 id**（2026-12-28 用户要求）：
+   * 界面不再给模型起「Wan 3.0 Video」「HappyWan」这类二次命名，避免用户对着
+   * 漂亮名字找不到该填哪个 id。改 id 时 name 必须一起改，有测试守这条。
+   */
   readonly name: string
   /** 厂商家族（用于归组展示）。 */
   readonly family: string
@@ -239,11 +243,11 @@ function seedanceVideoCards(): readonly ModelCapabilityCard[] {
       firstLastFrame: { supported: true },
       multiFrame: { supported: true },
       // 参考视频/续写的路由口径：自动/显式都看 `REFERENCE_VIDEO_CAPABLE_MODELS`
-      // （seedance-2.0-mini 系统默认首项，HappyWan / wan3.0-video 备选）。
+      // （seedance-2.0-mini 系统默认首项，HappyWan / wan3-video 备选）。
       // 其他 Seedance 2.x 仍未列入，待真机证据再动。
       referenceVideo: listedIn(REFERENCE_VIDEO_CAPABLE_MODELS, id)
         ? { supported: true, note: id === 'seedance-2.0-mini' ? '系统默认视频模型，支持参考视频（自动/显式均可用，待真机复验）' : '支持参考视频/续写' }
-        : { supported: false, note: '参考视频/续写请用 seedance-2.0-mini、HappyWan 或 wan3.0-video' },
+        : { supported: false, note: '参考视频/续写请用 seedance-2.0-mini、HappyWan 或 wan3-video' },
       audio: { supported: true },
       video: {
         textToVideo: { supported: true },
@@ -267,7 +271,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
   ...seedanceVideoCards(),
   {
     id: 'qwen-image-3.0',
-    name: 'Qwen Image 3.0',
+    name: 'qwen-image-3.0',
     family: 'qwen',
     kinds: ['image'],
     strength: '通用文生图/图生图，中文提示词友好，出图稳定',
@@ -301,7 +305,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
   },
   {
     id: 'minimax-image-01',
-    name: 'MiniMax Image 01',
+    name: 'minimax-image-01',
     family: 'minimax',
     kinds: ['image'],
     strength: '通用文生图/图生图；画面干净、构图稳，写实与产品图表现好',
@@ -367,7 +371,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
   },
   {
     id: 'minimax-h3',
-    name: 'MiniMax H3',
+    name: 'minimax-h3',
     family: 'minimax',
     kinds: ['video'],
     strength: '图生视频默认模型，支持首尾帧与多关键帧，动作自然',
@@ -384,7 +388,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
-      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
+      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3-video' },
       audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
       video: {
         textToVideo: { supported: true },
@@ -421,7 +425,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       imageToVideo: true,
       firstLastFrame: { supported: true },
       multiFrame: { supported: true, note: '按 position 传 0s/1s… 的关键帧序列' },
-      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3.0-video' },
+      referenceVideo: { supported: false, note: '参考视频/续写请用 HappyWan 或 wan3-video' },
       audio: { supported: true, note: '部分版本支持有声；以服务商能力为准' },
       video: {
         textToVideo: { supported: true },
@@ -440,8 +444,8 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     verified: true,
   },
   {
-    id: 'wan3.0-video',
-    name: 'Wan 3.0 Video',
+    id: 'wan3-video',
+    name: 'wan3-video',
     family: 'wan',
     kinds: ['video'],
     strength: 'All-in-One：既能参考图/多关键帧，也能参考视频做「编辑」与「续写」',
@@ -479,7 +483,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
   },
   {
     id: 'happywan',
-    name: 'HappyWan',
+    name: 'happywan',
     family: 'happywan',
     kinds: ['video'],
     strength: '全能视频：文生 / 首尾帧 / 参考图·视频·音频，支持视频编辑与延长；单次 30 秒（官方 45 秒），可输出对白、配乐与音效',
@@ -633,6 +637,9 @@ const PROVIDER_KIND_BY_ID: Readonly<Record<string, ProviderModelKind>> = {
   happywan: 'video',
   'happywan-prime': 'video',
   'image-01': 'image',
+  // 服务商目录（/v1/models）里的 `wan3` 是 Wan 3.0 图像模型：只归类到「图」框，
+  // 不编造能力卡与价格（能力矩阵未登记，选了也只按 id 调用）。
+  wan3: 'image',
 }
 
 const AUDIO_MODEL_PATTERN = /(?:^|[-_.])(?:audio|tts|speech|voice|asr|whisper|sensevoice|transcri(?:be|ption))(?=$|[-_.\d])/i
@@ -737,8 +744,9 @@ export function providerModelsFromIds(ids: readonly string[]): readonly Provider
     const key = compactModelId(id)
     if (key === '' || seen.has(key)) continue
     seen.add(key)
-    const known = CARD_BY_COMPACT_ID.get(key)
-    models.push({ id, name: known?.name ?? id, kind: providerModelKind(id) })
+    // 展示名只认服务商目录里的 id：能力卡里的 name 与 id 同值，但仍以目录原文为准，
+    // 避免上游改名（如 wan3-video → wan3-video）后界面显示旧名字。
+    models.push({ id, name: id, kind: providerModelKind(id) })
   }
   return models
 }
@@ -760,6 +768,9 @@ const MEDIA_MODEL_IDS = new Set([
   ...MODEL_CARDS.map(card => card.id.toLowerCase()),
   // MiniMax 官方原生图片模型名，和能力卡里的聚合器别名不同
   'image-01',
+  // 服务商目录里的 Wan 3.0 图像模型（无 `image` 字样，靠 id 规则认不出来）：
+  // 必须排除在文本模型下拉之外，否则会被当成可写剧本的文本模型。
+  'wan3',
 ])
 const MEDIA_MODEL_ID_PATTERN = /(?:^|[-_])(?:image|img|t2i|i2i|t2v|i2v|v2v|video)(?:[-_]|$)/i
 const MEDIA_ONLY_FAMILY_PATTERN = /(?:^|[-_])(?:seedream|seedance|hailuo)(?:[-_]|$)/i

@@ -1,5 +1,5 @@
 /**
- * 线上契约测试：wan3.0-video「分段复刻」——把长参考视频切成若干短段分别做视频编辑，
+ * 线上契约测试：wan3-video「分段复刻」——把长参考视频切成若干短段分别做视频编辑，
  * 每段独立提交、并行轮询，全部产出后由调用方拼接回原时长。
  *
  * 为什么分段：实测（2026-09-22）单次视频编辑任务对 15 秒参考片也只产出约 5 秒，
@@ -24,7 +24,7 @@ import type { HttpOpts } from '../src/providers/types.ts'
 const LIVE = process.env.DSH_IMAGE_VIDEO_LIVE === '1'
 const API_KEY = process.env.THREEVIDEO_MEDIA_API_KEY ?? ''
 const BASE = (process.env.DSH_IMAGE_VIDEO_LIVE_BASE ?? 'https://www.threevideo.com/v1').replace(/\/$/, '')
-const MODEL = process.env.DSH_IMAGE_VIDEO_LIVE_MODEL ?? 'wan3.0-video'
+const MODEL = process.env.DSH_IMAGE_VIDEO_LIVE_MODEL ?? 'wan3-video'
 const SEGMENTS = (process.env.DSH_IMAGE_VIDEO_LIVE_REF_SEGMENTS ?? '')
   .split(',').map((s) => s.trim()).filter((s) => s !== '')
 const REF_IMAGES = (process.env.DSH_IMAGE_VIDEO_LIVE_REF_IMAGES ?? '')
@@ -38,7 +38,7 @@ const POLL_INTERVAL_MS = 10_000
 
 const opts: HttpOpts = { apiKey: API_KEY, baseURL: BASE, timeoutMs: 120_000, retryTimes: 0 }
 
-describe.skipIf(!LIVE || API_KEY === '' || SEGMENTS.length === 0)('wan3.0-video 分段复刻线上契约', () => {
+describe.skipIf(!LIVE || API_KEY === '' || SEGMENTS.length === 0)('wan3-video 分段复刻线上契约', () => {
   it('并行提交所有分段并各自落盘', async () => {
     await mkdir(OUT_DIR, { recursive: true })
     const paths = await Promise.all(SEGMENTS.map(async (segment, i) => {

@@ -74,17 +74,17 @@ describe('模型能力卡', () => {
     const retired = ['wan2.7-t2v', 'wan2.2-t2v-plus']
     expect(modelCards('video').map(card => card.id)).not.toContain(retired[0])
     expect(modelCards('video').map(card => card.id)).not.toContain(retired[1])
-    expect(cardsForProviderCatalog({ ok: true, ids: ['wan3.0-video', ...retired, 'happywan'] }).map(card => card.id))
-      .toEqual(['wan3.0-video', 'happywan'])
-    expect(providerModelsFromIds(['wan3.0-video', ...retired, 'deepseek-flash']).map(model => model.id))
-      .toEqual(['wan3.0-video', 'deepseek-flash'])
+    expect(cardsForProviderCatalog({ ok: true, ids: ['wan3-video', ...retired, 'happywan'] }).map(card => card.id))
+      .toEqual(['wan3-video', 'happywan'])
+    expect(providerModelsFromIds(['wan3-video', ...retired, 'deepseek-flash']).map(model => model.id))
+      .toEqual(['wan3-video', 'deepseek-flash'])
     expect(isRetiredModel('Wan2.7-T2V')).toBe(true)
     expect(isRetiredModel('happywan')).toBe(false)
   })
 
   it('能力卡跟着服务商目录走：目录里有的才展示，未登记的新模型自动补最小卡', () => {
     expect(providerModelKind('qwen-image-3.0')).toBe('image')
-    expect(providerModelKind('wan3.0-video')).toBe('video')
+    expect(providerModelKind('wan3-video')).toBe('video')
     expect(providerModelKind('happywan')).toBe('video')
     expect(providerModelKind('MiniMax-H3-Highspeed')).toBe('video')
     expect(providerModelKind('deepseek-flash')).toBe('text')
@@ -124,18 +124,44 @@ describe('模型能力卡', () => {
 
     expect(providerModelsFromIds(['qwen-image-3.0', 'happywan', 'deepseek-flash', 'qwen-audio-3.1-tts-flash']))
       .toEqual([
-        { id: 'qwen-image-3.0', name: 'Qwen Image 3.0', kind: 'image' },
-        { id: 'happywan', name: 'HappyWan', kind: 'video' },
+        { id: 'qwen-image-3.0', name: 'qwen-image-3.0', kind: 'image' },
+        { id: 'happywan', name: 'happywan', kind: 'video' },
         { id: 'deepseek-flash', name: 'deepseek-flash', kind: 'text' },
         { id: 'qwen-audio-3.1-tts-flash', name: 'qwen-audio-3.1-tts-flash', kind: 'audio' },
       ])
+  })
+
+  // 2026-12-28 用户要求：模型展示名必须等于服务商 /models 返回的 id
+  // （`happywan` 不要写成「HappyWan」，`wan3-video` 不要写成「Wan 3.0 Video」）。
+  it('模型展示名恒等于服务商目录 id（能力卡不再二次命名）', () => {
+    for (const card of modelCards()) {
+      expect(card.name, `${card.id} 的 name 必须与 id 一致`).toBe(card.id)
+    }
+    // 目录原文优先：即使卡片 id 大小写不同，展示也用目录返回的写法
+    expect(providerModelsFromIds(['happywan', 'wan3-video', 'wan3'])).toEqual([
+      { id: 'happywan', name: 'happywan', kind: 'video' },
+      { id: 'wan3-video', name: 'wan3-video', kind: 'video' },
+      { id: 'wan3', name: 'wan3', kind: 'image' },
+    ])
+    // wan3 只有 id 证据：只归到「图」框，不冒充已登记能力卡，也不许混进文本模型下拉
+    expect(providerModelKind('wan3')).toBe('image')
+    expect(isTextModelEntry({ id: 'wan3' })).toBe(false)
+  })
+
+  it('wan3-video 用服务商目录 id 后能命中已登记能力卡（不是补的最小卡）', () => {
+    const cards = cardsForProviderCatalog({ ok: true, ids: ['wan3-video'] })
+    const card = cards.find(entry => entry.id === 'wan3-video')
+    expect(card?.unregistered).toBeUndefined()
+    expect(card?.name).toBe('wan3-video')
+    expect(card?.resolutions).toEqual(['480P', '720P', '1080P'])
+    expect(card?.features.referenceVideo.supported).toBe(true)
   })
 
   it('文本模型目录保留所有服务商的文本模型（含 threevideo 网关），只排除生图/生视频模型', async () => {
     const textIds = ['deepseek-chat', 'deepseek-v4-pro', 'DeepSeek-V4-Flash', 'qwen3.5']
     const mediaIds = [
       'image-01', 'minimax-image-01', 'qwen-image-3.0', 'minimax-h3', 'MiniMax-H3-Highspeed',
-      'wanx2.1-t2v-turbo', 'wan2.2-i2v-plus', 'wan3.0-video', 'wanx2.1-t2i-turbo', 'doubao-seedream-1-0',
+      'wanx2.1-t2v-turbo', 'wan2.2-i2v-plus', 'wan3-video', 'wanx2.1-t2i-turbo', 'doubao-seedream-1-0',
     ]
     for (const id of textIds) expect(isTextModelEntry({ id }), id).toBe(true)
     for (const id of mediaIds) expect(isTextModelEntry({ id }), id).toBe(false)
@@ -465,7 +491,7 @@ describe('端点装配', () => {
       probeModels: async () => ({
         attemptedAt: '2026-12-20T00:00:00.000Z',
         ok: true,
-        ids: ['wan3.0-video', 'wan2.7-t2v', 'wan2.2-t2v-plus', 'happywan'],
+        ids: ['wan3-video', 'wan2.7-t2v', 'wan2.2-t2v-plus', 'happywan'],
       }),
     })
     const result = await call('models/catalog', {}, new AbortController().signal, {} as never)
@@ -474,8 +500,8 @@ describe('端点装配', () => {
     const value = result.value as {
       live: { probe: { ids: readonly string[] }; models?: readonly { id: string }[] }
     }
-    expect(value.live.probe.ids).toEqual(['wan3.0-video', 'happywan'])
-    expect(value.live.models?.map(model => model.id)).toEqual(['wan3.0-video', 'happywan'])
+    expect(value.live.probe.ids).toEqual(['wan3-video', 'happywan'])
+    expect(value.live.models?.map(model => model.id)).toEqual(['wan3-video', 'happywan'])
   })
 
   it('models/catalog 带上生效默认模型：界面能显示「默认：xxx」而不是一片空白', async () => {
