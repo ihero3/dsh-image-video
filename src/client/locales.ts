@@ -900,8 +900,6 @@ export type WorkbenchLocaleKey =
   | 'quickGenShortcut'
   | 'quickSkillLabel'
   | 'quickSkillNone'
-  | 'quickSkillDefault'
-  | 'quickVideoSkillDefault'
   | 'promptSkillExpand'
   | 'promptSkillOptimize'
   | 'promptSkillVisualize'
@@ -2777,8 +2775,6 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: 'Skill',
   quickSkillNone: 'None (use prompt as is)',
-  quickSkillDefault: 'Default skill (Prompt expansion)',
-  quickVideoSkillDefault: 'Default skill (Video prompt assist)',
   promptSkillExpand: 'Prompt expansion',
   promptSkillOptimize: 'Prompt optimization',
   promptSkillVisualize: 'Visual description',
@@ -4644,8 +4640,6 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: '技能选择',
   quickSkillNone: '不使用（直接生成）',
-  quickSkillDefault: '默认技能（提示词扩写）',
-  quickVideoSkillDefault: '默认技能（视频提示词助手）',
   promptSkillExpand: '提示词扩写',
   promptSkillOptimize: '提示词优化',
   promptSkillVisualize: '画面化描述',

@@ -5,12 +5,11 @@
  * `prompt-visualize`），在插件 `apply(ctx)` 里分别注册到 DSH 的 `ctx.skills`，
  * 让用户可以通过 `/skill-name` 调用、模型可以通过 `skill` 工具加载。
  * 同时提供 {@link PromptSkillService}：所有生图路径（对话工具、快速创作、工作流
- * 生图节点等）都通过它解析“这一次该用哪一个 skill”——显式选中的 skill 优先且
- * 只加载该 skill，不叠加默认；没选时默认兜底 `prompt-expand`。
+ * 生图节点等）都通过它解析“这一次该用哪一个 skill”——**用户选了才加载该 skill；
+ * 没选就完全不加载技能**（没有默认 skill、不偷偷做提示词优化）。
  *
  * 降级原则：
- * - `ctx.get('skills')` 为空或注册失败：静默跳过，不影响原有生图能力；
- * - 默认 `prompt-expand` 的文本改写失败（没有文本模型 / 模型报错）：静默退回原文；
+ * - `ctx.get('skills')` 为空或注册失败：没选技能时静默跳过，不影响原有生图能力；
  * - 用户显式选择的 skill 无法加载或改写失败：响亮报错，避免悄悄当成已生效。
  *
  * @module dsh-image-video/prompt-skills
@@ -26,10 +25,16 @@ import { rewritePromptWithSkill } from './workbench/prompt-rewrite.ts'
 /** 注册到 `ctx.skills` 时使用的 provider 名。 */
 export const PROMPT_SKILL_PROVIDER = 'dsh-image-video'
 
-/** 图片没有显式选择 skill 时默认加载的兜底 skill。 */
+/**
+ * @deprecated 2026-12-28 起不再有默认提示词技能。保留此常量仅为兼容旧导入；
+ * 工具在未显式传 promptSkill 时不会加载它，也不会做提示词技能改写。
+ */
 export const DEFAULT_PROMPT_SKILL = 'prompt-expand'
 
-/** 视频没有显式选择 skill 时默认加载的兜底 skill。 */
+/**
+ * @deprecated 2026-12-28 起不再有默认视频提示词技能。保留此常量仅为兼容旧导入；
+ * 工具在未显式传 promptSkill 时不会加载它。
+ */
 export const DEFAULT_VIDEO_PROMPT_SKILL = 'video-prompt-assist'
 
 /** 四个内置提示词辅助 skill（各自独立，不合并、不叠加）。 */
@@ -39,10 +44,10 @@ export const BUNDLED_PROMPT_SKILLS = ['prompt-expand', 'prompt-optimize', 'promp
 export type BundledPromptSkillName = (typeof BUNDLED_PROMPT_SKILLS)[number]
 
 const BUNDLED_DESCRIPTIONS: Readonly<Record<BundledPromptSkillName, string>> = {
-  'prompt-expand': '中文优先的提示词扩写：把粗糙想法或草稿扩写成可直接用于生图的提示词，并按需控制复杂度（默认提示词辅助 skill）。',
+  'prompt-expand': '中文优先的提示词扩写：把粗糙想法或草稿扩写成可直接用于生图的提示词，并按需控制复杂度。',
   'prompt-optimize': '提示词优化：按主体、环境、光线、构图四个维度补全已有生图提示词。',
   'prompt-visualize': '抽象情绪转视觉描述：把情绪或抽象概念翻译成具体可拍的画面与生图提示词。',
-  'video-prompt-assist': '视频提示词辅助：结合首帧/尾帧、参考视频与高级生成参数生成可直接使用的视频提示词（默认视频提示词 skill）。',
+  'video-prompt-assist': '视频提示词辅助：结合首帧/尾帧、参考视频与高级生成参数生成可直接使用的视频提示词。',
 }
 
 /** 每个内置 skill 服务的媒体类型。 */
@@ -112,8 +117,6 @@ export interface PromptSkillSummary {
   readonly description: string
   /** 该 skill 服务的媒体类型（图片或视频）。 */
   readonly mediaMode: RewriteMediaMode
-  /** 是否是所属媒体类型在无显式选择时的默认兜底 skill。 */
-  readonly default: boolean
 }
 
 /** 解析/加载后的单个提示词辅助 skill。 */
@@ -139,7 +142,7 @@ export interface PromptSkillApplyResult {
 export interface PromptSkillPipeline {
   /** 列出内置提示词辅助 skill（供界面选择器读取）。 */
   list(): readonly PromptSkillSummary[]
-  /** 解析本次要用的单个 skill：显式优先，否则按媒体类型默认；不叠加多个。 */
+  /** 解析本次要用的单个 skill：只认显式选择，没选则返回 undefined；不叠加多个。 */
   resolve(input?: { readonly skill?: string; readonly mediaMode?: RewriteMediaMode; readonly signal?: AbortSignal; readonly cwd?: string }): Promise<ResolvedPromptSkill | undefined>
   /** 按解析出的 skill 改写提示词。 */
   apply(input: {
@@ -268,16 +271,12 @@ export class PromptSkillService implements PromptSkillPipeline {
       try {
         const loaded = loadBundledPromptSkill(name)
         const mediaMode = BUNDLED_MEDIA_MODES[name]
-        return { name, description: loaded.description, mediaMode, default: name === this.defaultSkillName(mediaMode) }
+        return { name, description: loaded.description, mediaMode }
       } catch {
         const mediaMode = BUNDLED_MEDIA_MODES[name]
-        return { name, description: BUNDLED_DESCRIPTIONS[name], mediaMode, default: name === this.defaultSkillName(mediaMode) }
+        return { name, description: BUNDLED_DESCRIPTIONS[name], mediaMode }
       }
     })
-  }
-
-  private defaultSkillName(mediaMode: RewriteMediaMode): string {
-    return mediaMode === 'video' ? DEFAULT_VIDEO_PROMPT_SKILL : DEFAULT_PROMPT_SKILL
   }
 
   async resolve(input: {
@@ -309,7 +308,7 @@ export class PromptSkillService implements PromptSkillPipeline {
       }
     }
     if (requested !== '') {
-      // 显式选择：只加载这一个 skill，绝不回落到默认 skill
+      // 显式选择：只加载这一个 skill；不选就没有技能
       const direct = await fromSkills(requested)
       if (direct !== undefined) return direct
       if (this.options.library !== undefined) {
@@ -329,8 +328,8 @@ export class PromptSkillService implements PromptSkillPipeline {
       }
       return undefined
     }
-    // 没有显式选择：默认加载对应媒体类型的兜底 skill
-    return await fromSkills(this.defaultSkillName(input.mediaMode ?? 'image'))
+    // 没有显式选择：不加载任何 skill。
+    return undefined
   }
 
   async apply(input: {
@@ -347,56 +346,46 @@ export class PromptSkillService implements PromptSkillPipeline {
   }): Promise<PromptSkillApplyResult> {
     const raw = input.prompt
     if (raw.trim() === '') return { prompt: raw, applied: false }
+    const requested = input.skill?.trim() ?? ''
+    // 没选技能：不调用文本模型，原样交给生成工具（界面的「不选择技能」= 真的不做技能优化）。
+    if (requested === '') return { prompt: raw, applied: false }
     const mediaMode = input.mediaMode ?? 'image'
     if (mediaMode === 'video') return await this.applyVideo(raw, input)
-    const requested = input.skill?.trim() ?? ''
     const skills = skillsServiceOf(this.ctx)
-    if (skills === undefined) {
-      // `ctx.get('skills')` 为空（或注册失败）：静默跳过，不影响原有生图
-      // 只有显式选了工作台技能库（含云端）里的技能时才继续尝试
-      if (requested === '' || this.options.library === undefined) return { prompt: raw, applied: false }
-    }
+    if (skills === undefined && this.options.library === undefined) return { prompt: raw, applied: false }
     const resolved = await this.resolve({
       mediaMode: 'image',
-      ...(requested === '' ? {} : { skill: requested }),
+      skill: requested,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     })
     if (resolved === undefined) {
-      // 默认 skill 注册失败/缺失 → 静默跳过；显式选择的内置 skill 缺失也按降级处理；
-      // 显式选择的其它 skill 不可用时报错，避免悄悄当成已生效。
-      if (requested === '' || skills === undefined || isBundledPromptSkill(requested)) return { prompt: raw, applied: false }
+      // 显式选择的内置 skill 缺失按降级处理；其它 skill 不可用时报错，避免悄悄当成已生效。
+      if (skills === undefined || isBundledPromptSkill(requested)) return { prompt: raw, applied: false }
       throw new Error(`提示词技能不可用：${requested}`)
     }
     const llm = input.llm ?? this.llm()
     if (llm === undefined) {
-      if (requested === '') return { prompt: raw, applied: false }
       throw new Error('当前宿主未提供文本模型服务，无法按提示词技能改写')
     }
-    try {
-      const rewritten = await rewritePromptWithSkill({
-        llm,
-        prompt: raw,
-        skillPrompt: resolved.content,
-        mediaMode: 'image',
-        skillName: resolved.name,
-        ...(input.parameters === undefined ? {} : { parameters: input.parameters }),
-        ...(input.provider !== undefined && input.provider !== '' && input.model !== undefined && input.model !== ''
-          ? { choice: { provider: input.provider, model: input.model } }
-          : {}),
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
-      })
-      return { prompt: rewritten, applied: true, skill: resolved }
-    } catch (error) {
-      if (requested !== '') throw error
-      // 默认 prompt-expand 的改写失败（模型网络/空返回等）静默退回原文，不阻断生图
-      return { prompt: raw, applied: false }
-    }
+    const rewritten = await rewritePromptWithSkill({
+      llm,
+      prompt: raw,
+      skillPrompt: resolved.content,
+      mediaMode: 'image',
+      skillName: resolved.name,
+      ...(input.parameters === undefined ? {} : { parameters: input.parameters }),
+      ...(input.provider !== undefined && input.provider !== '' && input.model !== undefined && input.model !== ''
+        ? { choice: { provider: input.provider, model: input.model } }
+        : {}),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    })
+    return { prompt: rewritten, applied: true, skill: resolved }
   }
 
   /**
-   * 视频路径：默认 `video-prompt-assist`；即使 skill 服务缺失或注册失败，
-   * 也仍用内置基础规则把原始参数交给 AI 生成提示词，并在末尾追加 Generation Settings。
+   * 视频路径：只有显式选了 skill 才调用；skill 服务缺失时只对「显式选择」的
+   * 技能做降级/报错，不替用户默认挑技能。调用方负责在无技能时追加 Generation Settings。
    */
   private async applyVideo(
     raw: string,
@@ -414,10 +403,7 @@ export class PromptSkillService implements PromptSkillPipeline {
       // 技能服务正常、但显式选中的其它技能不存在：响亮报错
       throw new Error(`提示词技能不可用：${requested}`)
     }
-    // 默认视频 skill 缺失/注册失败，或 ctx.get('skills') 为空：跳过 skill 加载，
-    // 用内置基础规则直接根据原始提示词与生成参数生成最终提示词。
-    const fallbackSkillName = requested === '' ? DEFAULT_VIDEO_PROMPT_SKILL : requested
-    const skillName = resolved?.name ?? fallbackSkillName
+    const skillName = resolved?.name ?? requested
     const skillPrompt = resolved?.content ?? VIDEO_PROMPT_FALLBACK_RULES
     const llm = input.llm ?? this.llm()
     let generated: string | undefined
@@ -436,10 +422,10 @@ export class PromptSkillService implements PromptSkillPipeline {
           ...(input.signal === undefined ? {} : { signal: input.signal }),
         })
       } catch (error) {
-        if (resolved !== undefined && requested !== '') throw error
-        // 默认 skill / 降级路径：模型失败时保留原文，仍追加 Generation Settings
+        if (resolved !== undefined) throw error
+        // 仅内置 skill 缺失的降级路径：模型失败时保留原文，仍追加 Generation Settings
       }
-    } else if (resolved !== undefined && requested !== '') {
+    } else if (resolved !== undefined) {
       throw new Error('当前宿主未提供文本模型服务，无法按提示词技能改写')
     }
     const body = generated !== undefined && generated.trim() !== '' ? generated.trim() : raw.trim()
@@ -490,7 +476,8 @@ const SLASH_SKILL_GESTURE = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u
  * - 用户输入 `/skill-name` 时，DSH 注入的 source=`skill-invocation` 消息；
  * - 模型用 `skill` 工具加载后，工具结果里的 `<skill_content name="...">`。
  *
- * 返回最近一次显式 skill 名称；没有时返回 undefined。调用方据此决定不叠加默认 skill。
+ * 返回最近一次显式 skill 名称；没有时返回 undefined。当前已无默认 skill，保留它用于
+ * 兼容会话里已显式加载技能的场景（调用方可据此决定不再重复加载同一个技能）。
  * @param exec - 工具执行上下文（可带 agent/session）。
  * @returns 显式选择过的 skill 名称，或 undefined。
  */

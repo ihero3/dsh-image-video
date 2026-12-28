@@ -336,15 +336,24 @@ describe('提取提示词标签页', () => {
     expect(screen.getByText(/2\/8/)).toBeTruthy()
   })
 
-  it('默认选中推荐的视频逆向技能，并把 skillId 随提取送进宿主', async () => {
-    const defaultSkill: SkillRecord = {
+  it('默认不选推荐技能；用户选择后才把 skillId 随提取送进宿主', async () => {
+    const recommended: SkillRecord = {
       schemaVersion: 1, id: 'builtin-reverse-storyboard', kind: 'reverse',
       name: '视频分镜剧本逆向', description: '推荐', prompt: '输出分镜 JSON',
       builtin: true, enabled: true, createdAt: STAMP, updatedAt: STAMP,
     }
-    const { host, view } = renderStudio([defaultSkill])
+    const { host, view } = renderStudio([recommended])
     await openStudio(view)
 
+    // 技能选择默认留空：不再自动把推荐技能塞进文本区
+    await waitFor(() => {
+      expect((view.container.querySelector('[data-studio-rules="true"]') as HTMLTextAreaElement).value)
+        .toBe('')
+    })
+    // 用户显式选择后才落成技能标记并随提取送进宿主
+    fireEvent.change(view.container.querySelector('[data-studio-skill="true"]') as HTMLSelectElement, {
+      target: { value: 'builtin-reverse-storyboard' },
+    })
     await waitFor(() => {
       expect((view.container.querySelector('[data-studio-rules="true"]') as HTMLTextAreaElement).value)
         .toBe('【@视频分镜剧本逆向】')

@@ -553,7 +553,7 @@ export class WorkflowRunner {
         prompt,
         size: typeof node.params.ratio === 'string' ? node.params.ratio : '3:4',
         ...model === '' ? {} : { model },
-        // 提示词辅助 skill：留空时由 generate_image 默认加载 prompt-expand
+        // 提示词辅助 skill：留空就不加载技能（不默认套 prompt-expand）
         ...promptSkill === '' ? {} : { promptSkill },
         ...firstFrame === undefined ? {} : { image: firstFrame },
       }
@@ -613,6 +613,7 @@ export class WorkflowRunner {
       ...model === '' ? {} : { model },
       // 留空就不发：分辨率这类取值各模型不同，交给宿主/模型默认（现场踩过 400）
       ...resolution === '' ? {} : { resolution },
+      // 留空 = 不加载技能；显式选择才把 promptSkill 交给工具
       ...promptSkill === '' ? {} : { promptSkill },
       ...firstFrame === undefined ? {} : { image: firstFrame },
       ...reference === '' ? {} : { media: [{ video: reference }] },

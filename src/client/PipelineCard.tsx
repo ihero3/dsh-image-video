@@ -127,10 +127,9 @@ export function PipelineCard(props: PipelineCardProps) {
         const rows = await api.listSkills('production', true)
         if (stale) return
         setSkills(rows)
-        // 默认不选制作技能：宿主会按环节自动注入拆分好的 stage 技能（规划师/调度师等）。
-        // 用户在这里选的技能是「额外叠加」，选了就以用户为准，宿主不再自动注入。
+        // 默认不选制作技能；不选就完全不用技能，宿主也不再自动注入任何 stage 技能。
       } catch {
-        // 技能库拿不到时剧本照常生成，宿主仍会按环节注入内置 stage 技能
+        // 技能库拿不到时剧本照常生成；没有选择就不使用技能
       }
     })()
     return () => { stale = true }

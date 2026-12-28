@@ -259,4 +259,25 @@ describe('episodes/generate · 多技能叠加', () => {
     expect(result.ok).toBe(false)
     expect(result.error?.message).toContain('技能叠加最多 3 条')
   })
+
+  it('没选技能时不自动注入内置分集/分镜 stage 技能', async () => {
+    const fake = fakeLlm()
+    const { ok, call, projectId } = await setup(fake.llm)
+    await ok('episodes/generate', {
+      projectId,
+      script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+      episodes: 1, segments: 1, shots: 1,
+    })
+    const episodePrompt = [...fake.prompts, ...fake.systems].join('\n')
+    expect(episodePrompt).not.toContain('分集规划师')
+    expect(episodePrompt).not.toContain('分镜调度师')
+
+    await call('storyboard/plan', {
+      projectId, script: '林夏在天台撑伞。',
+      provider: 'deepseek', model: 'deepseek-chat',
+    })
+    const planPrompt = [...fake.prompts, ...fake.systems].join('\n')
+    expect(planPrompt).not.toContain('分镜调度师')
+  })
 })

@@ -947,7 +947,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
           ...requested === undefined ? {} : { episodes: Math.round(requested) },
           provider: model.provider,
           model: model.model,
-          ...defaults.skillId === undefined ? {} : { skillIds: [defaults.skillId] },
+          ...defaults.skillId === undefined || defaults.skillId === '' ? {} : { skillIds: [defaults.skillId] },
         })
         const created: EpisodeRecord[] = []
         for (const row of result.episodes) {

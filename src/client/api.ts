@@ -1103,7 +1103,6 @@ export interface PromptSkillOption {
   readonly description: string
   /** 该 skill 服务的媒体类型（图片 / 视频）。 */
   readonly mediaMode: 'image' | 'video'
-  readonly default: boolean
 }
 
 export interface WorkbenchApi {
@@ -1457,7 +1456,7 @@ export interface WorkbenchApi {
     readonly aspectRatio?: string
     readonly resolution?: string
     readonly wait?: boolean
-    /** 提示词辅助 skill：显式选择优先，缺省由宿主默认加载 prompt-expand。 */
+    /** 提示词辅助 skill：只认显式选择；缺省表示不加载任何技能。 */
     readonly promptSkill?: string
     /** 显式续写（`B-4`）：紧接参考视频往后拍；缺参考视频时宿主响亮报错。 */
     readonly continuation?: boolean

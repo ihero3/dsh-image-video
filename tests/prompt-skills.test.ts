@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  BUNDLED_PROMPT_SKILLS, DEFAULT_PROMPT_SKILL, DEFAULT_VIDEO_PROMPT_SKILL, PromptSkillService, detectExplicitSkillInSession, registerPromptSkills,
+  BUNDLED_PROMPT_SKILLS, PromptSkillService, detectExplicitSkillInSession, registerPromptSkills,
 } from '../src/prompt-skills.ts'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
 
@@ -156,29 +156,27 @@ describe('PromptSkillService', () => {
     'cloud-skill': { content: 'CLOUD_RULE', description: 'cloud' },
   }
 
-  it('lists the four bundled skills with their media mode and default per mode', () => {
+  it('lists the four bundled skills with their media mode and no default', () => {
     const skills = skillsService(defs)
     const { ctx } = contextWith({ skills: skills.service })
     const service = new PromptSkillService(ctx)
     expect(service.list().map(item => item.name)).toEqual([...BUNDLED_PROMPT_SKILLS])
-    expect(service.list().filter(item => item.default).map(item => item.name)).toEqual([
-      DEFAULT_PROMPT_SKILL, DEFAULT_VIDEO_PROMPT_SKILL,
-    ])
+    expect(service.list().every(item => !('default' in item))).toBe(true)
     expect(service.list().find(item => item.name === 'video-prompt-assist')?.mediaMode).toBe('video')
     expect(service.list().find(item => item.name === 'prompt-expand')?.mediaMode).toBe('image')
     expect(new PromptSkillService(contextWith({}).ctx).list()).toEqual([])
   })
 
-  it('loads only the explicitly selected skill, otherwise defaults to prompt-expand', async () => {
+  it('loads only the explicitly selected skill; with no selection it returns undefined', async () => {
     const skills = skillsService(defs)
     const { ctx } = contextWith({ skills: skills.service })
     const service = new PromptSkillService(ctx)
-    expect((await service.resolve())?.content).toBe('EXPAND_RULE')
-    expect((await service.resolve({ mediaMode: 'video' }))?.content).toBe('VIDEO_RULE')
+    expect(await service.resolve()).toBeUndefined()
+    expect(await service.resolve({ mediaMode: 'video' })).toBeUndefined()
     expect((await service.resolve({ skill: 'prompt-optimize' }))?.content).toBe('OPTIMIZE_RULE')
     // 云端/其它 provider 注册的 skill 也按名解析
     expect((await service.resolve({ skill: 'cloud-skill' }))?.content).toBe('CLOUD_RULE')
-    // 显式选了不存在的 skill 时不回落默认
+    // 显式选了不存在的 skill 时也不回落默认
     const unknown = await service.resolve({ skill: 'missing-skill' })
     expect(unknown).toBeUndefined()
   })
@@ -196,25 +194,24 @@ describe('PromptSkillService', () => {
     expect(systems[0]).not.toContain('EXPAND_RULE')
   })
 
-  it('uses prompt-expand by default when no skill is selected', async () => {
+  it('does not apply any skill when none is selected', async () => {
     const skills = skillsService(defs)
     const { llm, systems } = fakeLlm('扩写后的提示词')
     const { ctx } = contextWith({ skills: skills.service, llm })
     const service = new PromptSkillService(ctx)
     const result = await service.apply({ prompt: '一只猫' })
-    expect(result.applied).toBe(true)
-    expect(result.skill?.name).toBe('prompt-expand')
-    expect(systems[0]).toContain('EXPAND_RULE')
-    expect(systems[0]).not.toContain('OPTIMIZE_RULE')
+    expect(result).toEqual({ prompt: '一只猫', applied: false })
+    expect(systems).toEqual([])
   })
 
-  it('uses video-prompt-assist by default and passes material/settings context to the text model', async () => {
+  it('uses the explicitly selected video skill and passes material/settings context to the text model', async () => {
     const skills = skillsService(defs)
     const { llm, systems } = fakeLlm('视频提示词正文')
     const { ctx } = contextWith({ skills: skills.service, llm })
     const service = new PromptSkillService(ctx)
     const result = await service.apply({
       prompt: '接着拍',
+      skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: {
         provider: 'threevideo', model: 'wan3.0-video', aspectRatio: '16:9', duration: 5, resolution: '720P',
@@ -239,11 +236,12 @@ describe('PromptSkillService', () => {
     )
   })
 
-  it('still calls AI with parameters when the skills service is missing (video degradation)', async () => {
+  it('explicit video skill still calls AI with parameters when the skills service is missing', async () => {
     const { llm, systems } = fakeLlm('降级生成的视频提示词')
     const service = new PromptSkillService(contextWith({ llm }).ctx)
     const result = await service.apply({
       prompt: '海面日落',
+      skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: {
         provider: 'threevideo', model: 'minimax-h3', aspectRatio: '9:16', duration: 4, resolution: '1080P',
@@ -283,7 +281,7 @@ describe('PromptSkillService', () => {
     expect(systems[0]).toContain('参考图：2 张')
   })
 
-  it('silently degrades when the skills service is missing or the default rewrite fails', async () => {
+  it('returns raw prompt without AI when no skill is selected; explicit skill failure is loud', async () => {
     const { llm, listProviders } = fakeLlm()
     const missing = new PromptSkillService(contextWith({ llm }).ctx)
     expect(await missing.apply({ prompt: '一只猫' })).toEqual({ prompt: '一只猫', applied: false })
@@ -292,7 +290,7 @@ describe('PromptSkillService', () => {
     const skills = skillsService(defs)
     const failing = fakeLlm('ignored', { fail: true })
     const broken = new PromptSkillService(contextWith({ skills: skills.service, llm: failing.llm }).ctx)
-    expect(await broken.apply({ prompt: '一只猫' })).toEqual({ prompt: '一只猫', applied: false })
+    await expect(broken.apply({ prompt: '一只猫', skill: 'prompt-optimize' })).rejects.toThrow('llm offline')
   })
 
   it('resolves cloud/workbench skills from the shared skill library', async () => {
@@ -319,10 +317,9 @@ describe('prompt-skills/list endpoint', () => {
     const result = await handler('prompt-skills/list', {}, new AbortController().signal, {} as never)
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect((result.value as { skills: Array<{ name: string; default: boolean }> }).skills.map(item => item.name))
-        .toEqual([...BUNDLED_PROMPT_SKILLS])
-      expect((result.value as { skills: Array<{ name: string; default: boolean }> }).skills.filter(item => item.default).map(item => item.name))
-        .toEqual([DEFAULT_PROMPT_SKILL, DEFAULT_VIDEO_PROMPT_SKILL])
+      const skills = (result.value as { skills: Array<{ name: string; default?: boolean }> }).skills
+      expect(skills.map(item => item.name)).toEqual([...BUNDLED_PROMPT_SKILLS])
+      expect(skills.every(item => item.default === undefined)).toBe(true)
     }
     const fallback = createWorkbenchHandler({
       provider: 'threevideo', outputsDir: '/tmp/outputs',

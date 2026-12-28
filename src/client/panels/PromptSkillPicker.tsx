@@ -1,7 +1,7 @@
 /**
- * 提示词辅助 skill 选择器：未选择时使用对应媒体类型的默认 skill
- * （图片 prompt-expand，视频 video-prompt-assist），可选内置 prompt skill
- * （来自 DSH skills 服务）或工作台技能库里的 production/云端 skill。
+ * 提示词辅助 skill 选择器：**不选就不使用技能**（空值允许）。
+ * 可选内置 prompt skill（来自 DSH skills 服务）或工作台技能库里的 production/云端 skill；
+ * 只有用户显式选中时才把 skill 传给生成工具。
  */
 import { useEffect, useState } from 'react'
 import type { PromptSkillOption, WorkbenchApi } from '../api.ts'
@@ -11,7 +11,7 @@ import { promptSkillLabel, type WorkbenchLocaleKey } from '../locales.ts'
 interface PromptSkillPickerProps {
   readonly api: WorkbenchApi
   readonly t: (key: WorkbenchLocaleKey) => string
-  /** 当前选的 skill 名/id；`''` = 该媒体类型的默认 skill。 */
+  /** 当前选的 skill 名/id；`''` = 不使用技能。 */
   readonly value: string
   readonly onChange: (skill: string) => void
   readonly disabled?: boolean
@@ -68,7 +68,7 @@ export function PromptSkillPicker({ api, t, value, onChange, disabled = false, m
       disabled={disabled}
       onChange={event => onChange(event.target.value)}
     >
-      <option value="">{t(mediaMode === 'video' ? 'quickVideoSkillDefault' : 'quickSkillDefault')}</option>
+      <option value="">{t('quickSkillNone')}</option>
       {promptSkills.map(skill => (
         <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
           {promptSkillLabel(skill.name, t)}

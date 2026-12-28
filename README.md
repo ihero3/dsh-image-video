@@ -10,12 +10,12 @@
 
 插件内置四个相互独立的提示词辅助 skill，均注册到 DSH skills 服务（provider=`dsh-image-video`，source=`bundled`，用户与模型均可调用）：
 
-- `prompt-expand`（生图默认）：中文优先的粗稿扩写，按需控制复杂度；
+- `prompt-expand`（生图可选）：中文优先的粗稿扩写，按需控制复杂度；
 - `prompt-optimize`：主体 / 环境 / 光线 / 构图四维优化；
 - `prompt-visualize`：抽象情绪与概念转具体视觉描述；
-- `video-prompt-assist`（视频默认）：结合首帧/尾帧、参考视频（续写或复刻）与高级生成参数生成视频提示词，要求用自然语言描述素材角色（禁止 `@图片1` / `@视频1` 编号语法）。
+- `video-prompt-assist`（视频可选）：结合首帧/尾帧、参考视频（续写或复刻）与高级生成参数生成视频提示词，要求用自然语言描述素材角色（禁止 `@图片1` / `@视频1` 编号语法）。
 
-所有生图/生视频统一经过 `generate_image` / `generate_video` → `PromptSkillService` 管道：显式选择（`/skill` 命令、模型加载、`promptSkill` 参数或快速创作/工作流下拉）时只加载该 skill，不叠加默认；未选择时生图默认 `prompt-expand`、生视频默认 `video-prompt-assist`。视频提示词还会收到首帧/尾帧/参考视频关系、参考图张数、宽高比、时长、分辨率和模型等参数，并在末尾由宿主追加 `Generation Settings` 段；`ctx.get('skills')` 不可用或注册失败时，生图按原链路静默降级，生视频仍用原始参数直接让 AI 生成提示词。快速创作与工作流生图/生视频节点都支持选择内置 skill 或云端/工作台技能库中的技能。
+所有生图/生视频统一经过 `generate_image` / `generate_video` → `PromptSkillService` 管道：**只有用户显式选择**（`/skill` 命令、模型加载、`promptSkill` 参数或快速创作/工作流下拉）时才加载该 skill；**没选就不加载任何技能、不做提示词优化**，原提示词直接进入生成（视频仍由宿主追加 `Generation Settings` 参数段）。不再有默认 `prompt-expand` / `video-prompt-assist`，界面的技能下拉空项显示「不使用（直接生成）」。`ctx.get('skills')` 不可用或注册失败时，没选技能按原链路静默跳过；显式选择的内置 skill 缺失按降级处理，显式选择的其它不可用 skill 响亮报错。快速创作与工作流生图/生视频节点都支持选择内置 skill 或云端/工作台技能库中的技能。
 
 视频快速创作额外支持多张「参考图」（可用于替换参考视频中的人物、锁定身份或风格），与首帧/尾帧/参考视频独立、同样支持多选、拖拽排序和删除。全插件参考图统一从 1 开始标号（`参考图1`、`参考图2`……），编号方法收口在 `src/workbench/reference-images.ts`；界面徽标与提示词上下文共用同一口径。
 

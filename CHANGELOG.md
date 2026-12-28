@@ -1,3 +1,13 @@
+## 技能选择：全部去掉默认技能，未选即不加载（2026-12-28）
+
+- 用户要求原话：「所有选择skill技能的地方，所有选择技能的地方都不要默认技能skill，用户选就一起带给大模型作为属性上传，如果没选择就允许空……万一默认技能不是很符合，或者用户压根就不希望调用技能优化呢？所以选择，就是让用户选择，不用默认给一个技能」。
+- 快速创作：生图/生视频技能下拉的空项改为「不使用（直接生成）」（已有 `quickSkillNone`），删除 `quickSkillDefault` / `quickVideoSkillDefault` 两份「默认技能」文案；空值继续不传 `promptSkill`。WorkflowCanvas 的 `PromptSkillPicker` 空项同文案。
+- 提示词技能服务：删掉 `prompt-expand` / `video-prompt-assist` 默认兜底；没选 skill 时 `resolve()` 返回 undefined，`apply()` 原样返回提示词且不调文本模型；工具只在显式传 `promptSkill` 时才调用 `apply`（视频仍由宿主追加 Generation Settings 参数段）。`PromptSkillSummary` / `PromptSkillOption` 去掉 `default` 字段，`prompt-skills/list` 不再返回 `default`；`DEFAULT_PROMPT_SKILL` / `DEFAULT_VIDEO_PROMPT_SKILL` 保留为 `@deprecated` 兼容导出，不再参与行为。
+- 其他默认选择：移除 Workbench 自动选中 `builtin-production-short-drama` 的 effect（生成剧本/分段的制作技能默认空）；移除 PromptStudioPanel 自动注入 `DEFAULT_REVERSE_SKILL_ID` 的 effect（逆向技能默认空，选了才随提取送 `skillIds`）。EpisodeWorkspace 生成分集表时不再把空的 `defaults.skillId` 发成 `skillIds: ['']`。
+- 隐藏默认 skill 也清掉：删除 `stageSkillId` / `resolveSkillForStage`；`episodes/generate` 不再自动注入 `builtin-stage-plan/storyboard`；实体提取、`storyboard/plan`、`storyboard/replan` 不再回退 `builtin-stage-*`。四个 stage 技能仍在技能库里，但只是可选手动条目，不再被任何流程自动套用；相关描述改为「需要时手动选用」。
+- 同步：工具描述 / README 改为「不传 promptSkill = 不加载技能」，PromptSkillPicker、直接选择器与 Workbench 注释同步；统一口径为：显式 `promptSkill` / `skillId` / `skillIds` 是唯一技能来源。
+- 验证：`pnpm run typecheck` 0 错；定向 `prompt-skills`（15）、`tools-generate-image`（16）、`tools-generate-video`（28）、`host-skill-stack`（9）、`client-quick-skill`（5）、`client-prompt-library`（14）、`client-pipeline-card`（24）、`stage-skills`（1）、`client-skills`（5）、`host-media-generate`（14）等全绿；全量 `npx vitest run --maxWorkers=2 --retry=0`：**354 文件通过 / 7 跳过（361），2753 通过 / 14 跳过（2767），0 失败**；`pnpm run build` 通过，`pnpm run check:bundle` 通过（入口 raw 42,741 / gzip 13,582；总产物 raw 2,516,473 / gzip 582,429）。`check:emphasis` 因本机缺 playwright 未跑；付费真机未跑、Windows 未实机；`docs/` 仍不在仓库，技能默认口径记录在 README 与 CHANGELOG。
+
 ## 后台任务：所有工作台长任务改宿主执行，切页/刷新不中断、状态能接回（2026-12-26）
 
 - 用户要求原话：「以后这些都要后台执行，前台切换页面不能影响后台执行，不能随意中断……多线程任务执行，所有的任务执行地方你都要检测一下，都要按照这个规则重构」。

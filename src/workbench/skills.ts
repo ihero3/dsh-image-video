@@ -131,10 +131,10 @@ const BUILTIN_DIRECTOR: readonly BuiltinSkill[] = [
 ]
 
 /**
- * 推荐给逆向提取默认使用的技能。
+ * 推荐给逆向提取的可选技能（界面不默认选中）。
  *
- * 视频是多帧输入，分镜剧本逆向同时产出人物、场景、走位与逐镜提示词，
- * 最适合作为「拿到一段视频先跑哪个」的默认答案；用户仍可在文本区删掉标记改选其它技能。
+ * 视频是多帧输入，分镜剧本逆向同时产出人物、场景、走位与逐镜提示词；
+ * 这里只作为推荐 id 常量，用户不选就不加载任何逆向技能。
  */
 export const DEFAULT_REVERSE_SKILL_ID = 'builtin-reverse-storyboard'
 
@@ -251,7 +251,7 @@ const BUILTIN_STAGE: readonly BuiltinSkill[] = [
     id: 'builtin-stage-plan',
     kind: 'stage',
     name: '分集规划师',
-    description: '分集钩子、冲突、爽点与重点认领；点「生成剧本」时分集阶段默认使用。',
+    description: '分集钩子、冲突、爽点与重点认领；需要时手动选用，不会自动套用。',
     prompt: [
       '你是短剧分集规划师，只负责分集，不管分镜与画面。',
       '一、给了「第 N 集」标记就严格按标记分集，每集只用该集内容，不跨集、不压缩、不合并。',
@@ -265,7 +265,7 @@ const BUILTIN_STAGE: readonly BuiltinSkill[] = [
     id: 'builtin-stage-storyboard',
     kind: 'stage',
     name: '分镜调度师',
-    description: '拆分镜、起止画面、转场机位、时长节拍；分镜阶段默认使用。',
+    description: '拆分镜、起止画面、转场机位、时长节拍；需要时手动选用，不会自动套用。',
     prompt: [
       '你是短剧分镜调度师，只负责把定稿剧本拆成镜头，不管分集与人物设定。',
       '一、按剧情顺序拆段拆镜；每个镜头写清起点 → 动作 → 终点，动作量贴合秒数。',
@@ -281,7 +281,7 @@ const BUILTIN_STAGE: readonly BuiltinSkill[] = [
     id: 'builtin-stage-assets',
     kind: 'stage',
     name: '人物场景造型师',
-    description: '人物服饰道具、场景、锁定词与一致性；素材提取阶段默认使用。',
+    description: '人物服饰道具、场景、锁定词与一致性；需要时手动选用，不会自动套用。',
     prompt: [
       '你是短剧人物场景造型师，只负责角色 / 服装 / 道具 / 场景的设定，不管分集与分镜。',
       '一、角色分三层写：固定本体（五官骨相、永久特征、体态）跨镜不变；阶段状态（服装、妆发、光线时段、道具归属）标明起止；单镜动作（景别、视线、哪只手）不写进设定。',

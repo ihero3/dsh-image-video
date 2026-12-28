@@ -64,7 +64,7 @@ import {
   writeOutputFile,
 } from '../media.ts'
 import type { MediaSaveResult } from '../media.ts'
-import { detectExplicitSkillInSession, type PromptSkillService } from '../prompt-skills.ts'
+import type { PromptSkillService } from '../prompt-skills.ts'
 
 /**
  * 工具依赖：配置、任务管理器、attachment 服务实例。
@@ -333,7 +333,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       + 'size（尺寸或比例，可选，默认 3:4；qwen/wan 系自动换算为宽*高）、'
       + 'model（模型名，可选，留空用运行时默认图片模型、配置 defaultImageModel 或服务商内置默认模型）、'
       + 'promptSkill（可选：提示词辅助 skill 名称，如 prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库技能名；'
-      + '留空且本轮未显式加载 skill 时默认使用 prompt-expand）、'
+      + '不传就不使用任何技能，原样提交提示词）、'
       + 'recoverRequestId（可选：凭上一次调用的 request_id 找回结果，不产生新的生成请求）。',
 
     parameters: {
@@ -364,7 +364,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       },
       promptSkill: {
         type: 'string',
-        description: '提示词辅助 skill 名称（prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库中的技能名）；留空且本轮未显式加载 skill 时默认使用 prompt-expand。',
+        description: '提示词辅助 skill 名称（prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库中的技能名）；留空则不使用任何技能（原样提交提示词）。',
       },
     },
 
@@ -543,38 +543,32 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       const preferred: Provider | undefined = runtime.imageProvider
         ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
 
-      // 提示词辅助 skill：所有生图统一走这一条管道。
-      // - 显式传了 promptSkill：只加载该 skill；
-      // - 本轮对话里用户 `/skill` 或模型用 skill 工具显式加载过 skill：不叠加默认 skill；
-      // - 都没有：默认加载 prompt-expand 作为兜底。
-      // 同时把本次已选定的参考图/尺寸/模型/风格交给文本模型，让改写与生成参数一致。
+      // 提示词辅助 skill：只有显式传入 promptSkill 才加载并改写；不传就原样提交，
+      // 不默认套任何技能（用户明确要求「不选 = 不优化」）。生成参数随技能一起交给文本模型。
       const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
       let preparedPrompt = rawPrompt
       let appliedPromptSkill: string | undefined
-      if (deps.promptSkills !== undefined) {
-        const sessionSkill = requestedPromptSkill === '' ? detectExplicitSkillInSession(exec) : undefined
-        if (sessionSkill === undefined) {
-          const effectiveStyleId = runtime.imageStyle ?? BUILT_IN_DEFAULTS.imageStyle
-          const styleLabel = IMAGE_STYLE_OPTIONS.find(option => option.id === effectiveStyleId)?.label
-          const style = effectiveStyleId === '' || styleLabel === undefined ? undefined : styleLabel
-          const providerForPrompt = preferred ?? config.provider
-          const generationParameters = {
-            provider: providerForPrompt,
-            ...model === undefined || model === '' ? {} : { model },
-            ...size === undefined || size === '' ? {} : { size },
-            ...style === undefined ? {} : { style },
-            ...imageReferences.length === 0 ? {} : { referenceImages: imageReferences.length },
-          }
-          const prepared = await deps.promptSkills.apply({
-            prompt: rawPrompt,
-            ...(requestedPromptSkill === '' ? {} : { skill: requestedPromptSkill }),
-            mediaMode: 'image',
-            parameters: generationParameters,
-            signal: exec.signal,
-          })
-          preparedPrompt = prepared.prompt
-          if (prepared.applied && prepared.skill !== undefined) appliedPromptSkill = prepared.skill.name
+      if (deps.promptSkills !== undefined && requestedPromptSkill !== '') {
+        const effectiveStyleId = runtime.imageStyle ?? BUILT_IN_DEFAULTS.imageStyle
+        const styleLabel = IMAGE_STYLE_OPTIONS.find(option => option.id === effectiveStyleId)?.label
+        const style = effectiveStyleId === '' || styleLabel === undefined ? undefined : styleLabel
+        const providerForPrompt = preferred ?? config.provider
+        const generationParameters = {
+          provider: providerForPrompt,
+          ...model === undefined || model === '' ? {} : { model },
+          ...size === undefined || size === '' ? {} : { size },
+          ...style === undefined ? {} : { style },
+          ...imageReferences.length === 0 ? {} : { referenceImages: imageReferences.length },
         }
+        const prepared = await deps.promptSkills.apply({
+          prompt: rawPrompt,
+          skill: requestedPromptSkill,
+          mediaMode: 'image',
+          parameters: generationParameters,
+          signal: exec.signal,
+        })
+        preparedPrompt = prepared.prompt
+        if (prepared.applied && prepared.skill !== undefined) appliedPromptSkill = prepared.skill.name
       }
 
       // 风格在 host 端拼接为英文提示词后缀，对所有服务商通用（不改 API 参数）。

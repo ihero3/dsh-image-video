@@ -2,7 +2,7 @@
 /**
  * 快速创建的技能选择：
  * - 生图/生视频的提示词辅助 skill 都统一走宿主生成工具，客户端只透传 promptSkill；
- * - 未选择时透传空串（生图默认 prompt-expand，生视频默认 video-prompt-assist）。
+ * - 未选择时透传空串，表示不加载任何技能（没有默认提示词技能）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -66,7 +66,7 @@ describe('quick create skill selection', () => {
       return select
     })
     expect([...imageSelect.options].map(option => option.textContent)).toEqual([
-      zh.quickSkillDefault, zh.promptSkillExpand, zh.promptSkillOptimize, zh.promptSkillVisualize,
+      zh.quickSkillNone, zh.promptSkillExpand, zh.promptSkillOptimize, zh.promptSkillVisualize,
     ])
     // value 仍是 slug，透传宿主的契约不变
     fireEvent.change(imageSelect, { target: { value: 'prompt-optimize' } })
@@ -79,7 +79,7 @@ describe('quick create skill selection', () => {
       return select
     })
     expect([...videoSelect.options].map(option => option.textContent)).toEqual([
-      zh.quickVideoSkillDefault, zh.promptSkillVideoAssist,
+      zh.quickSkillNone, zh.promptSkillVideoAssist,
     ])
   })
 
@@ -104,9 +104,9 @@ describe('quick create skill selection', () => {
       expect([...pending.options].map(option => option.value)).toEqual(IMAGE_OPTIONS)
     })
     const select = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-    // 技能区不再显示改写提示；默认项显示「默认技能（Prompt-expand）」
+    // 技能区不再显示改写提示；空选项显示「不使用（直接生成）」
     expect(select.closest('.iv-qc-field--skill')?.querySelector('.iv-qc-field-hint')).toBeNull()
-    expect(select.options[0]?.textContent).toBe(en.quickSkillDefault)
+    expect(select.options[0]?.textContent).toBe(en.quickSkillNone)
     // 参考图空态提示使用新的「参考图，可以多张；…」文案，不再有下方的重复说明
     expect(screen.getByText(en.quickRefsEmptyHint)).toBeTruthy()
     fireEvent.change(select, { target: { value: 'prompt-optimize' } })
@@ -118,7 +118,7 @@ describe('quick create skill selection', () => {
     expect(rewrite).not.toHaveBeenCalled()
     expect(generate.mock.calls[0]![0]).toMatchObject({ prompt: '雨夜霓虹', promptSkill: 'prompt-optimize' })
 
-    // 不选择 skill 时不传 promptSkill，由宿主默认加载 prompt-expand
+    // 不选择 skill 时不传 promptSkill，宿主也不会默认加载任何技能
     fireEvent.change(select, { target: { value: '' } })
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '海边灯塔' } })
     fireEvent.click(screen.getByRole('button', { name: en.generateImage }))
@@ -145,7 +145,7 @@ describe('quick create skill selection', () => {
     await openCreateTab(view, 'video')
     const videoSelect = await view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
     expect(videoSelect.value).toBe('')
-    // 视频下拉列出默认视频 skill + 启用中的制作技能
+    // 视频下拉列出可选 video skill + 启用中的制作技能；空选项 = 不使用技能
     expect([...videoSelect.options].map(option => option.value)).toEqual([
       '', 'video-prompt-assist', 'dir-a', 'dir-b',
     ])
@@ -162,7 +162,7 @@ describe('quick create skill selection', () => {
     expect((view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement).value).toBe('dir-a')
   })
 
-  it('视频默认技能显示 video-prompt-assist，选择后透传给宿主', async () => {
+  it('视频不选技能时显示「不使用」，选择后透传给宿主', async () => {
     const { host, view } = renderQuick([skill('dir-a', '电影感技能')])
     const generate = vi.fn(async () => ({ mediaMode: 'video' as const, path: '/tmp/x.mp4', bytes: 1 }))
     ;(host.api as unknown as { generateMedia: typeof generate }).generateMedia = generate
@@ -173,7 +173,7 @@ describe('quick create skill selection', () => {
       expect([...pending.options].map(option => option.value)).toEqual(['', 'video-prompt-assist', 'dir-a'])
     })
     const select = view.container.querySelector('[data-generate-skill="video"]') as HTMLSelectElement
-    expect(select.options[0]?.textContent).toBe(en.quickVideoSkillDefault)
+    expect(select.options[0]?.textContent).toBe(en.quickSkillNone)
     fireEvent.change(select, { target: { value: 'dir-a' } })
     fireEvent.change(await screen.findByPlaceholderText(en.generatePromptPlaceholder), { target: { value: '雨夜' } })
     fireEvent.click(screen.getByRole('button', { name: en.generateVideo }))

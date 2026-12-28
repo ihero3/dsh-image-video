@@ -463,7 +463,7 @@ export interface GenerationJob {
   readonly scriptHash: string
   /** 状态：提取实体中 / 逐集生成中 / 校验中 / 完成 / 取消。 */
   readonly status: 'preparing' | 'running' | 'reviewing' | 'completed' | 'cancelled'
-  /** 该任务用到的 skillId（用户选的，或内置默认）。 */
+  /** 该任务用到的 skillId（只来自用户显式选择；不选为空）。 */
   readonly skillId?: string
   /** 该任务锁定的文本模型：逐集 step 与断点续跑都用它，不能依赖前端当前选择。 */
   readonly provider?: string

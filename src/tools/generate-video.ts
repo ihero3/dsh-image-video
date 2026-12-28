@@ -28,7 +28,7 @@ import type { CompareLayout } from '../compare.ts'
 import { renderComparison } from '../compare.ts'
 import { applyVideoWatermark } from '../media/video-watermark.ts'
 import { assertContinuation, composeVideoPrompt, resolveVideoDuration, videoMode, type VideoMode } from '../media/video-intent.ts'
-import { detectExplicitSkillInSession, type PromptSkillService } from '../prompt-skills.ts'
+import type { PromptSkillService } from '../prompt-skills.ts'
 import { formatGenerationSettings, type MediaPromptParameters } from '../workbench/media-prompt.ts'
 
 /** 视频时长上限（秒），强制规范。 */
@@ -80,8 +80,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '不要自行编写脚本或直接调用服务商 API。'
       + `视频时长上限 ${MAX_VIDEO_DURATION} 秒；具体模型能力由上游校验，命中不支持自定义时长的模型时会在结果 notes 注明。`
       + '生成完成后视频保存到本地 outputs/ 目录；按用户配置可选加品牌水印（默认关闭，需在设置里启用并填写水印名称）。'
-      + '提示词辅助 skill：生成视频时默认加载 video-prompt-assist，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
-      + '可通过 promptSkill 参数显式指定其它 skill（不叠加默认 skill）。'
+      + '提示词辅助 skill：只有显式传 promptSkill 时才加载该 skill，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
+      + '不传则不加载技能，原始提示词直接进入生成（仍会附带 Generation Settings 参数段）。'
       + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
       + 'aspectRatio（宽高比，可选，留空使用运行时默认比例/16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
@@ -144,7 +144,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       promptSkill: {
         type: 'string',
-        description: '视频提示词辅助 skill 名称（默认 video-prompt-assist；也可指定 prompt-expand / prompt-optimize / prompt-visualize 或云端/技能库技能名）。留空且本轮未显式加载 skill 时默认使用 video-prompt-assist。',
+        description: '视频提示词辅助 skill 名称（video-prompt-assist / prompt-expand / prompt-optimize / prompt-visualize 或云端/技能库技能名）；留空则不使用任何技能（原始提示词直接进入生成）。',
       },
     },
 
@@ -341,11 +341,12 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
           ...(referenceVideoMode === undefined ? {} : { referenceVideoMode }),
           ...(continuation && hasRefVideo ? { referenceVideoTailAsFirstFrame: true } : {}),
         }
-        const sessionSkill = requestedPromptSkill === '' ? detectExplicitSkillInSession(exec) : undefined
-        if (sessionSkill === undefined) {
+        // 只有用户显式选了 promptSkill 才调用改写；不选就保留原始提示词，
+        // 仅由下方统一追加 Generation Settings 参数段。
+        if (requestedPromptSkill !== '') {
           const prepared = await deps.promptSkills.apply({
             prompt: typedArgs.prompt,
-            ...(requestedPromptSkill === '' ? {} : { skill: requestedPromptSkill }),
+            skill: requestedPromptSkill,
             mediaMode: 'video',
             parameters: promptParameters,
             signal: exec.signal,

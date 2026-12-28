@@ -96,7 +96,7 @@ function queueApi(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
 }
 
 describe('PipelineCard · 只生成剧本', () => {
-  it('制作技能在下拉里可选，默认不选（宿主按环节自动注入），选了才随任务带上 id', async () => {
+  it('制作技能在下拉里可选，默认不选（宿主也不再自动注入），选了才随任务带上 id', async () => {
     const builtin: SkillRecord = {
       schemaVersion: 1, id: 'builtin-production-short-drama', kind: 'production',
       name: '短剧全流程制作导演', description: '', prompt: '规则',

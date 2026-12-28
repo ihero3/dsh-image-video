@@ -313,7 +313,7 @@ describe('media/generate non-blocking mode (A147)', () => {
 })
 
 describe('media/generate prompt skill', () => {
-  it('forwards the explicit promptSkill to the image tool; omitting it keeps the host default', async () => {
+  it('forwards the explicit promptSkill to the image tool; omitting it adds no skill', async () => {
     const calls: Array<Record<string, unknown>> = []
     const { ok, outputsDir, project } = await harness({
       image: { async execute(args) { calls.push(args as Record<string, unknown>); return { localPath: join(outputsDir, 'skill.png'), bytes: 1 } } },
@@ -322,7 +322,7 @@ describe('media/generate prompt skill', () => {
     expect(calls[0]).toMatchObject({ prompt: '一只猫', promptSkill: 'prompt-optimize' })
     await ok('media/generate', { mediaMode: 'image', prompt: '一只狗', projectId: project.id })
     expect(calls[1]?.promptSkill).toBeUndefined()
-    // 省略 promptSkill 时由工具按媒体类型加载默认 skill
+    // 省略 promptSkill 时不注入任何技能（不再默认加载）
     expect(calls[1]).toMatchObject({ prompt: '一只狗' })
   })
 

@@ -313,7 +313,7 @@ export interface WorkbenchRpcDeps {
   readonly llm?: LlmRuntime
   /**
    * 提示词辅助 skill 管道（三个内置 skill + 云端/工作台技能库）。
-   * 缺省时 `prompt-skills/list` 返回空列表，生图沿用工具侧默认兜底逻辑。
+   * 缺省时 `prompt-skills/list` 返回空列表；没选技能时工具不加载任何技能。
    */
   readonly promptSkills?: PromptSkillService
   /**
@@ -848,30 +848,6 @@ async function resolveProductionSkillStack(
   return await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
 }
 
-/**
- * 环节技能解析：用户显式选了 skillId 就用它（用户优先），没选则用该环节的内置 stage 技能。
- * 这样界面上不选技能时，分集 / 分镜 / 提取仍能各用各的专用规则。
- * @param defaultSkillId - 该环节默认的内置 stage 技能 id。
- */
-/**
- * 决定某环节用哪个 skillId：用户显式选了就用用户的，否则用该环节默认 stage 技能。
- * 抽成纯函数便于测试"用户优先 / 没选回退"这条关键规则。
- */
-export function stageSkillId(payload: unknown, defaultSkillId: string): string {
-  const chosen = optionalText(payload, 'skillId')
-  return chosen !== undefined && chosen !== '' ? chosen : defaultSkillId
-}
-
-async function resolveSkillForStage(
-  deps: WorkbenchRpcDeps,
-  payload: unknown,
-  defaultSkillId: string,
-): Promise<{ readonly prompt?: string; readonly warning?: string }> {
-  // 用远端的技能栈 API 按 id 解析内置 stage 技能（保持与新多技能协议兼容）。
-  const resolution = await resolveSkillStack(skillLibraryFor(deps), { skillIds: [stageSkillId(payload, defaultSkillId)] }, { kind: 'stage' })
-  return { prompt: resolution.prompt, warning: resolution.warnings.join('；') || undefined }
-}
-
 /** 需要让浏览器半边按 code 分支（如 409 冲突三选一）时，用这个错误保留 code 与附加数据。 */
 class WorkbenchEndpointError extends Error {
   constructor(
@@ -1353,13 +1329,8 @@ async function draftEpisodePlan(
   }
   // 制作技能正文注入生成剧本提示词；同一条链路只在入口解析一次，避免跳过原因重复上报。
   const base = skillStack ?? await resolveProductionSkillStack(deps, payload, warnings ?? [])
-  // 没显式选技能时，把内置分集规划师与分镜调度师的正文并进来（不额外增加调用）。
-  const requestedIds = (payload as Record<string, unknown>).skillIds
-  const chosen = (optionalText(payload, 'skillId') ?? '') !== '' || (Array.isArray(requestedIds) && requestedIds.length > 0)
-  const stageExtra = chosen ? [] : await Promise.all(['builtin-stage-plan', 'builtin-stage-storyboard'].map(id =>
-    resolveSkillStack(skillLibraryFor(deps), { skillIds: [id] }, { kind: 'stage' })))
-  const stageText = stageExtra.map(s => s.prompt ?? '').filter(t => t !== '').join('\n')
-  const combinedSkillPrompt = [base.prompt ?? '', stageText].filter(t => t !== '').join('\n')
+  // 没显式选技能就不注入任何技能正文（不再自动并入内置分集/分镜 stage 技能）。
+  const planSkillPrompt = base.prompt ?? ''
   const callPlanModel = async (prompt: string): Promise<string> =>
     callTextOnce(deps, choice, prompt, { maxTokens: EPISODE_PLAN_MAX_TOKENS }, signal)
   try {
@@ -1417,7 +1388,7 @@ async function draftEpisodePlan(
             paragraphCoverageRule(slice.script),
           ].filter(text => text !== '').join('\n')
           let raw = await callPlanModel(buildEpisodePlanPrompt(
-            sliceRequest, combinedSkillPrompt, coverage, roleCardsText,
+            sliceRequest, planSkillPrompt, coverage, roleCardsText,
           ))
           // 模型偶发只吐 1 个敷衍镜头（如「花果山之日」4 秒），解析仍算合法但内容废了。
           // 这种"明显过薄"的输出不能再照单全收：重试一次，仍过薄才走规则兜底。
@@ -1434,7 +1405,7 @@ async function draftEpisodePlan(
           if (tooThin(raw)) {
             warnings?.push(`第 ${slice.no} 集模型只给了过薄的分镜，已重试一次`)
             raw = await callPlanModel(buildEpisodePlanPrompt(
-              sliceRequest, combinedSkillPrompt, coverage, roleCardsText,
+              sliceRequest, planSkillPrompt, coverage, roleCardsText,
             ))
           }
           const planned = parseEpisodePlan(raw, sliceRequest)
@@ -1467,7 +1438,7 @@ async function draftEpisodePlan(
       return episodes
     }
     // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
-    const raw = await callPlanModel(buildEpisodePlanPrompt(request, combinedSkillPrompt, undefined, roleCardsText))
+    const raw = await callPlanModel(buildEpisodePlanPrompt(request, planSkillPrompt, undefined, roleCardsText))
     const episodes = parseEpisodePlan(raw, request)
     episodes.forEach((episode, index) => {
       warnTargetDeviation(episode, targetSec, warnings, `第 ${index + 1} 集`)
@@ -2411,11 +2382,10 @@ async function extractEntities(
   const choice = optionalModelChoice(payload)
   const isGateway = deps.gatewayProvider !== undefined && choice?.provider === deps.gatewayProvider
   if (choice === undefined || (deps.llm === undefined && !isGateway)) throw new Error('请选择文本模型后再提取')
-  // 实体提取：远端多技能栈优先，没选技能时用内置人物场景造型师兜底
+  // 实体提取：只用显式选择的技能；没选技能就只用基础提取要求，不套内置默认技能。
   const composed = precomposedSkillPrompt(payload)
   const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
-  const fallback = composed === undefined && stack?.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-assets') : undefined
-  const skill = { prompt: composed ?? stack?.prompt ?? fallback?.prompt }
+  const skill = { prompt: composed ?? stack?.prompt }
   const extra = [optionalText(payload, 'instructions'), skill.prompt]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join('\n')
@@ -4726,7 +4696,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...optionalText(payload, 'aspectRatio') === undefined ? {} : { aspectRatio: optionalText(payload, 'aspectRatio') as string },
             ...image === undefined ? {} : { image },
             ...optionalText(payload, 'resolution') === undefined ? {} : { resolution: optionalText(payload, 'resolution') as string },
-            // 视频提示词辅助 skill：显式选择优先，缺省由 generate_video 默认加载 video-prompt-assist
+            // 视频提示词辅助 skill：只透传显式选择；留空 = 不加载技能
             ...optionalText(payload, 'promptSkill') === undefined || optionalText(payload, 'promptSkill') === ''
               ? {}
               : { promptSkill: optionalText(payload, 'promptSkill') as string },
@@ -4737,7 +4707,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...model === undefined ? {} : { model },
             ...image === undefined ? {} : { image },
             ...Array.isArray(field(payload, 'images')) ? { images: field(payload, 'images') } : {},
-            // 提示词辅助 skill：显式选择优先，缺省由生图工具默认加载 prompt-expand
+            // 提示词辅助 skill：只透传显式选择；留空 = 不加载技能
             ...optionalText(payload, 'promptSkill') === undefined || optionalText(payload, 'promptSkill') === ''
               ? {}
               : { promptSkill: optionalText(payload, 'promptSkill') as string },
@@ -4985,8 +4955,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const target = optionalNumber(payload, 'shots')
       const choice = optionalModelChoice(payload)
       const stack = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
-      const fallback = stack.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-storyboard') : undefined
-      const skill = { ...stack, prompt: stack.prompt ?? fallback?.prompt, warnings: [...stack.warnings, ...(fallback?.warning === undefined ? [] : [fallback.warning])] }
+      const skill = stack
       if (choice !== undefined) {
         try {
           const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
@@ -5058,8 +5027,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (caller === undefined) throw new Error('当前宿主未提供文本模型服务，无法局部重拆')
       const entities = readEntityLibrary(field(payload, 'entities'))
       const stack = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
-      const fallback = stack.prompt === undefined ? await resolveSkillForStage(deps, payload, 'builtin-stage-storyboard') : undefined
-      const skill = { ...stack, prompt: stack.prompt ?? fallback?.prompt, warnings: [...stack.warnings, ...(fallback?.warning === undefined ? [] : [fallback.warning])] }
+      const skill = stack
       const next = await replanStoryboardShot(caller, {
         script,
         shots,

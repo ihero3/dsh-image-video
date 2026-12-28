@@ -221,7 +221,7 @@ describe('generate_image 参数与编排', () => {
     expect(joined).toContain('调用参数指定 model')
   })
 
-  it('生图统一走提示词辅助 skill：未显式选择时由管道默认兜底，输出回报实际 skill', async () => {
+  it('显式选择 promptSkill 时走提示词技能，并把生成参数交给改写 AI', async () => {
     reset()
     const apply = vi.fn(async (input: { prompt: string; skill?: string; mediaMode?: string; parameters?: Record<string, unknown> }) => ({
       prompt: `${input.prompt}，柔和侧光，浅景深`,
@@ -233,10 +233,11 @@ describe('generate_image 参数与编排', () => {
       runtime: { imageStyle: 'photo', imageSize: '1280*720', imageProvider: 'threevideo' },
     })
     const value = await tool.execute({
-      prompt: '一只猫', model: 'minimax-image-01', size: '1280*720', image: 'base.png',
+      prompt: '一只猫', promptSkill: 'prompt-expand',
+      model: 'minimax-image-01', size: '1280*720', image: 'base.png',
     }, execWithAgent) as Record<string, unknown>
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: '一只猫', mediaMode: 'image',
+      prompt: '一只猫', skill: 'prompt-expand', mediaMode: 'image',
       // 用户点生成时已选定的参数全部交给改写 AI
       parameters: {
         provider: 'threevideo', model: 'minimax-image-01', size: '1280*720', style: '摄影', referenceImages: 1,
@@ -248,7 +249,17 @@ describe('generate_image 参数与编排', () => {
     expect(value.promptSkill).toBe('prompt-expand')
   })
 
-  it('显式传入 promptSkill 时只加载该 skill；本轮显式加载过 skill 时不再叠加默认 skill', async () => {
+  it('不传 promptSkill 时不调用技能管道，原提示词直接送生成', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '不该被调用', applied: true }))
+    const { tool, execWithAgent } = harness({ promptSkills: { apply } })
+    const value = await tool.execute({ prompt: '一只猫' }, execWithAgent) as Record<string, unknown>
+    expect(apply).not.toHaveBeenCalled()
+    expect(value.prompt).toContain('一只猫')
+    expect(value.promptSkill).toBeUndefined()
+  })
+
+  it('显式传入 promptSkill 时只加载该 skill；未传时不默认叠加任何 skill', async () => {
     reset()
     const explicit = vi.fn(async (input: { prompt: string; skill?: string }) => ({
       prompt: `${input.prompt}，按优化技能改写`,

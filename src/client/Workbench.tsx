@@ -1592,12 +1592,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [scriptModels, setScriptModels] = useState<readonly TextModelOption[]>([])
   const [scriptTextModel, setScriptTextModel] = useState('')
   const [scriptSkillId, setScriptSkillId] = useState('')
-  // 分段技能与生成剧本页同源：默认选中内置制作技能，新分段继承它。
-  useEffect(() => {
-    if (scriptSkillId !== '') return
-    const builtin = directorSkills.find(skill => skill.id === 'builtin-production-short-drama')
-    if (builtin !== undefined) setScriptSkillId(builtin.id)
-  }, [directorSkills, scriptSkillId])
+  // 技能选择完全由用户决定：不默认选中任何制作技能（空 = 不套技能）。
   const scriptModelsLoaded = useRef(false)
 
   useEffect(() => {
@@ -1852,9 +1847,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setNotice({ text: t('generateNeedsProject'), tone: 'error' })
       return
     }
-    // 生图/生视频的提示词辅助 skill 都统一在宿主工具里应用（generate_image /
-    // generate_video 默认 skill 分别由媒体类型决定）；这里只把显式选择透传为
-    // promptSkill，空串由宿主默认加载对应媒体类型的 skill。
+    // 生图/生视频的提示词辅助 skill 都统一在宿主工具里应用；这里只把显式选择透传为
+    // promptSkill，空串表示不加载任何技能（用户没选就不做提示词技能优化）。
     setRewritingPrompt(false)
     // `F3`：进度条起点（本地点击时间）；拿到服务器 startedAt 后再校正
     setGenerateJobs(current => ({ ...current, [mediaMode]: { startedAt: Date.now(), cancelling: false } }))
@@ -1874,7 +1868,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         mediaMode,
         prompt,
         projectId: activeId,
-        // 提示词辅助 skill：显式选择时透传；留空由宿主工具按媒体类型加载默认 skill
+        // 提示词辅助 skill：只透传显式选择；留空 = 不加载技能
         ...(mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId) === ''
           ? {}
           : { promptSkill: mediaMode === 'image' ? generateImageSkillId : generateVideoSkillId },
@@ -5926,7 +5920,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           disabled={imageJob !== undefined || rewritingPrompt}
                           onChange={event => setGenerateImageSkillId(event.target.value)}
                         >
-                          <option value="">{t('quickSkillDefault')}</option>
+                          <option value="">{t('quickSkillNone')}</option>
                           {promptSkills.filter(skill => skill.mediaMode === 'image').map(skill => (
                             <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
                               {promptSkillLabel(skill.name, t)}
@@ -6146,7 +6140,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           disabled={videoJob !== undefined || rewritingPrompt}
                           onChange={event => setGenerateVideoSkillId(event.target.value)}
                         >
-                          <option value="">{t('quickVideoSkillDefault')}</option>
+                          <option value="">{t('quickSkillNone')}</option>
                           {promptSkills.filter(skill => skill.mediaMode === 'video').map(skill => (
                             <option key={`prompt-${skill.name}`} value={skill.name} title={skill.description}>
                               {promptSkillLabel(skill.name, t)}

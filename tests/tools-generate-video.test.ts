@@ -369,7 +369,7 @@ describe('generate_video 参数与编排', () => {
     expect((value.notes as string[]).join(' ')).toContain('续写')
   })
 
-  it('视频默认走提示词辅助 skill，并把首尾帧、续写关系与高级参数交给 AI', async () => {
+  it('显式选择视频提示词 skill 时，把首尾帧、续写关系与高级参数交给 AI', async () => {
     reset()
     const apply = vi.fn(async () => ({
       prompt: '重写后的视频提示词',
@@ -388,11 +388,13 @@ describe('generate_video 参数与编排', () => {
       { video: '/out/src.mp4', type: 'reference_video' },
     ]
     const value = await tool.execute({
-      prompt: '把里面的人换成首帧里的人', continuation: true, model: 'wan3.0-video',
+      prompt: '把里面的人换成首帧里的人', promptSkill: 'video-prompt-assist',
+      continuation: true, model: 'wan3.0-video',
       aspectRatio: '9:16', duration: 5, resolution: '720P', media: frames,
     }, exec) as Record<string, unknown>
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
       prompt: '把里面的人换成首帧里的人',
+      skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: {
         provider: 'threevideo', model: 'wan3.0-video', aspectRatio: '9:16', duration: 5, resolution: '720P',
@@ -409,7 +411,21 @@ describe('generate_video 参数与编排', () => {
     expect(value.promptSkill).toBe('video-prompt-assist')
   })
 
-  it('视频参考图以 reference_image 透传，并把张数作为 referenceImages 交给 AI', async () => {
+  it('不传 promptSkill 时不调用视频提示词技能，原提示词加参数段直接送生成', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '不该被调用', applied: true }))
+    const { tool } = harness({ promptSkills: { apply } })
+    const value = await tool.execute({
+      prompt: '海面日落', aspectRatio: '9:16', duration: 5, resolution: '720P',
+    }, exec) as Record<string, unknown>
+    expect(apply).not.toHaveBeenCalled()
+    expect(value.promptSkill).toBeUndefined()
+    expect(String(value.prompt)).toContain('海面日落')
+    expect(String(value.prompt)).toContain('Generation Settings')
+    expect(String(value.prompt)).toContain('- Aspect Ratio: 9:16')
+  })
+
+  it('显式选择视频提示词 skill 时，参考图以 reference_image 透传，并把张数作为 referenceImages 交给 AI', async () => {
     reset()
     const apply = vi.fn(async () => ({ prompt: '按参考图替换人物', applied: true }))
     const { tool } = harness({ promptSkills: { apply } })
@@ -419,6 +435,7 @@ describe('generate_video 参数与编排', () => {
     ])
     await tool.execute({
       prompt: '把人物换成参考图1',
+      promptSkill: 'video-prompt-assist',
       media: [
         { image: '/out/ref-1.png', type: 'reference_image' },
         { image: '/out/ref-2.png', type: 'reference_image' },
@@ -426,6 +443,7 @@ describe('generate_video 参数与编排', () => {
     }, exec)
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
       prompt: '把人物换成参考图1',
+      skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: expect.objectContaining({ referenceImages: 2 }),
     }))

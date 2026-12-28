@@ -1185,10 +1185,10 @@ export function fakeApi(options: {
       throw new Error(`未知的分镜：${id}`)
     },
     listPromptSkills: async () => options.promptSkills ?? [
-      { name: 'prompt-expand', description: '默认提示词扩写', mediaMode: 'image', default: true },
-      { name: 'prompt-optimize', description: '提示词四维优化', mediaMode: 'image', default: false },
-      { name: 'prompt-visualize', description: '抽象情绪转视觉描述', mediaMode: 'image', default: false },
-      { name: 'video-prompt-assist', description: '视频提示词辅助', mediaMode: 'video', default: true },
+      { name: 'prompt-expand', description: '提示词扩写', mediaMode: 'image' },
+      { name: 'prompt-optimize', description: '提示词四维优化', mediaMode: 'image' },
+      { name: 'prompt-visualize', description: '抽象情绪转视觉描述', mediaMode: 'image' },
+      { name: 'video-prompt-assist', description: '视频提示词辅助', mediaMode: 'video' },
     ],
     listSkills: async (kind, enabledOnly) => skillRecords.filter(skill =>
       (kind === undefined || skill.kind === kind) && (enabledOnly !== true || skill.enabled)),

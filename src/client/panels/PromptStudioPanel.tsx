@@ -10,14 +10,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../icons.tsx'
-import { SkillTokenSelect, activeSkillIds, skillStackPayload, skillToken, stripSkillTokens } from '../skill-tokens.tsx'
+import { SkillTokenSelect, activeSkillIds, skillStackPayload, stripSkillTokens } from '../skill-tokens.tsx'
 import { useDialogFocus } from '../use-dialog-focus.ts'
 import type { WorkbenchApi, ExtractedPrompt, TextModelOption } from '../api.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import type { AssetRecord, MediaKind } from '../../workbench/records.ts'
 import type { OutputFile } from '../../workbench/outputs.ts'
 import type { EpisodeRecord } from '../../workbench/episodes.ts'
-import { DEFAULT_REVERSE_SKILL_ID } from '../../workbench/skills.ts'
 import type { SkillRecord } from '../../workbench/skills.ts'
 
 /** 引用素材上限（图片 + 视频）。 */
@@ -105,8 +104,6 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
   const urlInputRef = useRef<HTMLInputElement | null>(null)
   const pickerRef = useRef<HTMLDivElement | null>(null)
   const pickerAnchor = useRef<HTMLDivElement | null>(null)
-  /** 默认推荐技能只补一次：用户删掉标记后不再强行塞回去。 */
-  const defaultSkillApplied = useRef(false)
 
   /** 图片与视频都能作为提取输入：素材库在前，返回输出目录里没登记的产物。 */
   const sources: readonly StudioCandidate[] = [
@@ -138,18 +135,6 @@ export function PromptStudioPanel(props: PromptStudioPanelProps) {
       })
     return () => { cancelled = true }
   }, [api])
-
-  /**
-   * 默认选中推荐的视频逆向技能，让「拿到视频直接提取」有可用的初始口径。
-   * 只尝试一次；用户把文本区的技能标记删掉后，不会因为重新加载技能被塞回去。
-   */
-  useEffect(() => {
-    if (defaultSkillApplied.current || skills.length === 0) return
-    defaultSkillApplied.current = true
-    const preferred = skills.find(skill => skill.id === DEFAULT_REVERSE_SKILL_ID) ?? skills[0]
-    if (preferred === undefined) return
-    setRules(current => current.trim() === '' ? skillToken(preferred.name) : current)
-  }, [skills])
 
   /** 文本模型目录（不含图片 / 视频生成模型）；失败时保留"默认"选项。 */
   useEffect(() => {
