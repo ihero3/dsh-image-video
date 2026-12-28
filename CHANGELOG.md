@@ -1,3 +1,10 @@
+## 云端成片去重按版本收口：同版本去重、跨版本各留一条（2026-12-28）
+
+- 用户追问：「云端成片同内容去重是对的，但是不同版本如何区分呢？」——原实现只按 `(项目, kind, SHA-256)` 去重，若提交到新版本 v8 后再传同一部片子，服务端会回 v7 的旧条目，新版本在成片列表里看不到。
+- 去重键收窄为 `(项目, kind, revision, contentHash)`：同一云端版本反复点上传、或只改文件名 → 命中既有条目跳过上传；提交到新版本后同一部片子 → 各留一条 `v7` / `v8` 条目；同版本里重新导出内容不同 → 哈希不同，也各留一条。存量行 `content_hash` 为空仍按同名同字节兜底（不限 revision），避免升级后多收一份。
+- 界面可辨性：插件面板「云端成片」与网页端 `/projects/:id` 在 `v{revision}` 旁补 8 位内容指纹短码（完整 SHA-256 放 title），同一版本内两次不同导出也能一眼分清；`frontend/src/api/projects.ts` 的 `CloudProjectMediaItem` 补 `contentHash?`。
+- 验证：Go `TestProjectMediaVersionsAreDistinguishable`（同版本重复命中 / 跨版本各自留条 / 同版本不同内容各自留条）+ `TestProjectMedia*` 全绿；`typecheck` 与定向 `client-project-cloud-panel` / `rpc-contract-drift` 通过；生产重新发布后真机冒烟。
+
 ## 技能空项文案：改为「选择（可以不选）」（2026-12-28）
 
 - 用户原话：「技能选择，这里的选择默认提示内容“不适用（直接生成）”换成“选择（可以不选）”」。

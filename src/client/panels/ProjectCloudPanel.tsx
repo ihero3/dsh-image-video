@@ -695,6 +695,16 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
                     <span className="iv-ellipsis" title={item.fileName}>{item.fileName}</span>
                     <span className="iv-meta">{fileSize(item.bytes)}</span>
                     <span className="iv-mono">v{item.revision}</span>
+                    {/* 同一版本里不同重新导出的成片靠内容指纹短码区分，完整 SHA-256 放 title。 */}
+                    {item.contentHash === undefined || item.contentHash === '' ? null : (
+                      <span
+                        className="iv-meta"
+                        data-project-media-hash={item.contentHash.slice(0, 8)}
+                        title={item.contentHash}
+                      >
+                        {item.contentHash.slice(0, 8)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="iv-btn iv-btn--icon iv-btn--ghost iv-btn--sm"
