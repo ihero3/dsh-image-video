@@ -570,3 +570,43 @@ describe('宿主 Agent 交接块（P2-5.4）', () => {
     expect(authorized?.authorizedAt).toBeTruthy()
   })
 })
+
+describe('顶部「发布」tab（P2-5.5）', () => {
+  it('renders a top-level Publish tab that shares platform, preset and draft with Timeline', async () => {
+    const { view } = await renderTimeline({ publishRenderImmediate: true })
+    const tab = screen.getByRole('button', { name: en.panePublish })
+    expect(tab.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'bilibili' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '母版标题' } })
+
+    fireEvent.click(tab)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    expect(tab.getAttribute('aria-pressed')).toBe('true')
+    // 全页只挂一份发布工作台，顶部 tab 与精剪右侧不会同时出现两套同名控件
+    expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(1)
+    expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(1)
+    expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('bilibili')
+    expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('母版标题')
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).toContain('iv-pane--folded')
+
+    // 在发布 tab 改标题与平台，切回精剪后共享草稿仍一致
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '发布页标题' } })
+    fireEvent.click(screen.getByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+    expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('douyin')
+    expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('发布页标题')
+  })
+
+  it('can run the publish flow from the top-level tab', async () => {
+    const { host, view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '从发布 tab 生成' } })
+    fireEvent.click(view.container.querySelector('[data-publish-run="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.publishRecords).toHaveLength(1) })
+    expect(host.publishRecords[0]?.copy.title).toBe('从发布 tab 生成')
+    expect(host.calls).toContain('timelines/render')
+  })
+})

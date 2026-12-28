@@ -1618,6 +1618,7 @@ export type WorkbenchLocaleKey =
   | 'deskAssistModeAuto'
   | 'deskAssistAutoBlocked'
   | 'deskAssistConfirmLabel'
+  | 'deskTabHint'
   | 'deskBatchTargets'
   | 'deskBatchEditTarget'
   | 'deskBatchRemoveTarget'
@@ -3557,6 +3558,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskAssistModeAuto: 'Allow assistant to click publish',
   deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
   deskAssistConfirmLabel: 'I understand: the assistant will ask me once more in chat before clicking publish, and I can cancel anytime',
+  deskTabHint: 'Shares platform, export preset and draft with Timeline',
   deskBatchTargets: 'Multi-platform targets (master + overrides)',
   deskBatchEditTarget: 'Edit this platform override / master fallback',
   deskBatchRemoveTarget: 'Remove {name} from batch',
@@ -5577,6 +5579,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskAssistModeAuto: '允许助手代点发布',
   deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
   deskAssistConfirmLabel: '我了解：助手填完后会在对话里再问我一次再点发布，发布前可随时取消',
+  deskTabHint: '与时间轴精剪共享发布平台、导出预设与草稿',
   deskBatchTargets: '多平台目标（母版 + 逐平台覆盖）',
   deskBatchEditTarget: '编辑该平台覆盖 / 回退母版',
   deskBatchRemoveTarget: '从批次移除 {name}',

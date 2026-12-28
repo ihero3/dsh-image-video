@@ -172,7 +172,7 @@ export interface WorkbenchInjected {
 }
 
 /** The four modes the workbench offers. */
-export type WorkbenchMode = 'quick' | 'script' | 'workflow' | 'timeline'
+export type WorkbenchMode = 'quick' | 'script' | 'workflow' | 'timeline' | 'publish'
 
 /** Props the main-panel seat binds for this body. */
 export type WorkbenchProps =
@@ -238,8 +238,9 @@ const MODE_KEYS: Record<WorkbenchMode, WorkbenchLocaleKey> = {
   script: 'modeScript',
   workflow: 'modeWorkflow',
   timeline: 'modeTimeline',
+  publish: 'panePublish',
 }
-const MODES: readonly WorkbenchMode[] = ['quick', 'script', 'workflow', 'timeline']
+const MODES: readonly WorkbenchMode[] = ['quick', 'script', 'workflow', 'timeline', 'publish']
 
 /**
  * 演示提示条被用户收起的标记（`localStorage`）。
@@ -251,7 +252,7 @@ const DEMO_BANNER_HIDDEN_KEY = 'image-video:demo-banner-hidden'
 
 /** Mode → icon (segmented switcher). */
 const MODE_ICONS: Record<WorkbenchMode, IconName> = {
-  quick: 'bolt', script: 'script', workflow: 'flow', timeline: 'film',
+  quick: 'bolt', script: 'script', workflow: 'flow', timeline: 'film', publish: 'upload',
 }
 
 /** 剧本生成页的四个分区标签页（顺序即界面顺序：分镜 / 素材提取 / 音色 / 轨迹）。 */
@@ -1071,7 +1072,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
   if (timeline !== undefined) {
     lastTimelineRef.current = timeline
-    if (mode === 'timeline') {
+    if (mode === 'timeline' || mode === 'publish') {
       lastTimelineDirtyRef.current = timelineState !== 'saved'
     }
   }
@@ -2517,9 +2518,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 是否有运行中的流程（供统一轮判别节奏，`B1`）
   const runningRun = runs.some(run => run.status === 'running')
 
-  // 进入时间轴模式（或切项目）读回该项目的成片时间轴；没有就准备一份空的三轨文档
+  // 进入时间轴/发布模式（或切项目）读回该项目的成片时间轴；没有就准备一份空的三轨文档
   useEffect(() => {
-    if (mode !== 'timeline' || activeProject === undefined) {
+    if ((mode !== 'timeline' && mode !== 'publish') || activeProject === undefined) {
       setTimeline(undefined)
       return
     }
@@ -2583,7 +2584,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }, [loadDiagnostics])
 
   useEffect(() => {
-    if (mode !== 'timeline') return
+    if (mode !== 'timeline' && mode !== 'publish') return
     let stale = false
     void (async () => {
       try {
@@ -2691,7 +2692,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }
   useEffect(() => {
-    if (mode !== 'timeline' || activeProject === undefined) return
+    if ((mode !== 'timeline' && mode !== 'publish') || activeProject === undefined) return
     const project = activeProject
     let stale = false
     void (async () => {
@@ -2708,7 +2709,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 时间轴改动 → 去抖落库
   const timelineDirty = timelineState === 'dirty'
   useEffect(() => {
-    if (mode !== 'timeline' || !timelineDirty || timeline === undefined) return
+    if ((mode !== 'timeline' && mode !== 'publish') || !timelineDirty || timeline === undefined) return
     const pending = timeline
     const timer = setTimeout(() => {
       void (async () => {
@@ -5103,13 +5104,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }, [])
   useEffect(() => {
-    if (mode === 'timeline') void loadPublishRecords(activeProject?.id)
+    if (mode === 'timeline' || mode === 'publish') void loadPublishRecords(activeProject?.id)
   }, [mode, activeProject?.id, loadPublishRecords])
 
   /** 切时间轴时拉取候选封面帧（4 张；探不到就灰显，只留时间码输入）。 */
   useEffect(() => {
     const id = timeline?.id
-    if (mode !== 'timeline' || id === undefined) return
+    if ((mode !== 'timeline' && mode !== 'publish') || id === undefined) return
     let cancelled = false
     setPublishCoverFrames([])
     setPublishCoverNote(undefined)
@@ -5978,7 +5979,669 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     .filter(issue => issue.code === 'no-reference')
     .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
+  /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
+  const renderPublishDeskBody = (): ReactNode => (
+    <div className="iv-desk" data-publish-desk="true">
+      {/* ① 发布配置：共享控件 + 发布专用字段 */}
+      <div className="iv-desk-section" data-publish-section="config">
+        <h4 className="iv-desk-title">{t('deskConfig')}</h4>
+        <PublishSpecControls anchor="publish" t={t} disabled={renderRunning || timeline === undefined}
+          platform={publishSpec.platform} exportPresets={exportPresets}
+          activeExportPresetId={activeExportPresetId} newExportPresetName={newExportPresetName}
+          spec={exportPreviewFormat}
+          onPlatformChange={selectPublishPlatform} onSelectPreset={selectExportPreset}
+          onRemovePreset={removeSelectedPreset}
+          onNameChange={setNewExportPresetName} onSavePreset={saveCurrentAsPreset} />
+        {publishPlatform === undefined || publishPreview === undefined
+          ? <p className="iv-hint">{t('publishNone')}</p>
+          : (
+            <>
+              <label className="iv-field iv-publish-field">
+                <span className="iv-field-label">
+                  {t('publishTitle')}
+                  <i className="iv-field-note" data-publish-title-count="true">
+                    {publishCharCount(publishPreview.meta.title)}/{publishPlatform.titleMax}
+                  </i>
+                </span>
+                <input className="iv-input" data-publish-title="true" value={publishSpec.title}
+                  placeholder={t('publishTitlePlaceholder')} disabled={renderRunning}
+                  onChange={event => updatePublishSpec({ title: event.target.value })} />
+              </label>
+              <label className="iv-field iv-publish-field">
+                <span className="iv-field-label">
+                  {t('publishDescription')}
+                  <i className="iv-field-note">
+                    {publishCharCount(publishPreview.meta.description)}/{publishPlatform.descriptionMax}
+                  </i>
+                </span>
+                <input className="iv-input" data-publish-description="true" value={publishSpec.description}
+                  placeholder={t('publishDescriptionPlaceholder')} disabled={renderRunning}
+                  onChange={event => updatePublishSpec({ description: event.target.value })} />
+              </label>
+              <label className="iv-field iv-publish-field">
+                <span className="iv-field-label">
+                  {t('publishTags')}
+                  <i className="iv-field-note">{publishPreview.meta.tags.length}/{publishPlatform.tagCountMax}</i>
+                </span>
+                <input className="iv-input" data-publish-tags="true" value={publishSpec.tags}
+                  placeholder={t('publishTagsPlaceholder')} disabled={renderRunning}
+                  onChange={event => updatePublishSpec({ tags: event.target.value })} />
+              </label>
+              <div className="iv-publish-slices" data-publish-slices="true">
+                <span className="iv-field-label" title={t('publishSlicesHint')}>{t('publishSlices')}</span>
+                <div className="iv-publish-slice-row">
+                  {DERIVABLE_RATIOS.filter(ratio => ratio !== publishPlatform.ratio).map(ratio => {
+                    const active = publishSpec.slices.includes(ratio)
+                    return (
+                      <button key={ratio} type="button"
+                        className={`iv-chip ${active ? 'iv-chip--ok' : ''}`}
+                        data-publish-slice={ratio} aria-pressed={active} disabled={renderRunning}
+                        onClick={() => updatePublishSpec({
+                          slices: active
+                            ? publishSpec.slices.filter(entry => entry !== ratio)
+                            : [...publishSpec.slices, ratio],
+                        })}>
+                        {ratio}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              {/* 封面取帧：候选缩略图来自宿主抽帧；裁切示意按平台 coverWidth:coverHeight */}
+              <div className="iv-desk-cover" data-publish-cover="true">
+                <span className="iv-field-label">{t('deskCoverAt')}</span>
+                <div className="iv-desk-row">
+                  <input type="number" min={0} className="iv-input iv-input--sm" data-publish-cover-at="true"
+                    aria-label={t('deskCoverAt')} disabled={renderRunning}
+                    value={publishSpec.coverAtMs ?? 0}
+                    onChange={event => updatePublishSpec({ coverAtMs: Math.max(0, Number(event.target.value) || 0) })} />
+                  <button type="button" className="iv-btn iv-btn--sm" data-publish-cover-playhead="true"
+                    disabled={renderRunning || timeline === undefined}
+                    onClick={() => updatePublishSpec({ coverAtMs: Math.round(playheadMs) })}>
+                    {t('deskUsePlayhead')}
+                  </button>
+                </div>
+                {publishCoverFrames.length === 0
+                  ? <p className="iv-hint">{publishCoverNote ?? t('deskCoverUnavailable')}</p>
+                  : (
+                    <>
+                      <div className="iv-desk-cover-row" data-publish-cover-candidates="true">
+                        {publishCoverFrames.map(frame => (
+                          <button key={frame.atMs} type="button"
+                            className={`iv-desk-cover-item${publishSpec.coverAtMs === frame.atMs ? ' iv-desk-cover-item--active' : ''}`}
+                            data-publish-cover-frame={frame.atMs} disabled={renderRunning}
+                            title={`${(frame.atMs / 1000).toFixed(1)}s`}
+                            onClick={() => updatePublishSpec({ coverAtMs: frame.atMs })}>
+                            <img src={frame.url} alt="" />
+                            <i>{(frame.atMs / 1000).toFixed(1)}s</i>
+                          </button>
+                        ))}
+                      </div>
+                      {publishCoverNote === undefined ? null : <p className="iv-hint">{publishCoverNote}</p>}
+                    </>
+                  )}
+                <div className="iv-desk-crop" title={t('deskCoverCrop').replace('{ratio}', `${publishPlatform.coverWidth}:${publishPlatform.coverHeight}`)}>
+                  <div className="iv-desk-crop-frame" />
+                  <p className="iv-hint">
+                    {t('deskCoverCrop').replace('{ratio}', `${publishPlatform.coverWidth}:${publishPlatform.coverHeight}`)}
+                  </p>
+                </div>
+              </div>
+              {/* 出口勾选（D3 四类）：远程出口按真实登录态/云端项目/审片上限决定可用性 */}
+              <div className="iv-desk-row iv-desk-exits" data-publish-exits="true">
+                <span className="iv-field-label">{t('deskExits')}</span>
+                {(['local', 'ready-package', 'cloud-library', 'review-link'] as const).map(kind => {
+                  const checked = (publishSpec.exits ?? ['local']).includes(kind)
+                  const key = kind === 'local' ? 'deskExitLocal'
+                    : kind === 'ready-package' ? 'deskExitPackage'
+                      : kind === 'cloud-library' ? 'deskExitCloud' : 'deskExitReview'
+                  const exitReady = kind === 'cloud-library'
+                    ? authLabel?.signedIn === true && publishCloudProject !== undefined
+                    : kind === 'review-link'
+                      ? authLabel?.signedIn === true && reviewShares.length < 10
+                      : true
+                  const exitReason = kind === 'cloud-library'
+                    ? publishCloudNote
+                    : kind === 'review-link'
+                      ? authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接'
+                        : reviewShares.length >= 10 ? '审片链接已达 10 条上限' : undefined
+                      : undefined
+                  return (
+                    <label key={kind} className={`iv-check${exitReady ? '' : ' iv-check--off'}`}
+                      title={exitReason}>
+                      <input type="checkbox" data-publish-exit={kind} checked={checked}
+                        disabled={!exitReady || renderRunning}
+                        onChange={event => {
+                          const base = publishSpec.exits ?? ['local']
+                          const next = event.target.checked
+                            ? [...base, kind]
+                            : base.filter(entry => entry !== kind)
+                          updatePublishSpec({ exits: next.length === 0 ? ['local'] : next })
+                        }} />
+                      {t(key)}
+                    </label>
+                  )
+                })}
+              </div>
+              {publishCloudNote === undefined && authLabel?.signedIn === true ? null
+                : <p className="iv-hint" data-publish-exit-note="true">{publishCloudNote ?? '尚未登录：云端成片库 / 审片链接出口暂不可用'}</p>}
+              <label className="iv-field iv-publish-field">
+                <span className="iv-field-label">{t('deskPlannedAt')}</span>
+                <input type="datetime-local" className="iv-input" data-publish-planned-at="true"
+                  value={(publishSpec.plannedAt ?? '').slice(0, 16)} disabled={renderRunning}
+                  onChange={event => updatePublishSpec({ plannedAt: event.target.value })} />
+              </label>
+              {publishPlatform.timingWindowHint === undefined
+                ? null
+                : <p className="iv-hint">{t('deskTimingHint').replace('{hint}', publishPlatform.timingWindowHint)}</p>}
+              <div className="iv-publish-files" data-publish-files="true">
+                <span className="iv-field-label">{t('publishFiles')}</span>
+                <ul>
+                  {publishPreview.bundle.map(file => (
+                    <li key={`${file.kind}:${file.fileName}`} title={file.note}>
+                      <b>{file.fileName}</b><i>{file.note}</i>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {publishReadiness === undefined
+                ? null
+                : (
+                  <details className="iv-disclosure" data-publish-readiness="true">
+                    <summary className="iv-disclosure-head">
+                      <Icon name="check" size={11} />{t('deskReadiness')}
+                      <Icon name="chevron" size={10} className="iv-caret" />
+                    </summary>
+                    <div className="iv-disclosure-body">
+                      <ul className="iv-desk-fields">
+                        {publishReadiness.fields.map(field => (
+                          <li key={field.key} data-publish-readiness-field={field.key}>
+                            {field.label} · {field.required ? '*' : ''}
+                            <i>{t(field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="iv-hint">{publishReadiness.limits.join(' · ')}</p>
+                      <p className="iv-hint">{t('deskReadinessNote')}</p>
+                      <button type="button" className="iv-btn iv-btn--sm" data-publish-copy="true"
+                        onClick={() => copyDeskText(publishCopyText(publishPreview.meta))}>
+                        <Icon name="copy" size={11} />{t('deskCopy')}
+                      </button>
+                      {publishReadiness.studioUrl === undefined
+                        ? null
+                        : (
+                          <button type="button" className="iv-btn iv-btn--sm" data-publish-open-studio="true"
+                            onClick={() => openPublishStudioFor(publishReadiness.platform, publishPreview.meta)}>
+                            {t('deskOpenStudio')}
+                          </button>
+                        )}
+                    </div>
+                  </details>
+                )}
+              {/* `P2-5.2` 多平台目标：母版 + 逐平台覆盖 + 回退母版，各按平台规格独立渲染 */}
+              <div className="iv-desk-targets" data-publish-targets="true">
+                <span className="iv-field-label">{t('deskBatchTargets')}</span>
+                <div className="iv-desk-row">
+                  {normalizeBatchTargets(publishSpec.targets, publishSpec.platform).map(id => {
+                    const preset = PUBLISH_PLATFORMS.find(item => item.id === id)
+                    const override = publishSpec.overrides?.[id]
+                    const custom = override !== undefined && override.useMaster === false
+                    return (
+                      <span key={id} className="iv-desk-target-chip">
+                        <button type="button"
+                          className={`iv-chip ${publishEditTarget === id ? 'iv-chip--ok' : ''}`}
+                          data-publish-target-select={id} aria-pressed={publishEditTarget === id}
+                          title={t('deskBatchEditTarget')}>
+                          {preset?.name ?? id}{custom ? ' ✎' : ''}
+                        </button>
+                        <button type="button" className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
+                          data-publish-target-remove={id}
+                          aria-label={t('deskBatchRemoveTarget').replace('{name}', preset?.name ?? id)}
+                          disabled={renderRunning || normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length <= 1}
+                          onClick={() => {
+                            updatePublishTarget(id, undefined)
+                            if (publishEditTarget === id) setPublishEditTarget(undefined)
+                          }}>×</button>
+                      </span>
+                    )
+                  })}
+                  <select className="iv-select iv-select--sm" data-publish-target-add="true"
+                    aria-label={t('deskBatchAddTarget')} disabled={renderRunning} value=""
+                    onChange={event => {
+                      const id = event.target.value
+                      if (id === '') return
+                      updatePublishTarget(id, { useMaster: true })
+                      setPublishEditTarget(id)
+                    }}>
+                    <option value="">{t('deskBatchAddTarget')}</option>
+                    {PUBLISH_PLATFORMS
+                      .filter(item => !normalizeBatchTargets(publishSpec.targets, publishSpec.platform).includes(item.id))
+                      .map(item => <option key={item.id} value={item.id}>{item.name} · {item.ratio}</option>)}
+                  </select>
+                </div>
+                {publishEditTarget === undefined
+                  || !normalizeBatchTargets(publishSpec.targets, publishSpec.platform).includes(publishEditTarget)
+                  ? null
+                  : (
+                    <div className="iv-desk-target-edit" data-publish-target-editor={publishEditTarget}>
+                      <label className="iv-check">
+                        <input type="checkbox" data-publish-target-use-master="true"
+                          checked={publishSpec.overrides?.[publishEditTarget]?.useMaster !== false}
+                          onChange={event => updatePublishTarget(publishEditTarget, { useMaster: event.target.checked })} />
+                        {t('deskBatchUseMaster')}
+                      </label>
+                      {publishSpec.overrides?.[publishEditTarget]?.useMaster !== false ? null : (
+                        <>
+                          <input className="iv-input iv-input--sm" data-publish-target-title="true"
+                            placeholder={t('deskBatchOverrideTitle')} aria-label={t('deskBatchOverrideTitle')}
+                            value={publishSpec.overrides?.[publishEditTarget]?.title ?? ''}
+                            onChange={event => updatePublishTarget(publishEditTarget, { title: event.target.value })} />
+                          <input className="iv-input iv-input--sm" data-publish-target-description="true"
+                            placeholder={t('deskBatchOverrideDescription')} aria-label={t('deskBatchOverrideDescription')}
+                            value={publishSpec.overrides?.[publishEditTarget]?.description ?? ''}
+                            onChange={event => updatePublishTarget(publishEditTarget, { description: event.target.value })} />
+                          <input className="iv-input iv-input--sm" data-publish-target-tags="true"
+                            placeholder={t('deskBatchOverrideTags')} aria-label={t('deskBatchOverrideTags')}
+                            value={publishSpec.overrides?.[publishEditTarget]?.tags ?? ''}
+                            onChange={event => updatePublishTarget(publishEditTarget, { tags: event.target.value })} />
+                          <input type="number" min={0} className="iv-input iv-input--sm" data-publish-target-cover-at="true"
+                            aria-label={t('deskCoverAt')}
+                            value={publishSpec.overrides?.[publishEditTarget]?.coverAtMs ?? publishSpec.coverAtMs ?? 0}
+                            onChange={event => updatePublishTarget(publishEditTarget, { coverAtMs: Math.max(0, Number(event.target.value) || 0) })} />
+                        </>
+                      )}
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
+                        data-publish-target-reset="true"
+                        disabled={publishSpec.overrides?.[publishEditTarget]?.useMaster !== false}
+                        onClick={() => updatePublishTarget(publishEditTarget, { useMaster: true })}>
+                        {t('deskBatchResetMaster')}
+                      </button>
+                    </div>
+                  )}
+              </div>
+            </>
+          )}
+      </div>
+      {/* ② 发布前检查四档 */}
+      <div className="iv-desk-section" data-publish-section="checks">
+        <h4 className="iv-desk-title">{t('deskChecks')}</h4>
+        {publishValidation === undefined || publishValidation.checks.length === 0
+          ? <p className="iv-hint">{publishPlan === undefined ? t('exportsNeedTimeline') : t('deskChecksOk')}</p>
+          : (
+            <ul className="iv-desk-checks">
+              {publishValidation.checks.map(check => (
+                <li key={`${check.tier}:${check.code}:${check.message}`}
+                  data-publish-check-tier={check.tier} data-publish-check-code={check.code}>
+                  <b>{t(check.tier === 'blocked' ? 'deskCheckBlocked'
+                    : check.tier === 'limit' ? 'deskCheckLimit'
+                      : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
+                  <span>{check.message}</span>
+                  {check.suggestion === undefined ? null : check.code.startsWith('copy-')
+                    ? (
+                      <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
+                        onClick={() => {
+                          const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
+                          updatePublishSpec({ [field]: check.suggestion ?? '' })
+                        }}>
+                        {t('deskCopySuggestion')}
+                      </button>
+                    )
+                    : <i className="iv-hint">{check.suggestion}</i>}
+                  {!check.code.startsWith('compliance:') ? null : (
+                    <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
+                      data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
+                      onClick={() => {
+                        const term = check.code.slice('compliance:'.length)
+                        updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
+                      }}>
+                      {t('deskComplianceIgnore')}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        <p className="iv-hint" data-publish-compliance-version="true">
+          {t('deskComplianceNote').replace('{version}', COMPLIANCE_LEXICON_VERSION)}
+        </p>
+      </div>
+      {/* ③ 发布执行 */}
+      <div className="iv-desk-section" data-publish-section="execute">
+        <h4 className="iv-desk-title">{t('deskExecute')}</h4>
+        {/* `P2-5.4` 浏览器工具状态：只读探测，ready 只代表 provider 已注册，不代表当前会话已 attach */}
+        <div className="iv-desk-row" data-publish-assist-status="true"
+          data-publish-assist-recommendation={browserAssistStatus?.recommendation ?? 'no-service'}>
+          <span className="iv-hint">
+            {browserAssistStatus?.recommendation === 'ready'
+              ? t('deskAssistReady').replace('{provider}', browserAssistStatus.providerName ?? '')
+              : browserAssistStatus?.recommendation === 'no-provider'
+                ? t('deskAssistNoProvider') : t('deskAssistNoService')}
+          </span>
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-recheck="true"
+            onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
+        </div>
+        {browserAssistStatus?.recommendation !== 'no-provider' ? null : (
+          <details className="iv-disclosure" data-publish-assist-guide="true">
+            <summary className="iv-disclosure-head">
+              <Icon name="sliders" size={11} />{t('deskAssistGuide')}
+              <Icon name="chevron" size={10} className="iv-caret" />
+            </summary>
+            <div className="iv-disclosure-body iv-tl-params">
+              <pre className="iv-hint iv-desk-guide">{ASSIST_GUIDE_TEXT}</pre>
+              <div className="iv-desk-row">
+                <button type="button" className="iv-btn iv-btn--sm" data-publish-assist-copy-guide="true"
+                  onClick={() => copyDeskText(ASSIST_GUIDE_TEXT)}>{t('deskAssistCopyGuide')}</button>
+                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-guide-recheck="true"
+                  onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
+              </div>
+            </div>
+          </details>
+        )}
+        {/* 发布方式：默认仅预填到发布前；代点需显式授权 + 对话二次确认，小红书永不代点 */}
+        <div className="iv-desk-row" data-publish-assist-mode-row="true">
+          <label className="iv-check">
+            <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"
+              checked={(publishSpec.assistMode ?? 'prefill-only') === 'prefill-only'}
+              onChange={() => updatePublishSpec({ assistMode: 'prefill-only' })} />
+            {t('deskAssistModePrefill')}
+          </label>
+          <label className="iv-check" title={publishPlatform?.assistPolicy === 'confirm-to-publish' ? undefined : t('deskAssistAutoBlocked')}>
+            <input type="radio" name="publish-assist-mode" data-publish-assist-mode="auto-publish"
+              disabled={publishPlatform?.assistPolicy !== 'confirm-to-publish'}
+              checked={publishSpec.assistMode === 'auto-publish'}
+              onChange={() => updatePublishSpec({ assistMode: 'auto-publish' })} />
+            {t('deskAssistModeAuto')}
+          </label>
+        </div>
+        {publishSpec.assistMode !== 'auto-publish' ? null : (
+          <label className="iv-check" data-publish-assist-confirm-row="true">
+            <input type="checkbox" data-publish-assist-confirm="true" checked={publishAssistConfirmed}
+              onChange={event => setPublishAssistConfirmed(event.target.checked)} />
+            {t('deskAssistConfirmLabel')}
+          </label>
+        )}
+        <p className="iv-hint" data-publish-assist-usage="true">{t('deskAssistUsage')}</p>
+        {publishDedupeHit === undefined ? null : (
+          <p className="iv-hint" data-publish-dedupe="true">
+            {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-dedupe-dismiss="true"
+              onClick={() => setPublishDedupeHit(undefined)}>{t('deskDismiss')}</button>
+          </p>
+        )}
+        <div className="iv-desk-row">
+          <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
+            disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
+            onClick={runPublishDesk}>
+            <Icon name="download" size={12} />
+            {(publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
+              ? t('deskRunRemote') : t('deskRun')}
+          </button>
+          {publishPending === undefined ? null : (
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
+              onClick={cancelPublishRun}>{t('deskCancel')}</button>
+          )}
+        </div>
+        {/* `P2-5.2` 网络类失败有界自动重试开关 */}
+        <label className="iv-check" data-publish-auto-retry-row="true">
+          <input type="checkbox" data-publish-auto-retry="true" checked={publishAutoRetry}
+            onChange={event => setPublishAutoRetry(event.target.checked)} />
+          {t('deskAutoRetryLabel')}
+        </label>
+        {/* `P2-5.2` 多平台批次入口与逐平台进度 */}
+        <div className="iv-desk-row" data-publish-batch-actions="true">
+          <button type="button" className="iv-btn iv-btn--sm" data-publish-batch-run="true"
+            disabled={renderRunning || publishBatch?.running === true || timeline === undefined
+              || normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length < 2}
+            onClick={runPublishBatch}>
+            {t('deskBatchRun').replace('{n}', String(normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length))}
+          </button>
+          {publishBatch?.running === true ? (
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-batch-cancel="true"
+              onClick={cancelPublishBatch}>{t('deskBatchCancel')}</button>
+          ) : null}
+        </div>
+        {publishBatch === undefined ? null : (
+          <ul className="iv-desk-batch" data-publish-batch="true">
+            {publishBatch.rows.map(row => {
+              const record = row.recordId === undefined
+                ? undefined
+                : publishRecords.find(entry => entry.id === row.recordId)
+              return (
+                <li key={row.platform} data-publish-batch-row={row.platform}
+                  data-publish-batch-status={row.status}>
+                  <b>{PUBLISH_PLATFORMS.find(item => item.id === row.platform)?.name ?? row.platform}</b>
+                  <i className="iv-hint">{t(`deskBatchStatus${row.status[0]!.toUpperCase()}${row.status.slice(1)}` as WorkbenchLocaleKey)}</i>
+                  {row.reason === undefined ? null : <i className="iv-hint">{row.reason}</i>}
+                  {record === undefined ? null : renderPublishStepList(record, false)}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {/* `P2-5.2` 多作品批量就绪包：项目内逐条时间轴串行队列 */}
+        <div className="iv-desk-row" data-publish-works-actions="true">
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-works-run="true"
+            disabled={renderRunning || publishWorksBatch?.running === true || timeline === undefined}
+            onClick={runPublishWorksBatch}>
+            {t('deskWorksRun')}
+          </button>
+          {publishWorksBatch?.running === true ? (
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-works-cancel="true"
+              onClick={cancelPublishWorksBatch}>{t('deskBatchCancel')}</button>
+          ) : null}
+        </div>
+        {publishWorksBatch === undefined ? null : (
+          <ul className="iv-desk-batch" data-publish-works-batch="true">
+            {publishWorksBatch.rows.map(row => {
+              const record = row.recordId === undefined
+                ? undefined
+                : publishRecords.find(entry => entry.id === row.recordId)
+              return (
+                <li key={row.timelineId} data-publish-works-row={row.timelineId}
+                  data-publish-works-status={row.status}>
+                  <b>{row.timelineName}</b>
+                  <i className="iv-hint">{t(`deskBatchStatus${row.status[0]!.toUpperCase()}${row.status.slice(1)}` as WorkbenchLocaleKey)}</i>
+                  {row.reason === undefined ? null : <i className="iv-hint">{row.reason}</i>}
+                  {record === undefined ? null : renderPublishStepList(record, false)}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {publishActiveRecord === undefined ? null : renderPublishStepList(publishActiveRecord, true)}
+        <details className="iv-disclosure" data-publish-approval-card="true">
+          <summary className="iv-disclosure-head">
+            <Icon name="check" size={11} />{t('deskApproval')}
+            <Icon name="chevron" size={10} className="iv-caret" />
+          </summary>
+          <div className="iv-disclosure-body iv-tl-params">
+            <p className="iv-hint">{t('deskApprovalNote')}</p>
+            {publishActiveRecord?.approval === undefined ? null : (
+              <p className="iv-hint" data-publish-approval-saved="true">
+                {t('deskApprovalSummary')
+                  .replace('{reviewer}', publishActiveRecord.approval.reviewer ?? t('deskApprovalAnonymous'))
+                  .replace('{time}', clockTime(publishActiveRecord.approval.confirmedAt))
+                  .replace('{pending}', String(publishActiveRecord.approval.pendingReviewNotes ?? 0))}
+              </p>
+            )}
+            <input type="text" className="iv-input" data-publish-approval-reviewer="true"
+              aria-label={t('deskApprovalReviewerPlaceholder')} placeholder={t('deskApprovalReviewerPlaceholder')}
+              maxLength={40} value={publishApprovalReviewer}
+              onChange={event => setPublishApprovalReviewer(event.target.value)} />
+            <input type="text" className="iv-input" data-publish-approval-note="true"
+              aria-label={t('deskApprovalNotePlaceholder')} placeholder={t('deskApprovalNotePlaceholder')}
+              maxLength={200} value={publishApprovalNote}
+              onChange={event => setPublishApprovalNote(event.target.value)} />
+            <button type="button" className="iv-btn iv-btn--sm" data-publish-approval-save="true"
+              disabled={publishActiveRecord === undefined} onClick={savePublishApproval}>
+              {t('deskApprovalSave')}
+            </button>
+            {publishActiveRecord === undefined ? <p className="iv-hint">{t('deskApprovalNeedRecord')}</p> : null}
+          </div>
+        </details>
+      </div>
+      {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
+      <div className="iv-desk-section" data-publish-section="records">
+        <h4 className="iv-desk-title">
+          {t('deskRecords')}
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
+            onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="json"
+            onClick={() => downloadPublishRecords('json')}>{t('deskExportJson')}</button>
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-refresh="true"
+            onClick={() => { void loadPublishRecords(activeProject?.id) }}>
+            {t('deskRefresh')}
+          </button>
+        </h4>
+        {publishRecords.length === 0
+          ? <p className="iv-hint">{t('deskEmptyRecords')}</p>
+          : (
+            <ul className="iv-desk-records" data-publish-records="true">
+              {/* `P2-5.3` 待发队列置顶：计划时间已到的排前面，其余保持新的在前 */}
+              {[...publishRecords].sort((a, b) => {
+                const due = (row: PublishRecord): number =>
+                  row.plannedAt !== undefined && Date.parse(row.plannedAt) <= Date.now() ? 1 : 0
+                return due(b) - due(a)
+              }).map(record => {
+                const stale = publishPlan !== undefined && publishPlan.timelineFingerprint !== record.timelineFingerprint
+                const platform = PUBLISH_PLATFORMS.find(item => item.id === record.platform)
+                const plannedDue = record.plannedAt !== undefined && Date.parse(record.plannedAt) <= Date.now()
+                const cloudUrl = record.artifacts.cloudUrl
+                const reviewUrl = record.artifacts.reviewUrl
+                const post = record.platformPosts?.[record.platform]
+                const form = publishPostForms[record.id] ?? {
+                  postUrl: post?.postUrl ?? '', accountAlias: post?.accountAlias ?? '',
+                  views: post?.metrics?.views === undefined ? '' : String(post.metrics.views),
+                  likes: post?.metrics?.likes === undefined ? '' : String(post.metrics.likes),
+                  comments: post?.metrics?.comments === undefined ? '' : String(post.metrics.comments),
+                  note: post?.note ?? '',
+                }
+                const setForm = (patch: Partial<typeof form>): void => {
+                  setPublishPostForms(current => ({ ...current, [record.id]: { ...form, ...patch } }))
+                }
+                return (
+                  <li key={record.id} data-publish-record={record.id} data-publish-record-status={record.status}>
+                    <div className="iv-desk-record-meta">
+                      <b>{record.timelineName}</b>
+                      <i>{platform?.name ?? record.platform} · {record.timelineFingerprint.slice(0, 8)}</i>
+                      <i>{clockTime(record.createdAt)}</i>
+                      <i data-publish-record-exits="true">{record.exits.join(' / ')}</i>
+                    </div>
+                    {stale ? <p className="iv-hint" data-publish-stale="true">{t('deskStale')}</p> : null}
+                    {!plannedDue ? null : <p className="iv-hint" data-publish-planned-due="true">{t('deskPlannedDue')}</p>}
+                    <div className="iv-desk-record-actions">
+                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-steps="true"
+                        onClick={() => setPublishActiveRecord(record)}>
+                        {t('deskRecordSteps')}
+                      </button>
+                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-open-folder="true"
+                        onClick={() => {
+                          const path = record.artifacts.packageDir ?? record.artifacts.outputPath
+                          if (path === undefined) { void api.revealOutputs(); return }
+                          void api.revealExport(record.id).catch(() => { void api.revealOutputs() })
+                        }}>
+                        {t('deskOpenFolder')}
+                      </button>
+                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-studio="true"
+                        onClick={() => openPublishStudioFor(record.platform, record.copy)}>
+                        {t('deskOpenStudio')}
+                      </button>
+                      {cloudUrl === undefined || cloudUrl === '' ? null : (
+                        <>
+                          <button type="button" className="iv-btn iv-btn--sm" data-publish-record-cloud="true"
+                            onClick={() => { window.open(cloudUrl, '_blank', 'noopener,noreferrer') }}>
+                            {t('deskOpenCloud')}
+                          </button>
+                          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-cloud="true"
+                            onClick={() => copyDeskText(cloudUrl, cloudUrl)}>
+                            {t('deskCopyCloud')}
+                          </button>
+                        </>
+                      )}
+                      {reviewUrl === undefined || reviewUrl === '' ? null : (
+                        <>
+                          <button type="button" className="iv-btn iv-btn--sm" data-publish-record-review="true"
+                            onClick={() => { window.open(reviewUrl, '_blank', 'noopener,noreferrer') }}>
+                            {t('deskOpenReview')}
+                          </button>
+                          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-review="true"
+                            onClick={() => copyDeskText(reviewUrl, reviewUrl)}>
+                            {t('deskCopyReview')}
+                          </button>
+                        </>
+                      )}
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-remove="true"
+                        onClick={() => {
+                          void run(async () => {
+                            await api.removePublishRecord(record.id)
+                            setPublishRecords(current => current.filter(entry => entry.id !== record.id))
+                            if (publishActiveRecord?.id === record.id) setPublishActiveRecord(undefined)
+                          })
+                        }}>
+                        {t('deskRemoveRecord')}
+                      </button>
+                    </div>
+                    {record.approval === undefined ? null : (
+                      <p className="iv-hint" data-publish-record-approval="true">
+                        {t('deskApprovalSummary')
+                          .replace('{reviewer}', record.approval.reviewer ?? t('deskApprovalAnonymous'))
+                          .replace('{time}', clockTime(record.approval.confirmedAt))
+                          .replace('{pending}', String(record.approval.pendingReviewNotes ?? 0))}
+                      </p>
+                    )}
+                    {post?.postUrl === undefined || post.postUrl === '' ? null : (
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-open-post="true"
+                        onClick={() => { window.open(post.postUrl!, '_blank', 'noopener,noreferrer') }}>
+                        {t('deskOpenPost')}
+                      </button>
+                    )}
+                    <details className="iv-disclosure" data-publish-post-card="true">
+                      <summary className="iv-disclosure-head">
+                        <Icon name="sliders" size={11} />{t('deskPostCard')}
+                        <Icon name="chevron" size={10} className="iv-caret" />
+                      </summary>
+                      <div className="iv-disclosure-body iv-tl-params" data-publish-post-form={record.id}>
+                        <input type="url" className="iv-input" data-publish-post-url="true"
+                          aria-label={t('deskPostUrlPlaceholder')} placeholder={t('deskPostUrlPlaceholder')}
+                          value={form.postUrl} onChange={event => setForm({ postUrl: event.target.value })} />
+                        <input type="text" className="iv-input" data-publish-post-alias="true"
+                          aria-label={t('deskPostAliasPlaceholder')} placeholder={t('deskPostAliasPlaceholder')}
+                          maxLength={40} value={form.accountAlias}
+                          onChange={event => setForm({ accountAlias: event.target.value })} />
+                        <div className="iv-desk-row">
+                          <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-views="true"
+                            aria-label={t('deskMetricViews')} placeholder={t('deskMetricViews')}
+                            value={form.views} onChange={event => setForm({ views: event.target.value })} />
+                          <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-likes="true"
+                            aria-label={t('deskMetricLikes')} placeholder={t('deskMetricLikes')}
+                            value={form.likes} onChange={event => setForm({ likes: event.target.value })} />
+                          <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-comments="true"
+                            aria-label={t('deskMetricComments')} placeholder={t('deskMetricComments')}
+                            value={form.comments} onChange={event => setForm({ comments: event.target.value })} />
+                        </div>
+                        <input type="text" className="iv-input" data-publish-post-note="true"
+                          aria-label={t('deskPostNotePlaceholder')} placeholder={t('deskPostNotePlaceholder')}
+                          maxLength={200} value={form.note} onChange={event => setForm({ note: event.target.value })} />
+                        <button type="button" className="iv-btn iv-btn--sm" data-publish-post-save="true"
+                          onClick={() => savePublishPost(record)}>
+                          {t('deskPostSave')}
+                        </button>
+                      </div>
+                    </details>
+                    {record.artifacts.packageDir === undefined
+                      ? null
+                      : <p className="iv-hint" title={record.artifacts.packageDir}>{record.artifacts.packageDir}</p>}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+      </div>
+    </div>
+  )
+
   return (
+
     <div
       className="iv"
       data-workbench-kind={kind}
@@ -8264,6 +8927,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               )
               : null}
 
+            {/* `P2-5.5` 顶部「发布」tab：与主区其余模式并列，复用同一套发布工作台内容 */}
+            {mode === 'publish'
+              ? (
+                <section className="iv-pane" data-workbench-pane="panePublishMain" data-publish-tab="true" data-workbench-planned="false">
+                  <PaneBoundary label={t('panePublish')} t={t}>
+                    <div className="iv-pane-head">
+                      <span className="iv-pane-tile"><Icon name="upload" size={13} /></span>
+                      <h3 className="iv-pane-title">{t('panePublish')}</h3>
+                      <span className="iv-chip">{t('deskTabHint')}</span>
+                    </div>
+                    {renderPublishDeskBody()}
+                  </PaneBoundary>
+                </section>
+              )
+              : null}
+
             {mode === 'timeline' && timeline !== undefined
               ? (
                 <section className="iv-pane" data-workbench-pane="paneTimeline" data-workbench-planned="false">
@@ -10018,6 +10697,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       type="button"
                       className="iv-pane-toggle"
                       data-pane-toggle="publish"
+                      aria-label={`${t('panePublish')} · ${t('dockTitle')}`}
                       aria-expanded={!dockFolded.publish}
                       onClick={() => { toggleDockFold('publish') }}
                     >
@@ -10039,663 +10719,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </button>
                   </div>
                 </div>
-                <div className="iv-desk" data-publish-desk="true">
-                  {/* ① 发布配置：共享控件 + 发布专用字段 */}
-                  <div className="iv-desk-section" data-publish-section="config">
-                    <h4 className="iv-desk-title">{t('deskConfig')}</h4>
-                    <PublishSpecControls anchor="publish" t={t} disabled={renderRunning || timeline === undefined}
-                      platform={publishSpec.platform} exportPresets={exportPresets}
-                      activeExportPresetId={activeExportPresetId} newExportPresetName={newExportPresetName}
-                      spec={exportPreviewFormat}
-                      onPlatformChange={selectPublishPlatform} onSelectPreset={selectExportPreset}
-                      onRemovePreset={removeSelectedPreset}
-                      onNameChange={setNewExportPresetName} onSavePreset={saveCurrentAsPreset} />
-                    {publishPlatform === undefined || publishPreview === undefined
-                      ? <p className="iv-hint">{t('publishNone')}</p>
-                      : (
-                        <>
-                          <label className="iv-field iv-publish-field">
-                            <span className="iv-field-label">
-                              {t('publishTitle')}
-                              <i className="iv-field-note" data-publish-title-count="true">
-                                {publishCharCount(publishPreview.meta.title)}/{publishPlatform.titleMax}
-                              </i>
-                            </span>
-                            <input className="iv-input" data-publish-title="true" value={publishSpec.title}
-                              placeholder={t('publishTitlePlaceholder')} disabled={renderRunning}
-                              onChange={event => updatePublishSpec({ title: event.target.value })} />
-                          </label>
-                          <label className="iv-field iv-publish-field">
-                            <span className="iv-field-label">
-                              {t('publishDescription')}
-                              <i className="iv-field-note">
-                                {publishCharCount(publishPreview.meta.description)}/{publishPlatform.descriptionMax}
-                              </i>
-                            </span>
-                            <input className="iv-input" data-publish-description="true" value={publishSpec.description}
-                              placeholder={t('publishDescriptionPlaceholder')} disabled={renderRunning}
-                              onChange={event => updatePublishSpec({ description: event.target.value })} />
-                          </label>
-                          <label className="iv-field iv-publish-field">
-                            <span className="iv-field-label">
-                              {t('publishTags')}
-                              <i className="iv-field-note">{publishPreview.meta.tags.length}/{publishPlatform.tagCountMax}</i>
-                            </span>
-                            <input className="iv-input" data-publish-tags="true" value={publishSpec.tags}
-                              placeholder={t('publishTagsPlaceholder')} disabled={renderRunning}
-                              onChange={event => updatePublishSpec({ tags: event.target.value })} />
-                          </label>
-                          <div className="iv-publish-slices" data-publish-slices="true">
-                            <span className="iv-field-label" title={t('publishSlicesHint')}>{t('publishSlices')}</span>
-                            <div className="iv-publish-slice-row">
-                              {DERIVABLE_RATIOS.filter(ratio => ratio !== publishPlatform.ratio).map(ratio => {
-                                const active = publishSpec.slices.includes(ratio)
-                                return (
-                                  <button key={ratio} type="button"
-                                    className={`iv-chip ${active ? 'iv-chip--ok' : ''}`}
-                                    data-publish-slice={ratio} aria-pressed={active} disabled={renderRunning}
-                                    onClick={() => updatePublishSpec({
-                                      slices: active
-                                        ? publishSpec.slices.filter(entry => entry !== ratio)
-                                        : [...publishSpec.slices, ratio],
-                                    })}>
-                                    {ratio}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                          {/* 封面取帧：候选缩略图来自宿主抽帧；裁切示意按平台 coverWidth:coverHeight */}
-                          <div className="iv-desk-cover" data-publish-cover="true">
-                            <span className="iv-field-label">{t('deskCoverAt')}</span>
-                            <div className="iv-desk-row">
-                              <input type="number" min={0} className="iv-input iv-input--sm" data-publish-cover-at="true"
-                                aria-label={t('deskCoverAt')} disabled={renderRunning}
-                                value={publishSpec.coverAtMs ?? 0}
-                                onChange={event => updatePublishSpec({ coverAtMs: Math.max(0, Number(event.target.value) || 0) })} />
-                              <button type="button" className="iv-btn iv-btn--sm" data-publish-cover-playhead="true"
-                                disabled={renderRunning || timeline === undefined}
-                                onClick={() => updatePublishSpec({ coverAtMs: Math.round(playheadMs) })}>
-                                {t('deskUsePlayhead')}
-                              </button>
-                            </div>
-                            {publishCoverFrames.length === 0
-                              ? <p className="iv-hint">{publishCoverNote ?? t('deskCoverUnavailable')}</p>
-                              : (
-                                <>
-                                  <div className="iv-desk-cover-row" data-publish-cover-candidates="true">
-                                    {publishCoverFrames.map(frame => (
-                                      <button key={frame.atMs} type="button"
-                                        className={`iv-desk-cover-item${publishSpec.coverAtMs === frame.atMs ? ' iv-desk-cover-item--active' : ''}`}
-                                        data-publish-cover-frame={frame.atMs} disabled={renderRunning}
-                                        title={`${(frame.atMs / 1000).toFixed(1)}s`}
-                                        onClick={() => updatePublishSpec({ coverAtMs: frame.atMs })}>
-                                        <img src={frame.url} alt="" />
-                                        <i>{(frame.atMs / 1000).toFixed(1)}s</i>
-                                      </button>
-                                    ))}
-                                  </div>
-                                  {publishCoverNote === undefined ? null : <p className="iv-hint">{publishCoverNote}</p>}
-                                </>
-                              )}
-                            <div className="iv-desk-crop" title={t('deskCoverCrop').replace('{ratio}', `${publishPlatform.coverWidth}:${publishPlatform.coverHeight}`)}>
-                              <div className="iv-desk-crop-frame" />
-                              <p className="iv-hint">
-                                {t('deskCoverCrop').replace('{ratio}', `${publishPlatform.coverWidth}:${publishPlatform.coverHeight}`)}
-                              </p>
-                            </div>
-                          </div>
-                          {/* 出口勾选（D3 四类）：远程出口按真实登录态/云端项目/审片上限决定可用性 */}
-                          <div className="iv-desk-row iv-desk-exits" data-publish-exits="true">
-                            <span className="iv-field-label">{t('deskExits')}</span>
-                            {(['local', 'ready-package', 'cloud-library', 'review-link'] as const).map(kind => {
-                              const checked = (publishSpec.exits ?? ['local']).includes(kind)
-                              const key = kind === 'local' ? 'deskExitLocal'
-                                : kind === 'ready-package' ? 'deskExitPackage'
-                                  : kind === 'cloud-library' ? 'deskExitCloud' : 'deskExitReview'
-                              const exitReady = kind === 'cloud-library'
-                                ? authLabel?.signedIn === true && publishCloudProject !== undefined
-                                : kind === 'review-link'
-                                  ? authLabel?.signedIn === true && reviewShares.length < 10
-                                  : true
-                              const exitReason = kind === 'cloud-library'
-                                ? publishCloudNote
-                                : kind === 'review-link'
-                                  ? authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接'
-                                    : reviewShares.length >= 10 ? '审片链接已达 10 条上限' : undefined
-                                  : undefined
-                              return (
-                                <label key={kind} className={`iv-check${exitReady ? '' : ' iv-check--off'}`}
-                                  title={exitReason}>
-                                  <input type="checkbox" data-publish-exit={kind} checked={checked}
-                                    disabled={!exitReady || renderRunning}
-                                    onChange={event => {
-                                      const base = publishSpec.exits ?? ['local']
-                                      const next = event.target.checked
-                                        ? [...base, kind]
-                                        : base.filter(entry => entry !== kind)
-                                      updatePublishSpec({ exits: next.length === 0 ? ['local'] : next })
-                                    }} />
-                                  {t(key)}
-                                </label>
-                              )
-                            })}
-                          </div>
-                          {publishCloudNote === undefined && authLabel?.signedIn === true ? null
-                            : <p className="iv-hint" data-publish-exit-note="true">{publishCloudNote ?? '尚未登录：云端成片库 / 审片链接出口暂不可用'}</p>}
-                          <label className="iv-field iv-publish-field">
-                            <span className="iv-field-label">{t('deskPlannedAt')}</span>
-                            <input type="datetime-local" className="iv-input" data-publish-planned-at="true"
-                              value={(publishSpec.plannedAt ?? '').slice(0, 16)} disabled={renderRunning}
-                              onChange={event => updatePublishSpec({ plannedAt: event.target.value })} />
-                          </label>
-                          {publishPlatform.timingWindowHint === undefined
-                            ? null
-                            : <p className="iv-hint">{t('deskTimingHint').replace('{hint}', publishPlatform.timingWindowHint)}</p>}
-                          <div className="iv-publish-files" data-publish-files="true">
-                            <span className="iv-field-label">{t('publishFiles')}</span>
-                            <ul>
-                              {publishPreview.bundle.map(file => (
-                                <li key={`${file.kind}:${file.fileName}`} title={file.note}>
-                                  <b>{file.fileName}</b><i>{file.note}</i>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          {publishReadiness === undefined
-                            ? null
-                            : (
-                              <details className="iv-disclosure" data-publish-readiness="true">
-                                <summary className="iv-disclosure-head">
-                                  <Icon name="check" size={11} />{t('deskReadiness')}
-                                  <Icon name="chevron" size={10} className="iv-caret" />
-                                </summary>
-                                <div className="iv-disclosure-body">
-                                  <ul className="iv-desk-fields">
-                                    {publishReadiness.fields.map(field => (
-                                      <li key={field.key} data-publish-readiness-field={field.key}>
-                                        {field.label} · {field.required ? '*' : ''}
-                                        <i>{t(field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                  <p className="iv-hint">{publishReadiness.limits.join(' · ')}</p>
-                                  <p className="iv-hint">{t('deskReadinessNote')}</p>
-                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-copy="true"
-                                    onClick={() => copyDeskText(publishCopyText(publishPreview.meta))}>
-                                    <Icon name="copy" size={11} />{t('deskCopy')}
-                                  </button>
-                                  {publishReadiness.studioUrl === undefined
-                                    ? null
-                                    : (
-                                      <button type="button" className="iv-btn iv-btn--sm" data-publish-open-studio="true"
-                                        onClick={() => openPublishStudioFor(publishReadiness.platform, publishPreview.meta)}>
-                                        {t('deskOpenStudio')}
-                                      </button>
-                                    )}
-                                </div>
-                              </details>
-                            )}
-                          {/* `P2-5.2` 多平台目标：母版 + 逐平台覆盖 + 回退母版，各按平台规格独立渲染 */}
-                          <div className="iv-desk-targets" data-publish-targets="true">
-                            <span className="iv-field-label">{t('deskBatchTargets')}</span>
-                            <div className="iv-desk-row">
-                              {normalizeBatchTargets(publishSpec.targets, publishSpec.platform).map(id => {
-                                const preset = PUBLISH_PLATFORMS.find(item => item.id === id)
-                                const override = publishSpec.overrides?.[id]
-                                const custom = override !== undefined && override.useMaster === false
-                                return (
-                                  <span key={id} className="iv-desk-target-chip">
-                                    <button type="button"
-                                      className={`iv-chip ${publishEditTarget === id ? 'iv-chip--ok' : ''}`}
-                                      data-publish-target-select={id} aria-pressed={publishEditTarget === id}
-                                      title={t('deskBatchEditTarget')}>
-                                      {preset?.name ?? id}{custom ? ' ✎' : ''}
-                                    </button>
-                                    <button type="button" className="iv-btn iv-btn--icon iv-btn--sm iv-btn--ghost"
-                                      data-publish-target-remove={id}
-                                      aria-label={t('deskBatchRemoveTarget').replace('{name}', preset?.name ?? id)}
-                                      disabled={renderRunning || normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length <= 1}
-                                      onClick={() => {
-                                        updatePublishTarget(id, undefined)
-                                        if (publishEditTarget === id) setPublishEditTarget(undefined)
-                                      }}>×</button>
-                                  </span>
-                                )
-                              })}
-                              <select className="iv-select iv-select--sm" data-publish-target-add="true"
-                                aria-label={t('deskBatchAddTarget')} disabled={renderRunning} value=""
-                                onChange={event => {
-                                  const id = event.target.value
-                                  if (id === '') return
-                                  updatePublishTarget(id, { useMaster: true })
-                                  setPublishEditTarget(id)
-                                }}>
-                                <option value="">{t('deskBatchAddTarget')}</option>
-                                {PUBLISH_PLATFORMS
-                                  .filter(item => !normalizeBatchTargets(publishSpec.targets, publishSpec.platform).includes(item.id))
-                                  .map(item => <option key={item.id} value={item.id}>{item.name} · {item.ratio}</option>)}
-                              </select>
-                            </div>
-                            {publishEditTarget === undefined
-                              || !normalizeBatchTargets(publishSpec.targets, publishSpec.platform).includes(publishEditTarget)
-                              ? null
-                              : (
-                                <div className="iv-desk-target-edit" data-publish-target-editor={publishEditTarget}>
-                                  <label className="iv-check">
-                                    <input type="checkbox" data-publish-target-use-master="true"
-                                      checked={publishSpec.overrides?.[publishEditTarget]?.useMaster !== false}
-                                      onChange={event => updatePublishTarget(publishEditTarget, { useMaster: event.target.checked })} />
-                                    {t('deskBatchUseMaster')}
-                                  </label>
-                                  {publishSpec.overrides?.[publishEditTarget]?.useMaster !== false ? null : (
-                                    <>
-                                      <input className="iv-input iv-input--sm" data-publish-target-title="true"
-                                        placeholder={t('deskBatchOverrideTitle')} aria-label={t('deskBatchOverrideTitle')}
-                                        value={publishSpec.overrides?.[publishEditTarget]?.title ?? ''}
-                                        onChange={event => updatePublishTarget(publishEditTarget, { title: event.target.value })} />
-                                      <input className="iv-input iv-input--sm" data-publish-target-description="true"
-                                        placeholder={t('deskBatchOverrideDescription')} aria-label={t('deskBatchOverrideDescription')}
-                                        value={publishSpec.overrides?.[publishEditTarget]?.description ?? ''}
-                                        onChange={event => updatePublishTarget(publishEditTarget, { description: event.target.value })} />
-                                      <input className="iv-input iv-input--sm" data-publish-target-tags="true"
-                                        placeholder={t('deskBatchOverrideTags')} aria-label={t('deskBatchOverrideTags')}
-                                        value={publishSpec.overrides?.[publishEditTarget]?.tags ?? ''}
-                                        onChange={event => updatePublishTarget(publishEditTarget, { tags: event.target.value })} />
-                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-target-cover-at="true"
-                                        aria-label={t('deskCoverAt')}
-                                        value={publishSpec.overrides?.[publishEditTarget]?.coverAtMs ?? publishSpec.coverAtMs ?? 0}
-                                        onChange={event => updatePublishTarget(publishEditTarget, { coverAtMs: Math.max(0, Number(event.target.value) || 0) })} />
-                                    </>
-                                  )}
-                                  <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
-                                    data-publish-target-reset="true"
-                                    disabled={publishSpec.overrides?.[publishEditTarget]?.useMaster !== false}
-                                    onClick={() => updatePublishTarget(publishEditTarget, { useMaster: true })}>
-                                    {t('deskBatchResetMaster')}
-                                  </button>
-                                </div>
-                              )}
-                          </div>
-                        </>
-                      )}
-                  </div>
-                  {/* ② 发布前检查四档 */}
-                  <div className="iv-desk-section" data-publish-section="checks">
-                    <h4 className="iv-desk-title">{t('deskChecks')}</h4>
-                    {publishValidation === undefined || publishValidation.checks.length === 0
-                      ? <p className="iv-hint">{publishPlan === undefined ? t('exportsNeedTimeline') : t('deskChecksOk')}</p>
-                      : (
-                        <ul className="iv-desk-checks">
-                          {publishValidation.checks.map(check => (
-                            <li key={`${check.tier}:${check.code}:${check.message}`}
-                              data-publish-check-tier={check.tier} data-publish-check-code={check.code}>
-                              <b>{t(check.tier === 'blocked' ? 'deskCheckBlocked'
-                                : check.tier === 'limit' ? 'deskCheckLimit'
-                                  : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
-                              <span>{check.message}</span>
-                              {check.suggestion === undefined ? null : check.code.startsWith('copy-')
-                                ? (
-                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
-                                    onClick={() => {
-                                      const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
-                                      updatePublishSpec({ [field]: check.suggestion ?? '' })
-                                    }}>
-                                    {t('deskCopySuggestion')}
-                                  </button>
-                                )
-                                : <i className="iv-hint">{check.suggestion}</i>}
-                              {!check.code.startsWith('compliance:') ? null : (
-                                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
-                                  data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
-                                  onClick={() => {
-                                    const term = check.code.slice('compliance:'.length)
-                                    updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
-                                  }}>
-                                  {t('deskComplianceIgnore')}
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    <p className="iv-hint" data-publish-compliance-version="true">
-                      {t('deskComplianceNote').replace('{version}', COMPLIANCE_LEXICON_VERSION)}
-                    </p>
-                  </div>
-                  {/* ③ 发布执行 */}
-                  <div className="iv-desk-section" data-publish-section="execute">
-                    <h4 className="iv-desk-title">{t('deskExecute')}</h4>
-                    {/* `P2-5.4` 浏览器工具状态：只读探测，ready 只代表 provider 已注册，不代表当前会话已 attach */}
-                    <div className="iv-desk-row" data-publish-assist-status="true"
-                      data-publish-assist-recommendation={browserAssistStatus?.recommendation ?? 'no-service'}>
-                      <span className="iv-hint">
-                        {browserAssistStatus?.recommendation === 'ready'
-                          ? t('deskAssistReady').replace('{provider}', browserAssistStatus.providerName ?? '')
-                          : browserAssistStatus?.recommendation === 'no-provider'
-                            ? t('deskAssistNoProvider') : t('deskAssistNoService')}
-                      </span>
-                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-recheck="true"
-                        onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
-                    </div>
-                    {browserAssistStatus?.recommendation !== 'no-provider' ? null : (
-                      <details className="iv-disclosure" data-publish-assist-guide="true">
-                        <summary className="iv-disclosure-head">
-                          <Icon name="sliders" size={11} />{t('deskAssistGuide')}
-                          <Icon name="chevron" size={10} className="iv-caret" />
-                        </summary>
-                        <div className="iv-disclosure-body iv-tl-params">
-                          <pre className="iv-hint iv-desk-guide">{ASSIST_GUIDE_TEXT}</pre>
-                          <div className="iv-desk-row">
-                            <button type="button" className="iv-btn iv-btn--sm" data-publish-assist-copy-guide="true"
-                              onClick={() => copyDeskText(ASSIST_GUIDE_TEXT)}>{t('deskAssistCopyGuide')}</button>
-                            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-guide-recheck="true"
-                              onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
-                          </div>
-                        </div>
-                      </details>
-                    )}
-                    {/* 发布方式：默认仅预填到发布前；代点需显式授权 + 对话二次确认，小红书永不代点 */}
-                    <div className="iv-desk-row" data-publish-assist-mode-row="true">
-                      <label className="iv-check">
-                        <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"
-                          checked={(publishSpec.assistMode ?? 'prefill-only') === 'prefill-only'}
-                          onChange={() => updatePublishSpec({ assistMode: 'prefill-only' })} />
-                        {t('deskAssistModePrefill')}
-                      </label>
-                      <label className="iv-check" title={publishPlatform?.assistPolicy === 'confirm-to-publish' ? undefined : t('deskAssistAutoBlocked')}>
-                        <input type="radio" name="publish-assist-mode" data-publish-assist-mode="auto-publish"
-                          disabled={publishPlatform?.assistPolicy !== 'confirm-to-publish'}
-                          checked={publishSpec.assistMode === 'auto-publish'}
-                          onChange={() => updatePublishSpec({ assistMode: 'auto-publish' })} />
-                        {t('deskAssistModeAuto')}
-                      </label>
-                    </div>
-                    {publishSpec.assistMode !== 'auto-publish' ? null : (
-                      <label className="iv-check" data-publish-assist-confirm-row="true">
-                        <input type="checkbox" data-publish-assist-confirm="true" checked={publishAssistConfirmed}
-                          onChange={event => setPublishAssistConfirmed(event.target.checked)} />
-                        {t('deskAssistConfirmLabel')}
-                      </label>
-                    )}
-                    <p className="iv-hint" data-publish-assist-usage="true">{t('deskAssistUsage')}</p>
-                    {publishDedupeHit === undefined ? null : (
-                      <p className="iv-hint" data-publish-dedupe="true">
-                        {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
-                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-dedupe-dismiss="true"
-                          onClick={() => setPublishDedupeHit(undefined)}>{t('deskDismiss')}</button>
-                      </p>
-                    )}
-                    <div className="iv-desk-row">
-                      <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
-                        disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
-                        onClick={runPublishDesk}>
-                        <Icon name="download" size={12} />
-                        {(publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
-                          ? t('deskRunRemote') : t('deskRun')}
-                      </button>
-                      {publishPending === undefined ? null : (
-                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
-                          onClick={cancelPublishRun}>{t('deskCancel')}</button>
-                      )}
-                    </div>
-                    {/* `P2-5.2` 网络类失败有界自动重试开关 */}
-                    <label className="iv-check" data-publish-auto-retry-row="true">
-                      <input type="checkbox" data-publish-auto-retry="true" checked={publishAutoRetry}
-                        onChange={event => setPublishAutoRetry(event.target.checked)} />
-                      {t('deskAutoRetryLabel')}
-                    </label>
-                    {/* `P2-5.2` 多平台批次入口与逐平台进度 */}
-                    <div className="iv-desk-row" data-publish-batch-actions="true">
-                      <button type="button" className="iv-btn iv-btn--sm" data-publish-batch-run="true"
-                        disabled={renderRunning || publishBatch?.running === true || timeline === undefined
-                          || normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length < 2}
-                        onClick={runPublishBatch}>
-                        {t('deskBatchRun').replace('{n}', String(normalizeBatchTargets(publishSpec.targets, publishSpec.platform).length))}
-                      </button>
-                      {publishBatch?.running === true ? (
-                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-batch-cancel="true"
-                          onClick={cancelPublishBatch}>{t('deskBatchCancel')}</button>
-                      ) : null}
-                    </div>
-                    {publishBatch === undefined ? null : (
-                      <ul className="iv-desk-batch" data-publish-batch="true">
-                        {publishBatch.rows.map(row => {
-                          const record = row.recordId === undefined
-                            ? undefined
-                            : publishRecords.find(entry => entry.id === row.recordId)
-                          return (
-                            <li key={row.platform} data-publish-batch-row={row.platform}
-                              data-publish-batch-status={row.status}>
-                              <b>{PUBLISH_PLATFORMS.find(item => item.id === row.platform)?.name ?? row.platform}</b>
-                              <i className="iv-hint">{t(`deskBatchStatus${row.status[0]!.toUpperCase()}${row.status.slice(1)}` as WorkbenchLocaleKey)}</i>
-                              {row.reason === undefined ? null : <i className="iv-hint">{row.reason}</i>}
-                              {record === undefined ? null : renderPublishStepList(record, false)}
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    )}
-                    {/* `P2-5.2` 多作品批量就绪包：项目内逐条时间轴串行队列 */}
-                    <div className="iv-desk-row" data-publish-works-actions="true">
-                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-works-run="true"
-                        disabled={renderRunning || publishWorksBatch?.running === true || timeline === undefined}
-                        onClick={runPublishWorksBatch}>
-                        {t('deskWorksRun')}
-                      </button>
-                      {publishWorksBatch?.running === true ? (
-                        <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-works-cancel="true"
-                          onClick={cancelPublishWorksBatch}>{t('deskBatchCancel')}</button>
-                      ) : null}
-                    </div>
-                    {publishWorksBatch === undefined ? null : (
-                      <ul className="iv-desk-batch" data-publish-works-batch="true">
-                        {publishWorksBatch.rows.map(row => {
-                          const record = row.recordId === undefined
-                            ? undefined
-                            : publishRecords.find(entry => entry.id === row.recordId)
-                          return (
-                            <li key={row.timelineId} data-publish-works-row={row.timelineId}
-                              data-publish-works-status={row.status}>
-                              <b>{row.timelineName}</b>
-                              <i className="iv-hint">{t(`deskBatchStatus${row.status[0]!.toUpperCase()}${row.status.slice(1)}` as WorkbenchLocaleKey)}</i>
-                              {row.reason === undefined ? null : <i className="iv-hint">{row.reason}</i>}
-                              {record === undefined ? null : renderPublishStepList(record, false)}
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    )}
-                    {publishActiveRecord === undefined ? null : renderPublishStepList(publishActiveRecord, true)}
-                    <details className="iv-disclosure" data-publish-approval-card="true">
-                      <summary className="iv-disclosure-head">
-                        <Icon name="check" size={11} />{t('deskApproval')}
-                        <Icon name="chevron" size={10} className="iv-caret" />
-                      </summary>
-                      <div className="iv-disclosure-body iv-tl-params">
-                        <p className="iv-hint">{t('deskApprovalNote')}</p>
-                        {publishActiveRecord?.approval === undefined ? null : (
-                          <p className="iv-hint" data-publish-approval-saved="true">
-                            {t('deskApprovalSummary')
-                              .replace('{reviewer}', publishActiveRecord.approval.reviewer ?? t('deskApprovalAnonymous'))
-                              .replace('{time}', clockTime(publishActiveRecord.approval.confirmedAt))
-                              .replace('{pending}', String(publishActiveRecord.approval.pendingReviewNotes ?? 0))}
-                          </p>
-                        )}
-                        <input type="text" className="iv-input" data-publish-approval-reviewer="true"
-                          aria-label={t('deskApprovalReviewerPlaceholder')} placeholder={t('deskApprovalReviewerPlaceholder')}
-                          maxLength={40} value={publishApprovalReviewer}
-                          onChange={event => setPublishApprovalReviewer(event.target.value)} />
-                        <input type="text" className="iv-input" data-publish-approval-note="true"
-                          aria-label={t('deskApprovalNotePlaceholder')} placeholder={t('deskApprovalNotePlaceholder')}
-                          maxLength={200} value={publishApprovalNote}
-                          onChange={event => setPublishApprovalNote(event.target.value)} />
-                        <button type="button" className="iv-btn iv-btn--sm" data-publish-approval-save="true"
-                          disabled={publishActiveRecord === undefined} onClick={savePublishApproval}>
-                          {t('deskApprovalSave')}
-                        </button>
-                        {publishActiveRecord === undefined ? <p className="iv-hint">{t('deskApprovalNeedRecord')}</p> : null}
-                      </div>
-                    </details>
-                  </div>
-                  {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
-                  <div className="iv-desk-section" data-publish-section="records">
-                    <h4 className="iv-desk-title">
-                      {t('deskRecords')}
-                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
-                        onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
-                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="json"
-                        onClick={() => downloadPublishRecords('json')}>{t('deskExportJson')}</button>
-                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-refresh="true"
-                        onClick={() => { void loadPublishRecords(activeProject?.id) }}>
-                        {t('deskRefresh')}
-                      </button>
-                    </h4>
-                    {publishRecords.length === 0
-                      ? <p className="iv-hint">{t('deskEmptyRecords')}</p>
-                      : (
-                        <ul className="iv-desk-records" data-publish-records="true">
-                          {/* `P2-5.3` 待发队列置顶：计划时间已到的排前面，其余保持新的在前 */}
-                          {[...publishRecords].sort((a, b) => {
-                            const due = (row: PublishRecord): number =>
-                              row.plannedAt !== undefined && Date.parse(row.plannedAt) <= Date.now() ? 1 : 0
-                            return due(b) - due(a)
-                          }).map(record => {
-                            const stale = publishPlan !== undefined && publishPlan.timelineFingerprint !== record.timelineFingerprint
-                            const platform = PUBLISH_PLATFORMS.find(item => item.id === record.platform)
-                            const plannedDue = record.plannedAt !== undefined && Date.parse(record.plannedAt) <= Date.now()
-                            const cloudUrl = record.artifacts.cloudUrl
-                            const reviewUrl = record.artifacts.reviewUrl
-                            const post = record.platformPosts?.[record.platform]
-                            const form = publishPostForms[record.id] ?? {
-                              postUrl: post?.postUrl ?? '', accountAlias: post?.accountAlias ?? '',
-                              views: post?.metrics?.views === undefined ? '' : String(post.metrics.views),
-                              likes: post?.metrics?.likes === undefined ? '' : String(post.metrics.likes),
-                              comments: post?.metrics?.comments === undefined ? '' : String(post.metrics.comments),
-                              note: post?.note ?? '',
-                            }
-                            const setForm = (patch: Partial<typeof form>): void => {
-                              setPublishPostForms(current => ({ ...current, [record.id]: { ...form, ...patch } }))
-                            }
-                            return (
-                              <li key={record.id} data-publish-record={record.id} data-publish-record-status={record.status}>
-                                <div className="iv-desk-record-meta">
-                                  <b>{record.timelineName}</b>
-                                  <i>{platform?.name ?? record.platform} · {record.timelineFingerprint.slice(0, 8)}</i>
-                                  <i>{clockTime(record.createdAt)}</i>
-                                  <i data-publish-record-exits="true">{record.exits.join(' / ')}</i>
-                                </div>
-                                {stale ? <p className="iv-hint" data-publish-stale="true">{t('deskStale')}</p> : null}
-                                {!plannedDue ? null : <p className="iv-hint" data-publish-planned-due="true">{t('deskPlannedDue')}</p>}
-                                <div className="iv-desk-record-actions">
-                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-record-steps="true"
-                                    onClick={() => setPublishActiveRecord(record)}>
-                                    {t('deskRecordSteps')}
-                                  </button>
-                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-record-open-folder="true"
-                                    onClick={() => {
-                                      const path = record.artifacts.packageDir ?? record.artifacts.outputPath
-                                      if (path === undefined) { void api.revealOutputs(); return }
-                                      void api.revealExport(record.id).catch(() => { void api.revealOutputs() })
-                                    }}>
-                                    {t('deskOpenFolder')}
-                                  </button>
-                                  <button type="button" className="iv-btn iv-btn--sm" data-publish-record-studio="true"
-                                    onClick={() => openPublishStudioFor(record.platform, record.copy)}>
-                                    {t('deskOpenStudio')}
-                                  </button>
-                                  {cloudUrl === undefined || cloudUrl === '' ? null : (
-                                    <>
-                                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-cloud="true"
-                                        onClick={() => { window.open(cloudUrl, '_blank', 'noopener,noreferrer') }}>
-                                        {t('deskOpenCloud')}
-                                      </button>
-                                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-cloud="true"
-                                        onClick={() => copyDeskText(cloudUrl, cloudUrl)}>
-                                        {t('deskCopyCloud')}
-                                      </button>
-                                    </>
-                                  )}
-                                  {reviewUrl === undefined || reviewUrl === '' ? null : (
-                                    <>
-                                      <button type="button" className="iv-btn iv-btn--sm" data-publish-record-review="true"
-                                        onClick={() => { window.open(reviewUrl, '_blank', 'noopener,noreferrer') }}>
-                                        {t('deskOpenReview')}
-                                      </button>
-                                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-copy-review="true"
-                                        onClick={() => copyDeskText(reviewUrl, reviewUrl)}>
-                                        {t('deskCopyReview')}
-                                      </button>
-                                    </>
-                                  )}
-                                  <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-remove="true"
-                                    onClick={() => {
-                                      void run(async () => {
-                                        await api.removePublishRecord(record.id)
-                                        setPublishRecords(current => current.filter(entry => entry.id !== record.id))
-                                        if (publishActiveRecord?.id === record.id) setPublishActiveRecord(undefined)
-                                      })
-                                    }}>
-                                    {t('deskRemoveRecord')}
-                                  </button>
-                                </div>
-                                {record.approval === undefined ? null : (
-                                  <p className="iv-hint" data-publish-record-approval="true">
-                                    {t('deskApprovalSummary')
-                                      .replace('{reviewer}', record.approval.reviewer ?? t('deskApprovalAnonymous'))
-                                      .replace('{time}', clockTime(record.approval.confirmedAt))
-                                      .replace('{pending}', String(record.approval.pendingReviewNotes ?? 0))}
-                                  </p>
-                                )}
-                                {post?.postUrl === undefined || post.postUrl === '' ? null : (
-                                  <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-open-post="true"
-                                    onClick={() => { window.open(post.postUrl!, '_blank', 'noopener,noreferrer') }}>
-                                    {t('deskOpenPost')}
-                                  </button>
-                                )}
-                                <details className="iv-disclosure" data-publish-post-card="true">
-                                  <summary className="iv-disclosure-head">
-                                    <Icon name="sliders" size={11} />{t('deskPostCard')}
-                                    <Icon name="chevron" size={10} className="iv-caret" />
-                                  </summary>
-                                  <div className="iv-disclosure-body iv-tl-params" data-publish-post-form={record.id}>
-                                    <input type="url" className="iv-input" data-publish-post-url="true"
-                                      aria-label={t('deskPostUrlPlaceholder')} placeholder={t('deskPostUrlPlaceholder')}
-                                      value={form.postUrl} onChange={event => setForm({ postUrl: event.target.value })} />
-                                    <input type="text" className="iv-input" data-publish-post-alias="true"
-                                      aria-label={t('deskPostAliasPlaceholder')} placeholder={t('deskPostAliasPlaceholder')}
-                                      maxLength={40} value={form.accountAlias}
-                                      onChange={event => setForm({ accountAlias: event.target.value })} />
-                                    <div className="iv-desk-row">
-                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-views="true"
-                                        aria-label={t('deskMetricViews')} placeholder={t('deskMetricViews')}
-                                        value={form.views} onChange={event => setForm({ views: event.target.value })} />
-                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-likes="true"
-                                        aria-label={t('deskMetricLikes')} placeholder={t('deskMetricLikes')}
-                                        value={form.likes} onChange={event => setForm({ likes: event.target.value })} />
-                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-comments="true"
-                                        aria-label={t('deskMetricComments')} placeholder={t('deskMetricComments')}
-                                        value={form.comments} onChange={event => setForm({ comments: event.target.value })} />
-                                    </div>
-                                    <input type="text" className="iv-input" data-publish-post-note="true"
-                                      aria-label={t('deskPostNotePlaceholder')} placeholder={t('deskPostNotePlaceholder')}
-                                      maxLength={200} value={form.note} onChange={event => setForm({ note: event.target.value })} />
-                                    <button type="button" className="iv-btn iv-btn--sm" data-publish-post-save="true"
-                                      onClick={() => savePublishPost(record)}>
-                                      {t('deskPostSave')}
-                                    </button>
-                                  </div>
-                                </details>
-                                {record.artifacts.packageDir === undefined
-                                  ? null
-                                  : <p className="iv-hint" title={record.artifacts.packageDir}>{record.artifacts.packageDir}</p>}
-                              </li>
-                            )
-                          })}
-                        </ul>
-                      )}
-                  </div>
-                </div>
+              {mode === 'timeline' ? renderPublishDeskBody() : null}
               </PaneBoundary>
             </section>
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}

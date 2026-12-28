@@ -1,3 +1,9 @@
+## P2-5.5 顶部「发布」模式 tab（2026-12-28）
+
+- 按用户反馈在顶部模式栏新增第 5 个「发布」tab（`mode='publish'`、`data-workbench-pane="panePublishMain"`、`data-publish-tab="true"`），与快速创作/剧本/工作流/时间轴精剪并列；`WorkbenchMode` / `WorkbenchModeName` 同步扩类型，`MODE_KEYS.publish` 复用 `panePublish` 文案（中英无需新增词条）。
+- 把原右侧 dock 的发布工作台 JSX 抽成 `renderPublishDeskBody()`：仅在 `mode==='timeline'` 时挂右侧 `panePublish`、仅在 `mode==='publish'` 时挂主区 `panePublishMain`，**全页始终只有一套发布控件**，共享平台/导出预设/草稿与全部执行逻辑；mode 相关 effect（载入时间轴、落库去抖、ffmpeg 探测、渲染队列、发布账本、候选封面）同步覆盖 `publish` 模式。右侧标题按钮加 `aria-label` 避免与顶部 tab 的可访问名重复；样式版本 `2026-12-28.7`，主区 `.iv-desk` 限宽 960px。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 222/222（`client-publish-desk` 19/19，新增顶部 tab 共享状态与从 tab 执行两例）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,676,711 / 625,064）。未跑全量（按验证口径）。
+
 ## P2-5.4b 宿主 Agent 交接清单与五平台配方 runbook（2026-12-28）
 
 - 补齐 §13.2 契约缺口：`publish/package` 新增可选 `publishDesk`（四处同步 `src/host/publish-desk.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），在 `package-manifest.json` 加法写出 `publishDesk`（`platform`/`platformRev`/`packageDir`/`files`/`copy`/`coverAtMs`/`slices`/`plannedAt`/`readiness`/`assist` 含 `assistPolicy`）；界面执行 `ready-package` 时把 `PublishRecord` 的封面点、切片、四档检查与 `browserAssist` 授权时间随请求送出。宿主 Agent 只读这一份清单即可按 §13.4 判定预填/代点，不读 `workbench.json`、不执行浏览器动作；缺省不写该块，旧清单结构不变。
