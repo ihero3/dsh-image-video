@@ -53,9 +53,9 @@ export const OPTIONS = {
   videoResolutionOptions: {
     'minimax-h3': ['480P', '768P', '2K'],
     happywan: ['480P', '720P', '1080P'],
-    'wan3.0-video': ['480P', '720P', '1080P'],
+    'wan3-video': ['480P', '720P', '1080P'],
   },
-  videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
+  videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3-video': '720P' },
 }
 
 export const HEALTH = {
@@ -1967,9 +1967,9 @@ export function fakeApi(options: {
         videoResolutionOptions: {
           'minimax-h3': ['480P', '768P', '2K'],
           happywan: ['480P', '720P', '1080P'],
-          'wan3.0-video': ['480P', '720P', '1080P'],
+          'wan3-video': ['480P', '720P', '1080P'],
         },
-        videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
+        videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3-video': '720P' },
             }
     },
     // `B-5`：多比例切片（测试替身）。短边不变：9:16=720×1280、1:1=720×720、4:3=960×720。

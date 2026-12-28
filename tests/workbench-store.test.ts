@@ -148,10 +148,10 @@ describe('workbench store', () => {
 
     const assigned = await store.updateTask(task.id, {
       projectId: project.id,
-      notes: ['模型自动切换：happywan 额度不足，已改用 wan3.0-video'],
+      notes: ['模型自动切换：happywan 额度不足，已改用 wan3-video'],
     })
     expect(assigned?.projectId).toBe(project.id)
-    expect(assigned?.notes).toEqual(['模型自动切换：happywan 额度不足，已改用 wan3.0-video'])
+    expect(assigned?.notes).toEqual(['模型自动切换：happywan 额度不足，已改用 wan3-video'])
     expect((await store.listTasks(50, project.id)).map(item => item.id)).toEqual([task.id])
     expect(await store.updateTask('missing', { status: 'failed' })).toBeUndefined()
 

@@ -519,7 +519,7 @@ describe('threevideo 适配器', () => {
     ))
     vi.stubGlobal('fetch', fetchMock)
     const cases: ReadonlyArray<readonly [string, string]> = [
-      ['wan3.0-video', '720P'],
+      ['wan3-video', '720P'],
       ['happywan', '720P'],
       ['minimax-h3', '768P'],
       ['MiniMax-H3', '768P'],
@@ -553,14 +553,14 @@ describe('threevideo 适配器', () => {
     expect(body.media_kind).toBe('video')
   })
 
-  it('submitVideo wan3.0-video 多关键帧：body.media 数组透传，image / ratio 忽略', async () => {
+  it('submitVideo wan3-video 多关键帧：body.media 数组透传，image / ratio 忽略', async () => {
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({ id: 'mt-vid-multi', status: 'processing' }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     ))
     vi.stubGlobal('fetch', fetchMock)
     const params: VideoGenParams = {
-      prompt: '多关键帧测试', duration: 4, model: 'wan3.0-video',
+      prompt: '多关键帧测试', duration: 4, model: 'wan3-video',
       image: 'data:image/png;base64,UV9JQUdF',
       media: [
         { url: 'data:image/png;base64,QUJD', position: '0s' },
@@ -571,7 +571,7 @@ describe('threevideo 适配器', () => {
     const r = await threevideoAdapter.submitVideo(params, threevideoOpts())
     expect(r.taskId).toBe('mt-vid-multi')
     const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
-    expect(body.model).toBe('wan3.0-video')
+    expect(body.model).toBe('wan3-video')
     expect(body.media).toBeDefined()
     expect(body.media).toHaveLength(3)
     expect(body.media[0]).toEqual({ url: 'data:image/png;base64,QUJD', type: 'first_frame' })

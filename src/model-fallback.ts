@@ -73,7 +73,7 @@ const IMAGE_MODELS_BY_PROVIDER: Readonly<Record<Provider, {
 const VIDEO_MODELS_BY_PROVIDER: Readonly<Record<Provider, readonly string[]>> = {
   threevideo: [
     'happywan',
-    'wan3.0-video',
+    'wan3-video',
     'minimax-h3',
     'MiniMax-H3-Highspeed',
     'MiniMax-H3',

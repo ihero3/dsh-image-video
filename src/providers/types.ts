@@ -47,7 +47,7 @@ export interface VideoGenParams {
    */
   image?: string
   /**
-   * wan3.0-video 多关键帧：按时间点排列的参考图序列（如 position '0s' / '1s'…）。
+   * wan3-video 多关键帧：按时间点排列的参考图序列（如 position '0s' / '1s'…）。
    * 调用方经 media.resolveVideoMedia 统一解析（压缩 + 转 data URL），
   * 适配器按文档转换为 type/url；存在时 image 字段忽略。
    */

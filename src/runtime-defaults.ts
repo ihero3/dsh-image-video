@@ -270,7 +270,7 @@ export const VIDEO_DURATION_UNSUPPORTED: ReadonlySet<string> = new Set()
  * resolution 会原样传给网关（大小写敏感），不可强行归一。
  */
 export const VIDEO_MODEL_RESOLUTIONS: Readonly<Record<string, readonly string[]>> = {
-  'wan3.0-video': ['480P', '720P', '1080P'],
+  'wan3-video': ['480P', '720P', '1080P'],
   happywan: ['480P', '720P', '1080P'],
   'happywan-prime': ['480P', '720P', '1080P'],
   'minimax-h3': ['768P', '2K'],
@@ -297,7 +297,7 @@ export const VIDEO_RESOLUTIONS: readonly string[] = [
  * 空串在界面上表现为「自动（跟随当前生效值）」，实际落到这里。
  */
 export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = {
-  'wan3.0-video': '720P',
+  'wan3-video': '720P',
   happywan: '720P',
   'happywan-prime': '720P',
   'minimax-h3': '768P',
@@ -318,13 +318,13 @@ export const VIDEO_MODEL_DEFAULT_RESOLUTION: Readonly<Record<string, string>> = 
  * 后续新增模型直接追加即可。
  */
 export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
-  'seedance-2.0-mini', 'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3.0-video',
+  'seedance-2.0-mini', 'happywan', 'MiniMax-H3', 'MiniMax-H3-Highspeed', 'minimax-h3', 'wan3-video',
   'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash',
 ]
 
 /**
  * 支持参考视频（视频编辑/延长）的视频模型列表，按优先序排列。
- * 首项是系统默认视频模型 seedance-2.0-mini；HappyWan 与 wan3.0-video 是
+ * 首项是系统默认视频模型 seedance-2.0-mini；HappyWan 与 wan3-video 是
  * All-in-One 备选：按 `input.media[].type` 与提示词意图自动路由任务类型，
  * `reference_video` 素材 + 编辑意图提示词（"替换""改成""去掉"等）即
  * 「保留原片构图与动作、只改写指定元素」。
@@ -333,7 +333,7 @@ export const MULTI_FRAME_CAPABLE_MODELS: ReadonlyArray<string> = [
  * 本清单内就用它，否则落到首项 seedance-2.0-mini（系统默认，不再默认 happywan）。
  * 其它 Seedance 2.x（fast / 2.5）仍未列入，待真机证据。
  */
-export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['seedance-2.0-mini', 'happywan', 'wan3.0-video']
+export const REFERENCE_VIDEO_CAPABLE_MODELS: ReadonlyArray<string> = ['seedance-2.0-mini', 'happywan', 'wan3-video']
 
 /**
  * 构建候选服务商序列（工具层按序尝试提交，回退语义见工具实现）：
