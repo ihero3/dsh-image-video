@@ -1,3 +1,11 @@
+## 登录网络失败带出真实原因（fetch failed → ECONNREFUSED/DNS）（2026-12-28）
+
+- 用户反馈：本机插件登录弹层只显示「无法连接服务端：fetch failed」，而浏览器打开 https://www.threevideo.com 正常，无法判断该改什么。
+- 真机排障结论（非服务端故障）：Harness Dev 宿主进程从启动终端继承了 `HTTP_PROXY` / `HTTPS_PROXY` = `http://127.0.0.1:10808`，而该端口已无监听（本机 mihomo 实际用 `mixed-port: 7890`，`lsof -iTCP:10808 -sTCP:LISTEN` 为空），宿主侧 `fetch` 全部 `connect ECONNREFUSED 127.0.0.1:10808`；系统代理是关的，所以浏览器直连正常。宿主进程内实测 fetch 复现 `TypeError: fetch failed`，cause 为 `ECONNREFUSED 127.0.0.1:10808`。
+- 改法（只改报错可读性，不改网络行为）：`src/host/auth.ts` 新增 `networkCauseDetail()` / `networkFailureMessage()`，把 fetch 的 `cause` 链（`code` / `address` / `hostname` / `port`，兼容 `AggregateError` 双栈与嵌套 cause，同类去重、最多三条）拼进「无法连接服务端：…（原因）」；顶层 message 不重复拼接（避免「boom（boom）」），无原因时不留空括号。`auth/login` 等上游请求与 `auth/test-key` 连通性测试共用同一文案。
+- 取舍：不动 `http-client.ts` 的生成类错误（影响面大且与本次登录排障无关）；不自动改用户代理配置，只让错误可判断。
+- 验证：`pnpm run typecheck` 0 错；定向 `tests/host-auth-connection.test.ts` 23/23（新增 3 例：ECONNREFUSED 带出地址、AggregateError 双栈逐条列出、无 cause 不重复/不空括号）；真实网络用例（baseUrl 指向 `http://127.0.0.1:10808`）实测回包 `无法连接服务端：fetch failed（ECONNREFUSED 127.0.0.1:10808）`；全量 `npx vitest run --maxWorkers=2 --retry=0`：355 文件通过 / 7 跳过（362），2776 通过 / 14 跳过（2790），0 失败；`npx tsdown` 与 `pnpm run check:bundle` 通过（入口 raw 42,741 / gzip 13,582；总产物 raw 2,523,226 / gzip 584,048）。macOS 实测；Windows 未实机跑（逻辑只用 `Error.cause` 标准字段，无平台分支）。
+
 ## 提示词「使用」悬停说明 + 面板标题栏整行可折叠（2026-12-28）
 
 - 用户反馈「在全部提示词中点使用后，本集提示词数量没变」：这是口径差异而非 bug——「使用」只把文本送进内容生产页生图框（`onApplyPrompt`），不改归属；真正改变「本集提示词」计数的是「归到本集」（按原 id 更新 `episodeId`）。按用户要求给「使用」加悬停提示 `promptLibraryApplyTitle`：中文「仅带入生图框，不改变归属」，英文对应说明，字典三处同步。

@@ -184,6 +184,80 @@ describe('auth dispatcher connection state', () => {
   })
 })
 
+// 2026-12-28 用户反馈：登录只显示「无法连接服务端：fetch failed」，排障时看不出是
+// 代理端口没人监听（ECONNREFUSED 127.0.0.1:10808）还是 DNS 解析失败。
+// 真实原因在 fetch 的 `cause` 上，必须展开给用户看。
+describe('network failures surface the underlying cause', () => {
+  /** 复刻 Node / Electron fetch 的包装：顶层只有 `fetch failed`，原因挂在 cause。 */
+  function fetchFailure(cause: unknown): TypeError {
+    return Object.assign(new TypeError('fetch failed'), { cause })
+  }
+
+  /** 复刻 undici 的 SocketError（错误码、地址、端口都在自身属性上）。 */
+  function socketError(code: string, address?: string, port?: number): Error {
+    return Object.assign(new Error(`connect ${code} ${address ?? ''}`), {
+      code,
+      ...address === undefined ? {} : { address },
+      ...port === undefined ? {} : { port },
+      syscall: 'connect',
+    })
+  }
+
+  it('登录连不上服务端时带出代理端口的错误码与地址', async () => {
+    const { ctx } = host()
+    const dispatch = createAuthDispatcher(ctx, {
+      fetch: vi.fn(async () => {
+        throw fetchFailure(socketError('ECONNREFUSED', '127.0.0.1', 10808))
+      }),
+    })
+
+    const failed = await dispatch('auth/login', { email: 'tester@example.com', password: 'secret' })
+    expect(failed.ok).toBe(false)
+    if (failed.ok) return
+    expect(failed.error.code).toBe('auth/upstream')
+    expect(failed.error.message).toContain('无法连接服务端：fetch failed')
+    expect(failed.error.message).toContain('ECONNREFUSED 127.0.0.1:10808')
+  })
+
+  it('双栈地址各自失败（AggregateError）时逐个列出，连通性测试同样带出原因', async () => {
+    const { ctx } = host()
+    const aggregate = Object.assign(
+      new AggregateError([
+        socketError('ECONNREFUSED', '127.0.0.1', 443),
+        socketError('ECONNREFUSED', '::1', 443),
+      ], 'connect ECONNREFUSED'),
+      { code: 'ECONNREFUSED' },
+    )
+    const dispatch = createAuthDispatcher(ctx, {
+      fetch: vi.fn(async () => {
+        throw fetchFailure(aggregate)
+      }),
+    })
+
+    const tested = valueOf<AuthTestKeyValue>(await dispatch('auth/test-key', {
+      provider: 'threevideo',
+      apiKey: 'tv-key',
+    }))
+    expect(tested.valid).toBe(false)
+    expect(tested.reason).toContain('ECONNREFUSED 127.0.0.1:443')
+    expect(tested.reason).toContain('ECONNREFUSED ::1:443')
+  })
+
+  it('没有 cause 时不重复拼消息、也不留空括号', async () => {
+    const { ctx } = host()
+    const dispatch = createAuthDispatcher(ctx, {
+      fetch: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
+
+    const failed = await dispatch('auth/login', { email: 'tester@example.com', password: 'secret' })
+    expect(failed.ok).toBe(false)
+    if (failed.ok) return
+    expect(failed.error.message).toBe('无法连接服务端：boom')
+  })
+})
+
 describe('auth session restore', () => {
   /** 一份写入凭证缝的会话记录（profile 的 username 故意留空，模拟本机账号）。 */
   const storedSession = {
