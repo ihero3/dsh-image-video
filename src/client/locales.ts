@@ -1607,6 +1607,17 @@ export type WorkbenchLocaleKey =
   | 'deskPostSave'
   | 'deskPostSaved'
   | 'deskOpenPost'
+  | 'deskAssistNoService'
+  | 'deskAssistNoProvider'
+  | 'deskAssistReady'
+  | 'deskAssistRecheck'
+  | 'deskAssistGuide'
+  | 'deskAssistCopyGuide'
+  | 'deskAssistUsage'
+  | 'deskAssistModePrefill'
+  | 'deskAssistModeAuto'
+  | 'deskAssistAutoBlocked'
+  | 'deskAssistConfirmLabel'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -3506,6 +3517,17 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskPostSave: 'Save ledger',
   deskPostSaved: 'Post link and metrics saved to the publish record',
   deskOpenPost: 'Open post',
+  deskAssistNoService: 'No browser-use service detected in this deepseek-harness host; upgrading the host is required.',
+  deskAssistNoProvider: 'No browser tool plugin detected: prefilling or assisted publishing needs Chrome DevTools MCP or Playwright MCP enabled.',
+  deskAssistReady: 'Browser tool provider detected: {provider}. Whether it can attach depends on the Agent connection result in chat.',
+  deskAssistRecheck: 'Recheck',
+  deskAssistGuide: 'Install guide',
+  deskAssistCopyGuide: 'Copy guide',
+  deskAssistUsage: 'Prefill and assisted publishing run in the chat session with the host Agent; the default stops before the publish button. This panel never enables plugins for you.',
+  deskAssistModePrefill: 'Prefill only (default)',
+  deskAssistModeAuto: 'Allow assistant to click publish',
+  deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
+  deskAssistConfirmLabel: 'I understand: the assistant will ask me once more in chat before clicking publish, and I can cancel anytime',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -5486,6 +5508,17 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskPostSave: '保存台账',
   deskPostSaved: '作品链接与数据已写入发布记录',
   deskOpenPost: '打开作品',
+  deskAssistNoService: '当前 deepseek-harness 未提供 browser-use 服务（版本较旧或不含该包），需升级宿主。',
+  deskAssistNoProvider: '未检测到浏览器工具插件：发布预填/代点需要先启用 Chrome DevTools MCP 或 Playwright MCP 之一。',
+  deskAssistReady: '已检测到浏览器工具：{provider}。能否连上以对话里 Agent 的连接结果为准。',
+  deskAssistRecheck: '重新检测',
+  deskAssistGuide: '查看安装指引',
+  deskAssistCopyGuide: '复制指引',
+  deskAssistUsage: '预填与代点在对话里由宿主 Agent 完成，默认停在发布按钮前；本面板不代装插件、不改宿主配置。',
+  deskAssistModePrefill: '仅预填到发布前（默认）',
+  deskAssistModeAuto: '允许助手代点发布',
+  deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
+  deskAssistConfirmLabel: '我了解：助手填完后会在对话里再问我一次再点发布，发布前可随时取消',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',

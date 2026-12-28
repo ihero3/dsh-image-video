@@ -708,6 +708,13 @@ export interface OpenStudioView {
   readonly reason?: string
 }
 
+/** `publish/browser-assist-status` 的结果：只读探测宿主 browserUse 服务（不代表当前 Session 已 attach）。 */
+export interface BrowserAssistStatusView {
+  readonly servicePresent: boolean
+  readonly providerName?: string
+  readonly recommendation: 'ready' | 'no-provider' | 'no-service'
+}
+
 /** `timelines/cover-candidates` 的结果：候选封面帧。 */
 export interface CoverCandidateView {
   readonly atMs: number
@@ -1870,6 +1877,8 @@ export interface WorkbenchApi {
   }) => Promise<PublishPackageView>
   /** 唤起系统默认浏览器打开平台创作页（白名单 URL）。 */
   openPublishStudio: (platform: string) => Promise<OpenStudioView>
+  /** 只读探测宿主 browser-use 服务与 provider（不代表当前会话已 attach）。 */
+  browserAssistStatus: () => Promise<BrowserAssistStatusView>
   /** 抽取候选封面帧（缺省 0.5s / 25% / 50% / 75%）。 */
   coverCandidates: (timelineId: string, atMs?: readonly number[]) => Promise<CoverCandidatesView>
   /** 诊断快照：版本、数据规模、渲染队列、输出占用、近错。 */
@@ -2379,6 +2388,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     removePublishRecord: async recordId => (await call<{ removed: boolean }>('publish/record-remove', { recordId })).removed,
     buildPublishPackage: async input => await call<PublishPackageView>('publish/package', input),
     openPublishStudio: async platform => await call<OpenStudioView>('publish/open-studio', { platform }),
+    browserAssistStatus: async () => await call<BrowserAssistStatusView>('publish/browser-assist-status', {}),
     coverCandidates: async (timelineId, atMs) => await call<CoverCandidatesView>('timelines/cover-candidates', {
       timelineId,
       ...atMs === undefined ? {} : { atMs },

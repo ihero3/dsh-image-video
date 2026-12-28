@@ -293,3 +293,48 @@ describe('panePublish distribution ledger (P2-5.3)', () => {
     }
   })
 })
+
+describe('panePublish browser assist (P2-5.4)', () => {
+  it('shows three read-only tool states and a copyable install guide', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { host, view } = await renderTimeline({
+      browserAssistStatus: { servicePresent: true, recommendation: 'no-provider' },
+    })
+    expect(host.calls).toContain('publish/browser-assist-status')
+    expect(view.container.querySelector('[data-publish-assist-status]')?.getAttribute('data-publish-assist-recommendation')).toBe('no-provider')
+    expect(view.container.querySelector('[data-publish-assist-guide]')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-publish-assist-copy-guide]') as HTMLElement)
+    await waitFor(() => { expect(writeText).toHaveBeenCalledWith(expect.stringContaining('remote-debugging-port=9223')) })
+
+    fireEvent.click(view.container.querySelector('[data-publish-assist-recheck]') as HTMLElement)
+    await waitFor(() => { expect(host.calls.filter(call => call === 'publish/browser-assist-status')).toHaveLength(2) })
+  })
+
+  it('gates auto-publish by platform policy and explicit authorization', async () => {
+    const { host, view } = await renderTimeline({
+      publishRenderImmediate: true,
+      browserAssistStatus: { servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready' },
+    })
+    expect(view.container.querySelector('[data-publish-assist-status]')?.textContent).toContain('chrome-devtools-mcp')
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    const auto = view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement
+    expect(auto.disabled).toBe(true)
+
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    expect(auto.disabled).toBe(false)
+    fireEvent.click(auto)
+    expect(view.container.querySelector('[data-publish-assist-confirm]')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-records] li')).toBeTruthy() })
+    // 没勾确认条 → 仅预填
+    const prefill = host.publishRecords?.find(record => record.platform === 'douyin')
+    expect(prefill?.browserAssist?.mode).toBe('prefill-only')
+
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.publishRecords?.some(record => record.browserAssist?.mode === 'auto-publish')).toBe(true) })
+    const authorized = host.publishRecords?.find(record => record.browserAssist?.mode === 'auto-publish')
+    expect(authorized?.browserAssist?.authorizedAt).toBeTruthy()
+  })
+})

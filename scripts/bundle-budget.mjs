@@ -228,7 +228,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_600, gzip: 11_800 })
 // 全部落在懒加载 chunk，实测 2,634,793 / 614,951，对上一条预算占 100% / 100%；
 // 入口 43,368 / 13,991 未变，无新增依赖。按既有「实测 + 约 1% 余量」口径抬
 // （预算 2,670,000 / 624,000，实测占 99% / 99%）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_225_000, gzip: 520_000 })
+// **2026-12-28 抬总产物基线（2_225_000 → 2_300_000，gzip 520_000 → 540_000）**：
+// P2-5.4 浏览器工具只读三态、安装指引与授权代点门禁（12 条中英文案 + 面板交互），
+// 外加修复「800ms 落库去抖前切模式导致时间轴换 id、发布草稿丢失」的复用逻辑，
+// 实测 2,645,837 / 617,657，对上一条预算占 99% / 99%，入口 43,454 / 14,013 未变，
+// 无新增依赖；按同一「实测 + 约 1% 余量」口径抬（预算 2,760,000 / 648,000）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_300_000, gzip: 540_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

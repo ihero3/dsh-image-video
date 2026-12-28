@@ -107,6 +107,13 @@ export interface PublishRecord {
   readonly platformPosts?: Partial<Record<string, PublishPostEntry>>
   /** 本地发布前确认单（`P2-5.3`，如实记录、不阻断）。 */
   readonly approval?: PublishApproval
+  /** 浏览器协同方式与授权状态（`P2-5.4`，只记授权时间，不存凭据/cookie）。 */
+  readonly browserAssist?: {
+    readonly mode: PublishAssistMode
+    readonly authorizedAt?: string
+    readonly status?: 'not-started' | 'requested' | 'filling' | 'awaiting-confirm' | 'awaiting-user' | 'publishing' | 'published' | 'failed' | 'blocked'
+    readonly postUrl?: string
+  }
 }
 
 /** 一条平台作品台账条目。 */

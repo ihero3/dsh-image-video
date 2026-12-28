@@ -1,3 +1,11 @@
+## P2-5.4 发布工作台：浏览器工具状态指引与授权代点门禁（2026-12-28）
+
+- 宿主只读状态端点 `publish/browser-assist-status`（四处同步 `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md` / 本 CHANGELOG）：返回 `servicePresent` / `providerName?` / `recommendation: 'ready' | 'no-provider' | 'no-service'`；handler 内实时惰性 `ctx.get('browserUse')` 并吞掉未注入异常，**绝不进插件顶层必需 inject**；`ready` 只代表 provider 已注册，不代表当前 Session 已 attach。
+- 面板执行段三态提示 + 重新检测 + 可复制的 6 步安装指引（启用 `chrome-devtools-mcp` 独占槽、新会话/重启宿主、attach + 9223 专用 Edge profile、launch 无登录态、按 Session 独占、默认浏览器与 attach profile 登录态不互通）；插件不代装、不改宿主配置、不读写 cookie/密码。
+- 发布方式门禁：`PublishDraftV3.assistMode`（`prefill-only` 默认 / `auto-publish`）与 `PublishRecord.browserAssist`（mode/authorizedAt/status/postUrl）；仅 `assistPolicy === 'confirm-to-publish'` 的平台（小红书 `prefill-only` 永不代点）且在面板显式勾选确认条才写 `auto-publish` 授权，对话内仍需二次确认；新增 12 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.5`。
+- 顺带修复一个真实竞态：时间轴落库有 800ms 去抖，未落库就切出再切回时间轴模式时 `emptyTimeline` 会换随机 id，导致按时间轴存的发布草稿与未保存轨道改动一起丢；复用同项目最近一份时间轴（含 id 与未保存轨道）并在切回后继续触发落库，新增回归用例。
+- 验证：`pnpm run typecheck` 0 错；定向 11 个文件 164/164（`workbench-publish-desk` 9/9、`client-publish-desk` 11/11、`host-publish-desk` 6/6、`publish-spec` 17/17、`client-publish-panel` 9/9、`workbench.client` 45/45、`client-design-system` 51/51、`client-i18n` 4/4、`client-style-injection` 7/7、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3，连续多轮全绿）；`tsdown` + `check:bundle` 通过（入口 43,454 / 14,013 未变，总产物 2,645,837 / 617,657，按实测 + 约 1% 余量把总产物基线抬到 2,300,000 / 540,000）。未跑全量（按验证口径）。
+
 ## P2-5.3 发布工作台：合规自检、本地确认单与台账导出（2026-12-28）
 
 - 合规自检（`COMPLIANCE_LEXICON_VERSION = 2026-12-28.1`）：`publish-desk.ts` 新增 `complianceScan` 与 21 条本地小词表（绝对化/极限词与医疗金融宣称词），`validatePublishPlan` 接入后按「建议」档输出命中位置与版本说明，**仅提示不阻断、原文不静默改**；命中行提供「判为误报忽略」，忽略词存按时间轴的发布草稿（`ignoredCompliance`，旧草稿天然兼容）。零联网、不上模型、标注非权威不替代平台审核。

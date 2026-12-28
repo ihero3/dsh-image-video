@@ -16,7 +16,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, BrowserAssistStatusView, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { PublishRecord } from '../src/workbench/publish-desk.ts'
 import type { CloudProject, CloudProjectMedia } from '../src/workbench/project-cloud.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
@@ -120,6 +120,7 @@ export function fakeApi(options: {
   publishRecords?: PublishRecord[]
   publishPackage?: PublishPackageView
   openStudioResult?: OpenStudioView
+  browserAssistStatus?: BrowserAssistStatusView
   coverCandidates?: CoverCandidatesView
   /** `P2-5.1b`：登录态与云端项目列表（决定云端/审片出口可用性）。 */
   signedIn?: boolean
@@ -220,6 +221,8 @@ export function fakeApi(options: {
   /** `renderTimeline` 最近一次收到的导出选项（B6 测试断言用）。 */
   let lastExportOptions: import('../src/client/api.ts').TimelineExportOptions | undefined
   const savedDefaults: Array<Record<string, string | number | boolean | null>> = []
+  // `P2-5` 发布账本替身要能被用例直接读回（不传初始值时也给一个稳定数组）
+  options.publishRecords ??= []
   const calls: string[] = []
   /** `assets/probe` 收到的路径（断言入轨前确实探测过）。 */
   const probePaths: string[] = []
@@ -1897,6 +1900,10 @@ export function fakeApi(options: {
       calls.push('publish/open-studio')
       return options.openStudioResult ?? { ok: true, url: `https://studio.example/${platform}` }
     },
+    browserAssistStatus: async () => {
+      calls.push('publish/browser-assist-status')
+      return options.browserAssistStatus ?? { servicePresent: false, recommendation: 'no-service' }
+    },
     coverCandidates: async () => {
       calls.push('timelines/cover-candidates')
       return options.coverCandidates ?? { frames: [], reason: '当前没有可抽帧的成片' }
@@ -2019,7 +2026,7 @@ export function fakeApi(options: {
   if ((options.initialCreateTab ?? 'image') !== 'app-default') {
     setWorkbenchField(api, 'createTab', options.initialCreateTab ?? 'image')
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, publishRecords: options.publishRecords!, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

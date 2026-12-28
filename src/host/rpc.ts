@@ -287,6 +287,12 @@ export interface WorkbenchRpcDeps {
   revealPath?: (directory: string) => Promise<RevealResult>
   /** 唤起系统默认浏览器打开平台创作页（可注入替身，生产缺省用白名单实现）。 */
   readonly openStudio?: typeof openStudioUrl
+  /**
+   * `P2-5.4`：只读探测宿主 `browserUse` 服务是否有已注册 provider。
+   * 注册时惰性包一层 `ctx.get('browserUse')`（失败返回 undefined），**绝不写进插件顶层必需 inject**，
+   * 否则宿主未装 browser-use 时整个工作台都加载不了。
+   */
+  readonly browserUse?: () => { readonly providerName?: string } | undefined
   /** 双技能库（缺省时按工作台数据目录惰性创建）。 */
   skills?: SkillLibrary
   /** 现场探测服务商模型目录（`GET /models`）；缺省时能力卡只能标「无法校验」。 */
@@ -5170,6 +5176,18 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'publish/open-studio': {
       return await (deps.openStudio ?? openStudioUrl)(text(payload, 'platform'))
     }
+    case 'publish/browser-assist-status': {
+      // 实时只读：宿主 browser-use 服务只暴露 providerName；不代装、不改宿主配置。
+      const service = deps.browserUse?.()
+      if (service === undefined) return { servicePresent: false, recommendation: 'no-service' }
+      const providerName = typeof service.providerName === 'string' && service.providerName.trim() !== ''
+        ? service.providerName.trim() : undefined
+      return {
+        servicePresent: true,
+        ...providerName === undefined ? {} : { providerName },
+        recommendation: providerName === undefined ? 'no-provider' : 'ready',
+      }
+    }
     case 'publish/package': {
       const recordId = text(payload, 'recordId')
       const copyRaw = field(payload, 'copy')
@@ -6170,6 +6188,14 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
       const workbench = createWorkbenchHandler({
         ...deps,
         llm: deps.llm ?? ctx.get('llm'),
+        browserUse: deps.browserUse ?? (() => {
+          try {
+            return ctx.get('browserUse') as { readonly providerName?: string } | undefined
+          } catch {
+            // 宿主未装 browser-use 或未注入该服务：如实报 no-service，不影响其它端点
+            return undefined
+          }
+        }),
         // 审片建包复用「登录 www」的 token：这里把读凭证的能力借给工作台端点，
         // 免得为一个 token 再走一遍登录闭环（token 明文仍只在宿主内流转）。
         reviewAuth: deps.reviewAuth ?? (() => readThreevideoAccessToken(ctx)),

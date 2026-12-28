@@ -143,4 +143,26 @@ describe('host publish-desk（P2-5.1a）', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('publish/browser-assist-status 只读三态，不要求顶层注入 browserUse', async () => {
+    const root = await tempDir()
+    try {
+      const make = (browserUse?: () => { readonly providerName?: string } | undefined) => createWorkbenchHandler({
+        provider: 'threevideo', outputsDir: root,
+        ...browserUse === undefined ? {} : { browserUse },
+      } as never)
+      const status = async (browserUse?: () => { readonly providerName?: string } | undefined) => {
+        const result = await make(browserUse)('publish/browser-assist-status', {}, SIGNAL, PEER)
+        expect(result.ok).toBe(true)
+        return result.ok ? result.value : undefined
+      }
+      expect(await status()).toEqual({ servicePresent: false, recommendation: 'no-service' })
+      expect(await status(() => ({ providerName: '  ' }))).toEqual({ servicePresent: true, recommendation: 'no-provider' })
+      expect(await status(() => ({ providerName: 'chrome-devtools-mcp' }))).toEqual({
+        servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready',
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

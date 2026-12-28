@@ -47,7 +47,7 @@ import {
   classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON,
   exportPublishRecords, findDuplicatePublishRecord, isStepRerunnable, platformReadinessCard,
   stepRequiresOverwriteNotice, publishCharCount, publishCopyText, validatePublishPlan,
-  type PublishDraftV3, type PublishExitKind, type PublishRecord, type PublishStepKey,
+  type PublishAssistMode, type PublishDraftV3, type PublishExitKind, type PublishRecord, type PublishStepKey,
 } from '../workbench/publish-desk.ts'
 import type { CloudProject } from '../workbench/project-cloud.ts'
 // 附带切片画幅：与多比例渲染共用同一份可派生表，别手写一份
@@ -97,7 +97,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, promptSkillLabel, subtitlePositionLabel, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -833,6 +833,16 @@ interface PublishDraft extends PublishDraftV3 {
 
 const EMPTY_PUBLISH_DRAFT: PublishDraft = { platform: '', title: '', description: '', tags: '', slices: [] }
 
+/** `P2-5.4` 浏览器工具安装指引（纯静态文案 + 一键复制，插件不代装、不改宿主配置）。 */
+const ASSIST_GUIDE_TEXT = [
+  '1. 在 deepseek-harness 插件设置里启用一个浏览器插件（实验）：Chrome DevTools MCP（推荐）或 Playwright MCP，只能启用一个（browserUse 是独占槽）。',
+  '2. 新开一个对话会话或重启宿主：provider 的加载/重载不会接管已活跃的 Session，否则当前对话里仍没有浏览器工具。',
+  '3. 要复用登录态需用 mode: attach 并配 endpoint，同时用调试端口启动「发布专用」浏览器 profile（本机实测 Edge）：msedge --remote-debugging-port=9223 --user-data-dir=<专用目录>；在该窗口登录各平台一次，插件不读写 cookie/密码。',
+  '4. 仅需无登录的页面核对/截图时用 mode: launch（默认无头），不带登录态。',
+  '5. 回到发布面板点「重新检测」，然后在对话里把就绪包交给助手；attach 按 Session 独占，已有会话占用 9223 时同 App 新会话不会拿到工具且不重试。',
+  '6. 面板「打开创作页」唤起系统默认浏览器，与 attach 专用 profile 的登录态不同；要走助手预填/代点，请统一在专用 profile 里登录并操作。',
+].join('\n')
+
 /**
  * 读一条时间轴的发布草稿。
  *
@@ -864,6 +874,9 @@ function readPublishDraft(timelineId: string): PublishDraft {
       ...typeof parsed?.plannedAt === 'string' ? { plannedAt: parsed.plannedAt } : {},
       ...Array.isArray(parsed?.ignoredCompliance)
         ? { ignoredCompliance: parsed.ignoredCompliance.filter((entry): entry is string => typeof entry === 'string') }
+        : {},
+      ...parsed?.assistMode === 'prefill-only' || parsed?.assistMode === 'auto-publish'
+        ? { assistMode: parsed.assistMode as PublishAssistMode }
         : {},
     }
   } catch {
@@ -1019,7 +1032,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 轮询回调（loadTasks）在 timeline state 之后定义，但要读当前时间轴；用 ref 固定，不进依赖。
   const timelineRef = useRef(timeline)
   timelineRef.current = timeline
+  /**
+   * 切出时间轴模式时 `setTimeline(undefined)`，而落库有 800ms 去抖：没等落库就切回来
+   * 时宿主还没有这条记录，`emptyTimeline` 会换一个随机 id，按时间轴存的发布草稿和未保存
+   * 轨道改动会一起丢。只记「非 undefined」的最近一份，切项目时按 projectId 判定不复用。
+   */
+  const lastTimelineRef = useRef<TimelineRecord | undefined>(undefined)
+  const lastTimelineDirtyRef = useRef(false)
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  if (timeline !== undefined) {
+    lastTimelineRef.current = timeline
+    if (mode === 'timeline') {
+      lastTimelineDirtyRef.current = timelineState !== 'saved'
+    }
+  }
   /** `P1` 节拍检测中的轨道 id：只锁这一条轨的按钮，不冻结整个时间轴。 */
   const [beatBusyTrackId, setBeatBusyTrackId] = useState<string | undefined>(undefined)
   /** 空音频轨把四组高级控件收进「音频设置」，免得轨头把泳道撑出一大块空白；有内容或改过设置就自动展开。 */
@@ -1246,6 +1272,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       platform: string; title: string; description: string; tags: string; slices: readonly string[]
       coverAtMs: number; exits: readonly PublishExitKind[]; plannedAt: string
       ignoredCompliance: readonly string[]
+      assistMode: PublishAssistMode
     }>,
   ): void => {
     setPublishSpec(current => {
@@ -1385,6 +1412,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [publishActiveRecord, setPublishActiveRecord] = useState<PublishRecord | undefined>(undefined)
   const [publishDedupeHit, setPublishDedupeHit] = useState<PublishRecord | undefined>(undefined)
   const [publishStepClock, setPublishStepClock] = useState(0)
+  /** `P2-5.4`：宿主浏览器工具只读状态与授权代点确认条。 */
+  const [browserAssistStatus, setBrowserAssistStatus] = useState<BrowserAssistStatusView | undefined>(undefined)
+  const [publishAssistConfirmed, setPublishAssistConfirmed] = useState(false)
   /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
   const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
   /** `P2-5.3`：发布前确认单输入与台账作品/数据表单（按记录 id 分表）。 */
@@ -2436,8 +2466,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         if (stale) return
         const existing = rows[0]
         if (existing !== undefined) { setTimeline(existing); setTimelineState('saved'); return }
-        setTimeline(current => current !== undefined && current.projectId === project.id ? current : emptyTimeline(project))
-        setTimelineState('saved')
+        // 落库去抖还没到就切回来：复用离开前那一份（同一 id + 同一未保存轨道），
+        // 否则换 id 会让按时间轴存的发布草稿凭空消失、未保存剪辑也会丢。
+        const cached = lastTimelineRef.current
+        const reused = cached !== undefined && cached.projectId === project.id
+        setTimeline(current => current !== undefined && current.projectId === project.id
+          ? current
+          : reused ? cached : emptyTimeline(project))
+        setTimelineState(reused && lastTimelineDirtyRef.current ? 'dirty' : 'saved')
       } catch (error) {
         if (!stale) setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
       }
@@ -4125,6 +4161,14 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     }
   }, [hostErrorMessage])
 
+  /** `P2-5.4`：只读探测宿主 browser-use 服务；不碰 busy/notice，避免挂载期扰动草稿状态。 */
+  const loadBrowserAssistStatus = (): void => {
+    void apiRef.current.browserAssistStatus()
+      .then(setBrowserAssistStatus)
+      .catch(() => setBrowserAssistStatus({ servicePresent: false, recommendation: 'no-service' }))
+  }
+  useEffect(() => { loadBrowserAssistStatus() }, [])
+
   /**
    * `A31/A48` 导出预设：宿主是唯一数据源。拉失败只留空列表，不挡导出——
    * 预设是便捷入口，没有它档位下拉仍然能用。
@@ -4421,6 +4465,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setPublishDedupeHit(duplicate)
       if (duplicate !== undefined) setNotice({ text: t('deskDedupeHit').replace('{time}', clockTime(duplicate.createdAt)), tone: 'info' })
       let record = createPublishRecord(realPlan)
+      const autoAllowed = publishPlatform?.assistPolicy === 'confirm-to-publish'
+      record = autoAllowed && publishSpec.assistMode === 'auto-publish' && publishAssistConfirmed
+        ? {
+          ...record,
+          browserAssist: { mode: 'auto-publish', authorizedAt: new Date().toISOString(), status: 'not-started' },
+        }
+        : { ...record, browserAssist: { mode: 'prefill-only', status: 'not-started' } }
       try {
         record = await commitPublishRecord(record)
       } catch {
@@ -9858,6 +9909,59 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   {/* ③ 发布执行 */}
                   <div className="iv-desk-section" data-publish-section="execute">
                     <h4 className="iv-desk-title">{t('deskExecute')}</h4>
+                    {/* `P2-5.4` 浏览器工具状态：只读探测，ready 只代表 provider 已注册，不代表当前会话已 attach */}
+                    <div className="iv-desk-row" data-publish-assist-status="true"
+                      data-publish-assist-recommendation={browserAssistStatus?.recommendation ?? 'no-service'}>
+                      <span className="iv-hint">
+                        {browserAssistStatus?.recommendation === 'ready'
+                          ? t('deskAssistReady').replace('{provider}', browserAssistStatus.providerName ?? '')
+                          : browserAssistStatus?.recommendation === 'no-provider'
+                            ? t('deskAssistNoProvider') : t('deskAssistNoService')}
+                      </span>
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-recheck="true"
+                        onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
+                    </div>
+                    {browserAssistStatus?.recommendation !== 'no-provider' ? null : (
+                      <details className="iv-disclosure" data-publish-assist-guide="true">
+                        <summary className="iv-disclosure-head">
+                          <Icon name="sliders" size={11} />{t('deskAssistGuide')}
+                          <Icon name="chevron" size={10} className="iv-caret" />
+                        </summary>
+                        <div className="iv-disclosure-body iv-tl-params">
+                          <pre className="iv-hint iv-desk-guide">{ASSIST_GUIDE_TEXT}</pre>
+                          <div className="iv-desk-row">
+                            <button type="button" className="iv-btn iv-btn--sm" data-publish-assist-copy-guide="true"
+                              onClick={() => copyDeskText(ASSIST_GUIDE_TEXT)}>{t('deskAssistCopyGuide')}</button>
+                            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-guide-recheck="true"
+                              onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
+                          </div>
+                        </div>
+                      </details>
+                    )}
+                    {/* 发布方式：默认仅预填到发布前；代点需显式授权 + 对话二次确认，小红书永不代点 */}
+                    <div className="iv-desk-row" data-publish-assist-mode-row="true">
+                      <label className="iv-check">
+                        <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"
+                          checked={(publishSpec.assistMode ?? 'prefill-only') === 'prefill-only'}
+                          onChange={() => updatePublishSpec({ assistMode: 'prefill-only' })} />
+                        {t('deskAssistModePrefill')}
+                      </label>
+                      <label className="iv-check" title={publishPlatform?.assistPolicy === 'confirm-to-publish' ? undefined : t('deskAssistAutoBlocked')}>
+                        <input type="radio" name="publish-assist-mode" data-publish-assist-mode="auto-publish"
+                          disabled={publishPlatform?.assistPolicy !== 'confirm-to-publish'}
+                          checked={publishSpec.assistMode === 'auto-publish'}
+                          onChange={() => updatePublishSpec({ assistMode: 'auto-publish' })} />
+                        {t('deskAssistModeAuto')}
+                      </label>
+                    </div>
+                    {publishSpec.assistMode !== 'auto-publish' ? null : (
+                      <label className="iv-check" data-publish-assist-confirm-row="true">
+                        <input type="checkbox" data-publish-assist-confirm="true" checked={publishAssistConfirmed}
+                          onChange={event => setPublishAssistConfirmed(event.target.checked)} />
+                        {t('deskAssistConfirmLabel')}
+                      </label>
+                    )}
+                    <p className="iv-hint" data-publish-assist-usage="true">{t('deskAssistUsage')}</p>
                     {publishDedupeHit === undefined ? null : (
                       <p className="iv-hint" data-publish-dedupe="true">
                         {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}

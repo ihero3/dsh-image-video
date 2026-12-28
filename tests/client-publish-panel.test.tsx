@@ -147,6 +147,26 @@ describe('publish spec panel (P2-4)', () => {
     fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
     await waitFor(() => { expect(platformSelect(view).value).toBe('bilibili') })
   })
+
+  it('keeps the unsaved timeline id and its publish draft across an immediate mode round-trip', async () => {
+    // 落库去抖 800ms：不等它完成就切走再回来，最容易让 emptyTimeline 换 id、草稿丢失
+    const { host, view } = await renderTimeline()
+    fireEvent.change(platformSelect(view), { target: { value: 'bilibili' } })
+    await waitFor(() => { expect(platformSelect(view).value).toBe('bilibili') })
+    const draftKeys = Object.keys(window.localStorage).filter(key => key.startsWith('image-video:timeline-publish:'))
+    expect(draftKeys).toHaveLength(1)
+
+    fireEvent.click(await screen.findByRole('button', { name: en.modeScript }))
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-timeline-clip]')).toBeTruthy()
+      expect(platformSelect(view).value).toBe('bilibili')
+    })
+    expect(Object.keys(window.localStorage).filter(key => key.startsWith('image-video:timeline-publish:')))
+      .toEqual(draftKeys)
+    // 切回来后未保存的轨道也还在，且最终会落库（不会因切模式悄悄丢剪辑）
+    await waitFor(() => { expect(host.calls).toContain('timelines/save') }, { timeout: 3000 })
+  })
 })
 
 
