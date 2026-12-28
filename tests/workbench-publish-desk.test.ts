@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  applyStepResult, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
+  applyStepResult, buildPublishBatch, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
   applyPublishApproval, applyPublishPost, classifyPublishFailure, COMPLIANCE_LEXICON_VERSION,
   complianceScan, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
   exportPublishRecords, findDuplicatePublishRecord, fingerprintTimeline, fnv1a64Hex,
-  isStepRerunnable, normalizeExits, platformReadinessCard, publishCopyText, publishDedupeKey,
-  splitDraftTags, stepRequiresOverwriteNotice, validatePublishPlan,
+  isStepRerunnable, normalizeBatchTargets, normalizeExits, platformReadinessCard, publishCopyText,
+  publishDedupeKey, publishRetryDelayMs, resolvePlatformDraft, shouldRetryPublishFailure,
+  splitDraftTags, stepRequiresOverwriteNotice,
+  validatePublishBatch, validatePublishPlan,
 } from '../src/workbench/publish-desk.ts'
 import { buildPublishMeta, PUBLISH_PLATFORMS, resolvePlatform } from '../src/workbench/publish-spec.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
@@ -198,5 +200,73 @@ describe('publish-desk 域层（P2-5.1a）', () => {
       ...withApproval, timelineName: '带,逗号与"引号"',
     }], 'csv')
     expect(escaped).toContain('"带,逗号与""引号"""')
+  })
+})
+
+describe('publish-desk 多平台批次（P2-5.2a）', () => {
+  it('母版 + 逐平台覆盖 + 回退母版，各自规格/文案/封面与幂等键独立', () => {
+    const master = {
+      platform: 'douyin', title: '雨夜母版', description: '母版描述', tags: '科幻 赛博',
+      coverAtMs: 500, exits: ['local', 'ready-package'] as const,
+      targets: ['douyin', 'bilibili', 'channels', 'unknown-platform', 'douyin'],
+      overrides: {
+        bilibili: { useMaster: false, title: 'B站专题', coverAtMs: 2200 },
+        channels: { useMaster: true, title: '不该生效' },
+      },
+    }
+    expect(normalizeBatchTargets(master.targets, 'douyin')).toEqual(['douyin', 'bilibili', 'channels'])
+    expect(normalizeBatchTargets(undefined, 'douyin')).toEqual(['douyin'])
+
+    // 回退母版：useMaster=true 时逐字沿用母版
+    expect(resolvePlatformDraft(master, 'channels').title).toBe('雨夜母版')
+    expect(resolvePlatformDraft(master, 'bilibili')).toMatchObject({
+      platform: 'bilibili', title: 'B站专题', description: '母版描述', tags: '科幻 赛博', coverAtMs: 2200,
+    })
+
+    const plans = buildPublishBatch({
+      recordId: 'unused', timeline, durationMs: 5000, estimatedBytes: 8 * 1024 * 1024,
+      nowIso: '2026-12-28T10:00:00.000Z', draft: master,
+    }, (platform, index) => `pub-batch-${index}-${platform}`)
+    expect(plans.map(item => item.platform)).toEqual(['douyin', 'bilibili', 'channels'])
+    expect(plans.map(item => item.spec.width)).toEqual([1080, 1920, 1080])
+    expect(plans.map(item => item.spec.height)).toEqual([1920, 1080, 1920])
+    expect(plans[1]!.copy.title).toBe('B站专题')
+    expect(plans[1]!.copy.tags).toEqual(['科幻', '赛博'])
+    expect(plans[2]!.copy.title).toBe('雨夜母版')
+    // 每条记录独立 id 与幂等键，互通不连坐
+    expect(new Set(plans.map(item => item.recordId)).size).toBe(3)
+    expect(new Set(plans.map(item => item.dedupeKey)).size).toBe(3)
+
+    // 一条平台的封面/字数命中硬约束，不阻断其它平台
+    const validation = validatePublishBatch(plans, { hasVideoClips: true, ffmpegAvailable: true })
+    expect(validation.rows).toHaveLength(3)
+    expect(validation.blockedPlatforms).toEqual([])
+    expect(validation.runnable).toHaveLength(3)
+    const tooLong = validatePublishBatch(plans.map((item, index) => index === 1
+      ? buildPublishPlan({
+        recordId: item.recordId, timeline, durationMs: 5000, nowIso: '2026-12-28T10:00:00.000Z',
+        draft: { ...master, platform: 'bilibili', title: '标'.repeat(100), targets: ['bilibili'] },
+      })
+      : item), { hasVideoClips: true, ffmpegAvailable: true })
+    expect(tooLong.blockedPlatforms).toEqual([]) // 超限只建议，不阻断
+    expect(tooLong.rows[1]!.validation.checks.some(check => check.code === 'copy-title')).toBe(true)
+  })
+})
+
+describe('publish-desk 有界自动重试（P2-5.2b）', () => {
+  it('只重试 cloud/package 的网络类错误，≤2 次且可关', () => {
+    expect(publishRetryDelayMs(0)).toBe(2000)
+    expect(publishRetryDelayMs(1)).toBe(6000)
+    const on = { enabled: true }
+    expect(shouldRetryPublishFailure({ step: 'cloud', error: 'fetch failed', attempt: 0, options: on })).toBe(true)
+    expect(shouldRetryPublishFailure({ step: 'cloud', error: 'fetch failed', attempt: 1, options: on })).toBe(true)
+    expect(shouldRetryPublishFailure({ step: 'cloud', error: 'fetch failed', attempt: 2, options: on })).toBe(false)
+    expect(shouldRetryPublishFailure({ step: 'cloud', error: 'fetch failed', attempt: 0, options: { enabled: false } })).toBe(false)
+    expect(shouldRetryPublishFailure({ step: 'cloud', error: 'UNAUTHORIZED 未登录', attempt: 0, options: on })).toBe(false)
+    expect(shouldRetryPublishFailure({ step: 'package', error: 'ETIMEDOUT', attempt: 0, options: on })).toBe(true)
+    // 渲染/审片/切片可能已提交任务，不做盲目自动重来
+    expect(shouldRetryPublishFailure({ step: 'render', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
+    expect(shouldRetryPublishFailure({ step: 'review', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
+    expect(shouldRetryPublishFailure({ step: 'slices', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
   })
 })

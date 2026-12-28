@@ -116,6 +116,8 @@ export function fakeApi(options: {
   revealResult?: { ok: boolean; path: string; reason?: string }
   /** `P2-5.1a` 发布工作台替身：让 `renderTimeline` 直接返回完成态（省掉轮询）。 */
   publishRenderImmediate?: boolean
+  /** `P2-5.2` 批次取消替身：渲染一直保持 running，直到 `cancelRender` 置为 cancelled。 */
+  publishRenderHang?: boolean
   /** `P2-5.1a` 发布工作台替身：记录账本、就绪包、创作页、封面候选。 */
   publishRecords?: PublishRecord[]
   publishPackage?: PublishPackageView
@@ -1728,7 +1730,7 @@ export function fakeApi(options: {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
       renderPolls += 1
-      if (renderPolls > 1 && renderJobs[0] !== undefined) {
+      if (options.publishRenderHang !== true && renderPolls > 1 && renderJobs[0] !== undefined) {
         renderJobs = [{ ...renderJobs[0]!, status: 'succeeded', percent: 100, outputPath: '/tmp/outputs/movie.mp4', bytes: 2048, durationMs: 1000 }]
       }
       return [...renderJobs]

@@ -41,6 +41,22 @@ export interface PublishDraftV3 {
   readonly assistMode?: PublishAssistMode
   /** 用户判为误报而忽略的合规词（`P2-5.3`，存草稿不阻断）。 */
   readonly ignoredCompliance?: readonly string[]
+  /**
+   * 多平台批次目标（`P2-5.2`）：缺省 `[platform]`；空/非法 id 在域层过滤，
+   * 不加版本字段，旧草稿天然兼容。
+   */
+  readonly targets?: readonly string[]
+  /** 逐平台覆盖（`P2-5.2`）：`useMaster=true` 或缺省即回退母版。 */
+  readonly overrides?: Readonly<Record<string, PublishTargetOverride>>
+}
+
+/** 单平台覆盖字段（只覆盖文案与封面点；规格/出口/切片始终按平台预设与母版）。 */
+export interface PublishTargetOverride {
+  readonly useMaster: boolean
+  readonly title?: string
+  readonly description?: string
+  readonly tags?: string
+  readonly coverAtMs?: number
 }
 
 /** 快照文案。 */
@@ -398,6 +414,104 @@ const PLATFORM_PRESET_BY_ID = new Map<string, PlatformPreset>(
   PUBLISH_PLATFORMS.map(preset => [preset.id, preset]),
 )
 
+/* ------------------------------------------------------------ `P2-5.2` 多平台批次 */
+
+/**
+ * 归一化批次目标：只留内置平台、去重、保持用户顺序；空列表回落主平台。
+ * @param targets - 草稿里的目标数组。
+ * @param masterPlatform - 母版平台（用作兜底）。
+ * @returns 目标平台 id 列表。
+ */
+export function normalizeBatchTargets(
+  targets: readonly string[] | undefined,
+  masterPlatform: string,
+): string[] {
+  const valid = (targets ?? []).filter(id => PLATFORM_PRESET_BY_ID.has(id))
+  const unique = [...new Set(valid)]
+  if (unique.length > 0) return unique
+  return PLATFORM_PRESET_BY_ID.has(masterPlatform) ? [masterPlatform] : []
+}
+
+/**
+ * 母版 + 逐平台覆盖 → 该平台的实际发布草稿。
+ *
+ * `useMaster=true` 或没有覆盖记录时逐字沿用母版（「回退母版」就是把 `useMaster` 设回 true）；
+ * 覆盖里的空串按「该字段留空」处理，不悄悄填回母版文案。规格不在这里改：
+ * 由 `buildPublishBatch` 按平台预设给每平台独立 `spec`。
+ * @param master - 母版草稿。
+ * @param platform - 目标平台。
+ * @returns 该平台的快照草稿。
+ */
+export function resolvePlatformDraft(master: PublishDraftV3, platform: string): PublishDraftV3 {
+  const override = master.overrides?.[platform]
+  const base: PublishDraftV3 = { ...master, platform }
+  if (override === undefined || override.useMaster) return base
+  return {
+    ...base,
+    ...override.title === undefined ? {} : { title: override.title },
+    ...override.description === undefined ? {} : { description: override.description },
+    ...override.tags === undefined ? {} : { tags: override.tags },
+    ...override.coverAtMs === undefined ? {} : { coverAtMs: override.coverAtMs },
+  }
+}
+
+/**
+ * 一次把多平台目标展开成互相独立的发布计划。
+ *
+ * 每个平台用**自己的预设规格**（不共享母版档位）、自己的封面/文案与平台后缀文件名；
+ * `recordIdFor` 由界面给每个平台分配唯一 id，保证账本与幂等键不撞。
+ * @param input - 母版计划输入（含 `draft.targets` / `draft.overrides`）。
+ * @param recordIdFor - 按序号与平台生成记录 id。
+ * @returns 每平台一份计划；未知目标平台被过滤（界面另给提示，不静默发错平台）。
+ */
+export function buildPublishBatch(
+  input: PublishPlanInput,
+  recordIdFor: (platform: string, index: number) => string,
+): PublishPlan[] {
+  const targets = normalizeBatchTargets(input.draft.targets, input.draft.platform)
+  const plans: PublishPlan[] = []
+  for (const [index, platform] of targets.entries()) {
+    const draft = resolvePlatformDraft(input.draft, platform)
+    plans.push(buildPublishPlan({
+      ...input,
+      recordId: recordIdFor(platform, index),
+      draft,
+      // 多平台批次按目标平台预设独立定档位，忽略母版下拉的单一分辨率/画幅
+      spec: undefined,
+    }))
+  }
+  return plans
+}
+
+/** 多平台批次的一行检查结果（某平台阻断不连坐其它平台）。 */
+export interface PublishBatchCheck {
+  readonly platform: string
+  readonly recordId: string
+  readonly validation: ReturnType<typeof validatePublishPlan>
+}
+
+/**
+ * 逐平台跑四档检查并给出可运行子集；一条平台失败不废掉整批。
+ * @param plans - 批量计划。
+ * @param context - 检查上下文。
+ * @returns 检查明细、阻断平台与可运行计划。
+ */
+export function validatePublishBatch(plans: readonly PublishPlan[], context: PublishPlanContext = {}): {
+  readonly rows: readonly PublishBatchCheck[]
+  readonly blockedPlatforms: readonly string[]
+  readonly runnable: readonly PublishPlan[]
+} {
+  const rows = plans.map(plan => ({
+    platform: plan.platform, recordId: plan.recordId,
+    validation: validatePublishPlan(plan, context),
+  }))
+  return {
+    rows,
+    blockedPlatforms: rows.filter(row => !row.validation.canRun).map(row => row.platform),
+    runnable: plans.filter(plan => plan.preset !== undefined && rows.find(row => row.recordId === plan.recordId)?.validation.canRun === true),
+  }
+}
+
 /* ------------------------------------------------------------ 四档检查 */
 
 /**
@@ -723,6 +837,41 @@ export function isStepRerunnable(record: PublishRecord, step: PublishStepKey): b
 /** 重跑渲染步会覆盖既有成片，界面须先提示。 */
 export function stepRequiresOverwriteNotice(record: PublishRecord, step: PublishStepKey): boolean {
   return step === 'render' && record.artifacts.outputPath !== undefined
+}
+
+/* ------------------------------------------------------------ `P2-5.2` 有界自动重试 */
+
+/** 自动重试参数：仅网络类、最多 2 次、指数退避、用户可关。 */
+export interface PublishRetryOptions {
+  readonly enabled: boolean
+  readonly maxAttempts?: number
+}
+
+/** 第 0/1 次重试的等待毫秒（2s / 6s）。 */
+export function publishRetryDelayMs(attempt: number): number {
+  return attempt <= 0 ? 2000 : 6000
+}
+
+/**
+ * 是否允许对这一步的网络类失败做有界自动重试。
+ *
+ * 只允许 `cloud` / `package`：云端上传按 `(项目, kind, revision, contentHash)` 服务端去重，
+ * 重发不会产生重复条目；就绪包目录可重复整理。`render` / `review` / `slices` 可能已提交
+ * 渲染/上传任务，不做盲目重来，交给用户单步重跑并先探测产物。
+ * @param input - 步骤、错误原文、已重试次数与用户开关。
+ * @returns 允许重试时 true。
+ */
+export function shouldRetryPublishFailure(input: {
+  readonly step: PublishStepKey
+  readonly error: string
+  readonly attempt: number
+  readonly options: PublishRetryOptions
+}): boolean {
+  if (!input.options.enabled) return false
+  if (input.step !== 'cloud' && input.step !== 'package') return false
+  const max = input.options.maxAttempts ?? 2
+  if (!Number.isFinite(max) || input.attempt < 0 || input.attempt >= max) return false
+  return classifyPublishFailure(input.step, input.error) === 'network'
 }
 
 /* ------------------------------------------------------------ `P2-5.3` 合规自检与台账 */

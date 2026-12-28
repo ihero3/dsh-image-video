@@ -1618,6 +1618,35 @@ export type WorkbenchLocaleKey =
   | 'deskAssistModeAuto'
   | 'deskAssistAutoBlocked'
   | 'deskAssistConfirmLabel'
+  | 'deskBatchTargets'
+  | 'deskBatchEditTarget'
+  | 'deskBatchRemoveTarget'
+  | 'deskBatchAddTarget'
+  | 'deskBatchUseMaster'
+  | 'deskBatchOverrideTitle'
+  | 'deskBatchOverrideDescription'
+  | 'deskBatchOverrideTags'
+  | 'deskBatchResetMaster'
+  | 'deskBatchRun'
+  | 'deskBatchCancel'
+  | 'deskBatchStatusPending'
+  | 'deskBatchStatusRunning'
+  | 'deskBatchStatusSucceeded'
+  | 'deskBatchStatusFailed'
+  | 'deskBatchStatusSkipped'
+  | 'deskBatchNoTargets'
+  | 'deskBatchBlocked'
+  | 'deskBatchAllSkipped'
+  | 'deskBatchDone'
+  | 'deskBatchCancelled'
+  | 'deskAutoRetryLabel'
+  | 'deskAutoRetryNotice'
+  | 'deskWorksRun'
+  | 'deskWorksEmpty'
+  | 'deskWorksNoPlatform'
+  | 'deskWorksNone'
+  | 'deskWorksDone'
+  | 'deskWorksFailed'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -3528,6 +3557,35 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskAssistModeAuto: 'Allow assistant to click publish',
   deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
   deskAssistConfirmLabel: 'I understand: the assistant will ask me once more in chat before clicking publish, and I can cancel anytime',
+  deskBatchTargets: 'Multi-platform targets (master + overrides)',
+  deskBatchEditTarget: 'Edit this platform override / master fallback',
+  deskBatchRemoveTarget: 'Remove {name} from batch',
+  deskBatchAddTarget: '+ Add target platform',
+  deskBatchUseMaster: 'Use master copy & cover',
+  deskBatchOverrideTitle: 'Platform-specific title',
+  deskBatchOverrideDescription: 'Platform-specific description',
+  deskBatchOverrideTags: 'Platform-specific hashtags',
+  deskBatchResetMaster: 'Reset to master',
+  deskBatchRun: 'Generate for {n} platforms',
+  deskBatchCancel: 'Cancel remaining',
+  deskBatchStatusPending: 'Queued',
+  deskBatchStatusRunning: 'Running',
+  deskBatchStatusSucceeded: 'Done',
+  deskBatchStatusFailed: 'Failed',
+  deskBatchStatusSkipped: 'Skipped',
+  deskBatchNoTargets: 'No valid target platform selected',
+  deskBatchBlocked: 'Blocked by publish checks',
+  deskBatchAllSkipped: 'Every target platform is blocked; nothing was submitted',
+  deskBatchDone: 'Multi-platform batch finished; check each platform row for details',
+  deskBatchCancelled: 'Batch cancelled; submitted uploads may still finish',
+  deskAutoRetryLabel: 'Auto-retry network errors (max 2, 2s/6s backoff; only cloud upload / ready package after artifact probe)',
+  deskAutoRetryNotice: 'Network hiccup, auto-retry {n}/2…',
+  deskWorksRun: 'Batch ready packages for this project',
+  deskWorksEmpty: 'No video clips — skipped',
+  deskWorksNoPlatform: 'No publish platform selected in its draft — skipped',
+  deskWorksNone: 'Nothing to batch: every timeline is empty or has no platform',
+  deskWorksDone: 'Batch ready packages finished; check each timeline row for details',
+  deskWorksFailed: 'Batch ready packages failed',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -5519,6 +5577,35 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskAssistModeAuto: '允许助手代点发布',
   deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
   deskAssistConfirmLabel: '我了解：助手填完后会在对话里再问我一次再点发布，发布前可随时取消',
+  deskBatchTargets: '多平台目标（母版 + 逐平台覆盖）',
+  deskBatchEditTarget: '编辑该平台覆盖 / 回退母版',
+  deskBatchRemoveTarget: '从批次移除 {name}',
+  deskBatchAddTarget: '+ 添加目标平台',
+  deskBatchUseMaster: '沿用母版文案与封面',
+  deskBatchOverrideTitle: '该平台专属标题',
+  deskBatchOverrideDescription: '该平台专属描述',
+  deskBatchOverrideTags: '该平台专属话题',
+  deskBatchResetMaster: '回退母版',
+  deskBatchRun: '按 {n} 个平台分别生成',
+  deskBatchCancel: '取消剩余',
+  deskBatchStatusPending: '排队中',
+  deskBatchStatusRunning: '生成中',
+  deskBatchStatusSucceeded: '已完成',
+  deskBatchStatusFailed: '失败',
+  deskBatchStatusSkipped: '已跳过',
+  deskBatchNoTargets: '没有可用的目标平台',
+  deskBatchBlocked: '被发布前检查阻断',
+  deskBatchAllSkipped: '所有目标平台均被阻断，未提交任何任务',
+  deskBatchDone: '多平台批次已结束，逐平台查看结果',
+  deskBatchCancelled: '已取消批次；已提交的上传可能仍会跑完',
+  deskAutoRetryLabel: '网络错误自动重试（最多 2 次，2s/6s 退避；仅云端上传/就绪包且先探测产物）',
+  deskAutoRetryNotice: '网络波动，自动重试第 {n}/2 次…',
+  deskWorksRun: '为本项目的多条时间轴批量生成就绪包',
+  deskWorksEmpty: '没有视频片段，已跳过',
+  deskWorksNoPlatform: '草稿未选发布平台，已跳过',
+  deskWorksNone: '没有可批量生成的时间轴：全为空或未选平台',
+  deskWorksDone: '多作品就绪包已结束，逐条查看结果',
+  deskWorksFailed: '多作品批量就绪包失败',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',

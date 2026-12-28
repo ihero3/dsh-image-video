@@ -87,6 +87,14 @@ describe('resolveExportFormat (B2)', () => {
     expect(hasExportSelection({ resolution: 'default' })).toBe(true)
   })
 
+  it('prefers the exact platform format over tier selections (P2-5.2)', () => {
+    const exact = { width: 1080, height: 1920, frameRate: 30 }
+    expect(hasExportSelection({ format: exact })).toBe(true)
+    expect(resolveExportFormat(BASE, { format: exact, resolution: '768', aspect: 'landscape', fps: 24 }))
+      .toEqual(exact)
+    expect(() => resolveExportFormat(BASE, { format: { width: 1081, height: 1920, frameRate: 30 } })).toThrow()
+  })
+
   it('compares formats including the bitrate', () => {
     expect(sameExportFormat(BASE, BASE)).toBe(true)
     // 没有 exportFormat 等价于默认规格

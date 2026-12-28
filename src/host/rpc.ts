@@ -5934,7 +5934,20 @@ function exportSelectionFrom(payload: unknown): ExportSelection {
   const resolution = optionalText(payload, 'resolution')
   const fps = optionalNumber(payload, 'fps')
   const aspect = optionalText(payload, 'aspect')
+  const formatPayload = field(payload, 'format')
+  let format: ExportSelection['format']
+  if (formatPayload !== undefined) {
+    const width = optionalNumber(formatPayload, 'width')
+    const height = optionalNumber(formatPayload, 'height')
+    const formatFps = optionalNumber(formatPayload, 'frameRate')
+    const bitrateKbps = optionalNumber(formatPayload, 'bitrateKbps')
+    format = {
+      width: width ?? 0, height: height ?? 0, frameRate: formatFps ?? 0,
+      ...bitrateKbps === undefined ? {} : { bitrateKbps },
+    }
+  }
   return {
+    ...format === undefined ? {} : { format },
     ...resolution === undefined ? {} : { resolution },
     ...fps === undefined ? {} : { fps },
     ...aspect === undefined ? {} : { aspect },

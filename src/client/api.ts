@@ -93,6 +93,13 @@ export interface TimelineExportOptions {
   aspect?: string
   /** 发布规格（`P2-4`）：带上就产出规范文件名 + 平台封面 + 交付清单。 */
   publish?: PublishExportOptions
+  /** 精确导出规格（`P2-5.2` 多平台批次）：与档位互斥，优先于 resolution/fps/aspect。 */
+  format?: {
+    readonly width: number
+    readonly height: number
+    readonly frameRate: number
+    readonly bitrateKbps?: number
+  }
 }
 
 /** 导出前质检的一条问题（`F-64`，`timelines/preflight` 的 `qc`）。 */
@@ -2274,6 +2281,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         timelineId,
         ...(projectId !== undefined ? { projectId } : {}),
         ...(options !== undefined ? { resolution: options.resolution, fps: options.fps, aspect: options.aspect } : {}),
+        ...(options?.format === undefined ? {} : { format: options.format }),
         ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
     reviewExport: async timelineId => callBackground<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),

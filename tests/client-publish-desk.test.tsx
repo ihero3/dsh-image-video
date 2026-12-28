@@ -3,7 +3,7 @@
  * `P2-5.1a` 发布工作台面板：精剪 ↔ 发布共享状态、旧草稿兼容、封面候选、四档检查、本地闭环。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
@@ -336,5 +336,209 @@ describe('panePublish browser assist (P2-5.4)', () => {
     await waitFor(() => { expect(host.publishRecords?.some(record => record.browserAssist?.mode === 'auto-publish')).toBe(true) })
     const authorized = host.publishRecords?.find(record => record.browserAssist?.mode === 'auto-publish')
     expect(authorized?.browserAssist?.authorizedAt).toBeTruthy()
+  })
+})
+
+describe('多平台批次（P2-5.2a）', () => {
+  it('adds target platforms, edits per-platform overrides and resets back to master', async () => {
+    const { view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title="true"]') as HTMLInputElement, { target: { value: '母版标题' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-title="true"]')).toBeTruthy() })
+
+    const add = view.container.querySelector('[data-publish-target-add="true"]') as HTMLSelectElement
+    expect(add).toBeTruthy()
+    fireEvent.change(add, { target: { value: 'bilibili' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-target-select="bilibili"]')).toBeTruthy() })
+
+    // 默认沿用母版；勾选「单独编辑」后只改 B 站标题
+    fireEvent.click(view.container.querySelector('[data-publish-target-use-master="true"]') as HTMLInputElement)
+    fireEvent.change(view.container.querySelector('[data-publish-target-title="true"]') as HTMLInputElement, { target: { value: 'B站专属标题' } })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-target-select="bilibili"]')?.textContent).toContain('✎')
+    })
+    expect((view.container.querySelector('[data-publish-title="true"]') as HTMLInputElement).value).toBe('母版标题')
+
+    const draft = JSON.parse(window.localStorage.getItem(
+      Object.keys(window.localStorage).find(key => key.startsWith('image-video:timeline-publish:'))!,
+    )!)
+    expect(draft.targets).toEqual(['douyin', 'bilibili'])
+    expect(draft.overrides.bilibili).toMatchObject({ useMaster: false, title: 'B站专属标题' })
+
+    // 回退母版：覆盖标记清除，文案仍回母版
+    fireEvent.click(view.container.querySelector('[data-publish-target-reset="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-target-select="bilibili"]')?.textContent).not.toContain('✎')
+    })
+    const resetDraft = JSON.parse(window.localStorage.getItem(
+      Object.keys(window.localStorage).find(key => key.startsWith('image-video:timeline-publish:'))!,
+    )!)
+    expect(resetDraft.overrides.bilibili.useMaster).toBe(true)
+    expect(resetDraft.overrides.bilibili.title).toBe('B站专属标题') // 保留输入以便再编辑，但不再生效
+  })
+
+  it('renders each target platform with its own exact format and copy, without cross-platform coupling', async () => {
+    const { host, view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title="true"]') as HTMLInputElement, { target: { value: '母版标题' } })
+    fireEvent.change(view.container.querySelector('[data-publish-target-add="true"]') as HTMLSelectElement, { target: { value: 'bilibili' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-target-select="bilibili"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-publish-target-use-master="true"]') as HTMLInputElement)
+    fireEvent.change(view.container.querySelector('[data-publish-target-title="true"]') as HTMLInputElement, { target: { value: 'B站专属标题' } })
+
+    fireEvent.click(view.container.querySelector('[data-publish-batch-run="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-publish-batch-row]')).toHaveLength(2)
+      expect([...view.container.querySelectorAll('[data-publish-batch-row]')]
+        .every(row => row.getAttribute('data-publish-batch-status') === 'succeeded')).toBe(true)
+    })
+    expect(host.renderRequests).toHaveLength(2)
+    expect(host.renderRequests[0]?.options?.format).toMatchObject({ width: 1080, height: 1920, frameRate: 30 })
+    expect(host.renderRequests[0]?.options?.publish).toMatchObject({ platform: 'douyin', title: '母版标题' })
+    expect(host.renderRequests[1]?.options?.format).toMatchObject({ width: 1920, height: 1080, frameRate: 30 })
+    expect(host.renderRequests[1]?.options?.publish).toMatchObject({ platform: 'bilibili', title: 'B站专属标题' })
+    expect(host.publishRecords).toHaveLength(2)
+    expect(new Set(host.publishRecords.map(record => record.dedupeKey)).size).toBe(2)
+    // 账本「新的在前」：批次按 douyin → bilibili 串行落库
+    expect(host.publishRecords.map(record => record.platform)).toEqual(['bilibili', 'douyin'])
+  })
+
+  it('cancels the remaining platforms when the current render is still running', async () => {
+    const { host, view } = await renderTimeline({ publishRenderHang: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-target-add="true"]') as HTMLSelectElement, { target: { value: 'channels' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-target-select="channels"]')).toBeTruthy() })
+    fireEvent.click(view.container.querySelector('[data-publish-batch-run="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.renderRequests).toHaveLength(1) })
+    fireEvent.click(view.container.querySelector('[data-publish-batch-cancel="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(host.calls).toContain('timelines/render-cancel') })
+    // 取消后剩余平台不会开新渲染；批次行如实标记失败与原因
+    await waitFor(() => {
+      expect([...view.container.querySelectorAll('[data-publish-batch-row]')]
+        .some(row => row.getAttribute('data-publish-batch-status') === 'failed')).toBe(true)
+    })
+    expect(host.renderRequests).toHaveLength(1)
+  })
+})
+
+describe('多作品批量就绪包与有界重试（P2-5.2b）', () => {
+  it('queues every timeline in the project, skips empty ones and builds a ready package per item', async () => {
+    const stamp = '2026-10-16T00:00:00.000Z'
+    const rows: TimelineRecord[] = [
+      {
+        schemaVersion: 1, id: 'tl-work-1', projectId: 'prj-1', name: '作品 A', frameRate: 30,
+        tracks: [
+          { id: 'v1', kind: 'video', clips: [] }, // renderTimeline 夹具会给第一条加一个片段
+          { id: 'a1', kind: 'audio', clips: [] }, { id: 's1', kind: 'subtitle', clips: [] },
+        ], createdAt: stamp, updatedAt: stamp,
+      },
+      {
+        schemaVersion: 1, id: 'tl-work-2', projectId: 'prj-1', name: '空作品', frameRate: 30,
+        tracks: [
+          { id: 'v2', kind: 'video', clips: [] },
+          { id: 'a2', kind: 'audio', clips: [] }, { id: 's2', kind: 'subtitle', clips: [] },
+        ], createdAt: stamp, updatedAt: stamp,
+      },
+      {
+        schemaVersion: 1, id: 'tl-work-3', projectId: 'prj-1', name: '作品 B', frameRate: 30,
+        tracks: [
+          { id: 'v3', kind: 'video', clips: [{ id: 'c3', startMs: 0, durationMs: 3000, assetPath: '/tmp/outputs/clip.mp4' }] },
+          { id: 'a3', kind: 'audio', clips: [] }, { id: 's3', kind: 'subtitle', clips: [] },
+        ], createdAt: stamp, updatedAt: stamp,
+      },
+    ]
+    window.localStorage.setItem('image-video:timeline-publish:tl-work-1', JSON.stringify({
+      platform: 'douyin', title: 'A 标题', tags: '雨夜',
+    }))
+    window.localStorage.setItem('image-video:timeline-publish:tl-work-3', JSON.stringify({
+      platform: 'bilibili', title: 'B 标题', tags: '赛博',
+    }))
+    const { host, view } = await renderTimeline({ publishRenderImmediate: true, timelines: rows })
+    fireEvent.click(view.container.querySelector('[data-publish-works-run="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      const rows = [...view.container.querySelectorAll('[data-publish-works-row]')]
+      expect(rows).toHaveLength(3)
+      expect(rows.every(row => row.getAttribute('data-publish-works-status') === 'succeeded'
+        || row.getAttribute('data-publish-works-status') === 'skipped')).toBe(true)
+    }, { timeout: 5000 })
+    expect(view.container.querySelector('[data-publish-works-row="tl-work-2"]')?.getAttribute('data-publish-works-status')).toBe('skipped')
+    expect(view.container.querySelector('[data-publish-works-row="tl-work-2"]')?.textContent).toContain(en.deskWorksEmpty)
+    expect(host.renderRequests).toHaveLength(2)
+    expect(host.renderRequests[0]?.options?.publish).toMatchObject({ platform: 'douyin', title: 'A 标题' })
+    expect(host.renderRequests[1]?.options?.publish).toMatchObject({ platform: 'bilibili', title: 'B 标题' })
+    expect(host.publishRecords).toHaveLength(2)
+    expect(host.publishRecords.every(record => record.exits.includes('ready-package'))).toBe(true)
+    expect(host.publishRecords.every(record => record.artifacts.packageDir !== undefined)).toBe(true)
+  })
+
+  it('retries network failures on cloud upload at most twice with backoff', async () => {
+    let attempts = 0
+    const host = fakeApi({
+      assets: [{
+        schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video',
+        path: '/tmp/outputs/成片-douyin.mp4', bytes: 4096, createdAt: '2026-10-16T00:00:00.000Z',
+      }],
+      signedIn: true,
+      cloudProjects: [{ id: 'cp-1', clientKey: 'prj-1', name: '云端', latestRevision: 1, memberCount: 1 }] as never,
+      publishRenderImmediate: true,
+      outputs: [
+        { name: 'shot.png', path: '/tmp/outputs/shot.png', kind: 'image', bytes: 2048, modifiedAt: '2026-10-14T10:00:00.000Z' },
+        { name: '成片-douyin.mp4', path: '/tmp/outputs/成片-douyin.mp4', kind: 'video', bytes: 4096, modifiedAt: '2026-10-14T10:00:00.000Z' },
+      ],
+      uploadCloudMedia: async () => { attempts += 1; throw new Error('fetch failed: ECONNRESET') },
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+    const picker = view.container.querySelector('[data-timeline-track="video"] select') as HTMLSelectElement
+    fireEvent.change(picker, { target: { value: '/tmp/outputs/成片-douyin.mp4' } })
+    fireEvent.click(view.container.querySelector('[data-timeline-track="video"] button[aria-label^="Add to track"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(1) })
+
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-exit="cloud-library"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-run="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(host.publishRecords[0]?.steps.find(step => step.key === 'cloud')?.status).toBe('failed')
+    }, { timeout: 15000 })
+    expect(attempts).toBe(3) // 首次 + 2 次有界重试
+    expect(host.publishRecords[0]?.steps.find(step => step.key === 'cloud')?.failureReason).toBe('network')
+    // 关掉开关后不再自动重试（同一份错误只打一次）
+    let offAttempts = 0
+    const offHost = fakeApi({
+      assets: [{
+        schemaVersion: 1, id: 'ast-v', projectId: 'prj-1', kind: 'video',
+        path: '/tmp/outputs/成片-douyin.mp4', bytes: 4096, createdAt: '2026-10-16T00:00:00.000Z',
+      }],
+      signedIn: true,
+      cloudProjects: [{ id: 'cp-1', clientKey: 'prj-1', name: '云端', latestRevision: 1, memberCount: 1 }] as never,
+      publishRenderImmediate: true,
+      outputs: [
+        { name: '成片-douyin.mp4', path: '/tmp/outputs/成片-douyin.mp4', kind: 'video', bytes: 4096, modifiedAt: '2026-10-14T10:00:00.000Z' },
+      ],
+      uploadCloudMedia: async () => { offAttempts += 1; throw new Error('fetch failed: ECONNRESET') },
+    })
+    offHost.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const offView = render(<Workbench {...clientProps({ api: offHost.api })} />)
+    fireEvent.click(await within(offView.container).findByRole('button', { name: en.modeTimeline }))
+    await waitFor(() => { expect(offView.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+    fireEvent.change(offView.container.querySelector('[data-timeline-track="video"] select') as HTMLSelectElement, { target: { value: '/tmp/outputs/成片-douyin.mp4' } })
+    fireEvent.click(offView.container.querySelector('[data-timeline-track="video"] button[aria-label^="Add to track"]') as HTMLElement)
+    await waitFor(() => { expect(offView.container.querySelectorAll('[data-timeline-clip]')).toHaveLength(1) })
+    fireEvent.change(offView.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(offView.container.querySelector('[data-publish-exit="cloud-library"]') as HTMLInputElement)
+    fireEvent.click(offView.container.querySelector('[data-publish-auto-retry="true"]') as HTMLInputElement)
+    fireEvent.click(offView.container.querySelector('[data-publish-run="true"]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(offHost.publishRecords[0]?.steps.find(step => step.key === 'cloud')?.status).toBe('failed')
+    }, { timeout: 5000 })
+    expect(offAttempts).toBe(1)
   })
 })

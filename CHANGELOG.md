@@ -1,3 +1,11 @@
+## P2-5.2 发布工作台：多平台批次、多作品批量就绪包与有界自动重试（2026-12-28）
+
+- 契约加法扩展：`timelines/render` 可选 `format: {width,height,frameRate,bitrateKbps?}` 精确规格，给出时优先于档位（四处同步 `src/workbench/export-selection.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），让同一条时间轴的多平台批次能按各自平台预设独立渲染，不改时间轴存储。
+- 多平台批次：`PublishDraftV3` 加 `targets`/`overrides`（平铺即母版，旧草稿天然兼容），域层新增 `normalizeBatchTargets` / `resolvePlatformDraft` / `buildPublishBatch` / `validatePublishBatch`；面板支持「+ 添加目标平台」、逐平台「沿用母版 / 单独编辑」（标题/描述/话题/封面帧）与「回退母版」，「按 N 个平台分别生成」按平台精确规格串行渲染与整理，某平台检查阻断或渲染失败只标该行、不连坐其它平台，可取消剩余。
+- 多作品批量就绪包：项目内逐条时间轴串行队列，只做本地渲染 + 就绪包整理（不碰云端/审片出口），批量前先刷写当前未落库时间轴避免误判空轨；空时间轴与未选平台逐条点名跳过，失败逐条点名且其余照跑，可取消剩余。
+- 网络类有界自动重试：`shouldRetryPublishFailure` / `publishRetryDelayMs`（仅 `cloud`/`package` 的 `network` 类错误、≤2 次、2s/6s 退避、可开关）；重试前用 `outputs/list` 探测产物，云端按内容哈希服务端去重，渲染/审片/切片可能已提交任务不盲目重来，失败仍可单步重跑。新增 28 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.6`。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 217/217（`workbench-publish-desk` 11/11、`client-publish-desk` 16/16、`workbench-rpc-endpoints` 35/35、`export-selection` 11/11 等）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,683,458 / 624,877，均在既有预算内）。未跑全量（按验证口径）。
+
 ## P2-5.4 发布工作台：浏览器工具状态指引与授权代点门禁（2026-12-28）
 
 - 宿主只读状态端点 `publish/browser-assist-status`（四处同步 `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md` / 本 CHANGELOG）：返回 `servicePresent` / `providerName?` / `recommendation: 'ready' | 'no-provider' | 'no-service'`；handler 内实时惰性 `ctx.get('browserUse')` 并吞掉未注入异常，**绝不进插件顶层必需 inject**；`ready` 只代表 provider 已注册，不代表当前 Session 已 attach。

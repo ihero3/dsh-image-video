@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-28.5'
+export const WORKBENCH_STYLE_VERSION = '2026-12-28.6'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -563,6 +563,17 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
   display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-desk-checks li i,.iv-desk-records li p,.iv-desk-steps li i[data-publish-step-error]{width:100%}
 .iv-desk-guide{white-space:pre-wrap;word-break:break-word}
+.iv-desk-targets,.iv-desk-target-edit,.iv-desk-batch{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-desk-targets .iv-desk-row{flex-wrap:wrap;gap:var(--iv-sp-1) var(--iv-sp-2)}
+.iv-desk-target-chip{display:inline-flex;align-items:center;gap:var(--iv-sp-1)}
+.iv-desk-target-edit{padding:var(--iv-sp-2);border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-bg2)}
+.iv-desk-batch{list-style:none;margin:0;padding:0}
+.iv-desk-batch>li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-2);
+  border:1px solid var(--iv-line);border-radius:var(--iv-r-sm)}
+.iv-desk-batch>li b{font-weight:var(--iv-fw-medium);color:var(--iv-tx1)}
+.iv-desk-batch>li[data-publish-batch-status="failed"] b{color:var(--iv-danger-text)}
+.iv-desk-batch>li[data-publish-batch-status="succeeded"] b{color:var(--iv-ok-text)}
+.iv-desk-batch .iv-desk-steps{width:100%}
 .iv-desk-checks b{color:var(--iv-ok-text)}
 .iv-desk-checks li[data-publish-check-tier="blocked"] b{color:var(--iv-danger-text)}
 .iv-desk-checks li[data-publish-check-tier="limit"] b{color:var(--iv-warn-text)}
