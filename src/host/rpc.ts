@@ -3281,10 +3281,12 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (revision !== undefined && (!Number.isInteger(revision) || revision < 0)) {
         throw new Error('revision 必须是非负整数')
       }
+      const exactRevision = field(payload, 'exactRevision') === true
       const snapshot: CloudSyncSnapshot | undefined = await pullCloudSync({
         ...await projectCloudRequest(deps, signal),
         projectId,
         ...revision === undefined ? {} : { revision },
+        ...exactRevision ? { exactRevision: true } : {},
       })
       // 304 必须和「远端是空项目」分开：前者不改本地，后者会真的拿到 revision=0 空壳。
       return snapshot === undefined ? { modified: false } : { modified: true, snapshot }

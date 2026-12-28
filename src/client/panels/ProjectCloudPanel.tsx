@@ -181,6 +181,8 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
   const [diff, setDiff] = useState<ProjectSyncDiffResult | undefined>(undefined)
   const [diffOpen, setDiffOpen] = useState(false)
   const [revisions, setRevisions] = useState<readonly CloudProjectRevision[] | undefined>(undefined)
+  /** 最近版本列表里选中的历史版本；undefined = 用最新远端快照。 */
+  const [selectedRevision, setSelectedRevision] = useState<number | undefined>(undefined)
   const [busy, setBusy] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [packageDir, setPackageDir] = useState('')
@@ -250,6 +252,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     setDiff(undefined)
     setDiffOpen(false)
     setRevisions(undefined)
+    setSelectedRevision(undefined)
     setPackageDir('')
     setInspection(undefined)
     setMedia(undefined)
@@ -274,6 +277,14 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
   /** 提交（首次提交会顺带建云端项目）。 */
   const push = async (options: { readonly baseRevision?: number; readonly syncJson?: string } = {}): Promise<void> => {
     if (projectId === undefined || local === undefined) return
+    // 内容没变且本地基线就是云端最新版：直接跳过，不造无意义的新版本。
+    // 服务端 Commit 也有同内容幂等兜底，这里连请求都不发，省一次往返。
+    if (base !== null && cloud !== undefined && remote === undefined
+      && cloud.latestRevision === base.revision
+      && base.contentHash === local.contentHash && base.syncJson === local.syncJson) {
+      onNotice(t('projectSyncUpToDate').replace('{revision}', String(base.revision)), 'info')
+      return
+    }
     setBusy('push')
     setError(undefined)
     try {
@@ -293,6 +304,9 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
       const revision = pushed.revision
       await api.saveCloudProjectBase({ projectId, revision, syncJson, contentHash: local.contentHash })
       setBase({ revision, syncJson, contentHash: local.contentHash, savedAt: new Date().toISOString() })
+      // 立刻把云端版本号与界面提示同步过来——否则提示"已提交 v7"却仍显示"云端有 v6"，
+      // 得手点刷新才变；上传成片带的 revision 也会跟着错一版。
+      setCloud(current => current === undefined ? undefined : { ...current, latestRevision: revision })
       setConflict(undefined)
       setDiff(undefined)
       setRemote(undefined)
@@ -312,18 +326,35 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     }
   }
 
-  /** 拉取为副本：把远端 syncJson 结构导入成新项目，原项目一个字节都不动。 */
-  const pullAsCopy = async (snapshot: CloudSyncSnapshot | undefined): Promise<void> => {
-    if (snapshot === undefined) return
+  /**
+   * 拉取为副本：把远端 syncJson 结构导入成新项目，原项目一个字节都不动。
+   *
+   * 传 `exactRevision` 时精确取该历史版本正文（服务端 `GET /revisions/:revision/sync`），
+   * 不传则用当前探测到的最新远端快照或冲突面板里的那份。
+   */
+  const pullAsCopy = async (snapshot: CloudSyncSnapshot | undefined, exactRevision?: number): Promise<void> => {
+    if (snapshot === undefined && exactRevision === undefined) return
     setBusy('pull')
     setError(undefined)
     try {
-      const imported = await api.importCloudProjectSync({ syncJson: snapshot.syncJson })
+      let syncJson: string
+      if (exactRevision !== undefined && cloud !== undefined) {
+        const historical = await api.pullCloudProjectSync({
+          projectId: cloud.id, revision: exactRevision, exactRevision: true,
+        })
+        if (!historical.modified || historical.snapshot === undefined) throw new Error('读取该历史版本失败')
+        syncJson = historical.snapshot.syncJson
+      } else {
+        if (snapshot === undefined) return
+        syncJson = snapshot.syncJson
+      }
+      const imported = await api.importCloudProjectSync({ syncJson })
       await onProjectsChanged()
       onOpenProject(imported.projectId)
       onNotice(t('projectSyncPulled').replace('{name}', imported.projectName), 'info')
       setConflict(undefined)
       setRemote(undefined)
+      setSelectedRevision(undefined)
     } catch (thrown) {
       setError(syncFailureText(t, thrown))
     } finally {
@@ -368,7 +399,11 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
     if (cloud === undefined) return
     setBusy('revisions')
     try {
-      setRevisions(await api.listCloudProjectRevisions(cloud.id))
+      const listed = await api.listCloudProjectRevisions(cloud.id)
+      setRevisions(listed)
+      setSelectedRevision(current => current !== undefined && listed.some(item => item.revision === current)
+        ? current
+        : undefined)
     } catch (thrown) {
       setError(syncFailureText(t, thrown))
     } finally {
@@ -426,7 +461,11 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
         path: file.path,
         revision: cloud.latestRevision,
       })
-      onNotice(t('projectMediaUploaded').replace('{name}', uploaded.fileName === '' ? file.name : uploaded.fileName), 'info')
+      // 服务端内容去重命中时回的是既有条目（id 已在列表里），别再说"已上传"骗人。
+      const duplicate = media?.media.some(item => item.id === uploaded.id) ?? false
+      onNotice(duplicate
+        ? t('projectMediaDuplicate')
+        : t('projectMediaUploaded').replace('{name}', uploaded.fileName === '' ? file.name : uploaded.fileName), 'info')
       await loadMedia(cloud.id)
     } catch (thrown) {
       if (isSignedOutError(thrown)) { setSignedOut(true); return }
@@ -554,8 +593,11 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           className="iv-btn iv-btn--sm"
           data-project-sync-pull="true"
           disabled={disabled || (!remoteAhead && cloud === undefined)}
-          title={disabled || (!remoteAhead && cloud === undefined) ? t('projectSyncPullHint') : t('projectSyncPull')}
-          onClick={() => { void pullAsCopy(remote) }}
+          title={disabled || (!remoteAhead && cloud === undefined)
+            ? t('projectSyncPullHint')
+            : selectedRevision === undefined ? t('projectSyncPull')
+              : t('projectSyncRevisionSelected').replace('{revision}', String(selectedRevision))}
+          onClick={() => { void pullAsCopy(remote, selectedRevision) }}
         >
           <Icon name="download" size={11} />{t('projectSyncPull')}
         </button>
@@ -577,13 +619,28 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
           {revisions.length === 0
             ? <span className="iv-meta">{t('projectSyncRevisionsEmpty')}</span>
             : revisions.map(item => (
-                <div className="iv-sync-row" key={item.revision} data-project-sync-revision={item.revision}>
+                <button
+                  type="button"
+                  className="iv-sync-row iv-sync-row--pick"
+                  key={item.revision}
+                  data-project-sync-revision={item.revision}
+                  data-project-sync-revision-pick={item.revision}
+                  aria-pressed={selectedRevision === item.revision}
+                  disabled={disabled}
+                  title={t('projectSyncRevisionSelected').replace('{revision}', String(item.revision))}
+                  onClick={() => setSelectedRevision(current => current === item.revision ? undefined : item.revision)}
+                >
                   <span className="iv-mono">v{item.revision}</span>
                   <span className="iv-ellipsis" title={item.accountName}>{item.accountName}</span>
                   <span className="iv-meta">{item.createdAt.replace('T', ' ').slice(0, 16)}</span>
-                </div>
+                </button>
               ))}
         </div>
+      )}
+      {selectedRevision === undefined ? null : (
+        <span className="iv-meta" data-project-sync-revision-selected={selectedRevision}>
+          {t('projectSyncRevisionSelected').replace('{revision}', String(selectedRevision))}
+        </span>
       )}
 
       {local === undefined ? null : (

@@ -6,6 +6,7 @@
  * 换成对象替身就只剩「调了这个函数」，而会坏的地方（漏一步确认、1 GB 空文件蒙混、
  * 传失败的幽灵条目）全测不到。
  */
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -163,10 +164,41 @@ describe('云端成片宿主端点（L3-A6）', () => {
     expect(server.requests[0]!.headers.authorization).toBe('Bearer tk_test')
     expect(server.requests[2]!.headers.authorization).toBe('Bearer tk_test')
     expect(put.headers.authorization).toBeUndefined()
-    // 申请体里的 fileName 只有文件名，不能带盘符路径
+    // 申请体里的 fileName 只有文件名，不能带盘符路径；内容哈希供服务端去重
     expect(JSON.parse(server.requests[0]!.body)).toMatchObject({
       kind: 'video', fileName: '成片.mp4', bytes: 2048, revision: 3,
+      contentHash: createHash('sha256').update(Buffer.alloc(2048, 7)).digest('hex'),
     })
+  })
+
+  it('服务端命中同内容去重时只回既有条目，跳过 PUT 与确认', async () => {
+    const existing = {
+      id: 'md_1', kind: 'video', fileName: '成片.mp4', bytes: 2048, durationMs: 0,
+      width: 0, height: 0, revision: 3, accountName: 'alice', createdAt: '2026-12-11T00:00:00.000Z',
+    }
+    const requests: string[] = []
+    const server = createServer((request, response) => {
+      requests.push(`${request.method} ${request.url}`)
+      request.resume()
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ duplicate: true, media: existing }))
+      })
+    })
+    await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', () => { resolve() }) })
+    servers.push(server)
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('本地服务没起来')
+    const { outputsDir } = await machine(`http://127.0.0.1:${address.port}`)
+    const videoPath = join(outputsDir, '成片.mp4')
+    await writeFile(videoPath, Buffer.alloc(2048, 7))
+
+    const media = await uploadCloudMedia({
+      cloud: { baseUrl: `http://127.0.0.1:${address.port}`, bearer: 'tk_test' },
+      projectId: 'pj_1', filePath: videoPath, revision: 3,
+    })
+    expect(media).toEqual(existing)
+    expect(requests).toEqual(['POST /v1/projects/pj_1/media/upload-url'])
   })
 
   it('探测到的时长/分辨率必须进申请体（服务端只做 HEAD，不送就恒为 0）', async () => {

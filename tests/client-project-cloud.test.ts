@@ -56,6 +56,8 @@ describe('云项目 API 端点映射（L2-D）', () => {
     expect(await api.pullCloudProjectSync({ projectId: 'pj_1' })).toEqual({ modified: true, snapshot: SNAPSHOT })
     expect(calls[0]).toEqual({ endpoint: 'projects/cloud-pull', payload: { projectId: 'pj_1', revision: 2 } })
     expect(calls[1]).toEqual({ endpoint: 'projects/cloud-pull', payload: { projectId: 'pj_1' } })
+    await api.pullCloudProjectSync({ projectId: 'pj_1', revision: 3, exactRevision: true })
+    expect(calls[2]).toEqual({ endpoint: 'projects/cloud-pull', payload: { projectId: 'pj_1', revision: 3, exactRevision: true } })
   })
 
   it('push 原样转发 baseRevision / summary / syncJson，并回显新 revision', async () => {

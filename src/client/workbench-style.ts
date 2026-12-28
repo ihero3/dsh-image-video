@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-22.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-28.1'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -1798,6 +1798,11 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-sync-row{display:flex;align-items:center;gap:var(--iv-sp-3);padding:2px 0;border-top:1px solid var(--iv-line);font-size:var(--iv-fs-meta)}
 .iv-sync-row:first-of-type{border-top:0}
 .iv-sync-row .iv-ellipsis{flex:1;min-width:0}
+/* 历史版本行可选：选中后「拉取为副本」导入该版本（2026-12-28） */
+.iv-sync-row--pick{width:100%;background:transparent;border-left:0;border-right:0;border-bottom:0;
+  color:inherit;font:inherit;text-align:left;cursor:pointer}
+.iv-sync-row--pick:hover{background:var(--iv-panel-3)}
+.iv-sync-row--pick[aria-pressed="true"]{background:var(--iv-panel-3);color:var(--iv-accent,var(--iv-tx))}
 .iv-sync-conflict{display:flex;flex-direction:column;gap:var(--iv-sp-2);padding:var(--iv-sp-3);
   border:1px solid var(--iv-warn,var(--iv-line));border-radius:var(--iv-r-lg);background:var(--iv-panel-3)}
 .iv-sync-conflict-head{display:flex;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx)}

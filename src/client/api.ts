@@ -1138,8 +1138,12 @@ export interface WorkbenchApi {
   listCloudProjects: () => Promise<readonly CloudProject[]>
   /** `projects/cloud-create`：按 (owner, clientKey) 幂等建云端项目。 */
   createCloudProject: (input: { readonly name: string; readonly clientKey: string }) => Promise<CloudProject>
-  /** `projects/cloud-pull`：拉最新 syncJson；modified=false 表示 304。 */
-  pullCloudProjectSync: (input: { readonly projectId: string; readonly revision?: number }) => Promise<ProjectCloudPullView>
+  /** `projects/cloud-pull`：拉最新 syncJson；modified=false 表示 304；exactRevision=true 精确取历史版本。 */
+  pullCloudProjectSync: (input: {
+    readonly projectId: string
+    readonly revision?: number
+    readonly exactRevision?: boolean
+  }) => Promise<ProjectCloudPullView>
   /** `projects/cloud-push`：提交 syncJson；冲突抛 `WorkbenchRpcError('SYNC_CONFLICT')`。 */
   pushCloudProjectSync: (input: {
     readonly projectId: string

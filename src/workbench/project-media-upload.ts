@@ -12,6 +12,7 @@
  * - **不静默成功**：确认端点的 409 `MEDIA_NOT_UPLOADED` 照原样抛（阶段 + 状态 + code），
  *   界面能说清是「没传上去」而不是「传完了但列表没刷出来」。
  */
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
@@ -133,6 +134,13 @@ async function putFileStream(
   }
 }
 
+/** 流式算 SHA-256：1 GB 成片不进内存，供服务端做内容去重。 */
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash('sha256')
+  await pipeline(createReadStream(filePath), hash)
+  return hash.digest('hex')
+}
+
 /**
  * 把一个本地视频传成项目成片。
  *
@@ -187,6 +195,7 @@ export async function uploadCloudMedia(input: {
   const width = positiveInt(spec?.width)
   const height = positiveInt(spec?.height)
 
+  const contentHash = await sha256File(input.filePath).catch(() => undefined)
   let ticket: Awaited<ReturnType<typeof createCloudMediaUpload>>
   try {
     ticket = await createCloudMediaUpload({
@@ -196,6 +205,7 @@ export async function uploadCloudMedia(input: {
       fileName,
       bytes: info.size,
       revision: input.revision ?? 0,
+      ...contentHash === undefined ? {} : { contentHash },
       ...durationMs === undefined ? {} : { durationMs },
       ...width === undefined ? {} : { width },
       ...height === undefined ? {} : { height },
@@ -203,6 +213,8 @@ export async function uploadCloudMedia(input: {
   } catch (error) {
     throw wrap('申请上传地址', error)
   }
+  // 服务端内容去重命中：直接回既有条目，不 PUT、不确认、不产生新版本条目。
+  if (ticket.duplicate === true && ticket.media !== undefined) return ticket.media
 
   try {
     await putFileStream(ticket.uploadUrl, input.filePath, info.size, contentType, '上传成片')

@@ -96,6 +96,8 @@ export interface CloudProjectMedia {
   readonly revision: number
   readonly accountName: string
   readonly createdAt: string
+  /** 客户端上传时流式计算的 SHA-256；存量行可能为空。 */
+  readonly contentHash?: string
   readonly url?: string
 }
 
@@ -104,6 +106,9 @@ export interface CloudMediaUploadTicket {
   readonly mediaId: string
   readonly uploadUrl: string
   readonly expiresAt: string
+  /** 服务端内容去重命中：字节已在云端，直接带回既有条目，无需 PUT / 确认。 */
+  readonly duplicate?: boolean
+  readonly media?: CloudProjectMedia
 }
 
 function record(value: unknown, path: string): Record<string, unknown> {
@@ -262,16 +267,28 @@ export async function createCloudProject(req: ProjectCloudRequest & {
  * `GET /v1/projects/:id/sync?revision=`：命中版本返回 `undefined`（304）。
  *
  * 不把 304 包装成"空快照"——那会让上层误以为远端没内容、把本地空栈当真源。
+ *
+ * `exactRevision=true` 走另一条语义：`GET /v1/projects/:id/revisions/:revision/sync`，
+ * 精确取回某个**历史版本**的正文（供「拉取历史版本为副本」），不做 304 条件判断。
  */
 export async function pullCloudSync(req: ProjectCloudRequest & {
   readonly projectId: string
   readonly revision?: number
+  readonly exactRevision?: boolean
 }): Promise<CloudSyncSnapshot | undefined> {
   if (req.projectId.trim() === '') throw new Error('拉取云端项目需要 projectId')
+  const projectBase = `${base(req)}/${encodeURIComponent(req.projectId)}`
+  if (req.exactRevision === true) {
+    if (!Number.isInteger(req.revision) || req.revision === undefined || req.revision < 0) {
+      throw new Error('拉取指定历史版本需要非负整数 revision')
+    }
+    const historical = await request(
+      'GET', `${projectBase}/revisions/${encodeURIComponent(String(req.revision))}/sync`, req,
+    )
+    return snapshotFrom(historical.body, '历史版本响应')
+  }
   const query = req.revision === undefined ? '' : `?revision=${encodeURIComponent(String(req.revision))}`
-  const response = await request(
-    'GET', `${base(req)}/${encodeURIComponent(req.projectId)}/sync${query}`, req, undefined, [304],
-  )
+  const response = await request('GET', `${projectBase}/sync${query}`, req, undefined, [304])
   if (response.status === 304 || response.body === undefined) return undefined
   return snapshotFrom(response.body, 'sync 响应')
 }
@@ -376,6 +393,7 @@ export async function createCloudMediaUpload(req: ProjectCloudRequest & {
   readonly width?: number
   readonly height?: number
   readonly revision?: number
+  readonly contentHash?: string
 }): Promise<CloudMediaUploadTicket> {
   if (req.projectId.trim() === '') throw new Error('上传成片需要 projectId')
   if (req.kind.trim() === '' || req.fileName.trim() === '') throw new Error('上传成片需要 kind 与 fileName')
@@ -388,7 +406,18 @@ export async function createCloudMediaUpload(req: ProjectCloudRequest & {
     width: req.width ?? 0,
     height: req.height ?? 0,
     revision: req.revision ?? 0,
+    ...req.contentHash === undefined || req.contentHash === '' ? {} : { contentHash: req.contentHash },
   })).body, 'upload-url 响应')
+  // 去重命中时服务端只回 duplicate + media，没有上传地址；不能按老契约硬解析 mediaId/uploadUrl。
+  if (body.duplicate === true) {
+    return {
+      mediaId: optionalText(body.mediaId, 'upload-url.mediaId') ?? '',
+      uploadUrl: optionalText(body.uploadUrl, 'upload-url.uploadUrl') ?? '',
+      expiresAt: optionalText(body.expiresAt, 'upload-url.expiresAt') ?? '',
+      duplicate: true,
+      ...body.media === undefined ? {} : { media: mediaFrom(body.media, 'upload-url.media') },
+    }
+  }
   return {
     mediaId: text(body.mediaId, 'upload-url.mediaId'),
     uploadUrl: text(body.uploadUrl, 'upload-url.uploadUrl'),

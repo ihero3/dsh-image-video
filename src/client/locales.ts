@@ -54,6 +54,8 @@ export type WorkbenchLocaleKey =
   | 'projectSyncPushHint'
   | 'projectSyncPull'
   | 'projectSyncPushed'
+  | 'projectSyncUpToDate'
+  | 'projectSyncRevisionSelected'
   | 'projectSyncPulled'
   | 'projectSyncConflictTitle'
   | 'projectSyncYours'
@@ -98,6 +100,7 @@ export type WorkbenchLocaleKey =
   | 'projectMediaUpload'
   | 'projectMediaUploading'
   | 'projectMediaUploaded'
+  | 'projectMediaDuplicate'
   | 'projectMediaCloud'
   | 'projectMediaNone'
   | 'projectMediaOpen'
@@ -1858,6 +1861,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectSyncPushHint: 'Not signed in or no local snapshot yet — submit is disabled until a series is ready.',
   projectSyncPull: 'Pull as copy',
   projectSyncPushed: 'Submitted as v{revision}',
+  projectSyncUpToDate: 'Already in sync with v{revision} — nothing to submit',
+  projectSyncRevisionSelected: 'Selected v{revision} — "Pull as copy" imports this version',
   projectSyncPulled: 'Pulled into "{name}"',
   projectSyncConflictTitle: 'Cloud changed underneath you',
   projectSyncYours: 'Yours',
@@ -1902,6 +1907,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   projectMediaUpload: 'Upload',
   projectMediaUploading: 'Uploading…',
   projectMediaUploaded: 'Uploaded "{name}"',
+  projectMediaDuplicate: 'Same clip is already in the cloud — upload skipped',
   projectMediaCloud: '{count} video(s) in the cloud',
   projectMediaNone: 'No video in the cloud yet.',
   projectMediaOpen: 'Open on the web',
@@ -3724,6 +3730,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectSyncPushHint: '未登录或本地还没有可提交的剧集快照——登录后先选一个剧集，才能提交到云端。',
   projectSyncPull: '拉取为副本',
   projectSyncPushed: '已提交 v{revision}',
+  projectSyncUpToDate: '本机与云端一致（v{revision}），无需重复提交',
+  projectSyncRevisionSelected: '已选 v{revision}，「拉取为副本」将导入此版本',
   projectSyncPulled: '已拉取为「{name}」',
   projectSyncConflictTitle: '云端已被改过',
   projectSyncYours: '我的版本',
@@ -3768,6 +3776,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   projectMediaUpload: '上传',
   projectMediaUploading: '上传中…',
   projectMediaUploaded: '已上传「{name}」',
+  projectMediaDuplicate: '云端已有相同成片，跳过上传',
   projectMediaCloud: '云端已有 {count} 个成片',
   projectMediaNone: '云端还没有成片。',
   projectMediaOpen: '在网页看',

@@ -105,6 +105,18 @@ describe('云项目宿主端点（L2-D）', () => {
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://www.example.test/v1/projects/pj_1/sync?revision=2')
   })
 
+  it('exactRevision=true 精确打历史版本端点，取回旧正文', async () => {
+    const snapshot = {
+      revision: 2, contentHash: 'sha-2', summary: { shots: 1 },
+      syncJson: '{"v":2}', accountName: 'alice', createdAt: '2026-12-10T00:00:00Z',
+    }
+    const fetchImpl = vi.fn(async () => response(snapshot))
+    const { call } = await machine({ cloudFetch: fetchImpl as unknown as typeof fetch, bearer: 'tok-1' })
+    expect(await call('projects/cloud-pull', { projectId: 'pj_1', revision: 2, exactRevision: true }))
+      .toEqual({ modified: true, snapshot })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://www.example.test/v1/projects/pj_1/revisions/2/sync')
+  })
+
   it('cloud-push 的 409 带回冲突码与远端 syncJson', async () => {
     const current = {
       revision: 3, contentHash: 'sha-remote', summary: { shots: 2 },

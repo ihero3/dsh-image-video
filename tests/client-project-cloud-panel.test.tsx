@@ -98,6 +98,77 @@ describe('项目云同步面板（L2-E）', () => {
     expect(pushed[0]?.baseRevision).toBe(2)
     expect(pushed[0]?.syncJson.length).toBeGreaterThan(0)
     expect(saved).toEqual([3])
+    // 提交后立刻显示云端 v3，不必等手点刷新（2026-12-28 用户反馈）。
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-project-sync-remote-revision="3"]')).toBeTruthy()
+    }, { timeout: 4000 })
+    expect(view.container.querySelector('[data-project-sync-remote-ahead="true"]')).toBeNull()
+  })
+
+  it('本地内容与云端最新版一致时不重复提交', async () => {
+    const pushed: unknown[] = []
+    const { api } = await linkedApi({
+      pullCloudProjectSync: async () => ({ modified: false }),
+      readCloudProjectBase: async () => ({
+        revision: 5,
+        syncJson: '{"assets":[],"resources":[],"timelines":[],"workflows":[],"tasks":[]}',
+        contentHash: 'hash-fake', savedAt: '2026-12-28T00:00:00.000Z',
+      }),
+      pushCloudProjectSync: async input => { pushed.push(input); return { revision: 6 } },
+    })
+    const view = await openPanel(api)
+    const button = await waitFor(() => {
+      const found = view.container.querySelector('[data-project-sync-push="true"]') as HTMLButtonElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLButtonElement
+    }, { timeout: 4000 })
+    await waitFor(() => { expect(button.disabled).toBe(false) })
+    fireEvent.click(button)
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.projectSyncUpToDate.replace('{revision}', '5'))
+    }, { timeout: 4000 })
+    expect(pushed).toHaveLength(0)
+  })
+
+  it('最近版本可选历史版本，拉取为副本按所选版本导入正文', async () => {
+    const pulls: unknown[] = []
+    const imported: string[] = []
+    const { api } = await linkedApi({
+      listCloudProjectRevisions: async () => [
+        { revision: 5, summary: {}, accountName: 'alice', createdAt: '2026-12-28T08:55:00.000Z' },
+        { revision: 4, summary: {}, accountName: 'alice', createdAt: '2026-12-28T08:54:00.000Z' },
+      ],
+      pullCloudProjectSync: async input => {
+        pulls.push(input)
+        if (input.exactRevision === true && input.revision === 4) {
+          return { modified: true, snapshot: { ...REMOTE, revision: 4, syncJson: '{"v":4}' } }
+        }
+        return { modified: false }
+      },
+      importCloudProjectSync: async input => {
+        imported.push(input.syncJson)
+        return { projectId: 'prj-copy-1', projectName: '测试项目（云端）' }
+      },
+    })
+    const view = await openPanel(api)
+    const toggle = await waitFor(() => {
+      const found = view.container.querySelector('[data-project-sync-revisions-toggle="true"]') as HTMLButtonElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLButtonElement
+    }, { timeout: 4000 })
+    fireEvent.click(toggle)
+    const pick = await waitFor(() => {
+      const found = view.container.querySelector('[data-project-sync-revision-pick="4"]') as HTMLButtonElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLButtonElement
+    }, { timeout: 4000 })
+    fireEvent.click(pick)
+    expect(pick.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(view.container.querySelector('[data-project-sync-pull="true"]') as HTMLElement)
+
+    await waitFor(() => { expect(imported).toEqual(['{"v":4}']) }, { timeout: 4000 })
+    expect(pulls).toContainEqual({ projectId: 'pj_cloud_1', revision: 4, exactRevision: true })
   })
 
   it('409 弹出冲突面板：差异只读，覆盖云端用远端 revision 重放', async () => {
@@ -221,7 +292,7 @@ describe('项目云同步面板 · 云端成片（L3-A）', () => {
       listCloudProjectMedia: async () => ({
         media: [MEDIA], webUrl: 'https://www.example.test/projects/pj_cloud_1',
       }),
-      uploadCloudProjectMedia: async input => { uploaded.push({ ...input }); return MEDIA },
+      uploadCloudProjectMedia: async input => { uploaded.push({ ...input }); return { ...MEDIA, id: 'md_2' } },
     })
     const view = await openPanel(api)
 
@@ -239,6 +310,26 @@ describe('项目云同步面板 · 云端成片（L3-A）', () => {
     fireEvent.click(button)
     await waitFor(() => { expect(uploaded).toHaveLength(1) }, { timeout: 4000 })
     expect(uploaded[0]).toEqual({ projectId: 'pj_cloud_1', path: '/tmp/outputs/clip.mp4', revision: 5 })
+    expect(view.container.textContent).toContain(en.projectMediaUploaded.replace('{name}', 'clip.mp4'))
+  })
+
+  it('服务端命中同内容成片时提示跳过上传，不再报「已上传」', async () => {
+    const { api } = await linkedApi({
+      listCloudProjectMedia: async () => ({ media: [MEDIA], webUrl: 'https://www.example.test/projects/pj_cloud_1' }),
+      uploadCloudProjectMedia: async () => MEDIA,
+    })
+    const view = await openPanel(api)
+    const button = await waitFor(() => {
+      const found = view.container.querySelector('[data-project-media-upload="/tmp/outputs/clip.mp4"]') as HTMLButtonElement | null
+      expect(found).toBeTruthy()
+      return found as HTMLButtonElement
+    }, { timeout: 4000 })
+    fireEvent.click(button)
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain(en.projectMediaDuplicate)
+    }, { timeout: 4000 })
+    expect(view.container.textContent).not.toContain(en.projectMediaUploaded.replace('{name}', 'clip.mp4'))
   })
 
   it('还没绑定云端项目时只提示先提交，不列上传按钮', async () => {
