@@ -842,6 +842,8 @@ export type WorkbenchLocaleKey =
   | 'skillPackFailed'
   | 'skillCloudTab'
   | 'skillCloudDesc'
+  | 'skillCloudPacksTitle'
+  | 'skillCloudPacksDesc'
   | 'skillCloudEmpty'
   | 'skillCloudSync'
   | 'skillCloudSynced'
@@ -850,6 +852,8 @@ export type WorkbenchLocaleKey =
   | 'skillCloudOutdated'
   | 'skillCloudDefinitionsTitle'
   | 'skillCloudDefinitionsDesc'
+  | 'skillCloudDefKindLabel'
+  | 'skillCloudDefCategoryLabel'
   | 'skillCloudCategoryAll'
   | 'skillCloudDefSearchPlaceholder'
   | 'skillCloudDefEmpty'
@@ -2666,7 +2670,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   segmentTextModel: 'Text model for storyboard',
   segmentVideoTooLong: 'One-click video supports up to 30s per segment. Split it into shots first to generate a longer video.',
   skillsPaneTitle: 'Skill libraries',
-  skillsPaneDesc: 'Director: prompts to storyboards. Reverse: images/clips to prompts. Production: script to episodes and shots. Stage: per-stage skills. Cloud: published packs from threevideo.',
+  skillsPaneDesc: 'Director / Reverse / Production / Stage (local); Cloud: import from threevideo.',
   skillKindDirector: 'Director library',
   skillKindReverse: 'Reverse library',
   skillKindProduction: 'Production library',
@@ -2719,7 +2723,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} imported as copies (nothing was overwritten)',
   skillPackFailed: 'Skill pack failed',
   skillCloudTab: 'Cloud library',
-  skillCloudDesc: 'Pull a published pack from the threevideo site skill library. Sign in to the threevideo site first; importing still follows the local no-overwrite rules.',
+  skillCloudDesc: 'Pull skill packs and entries from the threevideo site. Sign in to threevideo first.',
+  skillCloudPacksTitle: 'Cloud skill packs',
+  skillCloudPacksDesc: 'Import a whole pack: skills, prompts, and workflow templates.',
   skillCloudEmpty: 'No cloud packs are visible to this account yet.',
   skillCloudSync: 'Import pack',
   skillCloudSynced: 'Imported cloud pack {name} v{version}: {skills} skills / {prompts} prompts / {workflows} templates',
@@ -2727,7 +2733,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubscribed: 'Subscribed',
   skillCloudOutdated: 'Update available',
   skillCloudDefinitionsTitle: 'Cloud skill entries ({count})',
-  skillCloudDefinitionsDesc: 'Filter by category and import one at a time. Entries already in your local library are imported as copies, never overwritten.',
+  skillCloudDefinitionsDesc: 'Filter and import one at a time. Same-id entries are imported as copies; your local edits are kept.',
+  skillCloudDefKindLabel: 'Library',
+  skillCloudDefCategoryLabel: 'Category',
   skillCloudCategoryAll: 'All',
   skillCloudDefSearchPlaceholder: 'Search name / description / tag',
   skillCloudDefEmpty: 'No entries match these filters.',
@@ -2972,7 +2980,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateResultAsReference: 'Use as reference',
   generateResultDismiss: 'Dismiss result',
   assetSearchPlaceholder: 'Search name / prompt / model',
-  storageUsageLabel: 'Local outputs',
+  storageUsageLabel: 'All registered assets',
   storageUsageFiles: 'files',
   storageUsageLoading: 'reading…',
   storageRevealFolder: 'Show in folder',
@@ -4534,7 +4542,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   segmentTextModel: '分镜文本模型',
   segmentVideoTooLong: '一键生成视频只支持 30 秒以内的分段；超过 30 秒请先生成分镜，再逐镜生成视频。',
   skillsPaneTitle: '技能库',
-  skillsPaneDesc: '导演库：提示词生成专业分镜；逆向库：图片/短视频提取提示词；制作库：剧本拆成分集分镜与实体设定；环节技能库：分集规划到成稿校验的分环节技能；云端库：threevideo 网站发布的技能包。',
+  skillsPaneDesc: '导演库 / 逆向库 / 制作库 / 环节技能库（本地）；云端库：从 threevideo 导入。',
   skillKindDirector: '导演库',
   skillKindReverse: '逆向库',
   skillKindProduction: '制作库',
@@ -4587,7 +4595,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillPackCopied: '{count} 条生成了副本（没有覆盖你原有的）',
   skillPackFailed: '技能包操作失败',
   skillCloudTab: '云端库',
-  skillCloudDesc: '从 threevideo 网站的技能库拉取已发布的技能包；先登录 threevideo 网站。导入仍按本地纪律：同 id 生成副本，不覆盖你改过的版本。',
+  skillCloudDesc: '从 threevideo 拉取技能包与技能条目，需先登录 threevideo 网站。',
+  skillCloudPacksTitle: '云端技能包',
+  skillCloudPacksDesc: '整包导入，含技能、提示词与工作流模板。',
   skillCloudEmpty: '当前账号还看不到云端技能包。',
   skillCloudSync: '导入此包',
   skillCloudSynced: '已导入云端包 {name} v{version}：{skills} 条技能 / {prompts} 条提示词 / {workflows} 个模板',
@@ -4595,7 +4605,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   skillCloudSubscribed: '已订阅',
   skillCloudOutdated: '有更新',
   skillCloudDefinitionsTitle: '云端技能条目（{count} 条）',
-  skillCloudDefinitionsDesc: '按分类筛选后逐条导入；本地已有同 id 时生成副本，不覆盖你改过的版本。',
+  skillCloudDefinitionsDesc: '筛选后逐条导入；本地已有同 id 时生成副本，不覆盖你的修改。',
+  skillCloudDefKindLabel: '按库',
+  skillCloudDefCategoryLabel: '按分类',
   skillCloudCategoryAll: '全部',
   skillCloudDefSearchPlaceholder: '搜索名称 / 说明 / 标签',
   skillCloudDefEmpty: '没有符合条件的技能条目。',
@@ -4840,7 +4852,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateResultAsReference: '设为参考',
   generateResultDismiss: '关闭结果',
   assetSearchPlaceholder: '搜索文件名 / 提示词 / 模型',
-  storageUsageLabel: '本地产物',
+  storageUsageLabel: '全部项目已登记素材',
   storageUsageFiles: '个文件',
   storageUsageLoading: '读取中…',
   storageRevealFolder: '在文件夹显示',

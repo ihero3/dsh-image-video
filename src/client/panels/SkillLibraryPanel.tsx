@@ -639,6 +639,9 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
             </div>
           )}
           {cloudLoading ? <span className="iv-meta" data-skill-cloud-loading="true">{t('skillsRefresh')}…</span> : null}
+          <div className="iv-meta" data-skill-cloud-packs-title="true">
+            {t('skillCloudPacksTitle')}：{t('skillCloudPacksDesc')}
+          </div>
           <div className="iv-prompt-lib" data-skill-cloud-list="true">
             {cloudPacks.length === 0
               ? <span className="iv-meta" data-skill-cloud-empty="true">{t('skillCloudEmpty')}</span>
@@ -700,6 +703,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                 <span>{definitionsError}</span>
               </div>
             )}
+            <span className="iv-meta" data-skill-cloud-def-kind-label="true">{t('skillCloudDefKindLabel')}</span>
             <div className="iv-skill-tabs" data-skill-cloud-def-kind-filter="true" role="tablist">
               <button
                 type="button" role="tab" aria-selected={defKind === 'all'}
@@ -729,6 +733,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               aria-label={t('skillCloudDefSearchPlaceholder')}
               onChange={event => { setDefQuery(event.target.value) }}
             />
+            <span className="iv-meta" data-skill-cloud-def-category-label="true">{t('skillCloudDefCategoryLabel')}</span>
             <div className="iv-skill-tabs" data-skill-cloud-def-categories="true">
               <button
                 type="button"
