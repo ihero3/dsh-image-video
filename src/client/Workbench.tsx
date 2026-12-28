@@ -43,10 +43,11 @@ import {
 } from '../workbench/publish-spec.ts'
 // `P2-5.1a` 发布工作台域层：同构纯函数（指纹/四档检查/就绪卡/交接文案/记录）
 import {
-  buildPublishPlan, createPublishRecord, applyStepResult, classifyPublishFailure,
-  findDuplicatePublishRecord, isStepRerunnable, platformReadinessCard, stepRequiresOverwriteNotice,
-  publishCharCount, publishCopyText, validatePublishPlan, type PublishDraftV3, type PublishExitKind,
-  type PublishRecord, type PublishStepKey,
+  buildPublishPlan, createPublishRecord, applyStepResult, applyPublishApproval, applyPublishPost,
+  classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON,
+  exportPublishRecords, findDuplicatePublishRecord, isStepRerunnable, platformReadinessCard,
+  stepRequiresOverwriteNotice, publishCharCount, publishCopyText, validatePublishPlan,
+  type PublishDraftV3, type PublishExitKind, type PublishRecord, type PublishStepKey,
 } from '../workbench/publish-desk.ts'
 import type { CloudProject } from '../workbench/project-cloud.ts'
 // 附带切片画幅：与多比例渲染共用同一份可派生表，别手写一份
@@ -861,6 +862,9 @@ function readPublishDraft(timelineId: string): PublishDraft {
           ['local', 'ready-package', 'cloud-library', 'review-link'].includes(String(entry))) }
         : {},
       ...typeof parsed?.plannedAt === 'string' ? { plannedAt: parsed.plannedAt } : {},
+      ...Array.isArray(parsed?.ignoredCompliance)
+        ? { ignoredCompliance: parsed.ignoredCompliance.filter((entry): entry is string => typeof entry === 'string') }
+        : {},
     }
   } catch {
     return EMPTY_PUBLISH_DRAFT
@@ -1241,6 +1245,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     patch: Partial<{
       platform: string; title: string; description: string; tags: string; slices: readonly string[]
       coverAtMs: number; exits: readonly PublishExitKind[]; plannedAt: string
+      ignoredCompliance: readonly string[]
     }>,
   ): void => {
     setPublishSpec(current => {
@@ -1382,6 +1387,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [publishStepClock, setPublishStepClock] = useState(0)
   /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
   const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
+  /** `P2-5.3`：发布前确认单输入与台账作品/数据表单（按记录 id 分表）。 */
+  const [publishApprovalReviewer, setPublishApprovalReviewer] = useState('')
+  const [publishApprovalNote, setPublishApprovalNote] = useState('')
+  const [publishPostForms, setPublishPostForms] = useState<Record<string, {
+    readonly postUrl: string, readonly accountAlias: string, readonly views: string,
+    readonly likes: string, readonly comments: string, readonly note: string,
+  }>>({})
   /** 正在等渲染完成并接着整理就绪包的发布记录（渲染轮询驱动，不自己起定时器）。 */
   const [publishPending, setPublishPending] = useState<{ record: PublishRecord, renderId: string } | undefined>(undefined)
   /** 发布计划快照（纯函数，按草稿/规格实时重算；真正生成记录时再换新 id）。 */
@@ -1415,6 +1427,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         ? undefined
         : reviewNoteStats(buildReviewRows(reviewNotes, planReviewTargets(timeline))).pending,
       preflightMessages: preflight?.issues.map(issue => issue.message),
+      complianceLexicon: DEFAULT_COMPLIANCE_LEXICON,
+      complianceIgnore: publishSpec.ignoredCompliance,
     })
   const publishReadiness = publishPlatform === undefined || publishPreview === undefined
     ? undefined
@@ -4481,6 +4495,79 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       })}
     </ul>
   )
+
+  /** `P2-5.3`：写一条本地发布前确认单（含审片未解决评论快照，不阻断）。 */
+  const savePublishApproval = (): void => {
+    const record = publishActiveRecord
+    if (record === undefined) return
+    const pending = reviewNotes.length === 0 || timeline === undefined
+      ? undefined
+      : reviewNoteStats(buildReviewRows(reviewNotes, planReviewTargets(timeline))).pending
+    const updated = applyPublishApproval(record, {
+      ...publishApprovalReviewer.trim() === '' ? {} : { reviewer: publishApprovalReviewer.trim() },
+      confirmedAt: new Date().toISOString(),
+      ...pending === undefined ? {} : { pendingReviewNotes: pending },
+      ...publishApprovalNote.trim() === '' ? {} : { note: publishApprovalNote.trim() },
+    })
+    void run(async () => {
+      await commitPublishRecord(updated)
+      setNotice({ text: t('deskApprovalSaved'), tone: 'info' })
+    })
+  }
+
+  /** `P2-5.3`：保存平台作品链接、账号别名与手动数据（不爬取、不存凭据）。 */
+  const savePublishPost = (record: PublishRecord): void => {
+    const form = publishPostForms[record.id]
+    if (form === undefined) return
+    const existing = record.platformPosts?.[record.platform]
+    const numberOrUndefined = (value: string): number | undefined => {
+      const trimmed = value.trim()
+      if (trimmed === '') return undefined
+      const parsed = Number(trimmed)
+      return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : undefined
+    }
+    const views = numberOrUndefined(form.views)
+    const likes = numberOrUndefined(form.likes)
+    const comments = numberOrUndefined(form.comments)
+    const postUrl = form.postUrl.trim()
+    const updated = applyPublishPost(record, record.platform, {
+      ...postUrl === '' ? {} : { postUrl },
+      ...form.accountAlias.trim() === '' ? {} : { accountAlias: form.accountAlias.trim() },
+      ...form.note.trim() === '' ? {} : { note: form.note.trim() },
+      ...existing?.postedAt === undefined && postUrl !== '' ? { postedAt: new Date().toISOString() } : {},
+      ...views === undefined && likes === undefined && comments === undefined ? {}
+        : {
+          metrics: {
+            ...views === undefined ? {} : { views },
+            ...likes === undefined ? {} : { likes },
+            ...comments === undefined ? {} : { comments },
+            recordedAt: new Date().toISOString(), source: 'manual' as const,
+          },
+        },
+    })
+    void run(async () => {
+      await commitPublishRecord(updated)
+      setNotice({ text: t('deskPostSaved'), tone: 'info' })
+    })
+  }
+
+  /** `P2-5.3`：导出当前筛选下的台账（CSV 带 BOM 便于 Excel 打开 / JSON），不落盘。 */
+  const downloadPublishRecords = (format: 'csv' | 'json'): void => {
+    const content = format === 'json'
+      ? exportPublishRecords(publishRecords, 'json')
+      : `\ufeff${exportPublishRecords(publishRecords, 'csv')}`
+    const url = typeof URL.createObjectURL === 'function'
+      ? URL.createObjectURL(new Blob([content], { type: format === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8' }))
+      : undefined
+    if (url === undefined) { copyDeskText(content); return }
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `publish-records-${new Date().toISOString().slice(0, 10)}.${format}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   /** 前端写剪贴板（Node 侧只负责唤起创作页，不碰剪贴板）；失败时把 URL 原样贴出，不假装成功。 */
   const copyDeskText = (text: string, fallbackUrl?: string): void => {
@@ -9750,10 +9837,23 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   </button>
                                 )
                                 : <i className="iv-hint">{check.suggestion}</i>}
+                              {!check.code.startsWith('compliance:') ? null : (
+                                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
+                                  data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
+                                  onClick={() => {
+                                    const term = check.code.slice('compliance:'.length)
+                                    updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
+                                  }}>
+                                  {t('deskComplianceIgnore')}
+                                </button>
+                              )}
                             </li>
                           ))}
                         </ul>
                       )}
+                    <p className="iv-hint" data-publish-compliance-version="true">
+                      {t('deskComplianceNote').replace('{version}', COMPLIANCE_LEXICON_VERSION)}
+                    </p>
                   </div>
                   {/* ③ 发布执行 */}
                   <div className="iv-desk-section" data-publish-section="execute">
@@ -9779,11 +9879,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       )}
                     </div>
                     {publishActiveRecord === undefined ? null : renderPublishStepList(publishActiveRecord, true)}
+                    <details className="iv-disclosure" data-publish-approval-card="true">
+                      <summary className="iv-disclosure-head">
+                        <Icon name="check" size={11} />{t('deskApproval')}
+                        <Icon name="chevron" size={10} className="iv-caret" />
+                      </summary>
+                      <div className="iv-disclosure-body iv-tl-params">
+                        <p className="iv-hint">{t('deskApprovalNote')}</p>
+                        {publishActiveRecord?.approval === undefined ? null : (
+                          <p className="iv-hint" data-publish-approval-saved="true">
+                            {t('deskApprovalSummary')
+                              .replace('{reviewer}', publishActiveRecord.approval.reviewer ?? t('deskApprovalAnonymous'))
+                              .replace('{time}', clockTime(publishActiveRecord.approval.confirmedAt))
+                              .replace('{pending}', String(publishActiveRecord.approval.pendingReviewNotes ?? 0))}
+                          </p>
+                        )}
+                        <input type="text" className="iv-input" data-publish-approval-reviewer="true"
+                          aria-label={t('deskApprovalReviewerPlaceholder')} placeholder={t('deskApprovalReviewerPlaceholder')}
+                          maxLength={40} value={publishApprovalReviewer}
+                          onChange={event => setPublishApprovalReviewer(event.target.value)} />
+                        <input type="text" className="iv-input" data-publish-approval-note="true"
+                          aria-label={t('deskApprovalNotePlaceholder')} placeholder={t('deskApprovalNotePlaceholder')}
+                          maxLength={200} value={publishApprovalNote}
+                          onChange={event => setPublishApprovalNote(event.target.value)} />
+                        <button type="button" className="iv-btn iv-btn--sm" data-publish-approval-save="true"
+                          disabled={publishActiveRecord === undefined} onClick={savePublishApproval}>
+                          {t('deskApprovalSave')}
+                        </button>
+                        {publishActiveRecord === undefined ? <p className="iv-hint">{t('deskApprovalNeedRecord')}</p> : null}
+                      </div>
+                    </details>
                   </div>
                   {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
                   <div className="iv-desk-section" data-publish-section="records">
                     <h4 className="iv-desk-title">
                       {t('deskRecords')}
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
+                        onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
+                      <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="json"
+                        onClick={() => downloadPublishRecords('json')}>{t('deskExportJson')}</button>
                       <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-refresh="true"
                         onClick={() => { void loadPublishRecords(activeProject?.id) }}>
                         {t('deskRefresh')}
@@ -9793,12 +9927,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       ? <p className="iv-hint">{t('deskEmptyRecords')}</p>
                       : (
                         <ul className="iv-desk-records" data-publish-records="true">
-                          {publishRecords.map(record => {
+                          {/* `P2-5.3` 待发队列置顶：计划时间已到的排前面，其余保持新的在前 */}
+                          {[...publishRecords].sort((a, b) => {
+                            const due = (row: PublishRecord): number =>
+                              row.plannedAt !== undefined && Date.parse(row.plannedAt) <= Date.now() ? 1 : 0
+                            return due(b) - due(a)
+                          }).map(record => {
                             const stale = publishPlan !== undefined && publishPlan.timelineFingerprint !== record.timelineFingerprint
                             const platform = PUBLISH_PLATFORMS.find(item => item.id === record.platform)
                             const plannedDue = record.plannedAt !== undefined && Date.parse(record.plannedAt) <= Date.now()
                             const cloudUrl = record.artifacts.cloudUrl
                             const reviewUrl = record.artifacts.reviewUrl
+                            const post = record.platformPosts?.[record.platform]
+                            const form = publishPostForms[record.id] ?? {
+                              postUrl: post?.postUrl ?? '', accountAlias: post?.accountAlias ?? '',
+                              views: post?.metrics?.views === undefined ? '' : String(post.metrics.views),
+                              likes: post?.metrics?.likes === undefined ? '' : String(post.metrics.likes),
+                              comments: post?.metrics?.comments === undefined ? '' : String(post.metrics.comments),
+                              note: post?.note ?? '',
+                            }
+                            const setForm = (patch: Partial<typeof form>): void => {
+                              setPublishPostForms(current => ({ ...current, [record.id]: { ...form, ...patch } }))
+                            }
                             return (
                               <li key={record.id} data-publish-record={record.id} data-publish-record-status={record.status}>
                                 <div className="iv-desk-record-meta">
@@ -9861,6 +10011,53 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                     {t('deskRemoveRecord')}
                                   </button>
                                 </div>
+                                {record.approval === undefined ? null : (
+                                  <p className="iv-hint" data-publish-record-approval="true">
+                                    {t('deskApprovalSummary')
+                                      .replace('{reviewer}', record.approval.reviewer ?? t('deskApprovalAnonymous'))
+                                      .replace('{time}', clockTime(record.approval.confirmedAt))
+                                      .replace('{pending}', String(record.approval.pendingReviewNotes ?? 0))}
+                                  </p>
+                                )}
+                                {post?.postUrl === undefined || post.postUrl === '' ? null : (
+                                  <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-record-open-post="true"
+                                    onClick={() => { window.open(post.postUrl!, '_blank', 'noopener,noreferrer') }}>
+                                    {t('deskOpenPost')}
+                                  </button>
+                                )}
+                                <details className="iv-disclosure" data-publish-post-card="true">
+                                  <summary className="iv-disclosure-head">
+                                    <Icon name="sliders" size={11} />{t('deskPostCard')}
+                                    <Icon name="chevron" size={10} className="iv-caret" />
+                                  </summary>
+                                  <div className="iv-disclosure-body iv-tl-params" data-publish-post-form={record.id}>
+                                    <input type="url" className="iv-input" data-publish-post-url="true"
+                                      aria-label={t('deskPostUrlPlaceholder')} placeholder={t('deskPostUrlPlaceholder')}
+                                      value={form.postUrl} onChange={event => setForm({ postUrl: event.target.value })} />
+                                    <input type="text" className="iv-input" data-publish-post-alias="true"
+                                      aria-label={t('deskPostAliasPlaceholder')} placeholder={t('deskPostAliasPlaceholder')}
+                                      maxLength={40} value={form.accountAlias}
+                                      onChange={event => setForm({ accountAlias: event.target.value })} />
+                                    <div className="iv-desk-row">
+                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-views="true"
+                                        aria-label={t('deskMetricViews')} placeholder={t('deskMetricViews')}
+                                        value={form.views} onChange={event => setForm({ views: event.target.value })} />
+                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-likes="true"
+                                        aria-label={t('deskMetricLikes')} placeholder={t('deskMetricLikes')}
+                                        value={form.likes} onChange={event => setForm({ likes: event.target.value })} />
+                                      <input type="number" min={0} className="iv-input iv-input--sm" data-publish-metric-comments="true"
+                                        aria-label={t('deskMetricComments')} placeholder={t('deskMetricComments')}
+                                        value={form.comments} onChange={event => setForm({ comments: event.target.value })} />
+                                    </div>
+                                    <input type="text" className="iv-input" data-publish-post-note="true"
+                                      aria-label={t('deskPostNotePlaceholder')} placeholder={t('deskPostNotePlaceholder')}
+                                      maxLength={200} value={form.note} onChange={event => setForm({ note: event.target.value })} />
+                                    <button type="button" className="iv-btn iv-btn--sm" data-publish-post-save="true"
+                                      onClick={() => savePublishPost(record)}>
+                                      {t('deskPostSave')}
+                                    </button>
+                                  </div>
+                                </details>
                                 {record.artifacts.packageDir === undefined
                                   ? null
                                   : <p className="iv-hint" title={record.artifacts.packageDir}>{record.artifacts.packageDir}</p>}

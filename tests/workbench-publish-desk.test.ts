@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyStepResult, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
-  classifyPublishFailure, createPublishRecord, defaultCoverTimes, findDuplicatePublishRecord,
-  fingerprintTimeline, fnv1a64Hex, isStepRerunnable, normalizeExits, platformReadinessCard,
-  publishCopyText, publishDedupeKey, splitDraftTags, stepRequiresOverwriteNotice, validatePublishPlan,
+  applyPublishApproval, applyPublishPost, classifyPublishFailure, COMPLIANCE_LEXICON_VERSION,
+  complianceScan, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
+  exportPublishRecords, findDuplicatePublishRecord, fingerprintTimeline, fnv1a64Hex,
+  isStepRerunnable, normalizeExits, platformReadinessCard, publishCopyText, publishDedupeKey,
+  splitDraftTags, stepRequiresOverwriteNotice, validatePublishPlan,
 } from '../src/workbench/publish-desk.ts'
 import { buildPublishMeta, PUBLISH_PLATFORMS, resolvePlatform } from '../src/workbench/publish-spec.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
@@ -155,5 +157,46 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(stepRequiresOverwriteNotice(older, 'cloud')).toBe(false)
     const withOutput = { ...failed, artifacts: { outputPath: 'outputs/a.mp4' } }
     expect(stepRequiresOverwriteNotice(withOutput, 'render')).toBe(true)
+  })
+
+  it('合规小词表只提示可忽略，台账确认单与手动数据可导出（P2-5.3）', () => {
+    const scan = complianceScan('全网最低价，绝对不骗你，绝对', ['最', '绝对', '全网最低'], ['全网最低'])
+    expect(scan.version).toBe(COMPLIANCE_LEXICON_VERSION)
+    expect(scan.hits).toEqual([{ term: '最', at: 2 }, { term: '绝对', at: 6 }])
+
+    const p = plan({ platform: 'douyin', title: '全网最低价', description: '绝对靠谱' })
+    const result = validatePublishPlan(p, { complianceLexicon: DEFAULT_COMPLIANCE_LEXICON })
+    expect(result.canRun).toBe(true)
+    expect(result.checks.filter(check => check.code.startsWith('compliance:')).map(check => check.code))
+      .toEqual(['compliance:最', 'compliance:全网最低', 'compliance:绝对'])
+    const ignored = validatePublishPlan(p, {
+      complianceLexicon: DEFAULT_COMPLIANCE_LEXICON,
+      complianceIgnore: ['最', '全网最低', '绝对'],
+    })
+    expect(ignored.checks.some(check => check.code.startsWith('compliance:'))).toBe(false)
+
+    const base = createPublishRecord(p)
+    const withPost = applyPublishPost(base, 'douyin', {
+      postUrl: 'https://www.douyin.com/video/1', accountAlias: '主号',
+      metrics: { views: 1200, likes: 34, comments: 5, recordedAt: '2026-12-28T10:00:00Z', source: 'manual' },
+    })
+    expect(withPost.platformPosts?.douyin?.accountAlias).toBe('主号')
+    expect(applyPublishPost(withPost, 'bilibili', { accountAlias: 'B站号' }).platformPosts?.douyin?.accountAlias).toBe('主号')
+    const withApproval = applyPublishApproval(withPost, {
+      reviewer: '张三', confirmedAt: '2026-12-28T10:05:00Z', pendingReviewNotes: 2,
+    })
+    expect(withApproval.approval?.pendingReviewNotes).toBe(2)
+
+    const json = JSON.parse(exportPublishRecords([withApproval], 'json'))
+    expect(json[0].platformPosts.douyin.metrics.views).toBe(1200)
+    const csv = exportPublishRecords([withApproval], 'csv')
+    expect(csv.split('\r\n')).toHaveLength(2)
+    expect(csv).toContain('主号')
+    expect(csv).toContain('1200')
+    expect(csv).toContain('张三')
+    const escaped = exportPublishRecords([{
+      ...withApproval, timelineName: '带,逗号与"引号"',
+    }], 'csv')
+    expect(escaped).toContain('"带,逗号与""引号"""')
   })
 })

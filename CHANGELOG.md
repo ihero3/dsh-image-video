@@ -1,3 +1,11 @@
+## P2-5.3 发布工作台：合规自检、本地确认单与台账导出（2026-12-28）
+
+- 合规自检（`COMPLIANCE_LEXICON_VERSION = 2026-12-28.1`）：`publish-desk.ts` 新增 `complianceScan` 与 21 条本地小词表（绝对化/极限词与医疗金融宣称词），`validatePublishPlan` 接入后按「建议」档输出命中位置与版本说明，**仅提示不阻断、原文不静默改**；命中行提供「判为误报忽略」，忽略词存按时间轴的发布草稿（`ignoredCompliance`，旧草稿天然兼容）。零联网、不上模型、标注非权威不替代平台审核。
+- 发布前确认单：记录扩 `approval`（确认人/时间/未解决审片评论数/备注），执行段折叠卡写进当前发布记录，明确「不阻断、不调服务端审批」；验收口径如实记录，不伪造审批结论。
+- 账号别名与手动数据台账：记录扩 `platformPosts[platform]`（作品链接、账号别名、播放/点赞/评论、记录时间、`source:'manual'`），每条记录提供表单保存与「打开作品」入口，不爬取、不存凭据；`plannedAt` 到期的记录展示时置顶，仍只提醒不自动发。
+- 台账导出：`exportPublishRecords(records, 'csv'|'json')` 纯函数，CSV 标准转义并带 BOM 便于 Excel 打开；界面「导出 CSV / 导出 JSON」下载当前筛选记录，无 `createObjectURL` 时回退到复制文本。新增 25 条中英文案三处同步。
+- 验证：`pnpm run typecheck` 0 错；定向 10 个文件 153/153（`workbench-publish-desk` 9/9、`client-publish-desk` 9/9、其余既有 135/135）；`tsdown` + `check:bundle` 通过（入口 43,368 / 13,991 未变，总产物 2,634,793 / 614,951，按实测 + 约 1% 余量把总产物基线抬到 2,225,000 / 520,000）。未跑全量（按验证口径）。
+
 ## P2-5.1b 发布工作台：远程出口与完整步骤状态机（2026-12-28）
 
 - 开放 D3 四类出口中的远程出口：`cloud-library`（`projects/cloud-media-upload` + 云端项目页面链接，宿主自动探测规格、同版本同内容服务端去重）、`review-link`（`review/export` → 等渲染终态 → `review/upload`，并刷新审片链接列表）、以及 `slices`（`timelines/render-ratios` 多比例切片提交）。云/审片出口按真实登录态、当前项目的云端镜像（`clientKey`）与审片 10 条上限决定是否可用，未就绪只禁用该出口并点名原因，不连坐本地渲染。

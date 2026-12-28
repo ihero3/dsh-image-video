@@ -1584,6 +1584,29 @@ export type WorkbenchLocaleKey =
   | 'deskOpenReview'
   | 'deskCopyReview'
   | 'deskPlannedDue'
+  | 'deskComplianceIgnore'
+  | 'deskComplianceNote'
+  | 'deskApproval'
+  | 'deskApprovalNote'
+  | 'deskApprovalSummary'
+  | 'deskApprovalAnonymous'
+  | 'deskApprovalReviewerPlaceholder'
+  | 'deskApprovalNotePlaceholder'
+  | 'deskApprovalSave'
+  | 'deskApprovalNeedRecord'
+  | 'deskApprovalSaved'
+  | 'deskExportCsv'
+  | 'deskExportJson'
+  | 'deskPostCard'
+  | 'deskPostUrlPlaceholder'
+  | 'deskPostAliasPlaceholder'
+  | 'deskMetricViews'
+  | 'deskMetricLikes'
+  | 'deskMetricComments'
+  | 'deskPostNotePlaceholder'
+  | 'deskPostSave'
+  | 'deskPostSaved'
+  | 'deskOpenPost'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -3460,6 +3483,29 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOpenReview: 'Open review',
   deskCopyReview: 'Copy review link',
   deskPlannedDue: 'Planned time reached — open the studio to publish manually',
+  deskComplianceIgnore: 'Mark as false positive',
+  deskComplianceNote: 'Local compliance lexicon v{version}: suggestions only, not authoritative and not a substitute for platform review.',
+  deskApproval: 'Pre-publish sign-off',
+  deskApprovalNote: 'Local sign-off only: records reviewer, time and unresolved review comments on the publish record. It never blocks publishing or calls a server approval flow.',
+  deskApprovalSummary: 'Signed off by {reviewer} at {time}; {pending} unresolved review comment(s)',
+  deskApprovalAnonymous: 'Unnamed',
+  deskApprovalReviewerPlaceholder: 'Reviewer name (optional)',
+  deskApprovalNotePlaceholder: 'Sign-off note (optional)',
+  deskApprovalSave: 'Record sign-off',
+  deskApprovalNeedRecord: 'Generate a publish record first, then attach a sign-off',
+  deskApprovalSaved: 'Sign-off recorded on the publish record',
+  deskExportCsv: 'Export CSV',
+  deskExportJson: 'Export JSON',
+  deskPostCard: 'Post link, account & manual metrics',
+  deskPostUrlPlaceholder: 'Platform post URL',
+  deskPostAliasPlaceholder: 'Account alias (local label only)',
+  deskMetricViews: 'Views',
+  deskMetricLikes: 'Likes',
+  deskMetricComments: 'Comments',
+  deskPostNotePlaceholder: 'Post note (optional)',
+  deskPostSave: 'Save ledger',
+  deskPostSaved: 'Post link and metrics saved to the publish record',
+  deskOpenPost: 'Open post',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -5417,6 +5463,29 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOpenReview: '打开审片',
   deskCopyReview: '复制审片链接',
   deskPlannedDue: '计划时间已到，请到创作页手动发布',
+  deskComplianceIgnore: '判为误报忽略',
+  deskComplianceNote: '本地合规词表 v{version}：仅提示，非权威、不替代平台审核；不联网、不上模型。',
+  deskApproval: '发布前确认单',
+  deskApprovalNote: '仅本地确认单：把确认人、时间与未解决审片评论数如实写进发布记录；不阻断发布，也不调用服务端审批。',
+  deskApprovalSummary: '{reviewer} 于 {time} 确认；未解决审片评论 {pending} 条',
+  deskApprovalAnonymous: '未署名',
+  deskApprovalReviewerPlaceholder: '确认人（选填）',
+  deskApprovalNotePlaceholder: '确认备注（选填）',
+  deskApprovalSave: '记录确认单',
+  deskApprovalNeedRecord: '先生成一次发布记录，再记录确认单',
+  deskApprovalSaved: '确认单已写入发布记录',
+  deskExportCsv: '导出 CSV',
+  deskExportJson: '导出 JSON',
+  deskPostCard: '作品链接 / 账号别名 / 手动数据',
+  deskPostUrlPlaceholder: '平台作品链接',
+  deskPostAliasPlaceholder: '账号别名（仅本地标签）',
+  deskMetricViews: '播放量',
+  deskMetricLikes: '点赞',
+  deskMetricComments: '评论',
+  deskPostNotePlaceholder: '作品备注（选填）',
+  deskPostSave: '保存台账',
+  deskPostSaved: '作品链接与数据已写入发布记录',
+  deskOpenPost: '打开作品',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',

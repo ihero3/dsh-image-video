@@ -39,6 +39,8 @@ export interface PublishDraftV3 {
   readonly exits?: readonly PublishExitKind[]
   readonly plannedAt?: string
   readonly assistMode?: PublishAssistMode
+  /** 用户判为误报而忽略的合规词（`P2-5.3`，存草稿不阻断）。 */
+  readonly ignoredCompliance?: readonly string[]
 }
 
 /** 快照文案。 */
@@ -101,6 +103,33 @@ export interface PublishRecord {
     readonly sliceJobIds?: readonly string[]
     readonly postUrl?: string
   }
+  /** 平台作品链接、账号别名与手动数据台账（`P2-5.3`，不爬取、不存凭据）。 */
+  readonly platformPosts?: Partial<Record<string, PublishPostEntry>>
+  /** 本地发布前确认单（`P2-5.3`，如实记录、不阻断）。 */
+  readonly approval?: PublishApproval
+}
+
+/** 一条平台作品台账条目。 */
+export interface PublishPostEntry {
+  readonly postUrl?: string
+  readonly accountAlias?: string
+  readonly note?: string
+  readonly postedAt?: string
+  readonly metrics?: {
+    readonly views?: number
+    readonly likes?: number
+    readonly comments?: number
+    readonly recordedAt: string
+    readonly source: 'manual' | 'youtube-api'
+  }
+}
+
+/** 本地发布前确认单。 */
+export interface PublishApproval {
+  readonly reviewer?: string
+  readonly confirmedAt: string
+  readonly pendingReviewNotes?: number
+  readonly note?: string
 }
 
 /** 本次导出的规格快照。 */
@@ -144,6 +173,9 @@ export interface PublishPlanContext {
   readonly nowIso?: string
   /** 跳过本轮不检查的出口（如仅刷新检查时）。 */
   readonly plannedAtMinLeadMs?: number
+  /** 合规自检小词表（缺省不扫，避免既有调用方行为漂移）；仅提示不阻断。 */
+  readonly complianceLexicon?: readonly string[]
+  readonly complianceIgnore?: readonly string[]
 }
 
 /** 就绪卡字段状态。 */
@@ -476,6 +508,16 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
       })
     }
   }
+  if (context.complianceLexicon !== undefined) {
+    const text = [plan.copy.title, plan.copy.description, ...plan.copy.tags].join('\n')
+    for (const hit of complianceScan(text, context.complianceLexicon, context.complianceIgnore).hits) {
+      checks.push({
+        tier: 'suggestion', code: `compliance:${hit.term}`,
+        message: `文案命中本地词表「${hit.term}」（第 ${hit.at + 1} 字），仅提示不阻断`,
+        suggestion: `词表 ${COMPLIANCE_LEXICON_VERSION}，非权威、不替代平台审核；可判为误报忽略`,
+      })
+    }
+  }
   if (plan.exits.includes('review-link')) {
     if (context.pendingReviewNotes !== undefined && context.pendingReviewNotes > 0) {
       checks.push({
@@ -674,4 +716,87 @@ export function isStepRerunnable(record: PublishRecord, step: PublishStepKey): b
 /** 重跑渲染步会覆盖既有成片，界面须先提示。 */
 export function stepRequiresOverwriteNotice(record: PublishRecord, step: PublishStepKey): boolean {
   return step === 'render' && record.artifacts.outputPath !== undefined
+}
+
+/* ------------------------------------------------------------ `P2-5.3` 合规自检与台账 */
+
+/** 本地合规小词表版本（仅提示，非权威，不联网、不上模型）。 */
+export const COMPLIANCE_LEXICON_VERSION = '2026-12-28.1'
+
+/** 常见绝对化/极限词与医疗、金融宣称词；命中只提示、可判误报忽略。 */
+export const DEFAULT_COMPLIANCE_LEXICON: readonly string[] = [
+  '最', '第一', '唯一', '顶级', '极致', '国家级', '全网最低', '销量第一',
+  '史上', '永久', '绝对', '100%', '根治', '治愈', '包治', '神效', '特效',
+  '稳赚', '保本', '零风险', '必涨',
+]
+
+/**
+ * 本地小词表命中扫描（纯字符串匹配，零调用费、仅提示）。
+ * @param text - 标题/描述/话题拼成的文本。
+ * @param lexicon - 词表。
+ * @param ignored - 用户判为误报而忽略的词。
+ * @returns 命中词与首次出现位置（每词只报一次）。
+ */
+export function complianceScan(
+  text: string,
+  lexicon: readonly string[],
+  ignored: readonly string[] = [],
+): { readonly version: string, readonly hits: readonly { readonly term: string, readonly at: number }[] } {
+  const skip = new Set(ignored)
+  const hits: { term: string, at: number }[] = []
+  for (const term of lexicon) {
+    if (term === '' || skip.has(term)) continue
+    const at = text.indexOf(term)
+    if (at >= 0 && !hits.some(hit => hit.term === term)) hits.push({ term, at })
+  }
+  return { version: COMPLIANCE_LEXICON_VERSION, hits }
+}
+
+/** 合并一条平台作品台账（链接/别名/手动数据），不覆盖其它平台与既有字段。 */
+export function applyPublishPost(
+  record: PublishRecord,
+  platform: string,
+  patch: Partial<PublishPostEntry>,
+): PublishRecord {
+  const existing = record.platformPosts?.[platform] ?? {}
+  return {
+    ...record,
+    platformPosts: {
+      ...record.platformPosts,
+      [platform]: { ...existing, ...patch },
+    },
+  }
+}
+
+/** 写本地发布前确认单（如实记录，不阻断执行）。 */
+export function applyPublishApproval(record: PublishRecord, approval: PublishApproval): PublishRecord {
+  return { ...record, approval }
+}
+
+/** 导出台账：CSV（含表头、标准转义）或 JSON；不泄露任何凭据。 */
+export function exportPublishRecords(records: readonly PublishRecord[], format: 'csv' | 'json'): string {
+  if (format === 'json') return JSON.stringify(records, null, 2)
+  const columns = [
+    'id', 'createdAt', 'timelineName', 'platform', 'status', 'exits', 'fingerprint',
+    'outputPath', 'packageDir', 'cloudUrl', 'reviewUrl', 'postUrl', 'accountAlias',
+    'views', 'likes', 'comments', 'metricsRecordedAt', 'reviewer', 'confirmedAt', 'note',
+  ] as const
+  const cell = (value: unknown): string => {
+    const text = value === undefined || value === null ? '' : String(value)
+    return /[",\r\n]/u.test(text) ? `"${text.replace(/"/gu, '""')}"` : text
+  }
+  const rows = records.map(record => {
+    const post = record.platformPosts?.[record.platform]
+    return [
+      record.id, record.createdAt, record.timelineName, record.platform, record.status,
+      record.exits.join('/'), record.timelineFingerprint,
+      record.artifacts.outputPath, record.artifacts.packageDir,
+      record.artifacts.cloudUrl, record.artifacts.reviewUrl,
+      post?.postUrl ?? record.artifacts.postUrl, post?.accountAlias,
+      post?.metrics?.views, post?.metrics?.likes, post?.metrics?.comments,
+      post?.metrics?.recordedAt, record.approval?.reviewer, record.approval?.confirmedAt,
+      post?.note ?? record.approval?.note,
+    ]
+  })
+  return [columns.join(','), ...rows.map(row => row.map(cell).join(','))].join('\r\n')
 }

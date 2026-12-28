@@ -237,3 +237,59 @@ describe('panePublish remote exits (P2-5.1b)', () => {
     await waitFor(() => { expect(view.container.textContent).toContain(url) })
   })
 })
+
+describe('panePublish distribution ledger (P2-5.3)', () => {
+  it('flags local compliance terms as suggestions and allows false-positive dismissal', async () => {
+    const { view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '全网最低价' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="compliance:全网最低"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-compliance-version]')?.textContent).toContain('not authoritative')
+    // 仅提示不阻断，原文不静默改
+    expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false)
+    expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('全网最低价')
+
+    fireEvent.click(view.container.querySelector('[data-publish-ignore-compliance="全网最低"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="compliance:全网最低"]')).toBeNull() })
+    expect(view.container.querySelector('[data-publish-check-code="compliance:最"]')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-publish-ignore-compliance="最"]') as HTMLElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code^="compliance:"]')).toBeNull() })
+  })
+
+  it('records sign-off, post link and manual metrics, then exports CSV/JSON', async () => {
+    const blobs: Blob[] = []
+    const originalCreate = URL.createObjectURL
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn((blob: Blob) => { blobs.push(blob); return 'blob:test' }), configurable: true,
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
+    try {
+      const { view } = await renderTimeline({ publishRenderImmediate: true })
+      fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+      fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+      await waitFor(() => { expect(view.container.querySelector('[data-publish-records] li')).toBeTruthy() })
+
+      fireEvent.change(view.container.querySelector('[data-publish-approval-reviewer]') as HTMLInputElement, { target: { value: '张三' } })
+      fireEvent.change(view.container.querySelector('[data-publish-approval-note]') as HTMLInputElement, { target: { value: '素材已核对' } })
+      fireEvent.click(view.container.querySelector('[data-publish-approval-save]') as HTMLElement)
+      await waitFor(() => { expect(view.container.querySelector('[data-publish-record-approval]')?.textContent).toContain('张三') })
+
+      fireEvent.change(view.container.querySelector('[data-publish-post-url]') as HTMLInputElement, { target: { value: 'https://www.douyin.com/video/123' } })
+      fireEvent.change(view.container.querySelector('[data-publish-post-alias]') as HTMLInputElement, { target: { value: '主号' } })
+      fireEvent.change(view.container.querySelector('[data-publish-metric-views]') as HTMLInputElement, { target: { value: '1200' } })
+      fireEvent.change(view.container.querySelector('[data-publish-metric-likes]') as HTMLInputElement, { target: { value: '34' } })
+      fireEvent.click(view.container.querySelector('[data-publish-post-save]') as HTMLElement)
+      await waitFor(() => { expect(view.container.querySelector('[data-publish-record-open-post]')).toBeTruthy() })
+
+      fireEvent.click(view.container.querySelector('[data-publish-export="csv"]') as HTMLElement)
+      await waitFor(() => { expect(blobs.length).toBe(1) })
+      expect(await blobs[0]!.text()).toContain('主号')
+      expect(await blobs[0]!.text()).toContain('1200')
+      fireEvent.click(view.container.querySelector('[data-publish-export="json"]') as HTMLElement)
+      await waitFor(() => { expect(blobs.length).toBe(2) })
+      expect(await blobs[1]!.text()).toContain('"accountAlias": "主号"')
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreate, configurable: true })
+    }
+  })
+})

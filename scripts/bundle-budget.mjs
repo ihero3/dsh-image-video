@@ -223,7 +223,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_600, gzip: 11_800 })
 // 幂等提示与 30 余条中英文案）全部落在懒加载 chunk，实测 2,611,871 / 610,187，
 // 对上一条预算占 100% / 100%；入口 43,368 / 13,991 未变，无新增依赖。
 // 按既有「实测 + 约 1% 余量」口径抬（预算 2,640,000 / 616,800，实测占 99% / 99%）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_200_000, gzip: 514_000 })
+// **2026-12-28 抬总产物基线（2_200_000 → 2_225_000，gzip 514_000 → 520_000）**：
+// P2-5.3 合规自检小词表、发布前确认单、账号别名/手动数据台账与 CSV/JSON 导出
+// 全部落在懒加载 chunk，实测 2,634,793 / 614,951，对上一条预算占 100% / 100%；
+// 入口 43,368 / 13,991 未变，无新增依赖。按既有「实测 + 约 1% 余量」口径抬
+// （预算 2,670,000 / 624,000，实测占 99% / 99%）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_225_000, gzip: 520_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),
