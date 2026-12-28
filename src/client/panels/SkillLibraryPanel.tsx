@@ -639,6 +639,9 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
             </div>
           )}
           {cloudLoading ? <span className="iv-meta" data-skill-cloud-loading="true">{t('skillsRefresh')}…</span> : null}
+          <div className="iv-meta" data-skill-cloud-packs-title="true">
+            {t('skillCloudPacksTitle')}：{t('skillCloudPacksDesc')}
+          </div>
           <div className="iv-prompt-lib" data-skill-cloud-list="true">
             {cloudPacks.length === 0
               ? <span className="iv-meta" data-skill-cloud-empty="true">{t('skillCloudEmpty')}</span>
@@ -690,16 +693,17 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
 
           {/* 散条技能（B6）：903 条 liblib.tv 技能没被打进任何包，这里才是它们的入口。 */}
           <section className="iv-skill-cloud-defs" data-skill-cloud-definitions="true">
-            <span className="iv-meta">
+            <div className="iv-meta">
               {t('skillCloudDefinitionsTitle').replace('{count}', String(definitions.length))}
-            </span>
-            <span className="iv-meta">{t('skillCloudDefinitionsDesc')}</span>
+            </div>
+            <div className="iv-meta">{t('skillCloudDefinitionsDesc')}</div>
             {definitionsError === undefined ? null : (
               <div className="iv-alert" data-skill-cloud-definitions-error="true" role="alert">
                 <Icon name="alert" size={12} />
                 <span>{definitionsError}</span>
               </div>
             )}
+            <div className="iv-meta" data-skill-cloud-def-kind-label="true">{t('skillCloudDefKindLabel')}</div>
             <div className="iv-skill-tabs" data-skill-cloud-def-kind-filter="true" role="tablist">
               <button
                 type="button" role="tab" aria-selected={defKind === 'all'}
@@ -729,6 +733,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
               aria-label={t('skillCloudDefSearchPlaceholder')}
               onChange={event => { setDefQuery(event.target.value) }}
             />
+            <div className="iv-meta" data-skill-cloud-def-category-label="true">{t('skillCloudDefCategoryLabel')}</div>
             <div className="iv-skill-tabs" data-skill-cloud-def-categories="true">
               <button
                 type="button"

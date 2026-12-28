@@ -208,7 +208,9 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_000, gzip: 11_550 })
 // 2026-12-28 抬总产物 gzip 基线（490_000 → 491_000）：云端同步去重 / 历史版本选择 /
 // 成片内容去重追加面板交互与中英文案，实测 2,519,790 / 588,650，对上一条预算 gzip 超 650 B，
 // 无新增依赖；按同一口径微抬（预算 589,200）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_100_000, gzip: 491_000 })
+// 同日再抬 raw / gzip（2_100_000 → 2_105_000、491_000 → 492_000）：成片列表补 8 位内容指纹短码，
+// 实测 2,520,124 / 588,697，raw 超 124 B 且 gzip 仅余 503 B，留一点余量（预算 2,526,000 / 590,400）。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_105_000, gzip: 492_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

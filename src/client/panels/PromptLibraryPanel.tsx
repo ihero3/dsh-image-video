@@ -330,6 +330,7 @@ export function PromptLibraryPanel(props: PromptLibraryPanelProps) {
                     type="button"
                     className="iv-btn iv-btn--ghost iv-btn--sm"
                     data-prompt-library-apply={prompt.id}
+                    title={t('promptLibraryApplyTitle')}
                     onClick={() => { onApplyPrompt(prompt.text) }}
                   >
                     {t('promptLibraryApply')}

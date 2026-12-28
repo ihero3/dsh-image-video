@@ -1,3 +1,24 @@
+## 提示词「使用」悬停说明 + 面板标题栏整行可折叠（2026-12-28）
+
+- 用户反馈「在全部提示词中点使用后，本集提示词数量没变」：这是口径差异而非 bug——「使用」只把文本送进内容生产页生图框（`onApplyPrompt`），不改归属；真正改变「本集提示词」计数的是「归到本集」（按原 id 更新 `episodeId`）。按用户要求给「使用」加悬停提示 `promptLibraryApplyTitle`：中文「仅带入生图框，不改变归属」，英文对应说明，字典三处同步。
+- 用户反馈右侧 dock 面板「必须点击文字或展开箭头才能展开或闭合」：8 个可折叠 pane 的 `.iv-pane-head` 统一挂 `data-pane-fold-head` + `onDockHeadClick`，点标题行空白处同样切换折叠；处理中排除 `.iv-pane-toggle` 与 `.iv-pane-actions`（资源筛选框、预览放大等控件按自身语义响应），避免重复翻折或误收起。样式加 `[data-pane-fold-head="true"]{cursor:pointer}`，`WORKBENCH_STYLE_VERSION` 升到 `2026-12-28.2`。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-prompt-library-panel` 11/11、`client-timeline-interaction` 26/26、`client-i18n` 4/4、`client-design-system` 51/51、`client-style-injection` 7/7（99 例）；`tsdown` + `check:bundle` 通过（入口 raw 42,741 / gzip 13,844，总产物 raw 2,522,541 / gzip 589,194）；CDP 真机点标题栏空白折叠/还原、悬停提示与 `style[data-version]` 均生效。
+
+## 素材统计口径文案与技能库说明精简（2026-12-28）
+
+- 用户截图反馈：「本地产物：29 个文件 · 60.5 MB」却只列出 2 条素材。核对源码：顶部读 `assets/size-report`（**所有项目已登记**且体积 > 0 的素材），列表读 `listAssets(activeProject.id)`（**当前项目**登记素材），口径不同而非文件丢失；点「刷新」会把 outputs 目录里未登记的媒体一次登记进当前项目后即可引用。
+- 顶部标签 `storageUsageLabel` 中英由「本地产物 / Local outputs」改为「全部项目已登记素材 / All registered assets」，不再让人误以为它等于当前列表的文件数。
+- 技能库说明去重分层：顶部总述由五个库的长定义收成「只列库名（本地四类）+ 云端库来源」一句，各库具体用途继续由页签 title 与当前库下方说明承担；云端库顶部说明只讲来源与登录，「同 id 生成副本、不覆盖本地修改」只在散条区出现一次；新增「云端技能包」分节标题与整包说明，两排筛选分别标「按库 / 按分类」。新增 4 个字典键，中英字典与 `WorkbenchLocaleKey` 三处同步。
+- 真机截图复查：新加的「按库 / 按分类」标签与散条说明原是 inline `span`，会与相邻文案挤成一段；改为块级 `div` 后标题、说明、两排筛选标签各自成行。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-storage` 4/4、`client-skill-cloud` 19/19、`client-skills` 5/5、`client-skill-pack` 6/6、`client-i18n` 4/4、`client-design-system` 51/51 全绿（89 例）；排版修正后复跑 `client-skill-cloud` 19/19、`client-skills` 5/5；`tsdown` + `check:bundle` 通过（入口 raw 42,741 / gzip 13,844，总产物 raw 2,520,805 / gzip 588,752）。
+
+## 云端成片去重按版本收口：同版本去重、跨版本各留一条（2026-12-28）
+
+- 用户追问：「云端成片同内容去重是对的，但是不同版本如何区分呢？」——原实现只按 `(项目, kind, SHA-256)` 去重，若提交到新版本 v8 后再传同一部片子，服务端会回 v7 的旧条目，新版本在成片列表里看不到。
+- 去重键收窄为 `(项目, kind, revision, contentHash)`：同一云端版本反复点上传、或只改文件名 → 命中既有条目跳过上传；提交到新版本后同一部片子 → 各留一条 `v7` / `v8` 条目；同版本里重新导出内容不同 → 哈希不同，也各留一条。存量行 `content_hash` 为空仍按同名同字节兜底（不限 revision），避免升级后多收一份。
+- 界面可辨性：插件面板「云端成片」与网页端 `/projects/:id` 在 `v{revision}` 旁补 8 位内容指纹短码（完整 SHA-256 放 title），同一版本内两次不同导出也能一眼分清；`frontend/src/api/projects.ts` 的 `CloudProjectMediaItem` 补 `contentHash?`。
+- 验证：Go `TestProjectMediaVersionsAreDistinguishable`（同版本重复命中 / 跨版本各自留条 / 同版本不同内容各自留条）+ `TestProjectMedia*` 全绿；`typecheck` 与定向 `client-project-cloud-panel` 36/36、`client-i18n` / `client-design-system` 55/55、`rpc-contract-drift` 通过；`tsdown` + `check:bundle` 通过（总产物 raw 2,520,124 / gzip 588,697，微抬 raw/gzip 基线并写明理由）；`vue-tsc` + `vite build` 通过；生产 123 已切到 `8dc0ed0a…`，`l3-media-acceptance.py` 补两条去重断言后真机 **31/31 通过**（含同版本 duplicate 与跨版本另发直传地址），清理干净。
+
 ## 技能空项文案：改为「选择（可以不选）」（2026-12-28）
 
 - 用户原话：「技能选择，这里的选择默认提示内容“不适用（直接生成）”换成“选择（可以不选）”」。
