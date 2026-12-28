@@ -1,3 +1,10 @@
+## wan3 与 wan3-video 归一成一个模型（2026-12-28）
+
+- 用户原话：「wan3 对应 wan3-video，对应成一个；wan3 不是图」——上一条把 `wan3` 归到「图」框是错的：它是同一个 Wan 3.0 视频模型，上游 `/v1/models` 只是把两个 id 都列了出来。
+- 改法：`model-catalog.ts` 新增 `MODEL_ID_ALIASES = { wan3: 'wan3-video' }` 与 `canonicalModelId()`，在 `cardsForProviderCatalog()` / `providerModelsFromIds()` 去重前先归一，展示与匹配统一用 `wan3-video`；`providerModelKind()`、`isRetiredModel()` 同样先归一，所以 `wan3` 现在判定为 video、命中已登记能力卡（480P/720P/1080P），不再补最小卡、不再落「图」框。删掉 `PROVIDER_KIND_BY_ID` 里的 `wan3: 'image'`；`MEDIA_MODEL_IDS` 保留 `wan3`，只为把它挡在剧本 / 分段模型下拉之外。
+- 取舍：归一后目录同时返回 `wan3` 与 `wan3-video` 时只出**一条**（顺序取先出现的规范 id）；调用仍按 `wan3-video` 下发，不猜上游是否接受 `wan3`。
+- 验证：`pnpm run typecheck` 0 错；定向 `model-catalog-safety` / `model-health` 34 例；全量 `npx vitest run --maxWorkers=2 --retry=0`：358 文件通过 / 7 跳过（365），2801 通过 / 14 跳过（2815），0 失败；`npx tsdown` + `pnpm run check:bundle` 通过（入口 raw 43,368 / gzip 13,726；总产物 raw 2,634,853 / gzip 608,978）；用真实 `/v1/models` 返回跑目录函数核对——芯片 8 条（`wan3` 已并入 `wan3-video`），生成卡 6 张全部为已登记卡，无「图」框 wan3。macOS 实测；Windows 未实机（纯 id 归一，无平台分支）。
+
 ## 模型展示名统一取服务商目录 id + wan3-video 修正（2026-12-28）
 
 - 用户原话：「HappyWan 应该按照获取模型名称展示，应该对应接口获取到的名字，大小写你自己看下对应，服务端应该是 happywan；你就展示这个小写吧；还有 wan3、wan3-video，展示 wan3-video，你现在展示的是「Wan 3.0 Video」，为什么不按照接口 /models 展示呢？」
@@ -5,7 +12,7 @@
 - 改法（三处）：
   1. **展示名恒等于目录 id**：`ModelCapabilityCard.name` 全部改成 id（`happywan`、`wan3-video`、`qwen-image-3.0`、`minimax-image-01`、`minimax-h3`），`providerModelsFromIds()` 直接 `name = id`（即使上游大小写变化也以目录原文为准）。目录芯片、模型下拉、能力卡标题三处口径一致；新增测试守 `card.name === card.id`。
   2. **能力卡 id `wan3.0-video` → `wan3-video`**：同步 `runtime-defaults`（分辨率档位 / 默认分辨率 / 多关键帧清单 / 参考视频清单）、`model-fallback` 的 threevideo 视频候选、README 与相关注释，改完这张卡才真正命中目录。
-  3. **`wan3` 归到图像组**：`PROVIDER_KIND_BY_ID` 加 `wan3: 'image'`，并加入 `MEDIA_MODEL_IDS` 防止它混进剧本 / 分段模型下拉；只按 id 归类，不编造能力卡与价格（卡片仍标「能力未登记」）。
+  3. **`wan3` 归类**（当日随后修正）：最初按图像归类，用户确认 `wan3` 与 `wan3-video` 是同一个视频模型后改为「同义 id 归一成一个」（见上一条）。
 - 取舍：旧配置里若显式存过 `wan3.0-video`，升级后不再匹配任何卡片与档位表，界面会显示这个裸 id，需在模型下拉里重选 `wan3-video`；不做两套 id 兼容别名，避免第二真源。
 - 验证：`pnpm run typecheck` 0 错；定向 `model-catalog-safety` / `model-health` / `runtime-defaults` / `model-fallback` / `providers` / `tools-generate-video` 177 例（其中一条断言旧 id 的正则已同步更新）；全量 `npx vitest run --maxWorkers=2 --retry=0`（已变基到 P2-5.x 发布工作台之上）：358 文件通过 / 7 跳过（365），2801 通过 / 14 跳过（2815），0 失败；`npx tsdown` + `pnpm run check:bundle` 通过（入口 raw 43,368 / gzip 13,726；总产物 raw 2,634,853 / gzip 608,978）；用真实 `/v1/models` 返回跑目录函数核对——芯片展示 `happywan` / `wan3-video`，`wan3` 落 `image`，`wan3-video` 命中已登记卡（480P/720P/1080P），`wan3` 为未登记最小卡。macOS 实测；Windows 未实机（只改数据与展示映射，无平台分支）。
 ## P2-5.3 发布工作台：合规自检、本地确认单与台账导出（2026-12-28）

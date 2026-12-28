@@ -616,6 +616,22 @@ function compactModelId(id: string): string {
 const CARD_BY_COMPACT_ID = new Map(MODEL_CARDS.map(card => [compactModelId(card.id), card]))
 
 /**
+ * 服务商目录里的同义 id：只要指向同一个模型就归一成一个 id。
+ *
+ * `wan3` 与 `wan3-video` 是同一个 Wan 3.0 视频模型（2026-12-28 用户确认：
+ * 「wan3 对应 wan3-video，对应成一个；wan3 不是图」）。上游 `/v1/models` 把两个
+ * 都列出来了，不归一的话界面会出现「图」框里一张 wan3 卡 + 视频框里一张
+ * wan3-video 卡，看起来像两个模型。统一按 `wan3-video` 展示与匹配。
+ */
+const MODEL_ID_ALIASES: Readonly<Record<string, string>> = { wan3: 'wan3-video' }
+
+/** 把同义 id 收敛到唯一 id；非别名原样返回（保留上游大小写）。 */
+function canonicalModelId(id: string): string {
+  const trimmed = id.trim()
+  return MODEL_ID_ALIASES[trimmed.toLowerCase()] ?? trimmed
+}
+
+/**
  * 已下线模型：用户确认不再提供。上游目录（`/v1/models`）可能仍会返回这些 id，
  * 因此能力卡、模型选择器与详情目录统一过滤；工具层也会拒绝显式指定。
  * 比较口径与能力卡一致（大小写 / 连接符不敏感）。
@@ -629,7 +645,7 @@ const RETIRED_MODEL_IDS = new Set([
 
 /** 模型是否已下线（不再提供）。 */
 export function isRetiredModel(id: string): boolean {
-  return RETIRED_MODEL_IDS.has(compactModelId(id))
+  return RETIRED_MODEL_IDS.has(compactModelId(canonicalModelId(id)))
 }
 
 /** 明确知道类型、但尚未登记成完整能力卡的模型。 */
@@ -637,9 +653,6 @@ const PROVIDER_KIND_BY_ID: Readonly<Record<string, ProviderModelKind>> = {
   happywan: 'video',
   'happywan-prime': 'video',
   'image-01': 'image',
-  // 服务商目录（/v1/models）里的 `wan3` 是 Wan 3.0 图像模型：只归类到「图」框，
-  // 不编造能力卡与价格（能力矩阵未登记，选了也只按 id 调用）。
-  wan3: 'image',
 }
 
 const AUDIO_MODEL_PATTERN = /(?:^|[-_.])(?:audio|tts|speech|voice|asr|whisper|sensevoice|transcri(?:be|ption))(?=$|[-_.\d])/i
@@ -653,7 +666,7 @@ const TEXT_MODEL_PATTERN = /(?:^|[-_.])(?:gpt|chatgpt|claude|deepseek|gemini|lla
  * 宁可落到“其他”，也不把文本模型误当生成模型塞进下拉。
  */
 export function providerModelKind(id: string): ProviderModelKind {
-  const lower = id.trim().toLowerCase()
+  const lower = canonicalModelId(id).toLowerCase()
   if (lower === '') return 'other'
   const known = CARD_BY_COMPACT_ID.get(compactModelId(lower))
   if (known !== undefined) {
@@ -719,18 +732,20 @@ export function cardsForProviderCatalog(
   const seen = new Set<string>()
   const cards: ModelCapabilityCard[] = []
   for (const id of probe.ids) {
-    if (isRetiredModel(id)) continue
-    const key = compactModelId(id)
+    // 同义 id（wan3 → wan3-video）先归一再去重：目录同时列出两个时只出一张卡。
+    const canonical = canonicalModelId(id)
+    if (isRetiredModel(canonical)) continue
+    const key = compactModelId(canonical)
     if (key === '' || seen.has(key)) continue
     seen.add(key)
     const known = CARD_BY_COMPACT_ID.get(key)
     if (known !== undefined) {
       // 用服务商返回的原始 id（大小写/连接符原样保留），调用时才能对上目录。
-      cards.push(known.id === id ? known : { ...known, id })
+      cards.push(known.id === canonical ? known : { ...known, id: canonical })
       continue
     }
-    const kind = providerModelKind(id)
-    if (kind === 'image' || kind === 'video') cards.push(unregisteredCard(id, kind))
+    const kind = providerModelKind(canonical)
+    if (kind === 'image' || kind === 'video') cards.push(unregisteredCard(canonical, kind))
   }
   return cards
 }
@@ -740,13 +755,14 @@ export function providerModelsFromIds(ids: readonly string[]): readonly Provider
   const seen = new Set<string>()
   const models: ProviderModelView[] = []
   for (const id of ids) {
-    if (isRetiredModel(id)) continue
-    const key = compactModelId(id)
+    // 同义 id 归一成一个（wan3 与 wan3-video 是同一个模型），只展示规范 id。
+    const canonical = canonicalModelId(id)
+    if (isRetiredModel(canonical)) continue
+    const key = compactModelId(canonical)
     if (key === '' || seen.has(key)) continue
     seen.add(key)
-    // 展示名只认服务商目录里的 id：能力卡里的 name 与 id 同值，但仍以目录原文为准，
-    // 避免上游改名（如 wan3-video → wan3-video）后界面显示旧名字。
-    models.push({ id, name: id, kind: providerModelKind(id) })
+    // 展示名只认服务商目录里的 id（能力卡 name 与 id 同值），上游改名也不会显示旧名字。
+    models.push({ id: canonical, name: canonical, kind: providerModelKind(canonical) })
   }
   return models
 }
@@ -768,8 +784,8 @@ const MEDIA_MODEL_IDS = new Set([
   ...MODEL_CARDS.map(card => card.id.toLowerCase()),
   // MiniMax 官方原生图片模型名，和能力卡里的聚合器别名不同
   'image-01',
-  // 服务商目录里的 Wan 3.0 图像模型（无 `image` 字样，靠 id 规则认不出来）：
-  // 必须排除在文本模型下拉之外，否则会被当成可写剧本的文本模型。
+  // 服务商目录里的 `wan3`（与 wan3-video 同一个视频模型，见 MODEL_ID_ALIASES）：
+  // id 里没有 image/video 字样，靠规则认不出来，必须排除在文本模型下拉之外。
   'wan3',
 ])
 const MEDIA_MODEL_ID_PATTERN = /(?:^|[-_])(?:image|img|t2i|i2i|t2v|i2v|v2v|video)(?:[-_]|$)/i

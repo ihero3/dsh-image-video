@@ -138,13 +138,21 @@ describe('模型能力卡', () => {
       expect(card.name, `${card.id} 的 name 必须与 id 一致`).toBe(card.id)
     }
     // 目录原文优先：即使卡片 id 大小写不同，展示也用目录返回的写法
-    expect(providerModelsFromIds(['happywan', 'wan3-video', 'wan3'])).toEqual([
+    expect(providerModelsFromIds(['happywan', 'wan3-video'])).toEqual([
       { id: 'happywan', name: 'happywan', kind: 'video' },
       { id: 'wan3-video', name: 'wan3-video', kind: 'video' },
-      { id: 'wan3', name: 'wan3', kind: 'image' },
     ])
-    // wan3 只有 id 证据：只归到「图」框，不冒充已登记能力卡，也不许混进文本模型下拉
-    expect(providerModelKind('wan3')).toBe('image')
+    // wan3 与 wan3-video 是同一个模型：归一到 wan3-video，只出一条，且是视频不是图
+    expect(providerModelsFromIds(['wan3', 'wan3-video'])).toEqual([
+      { id: 'wan3-video', name: 'wan3-video', kind: 'video' },
+    ])
+    expect(providerModelKind('wan3')).toBe('video')
+    // 目录里只有 wan3 时也只出一张 wan3-video 卡，不许落进「图」框
+    const onlyAlias = cardsForProviderCatalog({ ok: true, ids: ['wan3'] })
+    expect(onlyAlias.map(card => card.id)).toEqual(['wan3-video'])
+    expect(cardsForProviderCatalog({ ok: true, ids: ['wan3', 'wan3-video'] }).map(card => card.id))
+      .toEqual(['wan3-video'])
+    // 也不能混进文本模型下拉
     expect(isTextModelEntry({ id: 'wan3' })).toBe(false)
   })
 
