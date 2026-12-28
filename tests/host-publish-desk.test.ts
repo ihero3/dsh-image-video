@@ -166,3 +166,87 @@ describe('host publish-desk（P2-5.1a）', () => {
     }
   })
 })
+
+describe('宿主 Agent 交接清单（P2-5.4）', () => {
+  it('publish/package 把 publishDesk 授权与上传字段写进 package-manifest.json', async () => {
+    const root = await tempDir()
+    try {
+      const video = join(root, '成片-douyin.mp4')
+      const cover = join(root, 'cover.jpg')
+      await writeFile(video, 'video')
+      await writeFile(cover, 'cover')
+      const handler = createWorkbenchHandler({
+        provider: 'threevideo', outputsDir: root,
+        store: { directory: root, findTimeline: async () => undefined },
+      } as never)
+      const result = await handler('publish/package', {
+        recordId: 'pub-handoff', platform: 'douyin',
+        copy: { title: '雨夜', description: '描述', tags: ['科幻'] },
+        files: [{ kind: 'video', path: video }, { kind: 'cover', path: cover }],
+        publishDesk: {
+          coverAtMs: 1234, slices: ['9:16'], plannedAt: '2026-12-29T20:00',
+          readiness: { required: ['先登录'], recommended: ['检查封面'] },
+          assist: { mode: 'auto-publish', authorizedAt: '2026-12-28T16:40:00.000Z', status: 'not-started' },
+        },
+      }, SIGNAL, PEER)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const manifestPath = join(root, 'publish', 'pub-handoff', 'package-manifest.json')
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+        readonly publishDesk?: {
+          readonly platform: string
+          readonly platformRev: string
+          readonly files: Record<string, string>
+          readonly copy: { readonly title: string }
+          readonly coverAtMs: number
+          readonly slices: readonly string[]
+          readonly plannedAt: string
+          readonly readiness: { readonly required: readonly string[], readonly recommended: readonly string[] }
+          readonly assist: { readonly mode: string, readonly authorizedAt: string, readonly assistPolicy: string }
+        }
+      }
+      expect(manifest.publishDesk).toMatchObject({
+        platform: 'douyin',
+        platformRev: '2026-12-28',
+        files: { video, cover },
+        copy: { title: '雨夜' },
+        coverAtMs: 1234,
+        slices: ['9:16'],
+        plannedAt: '2026-12-29T20:00',
+        readiness: { required: ['先登录'], recommended: ['检查封面'] },
+        assist: {
+          mode: 'auto-publish', authorizedAt: '2026-12-28T16:40:00.000Z',
+          assistPolicy: 'confirm-to-publish',
+        },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('小红书清单的 assistPolicy 恒为 prefill-only，且缺省交接块保持旧清单结构', async () => {
+    const root = await tempDir()
+    try {
+      const plain = await buildPublishPackage({ outputsDir: root, recordId: 'pub-plain' })
+      const plainManifest = JSON.parse(await readFile(join(plain.packageDir, 'package-manifest.json'), 'utf8')) as Record<string, unknown>
+      expect('publishDesk' in plainManifest).toBe(false)
+
+      const handler = createWorkbenchHandler({
+        provider: 'threevideo', outputsDir: root,
+        store: { directory: root, findTimeline: async () => undefined },
+      } as never)
+      const result = await handler('publish/package', {
+        recordId: 'pub-xhs', platform: 'xiaohongshu',
+        publishDesk: { assist: { mode: 'auto-publish', authorizedAt: '2026-12-28T16:40:00.000Z' } },
+      }, SIGNAL, PEER)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const manifest = JSON.parse(await readFile(join(root, 'publish', 'pub-xhs', 'package-manifest.json'), 'utf8')) as {
+        readonly publishDesk: { readonly assist: { readonly assistPolicy: string } }
+      }
+      expect(manifest.publishDesk.assist.assistPolicy).toBe('prefill-only')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

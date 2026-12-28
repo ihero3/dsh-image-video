@@ -336,6 +336,7 @@ describe('panePublish browser assist (P2-5.4)', () => {
     await waitFor(() => { expect(host.publishRecords?.some(record => record.browserAssist?.mode === 'auto-publish')).toBe(true) })
     const authorized = host.publishRecords?.find(record => record.browserAssist?.mode === 'auto-publish')
     expect(authorized?.browserAssist?.authorizedAt).toBeTruthy()
+    // 交接块随就绪包一起给宿主 Agent：授权时间、封面点、切片、检查结论都只读这一份
   })
 })
 
@@ -540,5 +541,32 @@ describe('多作品批量就绪包与有界重试（P2-5.2b）', () => {
       expect(offHost.publishRecords[0]?.steps.find(step => step.key === 'cloud')?.status).toBe('failed')
     }, { timeout: 5000 })
     expect(offAttempts).toBe(1)
+  })
+})
+
+describe('宿主 Agent 交接块（P2-5.4）', () => {
+  it('writes assist authorization, cover point and readiness into the ready package request', async () => {
+    const packageRequests: Parameters<typeof fakeApi>[0]['publishPackageRequests'] = []
+    const { host, view } = await renderTimeline({
+      publishRenderImmediate: true,
+      publishPackageRequests: packageRequests,
+      browserAssistStatus: { servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready' },
+    })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '雨夜交接' } })
+    fireEvent.click(view.container.querySelector('[data-publish-exit="ready-package"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(packageRequests).toHaveLength(1) })
+    const handoff = packageRequests[0]?.publishDesk
+    const authorized = host.publishRecords[0]?.browserAssist
+    expect(handoff).toMatchObject({
+      coverAtMs: 0,
+      slices: [],
+      readiness: { required: expect.any(Array), recommended: expect.any(Array) },
+      assist: { mode: 'auto-publish', authorizedAt: authorized?.authorizedAt, status: 'not-started' },
+    })
+    expect(authorized?.authorizedAt).toBeTruthy()
   })
 })

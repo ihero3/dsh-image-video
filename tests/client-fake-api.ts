@@ -121,6 +121,8 @@ export function fakeApi(options: {
   /** `P2-5.1a` 发布工作台替身：记录账本、就绪包、创作页、封面候选。 */
   publishRecords?: PublishRecord[]
   publishPackage?: PublishPackageView
+  /** `P2-5.4`：记录 `buildPublishPackage` 的入参，核对 `publishDesk` 交接块。 */
+  publishPackageRequests?: Parameters<WorkbenchApi['buildPublishPackage']>[0][]
   openStudioResult?: OpenStudioView
   browserAssistStatus?: BrowserAssistStatusView
   coverCandidates?: CoverCandidatesView
@@ -1893,6 +1895,7 @@ export function fakeApi(options: {
     },
     buildPublishPackage: async input => {
       calls.push('publish/package')
+      options.publishPackageRequests?.push(input)
       return options.publishPackage ?? {
         packageDir: `/tmp/outputs/publish/${input.recordId}`,
         files: [], missing: [],

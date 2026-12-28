@@ -4445,9 +4445,29 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           ...current.artifacts.coverPath === undefined ? [] : [{ kind: 'cover', path: current.artifacts.coverPath }],
           ...current.artifacts.manifestPath === undefined ? [] : [{ kind: 'manifest', path: current.artifacts.manifestPath }],
         ]
+        // `P2-5.4`：就绪包 manifest 写入交接块，宿主 Agent 只读这一份即可判定授权与上传字段
+        const checks = publishValidation?.checks ?? []
         const pkg = await apiRef.current.buildPublishPackage({
           recordId: current.id, timelineId: current.timelineId,
           platform: current.platform, copy: current.copy, files, exits: current.exits,
+          publishDesk: {
+            coverAtMs: current.coverAtMs,
+            slices: current.slices,
+            ...current.plannedAt === undefined ? {} : { plannedAt: current.plannedAt },
+            readiness: {
+              required: checks.filter(check => check.tier === 'blocked' || check.tier === 'limit')
+                .map(check => check.message),
+              recommended: checks.filter(check => check.tier === 'suggestion' || check.tier === 'review-gate')
+                .map(check => check.message),
+            },
+            ...current.browserAssist === undefined ? {} : {
+              assist: {
+                mode: current.browserAssist.mode,
+                ...current.browserAssist.authorizedAt === undefined ? {} : { authorizedAt: current.browserAssist.authorizedAt },
+                ...current.browserAssist.status === undefined ? {} : { status: current.browserAssist.status },
+              },
+            },
+          },
         })
         current = await finish('succeeded', undefined, { packageDir: pkg.packageDir })
         if (pkg.missing.length > 0) setNotice({ text: t('deskPackageMissing').replace('{n}', String(pkg.missing.length)), tone: 'error' })

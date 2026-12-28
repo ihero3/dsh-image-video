@@ -1,3 +1,9 @@
+## P2-5.4b 宿主 Agent 交接清单与五平台配方 runbook（2026-12-28）
+
+- 补齐 §13.2 契约缺口：`publish/package` 新增可选 `publishDesk`（四处同步 `src/host/publish-desk.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），在 `package-manifest.json` 加法写出 `publishDesk`（`platform`/`platformRev`/`packageDir`/`files`/`copy`/`coverAtMs`/`slices`/`plannedAt`/`readiness`/`assist` 含 `assistPolicy`）；界面执行 `ready-package` 时把 `PublishRecord` 的封面点、切片、四档检查与 `browserAssist` 授权时间随请求送出。宿主 Agent 只读这一份清单即可按 §13.4 判定预填/代点，不读 `workbench.json`、不执行浏览器动作；缺省不写该块，旧清单结构不变。
+- 新增 `docs/P2-5-平台DOM配方.md`：五平台页面识别、字段顺序、候选选择器、停点与降级文案及真机验证门槛；明确抖音已验证（CDP 预验 + 宿主 `list_pages`）、其余四平台为草案，未真机验证前不提供预填、维持第②层降级。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 220/220（`host-publish-desk` 8/8、`client-publish-desk` 17/17 等）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,684,329 / 625,085，均在既有预算内）。未跑全量（按验证口径）。
+
 ## P2-5.2 发布工作台：多平台批次、多作品批量就绪包与有界自动重试（2026-12-28）
 
 - 契约加法扩展：`timelines/render` 可选 `format: {width,height,frameRate,bitrateKbps?}` 精确规格，给出时优先于档位（四处同步 `src/workbench/export-selection.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），让同一条时间轴的多平台批次能按各自平台预设独立渲染，不改时间轴存储。

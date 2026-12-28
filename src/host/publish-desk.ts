@@ -18,6 +18,7 @@ import {
   defaultCoverTimes, publishCopyText, type PublishCopy, type PublishExitKind,
 } from '../workbench/publish-desk.ts'
 import { effectiveDurationMs, timelineDurationMs, type TimelineRecord } from '../workbench/timeline.ts'
+import type { PublishAssistMode } from '../workbench/publish-desk.ts'
 import { probeFfmpeg } from '../media/ffmpeg.ts'
 
 /** 宿主执行外部命令的最小执行器（测试可替换，不真的弹浏览器/跑 ffmpeg）。 */
@@ -85,6 +86,23 @@ export interface PublishPackageFile {
   readonly path: string
 }
 
+/** 交给宿主 Agent 的浏览器协同授权信息（只写清单，不执行浏览器动作）。 */
+export interface PublishPackageAssistMeta {
+  readonly mode?: PublishAssistMode
+  readonly authorizedAt?: string
+  readonly status?: string
+  readonly assistPolicy?: 'prefill-only' | 'confirm-to-publish'
+}
+
+/** 就绪包里给宿主 Agent 的交接块（§13.2 `manifest.publishDesk`）。 */
+export interface PublishPackageDeskMeta {
+  readonly coverAtMs?: number
+  readonly slices?: readonly string[]
+  readonly plannedAt?: string
+  readonly readiness?: { readonly required: readonly string[], readonly recommended: readonly string[] }
+  readonly assist?: PublishPackageAssistMeta
+}
+
 /** 就绪包输入。 */
 export interface PublishPackageInput {
   readonly outputsDir: string
@@ -95,6 +113,8 @@ export interface PublishPackageInput {
   readonly exits?: readonly PublishExitKind[]
   /** 可选：覆盖目标目录（必须在 outputsDir 内）。 */
   readonly destDir?: string
+  /** 可选：宿主 Agent 交接元数据；给出时写入 `package-manifest.json.publishDesk`。 */
+  readonly publishDesk?: PublishPackageDeskMeta
   readonly nowIso?: string
 }
 
@@ -172,6 +192,39 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
     '',
     '平台没有个人发布 API；本工具不保存账号凭据、不模拟登录、不绕过验证码。',
   ].join('\n')
+  const deskMeta = input.publishDesk
+  const referencedByKind: Record<string, string> = {}
+  for (const file of existing) {
+    if (referencedByKind[file.kind] === undefined) referencedByKind[file.kind] = file.path
+  }
+  const publishDesk = deskMeta === undefined ? undefined : {
+    platform: preset?.id ?? '',
+    platformRev: PUBLISH_PLATFORM_REV,
+    packageDir: destDir,
+    files: {
+      ...referencedByKind.video === undefined ? {} : { video: referencedByKind.video },
+      ...referencedByKind.cover === undefined ? {} : { cover: referencedByKind.cover },
+      ...referencedByKind.subtitle === undefined ? {} : { subtitle: referencedByKind.subtitle },
+    },
+    copy: { title: meta.title, description: meta.description, tags: meta.tags },
+    ...deskMeta.coverAtMs === undefined ? {} : { coverAtMs: deskMeta.coverAtMs },
+    ...deskMeta.slices === undefined ? {} : { slices: [...deskMeta.slices] },
+    ...deskMeta.plannedAt === undefined ? {} : { plannedAt: deskMeta.plannedAt },
+    ...deskMeta.readiness === undefined ? {} : {
+      readiness: {
+        required: [...deskMeta.readiness.required],
+        recommended: [...deskMeta.readiness.recommended],
+      },
+    },
+    ...deskMeta.assist === undefined ? {} : {
+      assist: {
+        ...deskMeta.assist.mode === undefined ? {} : { mode: deskMeta.assist.mode },
+        ...deskMeta.assist.authorizedAt === undefined ? {} : { authorizedAt: deskMeta.assist.authorizedAt },
+        ...deskMeta.assist.status === undefined ? {} : { status: deskMeta.assist.status },
+        assistPolicy: deskMeta.assist.assistPolicy ?? preset?.assistPolicy ?? 'prefill-only',
+      },
+    },
+  }
   const manifest = {
     version: 1,
     recordId: safeId,
@@ -183,6 +236,7 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
     ...copyWarningsBlock(meta.warnings.map(warning => warning.message)),
     referencedFiles: existing,
     missing,
+    ...publishDesk === undefined ? {} : { publishDesk },
   }
   await Promise.all([
     writeFile(copyPath, `${copyText}\n`, 'utf8'),

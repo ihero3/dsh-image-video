@@ -118,8 +118,8 @@ import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
-import { buildPublishPackage, extractCoverCandidates, isInsideOutputs, openStudioUrl } from './publish-desk.ts'
-import type { PublishCopy } from '../workbench/publish-desk.ts'
+import { buildPublishPackage, extractCoverCandidates, isInsideOutputs, openStudioUrl, type PublishPackageDeskMeta } from './publish-desk.ts'
+import type { PublishAssistMode, PublishCopy } from '../workbench/publish-desk.ts'
 import { readPublishRecords, removePublishRecord, savePublishRecord } from '../workbench/publish-ledger.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
@@ -5231,6 +5231,44 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         files = derived
       }
       const destDir = optionalText(payload, 'destDir')
+      const deskRaw = field(payload, 'publishDesk')
+      let publishDesk: PublishPackageDeskMeta | undefined
+      if (deskRaw !== null && deskRaw !== undefined && typeof deskRaw === 'object') {
+        const desk = deskRaw as Record<string, unknown>
+        const readinessRaw = desk.readiness
+        const readiness = readinessRaw !== null && readinessRaw !== undefined && typeof readinessRaw === 'object'
+          ? {
+            required: Array.isArray((readinessRaw as Record<string, unknown>).required)
+              ? ((readinessRaw as Record<string, unknown>).required as unknown[]).filter((v): v is string => typeof v === 'string')
+              : [],
+            recommended: Array.isArray((readinessRaw as Record<string, unknown>).recommended)
+              ? ((readinessRaw as Record<string, unknown>).recommended as unknown[]).filter((v): v is string => typeof v === 'string')
+              : [],
+          }
+          : undefined
+        const assistRaw = desk.assist
+        const assist = assistRaw !== null && assistRaw !== undefined && typeof assistRaw === 'object'
+          ? (() => {
+            const value = assistRaw as Record<string, unknown>
+            const mode: PublishAssistMode | undefined =
+              value.mode === 'prefill-only' || value.mode === 'auto-publish' ? value.mode : undefined
+            return {
+              ...mode === undefined ? {} : { mode },
+              ...typeof value.authorizedAt === 'string' ? { authorizedAt: value.authorizedAt } : {},
+              ...typeof value.status === 'string' ? { status: value.status } : {},
+            }
+          })()
+          : undefined
+        publishDesk = {
+          ...typeof desk.coverAtMs === 'number' && Number.isFinite(desk.coverAtMs) ? { coverAtMs: desk.coverAtMs } : {},
+          ...Array.isArray(desk.slices)
+            ? { slices: desk.slices.filter((v): v is string => typeof v === 'string') }
+            : {},
+          ...typeof desk.plannedAt === 'string' ? { plannedAt: desk.plannedAt } : {},
+          ...readiness === undefined ? {} : { readiness },
+          ...assist === undefined ? {} : { assist },
+        }
+      }
       return await buildPublishPackage({
         outputsDir: deps.outputsDir,
         recordId,
@@ -5238,6 +5276,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...copy === undefined ? {} : { copy },
         files,
         ...destDir === undefined || destDir === '' ? {} : { destDir },
+        ...publishDesk === undefined ? {} : { publishDesk },
       })
     }
     case 'timelines/cover-candidates': {

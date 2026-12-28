@@ -1881,6 +1881,18 @@ export interface WorkbenchApi {
     files?: readonly { readonly kind: string, readonly path: string }[]
     exits?: readonly PublishExitKind[]
     destDir?: string
+    /** `P2-5.4` 宿主 Agent 交接元数据（写进 `package-manifest.json.publishDesk`）。 */
+    publishDesk?: {
+      readonly coverAtMs?: number
+      readonly slices?: readonly string[]
+      readonly plannedAt?: string
+      readonly readiness?: { readonly required: readonly string[], readonly recommended: readonly string[] }
+      readonly assist?: {
+        readonly mode?: 'prefill-only' | 'auto-publish'
+        readonly authorizedAt?: string
+        readonly status?: string
+      }
+    }
   }) => Promise<PublishPackageView>
   /** 唤起系统默认浏览器打开平台创作页（白名单 URL）。 */
   openPublishStudio: (platform: string) => Promise<OpenStudioView>
