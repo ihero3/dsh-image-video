@@ -1,3 +1,7 @@
+## [1.1.11] - 2026-12-28
+
+本版汇总 1.1.10 之后的改动：新增发布工作台（多平台批次、合规自检、远程出口、批量就绪包、有界重试与五平台配方）；模型展示名统一取服务商 `/models` id、wan3 与 wan3-video 归一；分镜漏镜硬补与跨集外貌锁定；登录网络失败展开真实原因；技能选择默认留空；所有工作台长任务改宿主后台执行；水印默认关闭且支持自定义名称（图片+视频）；当前生效参数条恢复分组并对齐 1.1.10 内容；云端成片去重与同步修复；文案与交互打磨。逐条明细见下方各条（按日期倒序排列）。
+
 ## P2-5.4b 宿主 Agent 交接清单与五平台配方 runbook（2026-12-28）
 
 - 补齐 §13.2 契约缺口：`publish/package` 新增可选 `publishDesk`（四处同步 `src/host/publish-desk.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），在 `package-manifest.json` 加法写出 `publishDesk`（`platform`/`platformRev`/`packageDir`/`files`/`copy`/`coverAtMs`/`slices`/`plannedAt`/`readiness`/`assist` 含 `assistPolicy`）；界面执行 `ready-package` 时把 `PublishRecord` 的封面点、切片、四档检查与 `browserAssist` 授权时间随请求送出。宿主 Agent 只读这一份清单即可按 §13.4 判定预填/代点，不读 `workbench.json`、不执行浏览器动作；缺省不写该块，旧清单结构不变。
@@ -68,6 +72,12 @@
 - 改法（只改报错可读性，不改网络行为）：`src/host/auth.ts` 新增 `networkCauseDetail()` / `networkFailureMessage()`，把 fetch 的 `cause` 链（`code` / `address` / `hostname` / `port`，兼容 `AggregateError` 双栈与嵌套 cause，同类去重、最多三条）拼进「无法连接服务端：…（原因）」；顶层 message 不重复拼接（避免「boom（boom）」），无原因时不留空括号。`auth/login` 等上游请求与 `auth/test-key` 连通性测试共用同一文案。
 - 取舍：不动 `http-client.ts` 的生成类错误（影响面大且与本次登录排障无关）；不自动改用户代理配置，只让错误可判断。
 - 验证：`pnpm run typecheck` 0 错；定向 `tests/host-auth-connection.test.ts` 23/23（新增 3 例：ECONNREFUSED 带出地址、AggregateError 双栈逐条列出、无 cause 不重复/不空括号）；真实网络用例（baseUrl 指向 `http://127.0.0.1:10808`）实测回包 `无法连接服务端：fetch failed（ECONNREFUSED 127.0.0.1:10808）`；全量 `npx vitest run --maxWorkers=2 --retry=0`：355 文件通过 / 7 跳过（362），2776 通过 / 14 跳过（2790），0 失败；`npx tsdown` 与 `pnpm run check:bundle` 通过（入口 raw 42,741 / gzip 13,582；总产物 raw 2,523,226 / gzip 584,048）。macOS 实测；Windows 未实机跑（逻辑只用 `Error.cause` 标准字段，无平台分支）。
+
+## 修复：分镜漏镜硬补、跨集外貌锁定与余额 403 提示（2026-12-28）
+
+- 分镜漏镜硬补：`buildMissingShotPatch` 把重试仍漏的关键句规则补成兜底镜头，`missingShotCoverage` 复用引号金句认领判据，结尾情节不再只留在正文里。
+- 跨集外貌锁定：从首集分镜自动推断角色外貌基线（零额外模型调用，不受网关 403/429 影响），落库前强制统一到全部集 `imagePrompt`，只锁生理外貌、服饰可换。
+- 模型目录刷新：余额不足等 403 识别为「账户余额不足」并标红；文本模型下拉订阅目录刷新事件，充值/重探后不再卡在旧列表。
 
 ## 提示词「使用」悬停说明 + 面板标题栏整行可折叠（2026-12-28）
 
