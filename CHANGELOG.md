@@ -41,7 +41,7 @@
 
 - 用户截图反馈四件事：①「提交到云端」每次点都新增一个版本，即使内容一样；② 提示「已提交 v7」但界面仍显示「云端有 v6」，要手点刷新才变；③「拉取为副本」不能选历史版本；④ 云端成片点一次上传就多一条重复视频。
 - 插件侧改法（`ProjectCloudPanel.tsx` / `project-cloud.ts` / `project-media-upload.ts` / `rpc.ts` / `api.ts`）：① 本地快照与基线一致且云端最新版同基线时直接跳过，不发提交请求；② 提交成功后立即更新 `cloud.latestRevision`，版本号与成片上传携带的 revision 同步刷新；③「最近版本」列表改为可选，选中后「拉取为副本」走 `exactRevision=true`（`GET /v1/projects/:id/revisions/:revision/sync`）精确取旧正文导入为新项目；④ 上传前流式算 SHA-256 随申请体送出，服务端去重命中回既有条目时提示「云端已有相同成片，跳过上传」。中英字典三处同步、样式版本 bump 到 `2026-12-28.1`。
-- www 后端配套（`threevideo` 仓）：`GET /v1/projects/:id/revisions/:revision/sync` 精确历史快照（成员校验 404、越界 404）；`Commit` 按最新版 `syncJson` 逐字一致幂等回现有版本号；迁移 285 给 `project_media` 加 `content_hash`（LF），同项目同 kind 命中同哈希直接回既有条目，存量行按同名同字节兜底，不签直传地址、不占配额。
+- www 后端配套（`threevideo` 仓）：`GET /v1/projects/:id/revisions/:revision/sync` 精确历史快照（成员校验 404、越界 404）；`Commit` 按最新版 `syncJson` 逐字一致幂等回现有版本号；迁移 289 给 `project_media` 加 `content_hash`（LF），同项目同 kind 命中同哈希直接回既有条目，存量行按同名同字节兜底，不签直传地址、不占配额。
 - 验证：`typecheck` 0 错；定向 `client-project-cloud-panel` 11/11、`host-project-media` 10/10、`host-project-cloud` 8/8、`client-project-cloud` 5/5、`rpc-contract-drift` 2/2、`client-i18n` 4/4、`client-design-system` 51/51；www Go handler/service/repository 定向用例全绿；`tsdown` + `check:bundle` 通过（与远端后台任务合流后入口 raw 42,741 / gzip 13,844，总产物 raw 2,519,790 / gzip 588,650，按实测把入口 gzip 基线 11,400→11,550、总产物 gzip 基线 490,000→491,000 并写明理由）；全量 vitest 2735 通过 / 9 跳过 / 1 失败（`host-prompt-extract-video.test.ts` 深度逆向断言图片数 2 实得 3，与本轮改动无关，隔离重跑同样失败）。
 
 ## 水印：默认关闭 + 自定义水印名称，图片和视频都生效（2026-12-26）
