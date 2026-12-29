@@ -1,3 +1,25 @@
+## P2-5.7d 一键发布视频号终态点击与成功判据修复（2026-12-29）
+
+- 用户一键发布报 `publish · ok · 已点击「发表」` 后 `verify · blocked`，CDP 只读 + `Network.enable` 真机诊断出四类叠加缺陷：① `findButton('发表')` 精确匹配按文档顺序命中最外层 `div.weui-desktop-popover__wrp.pure-text-popover`（其 `innerText` 也为「发表」），点 wrapper 不触发 `<button>` 的 Vue click handler；② 创作页判断只看 `origin`，从 `/platform/post/list` 进入时停在作品列表页找不到 `input[type=file]`，且 SPA 路由切换不会重新触发 `readyState=complete`；③ 视频 CDN 处理未结束时按钮带 `weui-desktop-btn_loading`，此时点击无效；④ 发表成功后 `post_create` 201 返回 `{"errCode":0,"data":{"baseResp":{"errcode":0}}}`、跳 `/platform/post/list` 并显示「已发表」toast（可能在文本末尾），原 `verify` 只扫前 3000 字且只等 30s。
+- `src/host/publish-cdp.ts`：导出 `PAGE_HELPERS`；`findButton` 优先选 `button`/`[role=button]`，回退时排除包裹按钮的容器并取最内层叶节点；导航判据改为 `location.href.startsWith(studioUrl)` 并对上传控件做 `waitForField` 轮询；终态点击前轮询等按钮脱离 `loading`/`disabled`；`verify` 全文匹配成功文案、增加视频号「列表非空且非『你还没有发表过视频』」判据、等待窗口放宽到 60s，超时消息附当前 URL 与文本摘要。
+- `tests/host-publish-cdp.test.ts`：新增 jsdom DOM 回归（多层 popover 包裹命中真 `<button>`、非按钮实现取最内层）、按钮 loading 等待与跳列表「已发表」判据用例；假 CDP 对上传控件探测豁免表单异步挂载计数。9223 真机验证：点击真 `<button>` 后 `post_create` 201 `errcode:0`、页面跳作品列表「视频 (1)」「已发表」；从列表页出发的预填复跑 6s 内完成导航/上传/回填并停在发布前，未新增作品。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 14/14；`tsdown` + `check:bundle` 通过（入口 43,954 / 14,130，总产物 2,705,674 / 630,167）。配方文档视频号段已回写实测选择器、loading 判据与成功判据。
+
+## P2-5.7c 一键发布真机回填根因修复（2026-12-29）
+
+- 视频号真机复测仍报「标题字段定位或回填失败」，而诊断显示 `input[placeholder="填写短标题有机会获得更多流量"]` 可见且选择器匹配。只读 CDP 探测定位到两处叠加缺陷：`setValue` 展开 `setValueScript('el', ...)` 时生成重复 `const el` 声明，真实浏览器直接 `SyntaxError: Identifier 'el' has already been declared`；`CdpSession.evaluate` 又把 `exceptionDetails` 读成 `response.result.exceptionDetails`（CDP 实际与 `result` 同级），导致脚本异常被静默吞成 `undefined`，`fillField` 空转 60s 后误报「标题字段定位失败，平台可能改版」。
+- `src/host/publish-cdp.ts`：`setValueScript` 不再重复声明 `el`；`CdpSession.evaluate` 正确识别响应顶层 `exceptionDetails` 并带出 `exception.description`；`findButton` 与 `visibleText` 穿透 shadowRoot（视频号 Wujie 子应用的「发表」按钮、风控与「发布成功」文本此前都读不到）；`setValueScript` 的 setter/Range/Event 改取元素自身 `ownerDocument.defaultView` realm，兼容 iframe/Wujie 微前端。
+- `tests/host-publish-cdp.test.ts`：假 CDP 对每条 `Runtime.evaluate` 表达式做 `new Function` 真实语法门禁（并模拟顶层 `exceptionDetails`），新增「CDP 顶层 exceptionDetails 不被静默吞掉」用例。9223 真实视频号页面只读复验通过：命中「发表」、`visibleText()` 215 字、`stopSignal()` 为空，标题与描述写入读回一致并已清空恢复。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 12/12。
+
+## P2-5.7b 一键发布进度条与可停止（2026-12-29）
+
+- 用户反馈点击「一键发布」后按钮一直灰、看不到阶段、也无法停止。根因：`publish/one-click` 是单次阻塞 RPC，期间没有阶段回报与取消入口。
+- `src/host/publish-cdp.ts`：新增 `onProgress`（阶段 `running`/`ok`/`skipped`/`blocked` + 0→100 单调百分比 + 已完成步骤）与 `shouldAbort`（等待拆成 ≤200ms 短睡眠，在上传提交前、终态点击前与各轮询点检查；中止返回 `awaiting-user` + `cancel` 步骤，绝不点终态）；所有安全门不变。
+- `src/host/rpc.ts`：新增 `publish/one-click-status`（按 `jobId` 查询，保留最近 20 个快照）与 `publish/one-click-cancel`；`publish/one-click` 接受 `jobId` 并在返回值中带回，同步写回台账逻辑不变。`src/client/api.ts` 同步封装两端点。
+- `src/client/Workbench.tsx` / `locales.ts` / `workbench-style.ts`：发布中每 400ms 轮询进度，hero 显示阶段名、百分比、流动高光进度条、逐步清单与「停止发布」按钮；18 条中英文案三处同步，样式版本 `2026-12-29.4`。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 11/11（含进度单调与中止不点终态）、`client-publish-desk` 20/20（含进度条与停止按钮）、`rpc-new-endpoints` 31/31、定向 9 文件 136/136（含契约漂移与台账门禁；两份重交互客户端测试串行复跑避免并发超时）。因新增两条 API 转发，入口 raw 基线按既定「实测 + 约 1% 余量」口径由 36,600 抬至 36,650（预算 43,980，实测 43,954 / 14,130；gzip 未超原预算），见 `scripts/bundle-budget.mjs`。
+
 ## P2-5.7 一键发布（方案 C：插件直连 CDP，2026-12-29）
 
 - 用户选定「真单点一键、不切对话」，按 §13.7 路径 A 实现：新增 `src/host/publish-cdp.ts`（无新增依赖，Node 内置 `fetch`/`WebSocket`），直连发布专用 Edge `http://127.0.0.1:9223` 执行 `docs/P2-5-平台DOM配方.md` 五平台已验证配方——`Runtime.evaluate` 穿透 open shadowRoot（微信视频号 Wujie）、`DOM.setFileInputFiles` 上传（先复制到系统临时目录并使用 ASCII 文件名，结束后清理）、按平台顺序回填标题/简介/话题并逐字段读回校验、命中登录/短信/滑块/`601`/`244001`/`v_voucher` 风控立即停、发布后读回作品链接。

@@ -1,0 +1,443 @@
+/**
+ * 一键发布（方案 C：插件直连 CDP）核心门禁与流程回归。
+ * 用注入的假 fetch + 假 WebSocket 模拟 CDP 页面，不依赖真实浏览器。
+ */
+// @vitest-environment jsdom
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import {
+  CdpSession, DEFAULT_PUBLISH_CDP_ENDPOINT, PAGE_HELPERS, PLATFORM_CDP_RECIPES,
+  listPublishCdpTargets, runOneClickPublish,
+} from '../src/host/publish-cdp.ts'
+import type { CdpWebSocketLike, OneClickPublishInput, PublishCdpOptions, PublishCdpProgressEvent } from '../src/host/publish-cdp.ts'
+
+const dirs: string[] = []
+afterAll(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
+async function tempVideo(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cdp-test-'))
+  dirs.push(dir)
+  const path = join(dir, '霓虹雨夜.mp4')
+  await writeFile(path, Buffer.from('fake-mp4'))
+  return path
+}
+
+interface FakePageState {
+  url: string
+  text: string
+  stop: string
+  values: Record<string, string>
+  clicks: string[]
+  uploadedFiles: string[]
+  filledSelectors: string[]
+  publishedUrl?: string
+  /** 模拟表单字段异步挂载：前 N 次存在性轮询返回 false。 */
+  fieldReadyAfter?: number
+  /** 模拟 Wujie 表单重挂载：前 N 次写入返回 false（节点游离/已卸载）。 */
+  fillReadyAfter?: number
+  /** 模拟发布按钮 loading：前 N 次探测返回 loading。 */
+  buttonLoadingAttempts?: number
+}
+
+/** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
+class FakeCdpSocket implements CdpWebSocketLike {
+  readonly readyState = 1
+  private readonly listeners: Record<string, ((event: { readonly data: unknown }) => void)[]> = {}
+  private fieldProbes = 0
+  private fillAttempts = 0
+  private buttonProbes = 0
+  constructor(private readonly state: FakePageState) {}
+
+  addEventListener(type: string, listener: (event: { readonly data: unknown }) => void): void {
+    ;(this.listeners[type] ??= []).push(listener)
+  }
+  close(): void { /* 测试替身无需状态 */ }
+  send(data: string): void {
+    const request = JSON.parse(data) as { id: number, method: string, params: Record<string, unknown> }
+    let result: Record<string, unknown> = {}
+    if (request.method === 'Runtime.evaluate') {
+      const expression = String(request.params.expression ?? '')
+      // 真实 Chrome 会先解析整段表达式；正则替身用 new Function 做同样的语法门禁，
+      // 防止重复 const 声明之类的问题被掩盖成「未找到字段」。
+      try {
+        new Function(expression)
+      } catch (error) {
+        result = {
+          result: { type: 'object', subtype: 'error' },
+          exceptionDetails: { text: 'Uncaught', exception: { description: String(error) } },
+        }
+        queueMicrotask(() => {
+          for (const listener of this.listeners.message ?? []) {
+            listener({ data: JSON.stringify({ id: request.id, result }) })
+          }
+        })
+        return
+      }
+      const byValue = request.params.returnByValue !== false
+      if (!byValue && expression.includes('return findEl(')) {
+        result = { result: { objectId: 'file-node' } }
+      } else {
+        result = { result: { value: this.evaluate(expression, byValue) } }
+      }
+    } else if (request.method === 'DOM.setFileInputFiles') {
+      this.state.uploadedFiles = [...(request.params.files as string[])]
+      this.state.text += '\n上传成功'
+    } else if (request.method === 'Page.navigate') {
+      this.state.url = String(request.params.url)
+      this.state.text = '页面加载完成'
+    }
+    queueMicrotask(() => {
+      for (const listener of this.listeners.message ?? []) {
+        listener({ data: JSON.stringify({ id: request.id, result }) })
+      }
+    })
+  }
+
+  private evaluate(expression: string, byValue: boolean): unknown {
+    const state = this.state
+    if (expression.includes('return stopSignal()')) return state.stop
+    if (expression.includes('document.readyState')) return 'complete'
+    if (expression.includes('return location.href') || expression.includes('const href = location.href')) {
+      return state.publishedUrl ?? state.url
+    }
+    if (expression.includes('return visibleText()')) return state.text
+    if (expression.includes('return Boolean(findEl("video"))')) return state.uploadedFiles.length > 0
+    if (expression.includes('return Boolean(findEl(')) {
+      const selMatch = expression.match(/findEl\(("[^"]+")\)/)
+      const selector = selMatch?.[1] ? JSON.parse(selMatch[1]) as string : ''
+      // 上传控件始终可用；fieldReadyAfter 仅用于模拟上传后表单字段异步挂载
+      if (selector.includes('input[type=file]')) return true
+      this.fieldProbes += 1
+      return this.fieldProbes > (state.fieldReadyAfter ?? 0)
+    }
+    if (expression.includes('findEl(') && !byValue) return { objectId: 'file-node' }
+    if (expression.includes("return 'ready';")) {
+      this.buttonProbes += 1
+      return this.buttonProbes > (state.buttonLoadingAttempts ?? 0) ? 'ready' : 'loading'
+    }
+    if (expression.includes('findButton(')) {
+      const match = expression.match(/findButton\(("[^"]+")\)/)
+      const label = match?.[1] ? JSON.parse(match[1]) as string : ''
+      state.clicks.push(label)
+      if ((label === '发布' || label === '发表') && state.publishedUrl !== undefined) {
+        state.url = state.publishedUrl
+        state.text += label === '发表' ? '\n视频 (1)\n已发表' : '\n发布成功'
+        return true
+      }
+      return true
+    }
+    const setMatch = expression.match(/const el = findEl\((.+)\); if \(!el\) return false;/)
+    if (setMatch !== null) {
+      if (state.fillReadyAfter !== undefined && this.fillAttempts < state.fillReadyAfter) {
+        this.fillAttempts += 1
+        return false
+      }
+      const selector = JSON.parse(setMatch[1]) as string
+      const valueMatch = expression.match(/const v = ("(?:[^"\\]|\\.)*");/)
+      const value = valueMatch?.[1] ? JSON.parse(valueMatch[1]) as string : ''
+      state.values[selector] = value
+      state.filledSelectors.push(selector)
+      state.text += `\n${value}`
+      return true
+    }
+    const readMatch = expression.match(/const el = findEl\((.+)\); return el \? String/)
+    if (readMatch !== null) {
+      return state.values[JSON.parse(readMatch[1]) as string] ?? ''
+    }
+    return null
+  }
+}
+
+function fakeOptions(state: FakePageState, endpoint = DEFAULT_PUBLISH_CDP_ENDPOINT): PublishCdpOptions {
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/json/list')) {
+      return new Response(JSON.stringify([{
+        id: 'tab-1', type: 'page', title: '创作页', url: state.url,
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/tab-1',
+      }]), { status: 200 })
+    }
+    if (url.includes('/json/new')) {
+      state.url = decodeURIComponent(url.split('/json/new?')[1] ?? '')
+      return new Response(JSON.stringify({
+        id: 'tab-new', type: 'page', title: '创作页', url: state.url,
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/tab-new',
+      }), { status: 200 })
+    }
+    void init
+    return new Response('not found', { status: 404 })
+  }) as typeof fetch
+  return {
+    endpoint,
+    fetchImpl,
+    webSocket: class {
+      readonly readyState = 1
+      private readonly socket = new FakeCdpSocket(state)
+      addEventListener(type: string, listener: (event: { readonly data: unknown }) => void): void {
+        this.socket.addEventListener(type, listener)
+        if (type === 'open') queueMicrotask(() => listener({ data: '' }))
+      }
+      send(data: string): void { this.socket.send(data) }
+      close(): void { this.socket.close() }
+    } as unknown as PublishCdpOptions['webSocket'],
+    sleep: async ms => { void ms },
+    waitTimeoutMs: 1000,
+  }
+}
+
+function baseInput(videoPath: string, overrides: Partial<OneClickPublishInput> = {}): OneClickPublishInput {
+  return {
+    platform: 'douyin', videoPath, allowPublish: true, authorizedAt: '2026-12-29T03:00:00.000Z',
+    copy: { title: '霓虹雨夜测试', description: '雨天氛围', tags: ['氛围', '夜景'] },
+    ...overrides,
+  }
+}
+
+describe('一键发布直连 CDP（方案 C）', () => {
+  it('探测 CDP 端点不可达时给出明确原因', async () => {
+    const fetchImpl = (async () => { throw new Error('ECONNREFUSED') }) as typeof fetch
+    await expect(listPublishCdpTargets({ endpoint: 'http://127.0.0.1:9223', fetchImpl }))
+      .rejects.toMatchObject({ code: 'UNREACHABLE' })
+  })
+
+  it('已授权且未命中风控时完成上传/回填/代点并读回作品链接', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(result.postUrl).toBe('https://www.douyin.com/video/1234567890')
+    expect(state.uploadedFiles).toHaveLength(1)
+    // 复制到系统临时目录、使用 ASCII 文件名
+    expect(state.uploadedFiles[0]).toMatch(/dsh-publish-[^/\\]+[/\\]video\.mp4$/)
+    expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.douyin.titleSelector)
+    expect(state.clicks).toContain('发布')
+    expect(result.steps.some(step => step.key === 'publish' && step.status === 'ok')).toBe(true)
+  })
+
+  it('未授权时停在发布按钮前，不点终态', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { allowPublish: false, authorizedAt: undefined }), fakeOptions(state),
+    )
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('未取得面板代点授权')
+    expect(state.clicks).not.toContain('发布')
+    expect(state.uploadedFiles).toHaveLength(1)
+  })
+
+  it('小红书恒 prefill-only：即使授权也不点发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.xiaohongshu.com/publish/publish',
+      text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu' }), fakeOptions(state))
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('永不代点')
+    expect(state.clicks).not.toContain('发布')
+  })
+
+  it('命中短信验证/风控信号立即停，不反复试错', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心', stop: '触发平台验证或风控（短信/滑块/upload 限流）',
+      values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('风控')
+    expect(state.clicks).not.toContain('立即投稿')
+  })
+
+  it('视频号表单异步挂载时等待字段出现，按实测 contenteditable 空属性回填描述', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://channels.weixin.qq.com/platform/post/create',
+      text: '视频号助手', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      fieldReadyAfter: 3, publishedUrl: 'https://channels.weixin.qq.com/platform/post/detail',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'channels', copy: { title: '雨夜,霓虹', description: '雨天氛围', tags: [] } }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('published')
+    expect(PLATFORM_CDP_RECIPES.channels.uploadDoneSelector).toContain('短标题')
+    expect(result.steps.find(step => step.key === 'upload-verify')?.detail).toContain('表单就绪')
+    expect(PLATFORM_CDP_RECIPES.channels.descriptionSelector).toContain('div[contenteditable][data-placeholder*="描述"]')
+    expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.channels.titleSelector)
+    expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.channels.descriptionSelector)
+    expect(result.fields?.title).toBe('雨夜 霓虹')
+    expect(state.clicks).toContain('发表')
+  })
+
+  it('视频号表单重挂载导致写入竞态时，轮询重试写入并读回而不是误报平台改版', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://channels.weixin.qq.com/platform/post/create',
+      text: '视频号助手', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      fieldReadyAfter: 1, fillReadyAfter: 5, publishedUrl: 'https://channels.weixin.qq.com/platform/post/detail',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'channels', copy: { title: '雨夜霓虹', description: '雨天氛围', tags: [] } }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('published')
+    expect(result.fields?.title).toBe('雨夜霓虹')
+    expect(result.steps.find(step => step.key === 'title')?.status).toBe('ok')
+    expect(result.steps.find(step => step.key === 'description')?.status).toBe('ok')
+  })
+
+  it('五平台配方选择器对齐 2026-12-29 实测 DOM（B 站 Quill / YouTube Filedata）', () => {
+    expect(PLATFORM_CDP_RECIPES.channels.titleSelector).toContain('input[data-placeholder*="短标题"]')
+    expect(PLATFORM_CDP_RECIPES.channels.uploadDoneSelector).toBe(PLATFORM_CDP_RECIPES.channels.titleSelector)
+    expect(PLATFORM_CDP_RECIPES.channels.descriptionSelector).toContain('div[contenteditable][data-placeholder*="描述"]')
+    expect(PLATFORM_CDP_RECIPES.bilibili.descriptionSelector).toContain('.ql-editor[contenteditable="true"]')
+    expect(PLATFORM_CDP_RECIPES.bilibili.fileSelector).toContain('accept*=".mp4"')
+    expect(PLATFORM_CDP_RECIPES.youtube.fileSelector).toContain('input[type=file][name="Filedata"]')
+    expect(PLATFORM_CDP_RECIPES.xiaohongshu.assistPolicy).toBe('prefill-only')
+  })
+
+  it('实时上报阶段进度，百分比单调上升直到 100%', async () => {
+    const videoPath = await tempVideo()
+    const events: PublishCdpProgressEvent[] = []
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), {
+      ...fakeOptions(state),
+      onProgress: event => { events.push(event) },
+    })
+    expect(result.status).toBe('published')
+    expect(events.length).toBeGreaterThan(6)
+    expect(events[0]).toMatchObject({ key: 'prepare', status: 'running', percent: 0 })
+    expect(events.some(event => event.key === 'upload-verify' && event.status === 'running')).toBe(true)
+    expect(events.some(event => event.key === 'title' && event.status === 'running')).toBe(true)
+    expect(events.at(-1)).toMatchObject({ key: 'verify', status: 'ok', percent: 100 })
+    for (let i = 1; i < events.length; i += 1) {
+      expect(events[i]!.percent).toBeGreaterThanOrEqual(events[i - 1]!.percent)
+    }
+  })
+
+  it('停止请求在安全点中止，不点击发布终态按钮', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+    }
+    let abort = false
+    const result = await runOneClickPublish(baseInput(videoPath), {
+      ...fakeOptions(state),
+      onProgress: event => { if (event.key === 'upload-verify' && event.status === 'running') abort = true },
+      shouldAbort: () => abort,
+    })
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('用户已停止')
+    expect(state.clicks).not.toContain('发布')
+    expect(result.steps.some(step => step.key === 'cancel' && step.status === 'blocked')).toBe(true)
+  })
+
+  it('CDP 顶层 exceptionDetails 不被静默吞掉，页面脚本错误可读', async () => {
+    class ExceptionCdpSocket implements CdpWebSocketLike {
+      readonly readyState = 1
+      private onMessage: ((event: { readonly data: unknown }) => void) | undefined
+      addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void
+      addEventListener(type: 'open' | 'close' | 'error', listener: () => void): void
+      addEventListener(type: string, listener: ((event: { readonly data: unknown }) => void) | (() => void)): void {
+        if (type === 'message') this.onMessage = listener as (event: { readonly data: unknown }) => void
+        else if (type === 'open') queueMicrotask(() => (listener as () => void)())
+      }
+      close(): void { /* noop */ }
+      send(data: string): void {
+        const request = JSON.parse(data) as { id: number }
+        queueMicrotask(() => this.onMessage?.({ data: JSON.stringify({
+          id: request.id,
+          result: {
+            result: { type: 'object', subtype: 'error' },
+            exceptionDetails: {
+              text: 'Uncaught',
+              exception: { description: "SyntaxError: Identifier 'el' has already been declared" },
+            },
+          },
+        }) }))
+      }
+    }
+    const session = await CdpSession.connect('ws://127.0.0.1:9223/devtools/page/exception', {
+      webSocket: ExceptionCdpSocket,
+    })
+    await expect(session.evaluate('return 1')).rejects.toThrow("页面脚本异常：SyntaxError: Identifier 'el' has already been declared")
+    session.close()
+  })
+
+  it('视频号发表按钮 loading 时等待就绪，跳到作品列表且显示「已发表」判定成功', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://channels.weixin.qq.com/platform/post/create',
+      text: '视频号助手 你还没有发表过视频', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      buttonLoadingAttempts: 2, publishedUrl: 'https://channels.weixin.qq.com/platform/post/list',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'channels', copy: { title: '雨夜霓虹', description: '雨天氛围', tags: [] } }),
+      fakeOptions(state),
+    )
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(result.pageUrl).toBe('https://channels.weixin.qq.com/platform/post/list')
+    expect(state.clicks.filter(click => click === '发表')).toHaveLength(1)
+    expect(result.steps.find(step => step.key === 'publish')?.detail).toBe('已点击「发表」')
+  })
+
+  it('视频号「发表」被多层 popover 包裹时命中真正的 button，非按钮实现仍可取最内层', () => {
+    const original = Element.prototype.getClientRects
+    Element.prototype.getClientRects = () => [{ width: 1, height: 1 } as DOMRect]
+    try {
+      document.body.innerHTML = `
+        <div class="main-body-title">视频管理/发表动态</div>
+        <div class="weui-desktop-popover__wrp pure-text-popover">
+          <span class="weui-desktop-popover__target">
+            <div class="weui-desktop-btn_wrp">
+              <button type="button" class="weui-desktop-btn weui-desktop-btn_primary">
+                <div class="weui-desktop-loading__word">发表</div>
+                <span class="weui-desktop-loading-icon"></span>
+              </button>
+            </div>
+          </span>
+        </div>`
+      const findButton = new Function(`${PAGE_HELPERS}; return findButton;`)() as (text: string) => Element | null
+      const hit = findButton('发表')
+      expect(hit?.tagName).toBe('BUTTON')
+      expect(hit?.classList.contains('weui-desktop-btn_primary')).toBe(true)
+      document.body.innerHTML = '<div class="bili-wrap"><span class="submit-add">立即投稿</span></div>'
+      expect(findButton('立即投稿')?.className).toBe('submit-add')
+    } finally {
+      Element.prototype.getClientRects = original
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('不支持的平台与缺失成片均返回失败而不抛异常', async () => {
+    const videoPath = await tempVideo()
+    const unknown = await runOneClickPublish(baseInput(videoPath, { platform: 'unknown' }), fakeOptions({
+      url: 'https://example.com', text: '', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }))
+    expect(unknown.status).toBe('failed')
+    expect(unknown.stopReason).toContain('不支持的平台')
+    const missing = await runOneClickPublish(baseInput(join(dirname(videoPath), 'missing.mp4')), fakeOptions({
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }))
+    expect(missing.status).toBe('failed')
+    expect(missing.stopReason).toContain('成片文件不存在')
+  })
+})

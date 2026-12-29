@@ -1,0 +1,840 @@
+/**
+ * 一键发布：插件直连发布专用浏览器的 CDP（P2-5.7 / 2026-12-29 用户选定方案 C）。
+ *
+ * 边界说明：本模块绕过宿主 Agent 的 `mcp__chrome-devtools-mcp__*`，直接连接
+ * `--remote-debugging-port=9223` 的专用 Edge（attach 仍按 Session 独占，必须复用同一个
+ * user-data-dir 的登录态）。不读写账号凭据、不绕过验证码/滑块/短信验证，遇到任何风控
+ * 立即停在发布前交用户本人处理；小红书恒 `prefill-only` 永不代点。
+ *
+ * 配方选择器来源于 `docs/P2-5-平台DOM配方.md` 的五平台真机验证记录。
+ * 无新增第三方依赖：只用 Node 内置 `fetch` / `WebSocket` / `fs/promises`。
+ */
+import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, extname } from 'node:path'
+
+/** 默认 CDP attach 端点（与 dev home cordis.patch.yml 的 endpoint 一致）。 */
+export const DEFAULT_PUBLISH_CDP_ENDPOINT = 'http://127.0.0.1:9223'
+
+export type CdpWebSocketLike = {
+  readonly readyState: number
+  send(data: string): void
+  close(): void
+  addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void
+  addEventListener(type: 'open' | 'close' | 'error', listener: () => void): void
+}
+
+export interface PublishCdpOptions {
+  readonly endpoint?: string
+  readonly fetchImpl?: typeof fetch
+  readonly webSocket?: new (url: string) => CdpWebSocketLike
+  readonly timeoutMs?: number
+  /** 单步轮询超时（上传/页面加载），默认 60s。 */
+  readonly waitTimeoutMs?: number
+  /** 注入时钟以便测试（毫秒）。 */
+  readonly sleep?: (ms: number) => Promise<void>
+  /** 阶段进度回调：面板进度条实时显示当前阶段与百分比。 */
+  readonly onProgress?: (event: PublishCdpProgressEvent) => void
+  /** 取消检测：返回 true 时在下一个安全点中止，且绝不点击发布终态按钮。 */
+  readonly shouldAbort?: () => boolean
+}
+
+export type PublishCdpPhase =
+  | 'prepare' | 'attach' | 'page' | 'open-upload' | 'upload' | 'upload-verify'
+  | 'title' | 'description' | 'tags' | 'publish' | 'verify' | 'cancel' | 'error'
+
+export interface PublishCdpProgressEvent {
+  readonly key: PublishCdpPhase
+  readonly status: 'running' | 'ok' | 'skipped' | 'blocked'
+  readonly percent: number
+  readonly detail?: string
+}
+
+/** 各阶段起始/完成百分比：上传等待与回填是最耗时的两段，给足可见区间。 */
+const PHASE_PERCENT: Readonly<Record<PublishCdpPhase, readonly [number, number]>> = {
+  prepare: [0, 6],
+  attach: [6, 12],
+  page: [12, 18],
+  'open-upload': [18, 22],
+  upload: [22, 30],
+  'upload-verify': [30, 46],
+  title: [46, 62],
+  description: [62, 76],
+  tags: [76, 82],
+  publish: [82, 90],
+  verify: [90, 100],
+  cancel: [90, 100],
+  error: [90, 100],
+}
+
+export type PublishCdpStatus = 'published' | 'awaiting-user' | 'failed'
+
+export interface OneClickPublishInput {
+  readonly platform: string
+  readonly videoPath: string
+  readonly copy: {
+    readonly title: string
+    readonly description: string
+    readonly tags: readonly string[]
+  }
+  /** 面板 `auto-publish` 授权 + 授权时间 + 未发过，三者同时满足才允许点终态。 */
+  readonly allowPublish: boolean
+  readonly authorizedAt?: string
+  readonly coverAtMs?: number
+  readonly plannedAt?: string
+}
+
+export interface OneClickStep {
+  readonly key: string
+  readonly status: 'ok' | 'skipped' | 'blocked'
+  readonly detail?: string
+}
+
+export interface OneClickPublishResult {
+  readonly status: PublishCdpStatus
+  readonly platform: string
+  readonly pageUrl?: string
+  readonly postUrl?: string
+  readonly fields?: Readonly<Record<string, string>>
+  readonly steps: readonly OneClickStep[]
+  readonly stopReason?: string
+  readonly fallbackText?: string
+}
+
+export interface PublishCdpTarget {
+  readonly id: string
+  readonly type: string
+  readonly title?: string
+  readonly url: string
+  readonly webSocketDebuggerUrl?: string
+}
+
+export class PublishCdpError extends Error {
+  readonly code: 'UNREACHABLE' | 'NO_PAGE' | 'TIMEOUT' | 'SELECTOR' | 'STOP_SIGNAL' | 'ABORTED'
+  constructor(code: PublishCdpError['code'], message: string) {
+    super(message)
+    this.name = 'PublishCdpError'
+    this.code = code
+  }
+}
+
+interface PlatformRecipe {
+  readonly id: string
+  readonly origin: string
+  readonly studioUrl: string
+  readonly assistPolicy: 'prefill-only' | 'confirm-to-publish'
+  readonly fallbackText: string
+  /** 上传前需先点击的按钮（YouTube 需先开模态框）。 */
+  readonly openUploadText?: string
+  /** 上传完成判据（页面可见文本正则，命中任一）。 */
+  readonly uploadedText?: readonly string[]
+  /** 上传后是否要求页面出现 video 元素或时长文本。 */
+  readonly expectPreview?: boolean
+  /** 上传完成判据：页面有常驻 video/预览元素时，以该表单字段出现作为真正就绪信号。 */
+  readonly uploadDoneSelector?: string
+  readonly fileSelector: string
+  readonly titleSelector?: string
+  readonly descriptionSelector?: string
+  /** 标签输入方式：逐条回车（B 站 / 视频号话题）。 */
+  readonly tagsSelector?: string
+  readonly titleMax?: number
+  readonly descriptionMax?: number
+  readonly publishText?: string
+  /** 标题清洗（视频号短标题对逗号报特殊字符校验）。 */
+  readonly cleanTitle?: (title: string) => string
+}
+
+/** 视频号短标题：上传完成前后 Wujie 会重挂载表单，兼容 placeholder / data-placeholder 两种写法。 */
+const CHANNELS_TITLE_SELECTOR = 'input[placeholder*="短标题"], input[placeholder*="填写标题"], input[data-placeholder*="短标题"], input[data-placeholder*="填写标题"]'
+
+export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
+  douyin: {
+    id: 'douyin',
+    origin: 'creator.douyin.com',
+    studioUrl: 'https://creator.douyin.com/creator-micro/content/upload',
+    assistPolicy: 'confirm-to-publish',
+    fallbackText: '抖音创作页字段或风控拦截，已停在发布前；请按就绪包「文案.txt」手动粘贴并发布。',
+    uploadedText: ['上传成功', '视频素材已按原始分辨率上传'],
+    expectPreview: true,
+    fileSelector: 'input[type=file]',
+    titleSelector: 'input.semi-input[placeholder*="填写作品标题"]',
+    descriptionSelector: 'textarea[placeholder*="作品简介"], div[data-placeholder*="作品简介"]',
+    titleMax: 30,
+    publishText: '发布',
+  },
+  channels: {
+    id: 'channels',
+    origin: 'channels.weixin.qq.com',
+    studioUrl: 'https://channels.weixin.qq.com/platform/post/create',
+    assistPolicy: 'confirm-to-publish',
+    fallbackText: '视频号助手未通过预填校验，请打开创作页并按就绪包手动上传。',
+    // 实测页面常驻 4 个 shadow <video> 占位，不能只以 video 元素判定上传完成；
+    // 短标题字段挂载才代表上传进入可编辑态（30s 高清片可能需 20-60s）。
+    uploadDoneSelector: CHANNELS_TITLE_SELECTOR,
+    expectPreview: true,
+    fileSelector: 'input[type=file]',
+    titleSelector: CHANNELS_TITLE_SELECTOR,
+    // 2026-12-29 实测：视频号描述是 `<div contenteditable="" data-placeholder="添加描述" class="input-editor">`，
+    // `contenteditable="true"` 匹配不到空属性；必须按 data-placeholder 或 contenteditable 属性匹配。
+    descriptionSelector: 'div[contenteditable][data-placeholder*="描述"], textarea[placeholder*="描述"], div[contenteditable][data-placeholder*="添加描述"]',
+    titleMax: 20,
+    cleanTitle: title => title.replace(/[,，]/g, ' ').trim(),
+    publishText: '发表',
+  },
+  bilibili: {
+    id: 'bilibili',
+    origin: 'member.bilibili.com',
+    studioUrl: 'https://member.bilibili.com/platform/upload/video/frame',
+    assistPolicy: 'confirm-to-publish',
+    fallbackText: 'B 站投稿页风控或短信验证拦截，已停在发布前；请按就绪包手动填写并投稿。',
+    uploadedText: ['上传完成'],
+    // 实测页面含多个 input[type=file]（视频、封面等），限定视频 accept 避免误选封面上传
+    fileSelector: 'input[type=file][accept*=".mp4"], input[type=file][accept*="video"]',
+    titleSelector: 'input[placeholder*="标题"]',
+    // 2026-12-29 实测：简介是 Quill 富文本 `<div class="ql-editor" contenteditable="true" data-placeholder="填写更全面的相关信息...">`，没有 textarea
+    descriptionSelector: '.ql-editor[contenteditable="true"], div[contenteditable="true"][data-placeholder*="填写更全面"]',
+    tagsSelector: 'input[placeholder*="标签"]',
+    titleMax: 80,
+    descriptionMax: 2000,
+    publishText: '立即投稿',
+  },
+  xiaohongshu: {
+    id: 'xiaohongshu',
+    origin: 'creator.xiaohongshu.com',
+    studioUrl: 'https://creator.xiaohongshu.com/publish/publish',
+    assistPolicy: 'prefill-only',
+    fallbackText: '小红书仅支持预填到发布前，请核对后由你本人点击发布。',
+    expectPreview: true,
+    fileSelector: 'input.upload-input[type=file]',
+    titleSelector: 'input[placeholder*="标题"]',
+    descriptionSelector: '.ProseMirror, div[contenteditable="true"]',
+    titleMax: 20,
+  },
+  youtube: {
+    id: 'youtube',
+    origin: 'studio.youtube.com',
+    studioUrl: 'https://studio.youtube.com/',
+    assistPolicy: 'confirm-to-publish',
+    fallbackText: 'YouTube Studio 未通过预填校验，请按就绪包手动上传。',
+    openUploadText: '上传视频',
+    // 2026-12-29 实测：列表页常驻 `input#file-loader[accept="image/jpeg,image/png"]` 是缩略图上传；
+    // 点击「上传视频」后初始上传步骤才是 `input[type=file][name="Filedata"]`（无 accept 属性）。
+    fileSelector: 'input[type=file][name="Filedata"], input[type=file][accept*="video"], input[type=file][accept*=".mp4"]',
+    titleSelector: '#title-textarea #textbox',
+    descriptionSelector: '#description-textarea #textbox',
+    titleMax: 100,
+    descriptionMax: 5000,
+    publishText: '发布',
+  },
+}
+
+/** 页面内共享的查找 / 输入辅助脚本：支持穿透 open shadowRoot（微信视频号 Wujie）。 */
+export const PAGE_HELPERS = `
+const collectMatches = (selector, root, out) => {
+  if (!root) return out;
+  try { out.push(...root.querySelectorAll(selector)); } catch (_) {}
+  for (const node of root.querySelectorAll('*')) {
+    if (node.shadowRoot) collectMatches(selector, node.shadowRoot, out);
+  }
+  return out;
+};
+// 优先返回可见且仍挂在文档上的匹配项，避免 shadowRoot 重挂载时命中隐藏/游离的旧节点。
+const findEl = (selector, root = document) => {
+  const list = collectMatches(selector, root, []);
+  return list.find((el) => el.isConnected && Boolean(el.offsetParent || el.getClientRects().length))
+    ?? list.find((el) => el.isConnected)
+    ?? list[0]
+    ?? null;
+};
+// 视频号 Wujie 等微前端把整个子应用挂在 shadowRoot 内，按钮与提示文本都必须穿透读取。
+// 同一文案常被多层容器包裹（视频号「发表」外层 popover wrp / span / button / loading__word
+// 的 innerText 都等于「发表」），按文档顺序精确匹配会命中最外层容器，点击它不会触发
+// button 上的 Vue click handler —— 必须先选真正的 button/[role=button]，回退时取最内层叶节点。
+const findButton = (text) => {
+  const labelOf = (el) => (el.innerText || el.textContent || '').trim();
+  const short = collectMatches('button, [role=button], span, div, a', document, [])
+    .filter((el) => !el.shadowRoot && Boolean(el.offsetParent || el.getClientRects().length))
+    .filter((el) => {
+      const label = labelOf(el);
+      return label.length > 0 && label.length <= 24;
+    });
+  const pick = (list) => list.find((el) => labelOf(el) === text)
+    ?? list.find((el) => labelOf(el).includes(text))
+    ?? null;
+  const interactive = short.filter((el) => el.tagName === 'BUTTON' || el.getAttribute('role') === 'button');
+  const hitButton = pick(interactive);
+  if (hitButton) return hitButton;
+  // 非按钮实现（如 B 站 span.submit-add）：排除包裹按钮的容器，倒序取最内层元素，
+  // 避免命中「视频管理/发表动态」这类含关键词的外层容器或只点中 wrapper。
+  const leaf = short.filter((el) => el.querySelector?.('button, [role=button]') === null
+    && (el.shadowRoot === null || el.shadowRoot.querySelector('button, [role=button]') === null));
+  return pick([...leaf].reverse());
+};
+const visibleText = () => {
+  const parts = [];
+  const walk = (root) => {
+    if (!root) return;
+    const body = root.body ?? root.querySelector?.('body');
+    if (body) parts.push(body.innerText || '');
+    else parts.push([...root.children].map((el) => el.innerText || '').join('\\n'));
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return parts.join('\\n');
+};
+const stopSignal = () => {
+  const text = visibleText();
+  const head = text.slice(0, 6000);
+  if (/登录二维码|扫码登录|请登录|微信扫码/.test(head)) return '页面要求登录，请在专用 Edge 窗口登录后再试';
+  if (/短信验证|验证码|滑块|安全验证|请完成短信验证|v_voucher|code:\\s*601|code:\\s*244001|上传视频过快|实名校验|风控/.test(head)) {
+    return '触发平台验证或风控（短信/滑块/upload 限流），请本人在专用 Edge 窗口完成后再试';
+  }
+  return '';
+};
+`
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** 极简 CDP WebSocket 会话：按消息 id 关联请求与响应。 */
+export class CdpSession {
+  private readonly ws: CdpWebSocketLike
+  private nextId = 1
+  private readonly pending = new Map<number, { resolve: (value: Record<string, unknown>) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>()
+  private readonly timeoutMs: number
+
+  private constructor(ws: CdpWebSocketLike, timeoutMs: number) {
+    this.ws = ws
+    this.timeoutMs = timeoutMs
+  }
+
+  static async connect(wsUrl: string, options: { webSocket?: new (url: string) => CdpWebSocketLike, timeoutMs?: number } = {}): Promise<CdpSession> {
+    const Ctor = options.webSocket ?? (globalThis.WebSocket as unknown as new (url: string) => CdpWebSocketLike)
+    if (typeof Ctor !== 'function') throw new PublishCdpError('UNREACHABLE', '当前 Node 不支持 WebSocket，无法直连 CDP')
+    const timeoutMs = options.timeoutMs ?? 10_000
+    const ws = new Ctor(wsUrl)
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { reject(new PublishCdpError('UNREACHABLE', '连接 CDP 超时')) }, timeoutMs)
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve() })
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(new PublishCdpError('UNREACHABLE', '连接 CDP 失败')) })
+    })
+    const session = new CdpSession(ws, timeoutMs)
+    ws.addEventListener('message', event => {
+      let message: { id?: number, result?: Record<string, unknown>, error?: { message?: string } }
+      try {
+        message = typeof event.data === 'string' ? JSON.parse(event.data) : JSON.parse(String(event.data))
+      } catch { return }
+      if (message.id === undefined) return
+      const entry = session.pending.get(message.id)
+      if (entry === undefined) return
+      session.pending.delete(message.id)
+      clearTimeout(entry.timer)
+      if (message.error !== undefined) entry.reject(new Error(message.error.message ?? 'CDP 调用失败'))
+      else entry.resolve(message.result ?? {})
+    })
+    return session
+  }
+
+  async send(method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const id = this.nextId++
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new PublishCdpError('TIMEOUT', `CDP ${method} 超时`))
+      }, this.timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+      try { this.ws.send(JSON.stringify({ id, method, params })) } catch (error) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  async evaluate<T>(expression: string): Promise<T> {
+    const response = await this.send('Runtime.evaluate', {
+      expression: `(() => { ${PAGE_HELPERS}; ${expression} })()`,
+      returnByValue: true,
+      awaitPromise: true,
+    })
+    // CDP 的 exceptionDetails 与 result 同级（不是 result.exceptionDetails）；
+    // 读错层级会把 SyntaxError / Illegal invocation 静默吞成 undefined。
+    const exception = (response.exceptionDetails
+      ?? (response.result as Record<string, unknown> | undefined)?.exceptionDetails) as
+      { text?: string, exception?: { description?: string } } | undefined
+    if (exception !== undefined) {
+      throw new Error(`页面脚本异常：${exception.exception?.description ?? exception.text ?? 'unknown'}`)
+    }
+    const result = response.result as { value?: T } | undefined
+    return result?.value as T
+  }
+
+  close(): void { this.ws.close() }
+}
+
+/** 探测 CDP 端点是否可达，并列出可 attach 的页面。 */
+export async function listPublishCdpTargets(options: PublishCdpOptions = {}): Promise<PublishCdpTarget[]> {
+  const endpoint = (options.endpoint ?? DEFAULT_PUBLISH_CDP_ENDPOINT).replace(/\/$/, '')
+  const fetchImpl = options.fetchImpl ?? fetch
+  let response: Response
+  try {
+    response = await fetchImpl(`${endpoint}/json/list`)
+  } catch {
+    throw new PublishCdpError('UNREACHABLE', `无法连接发布浏览器（${endpoint}）：请确认专用 Edge 已以 --remote-debugging-port=9223 启动`)
+  }
+  if (!response.ok) throw new PublishCdpError('UNREACHABLE', `CDP 端点返回 HTTP ${response.status}`)
+  const raw: unknown = await response.json()
+  if (!Array.isArray(raw)) return []
+  return raw.filter((entry): entry is PublishCdpTarget =>
+    entry !== null && typeof entry === 'object' && typeof (entry as PublishCdpTarget).url === 'string'
+    && typeof (entry as PublishCdpTarget).id === 'string')
+}
+
+/** 找到平台已打开的创作页，或让 CDP 打开一个新标签页。 */
+async function connectRecipePage(recipe: PlatformRecipe, options: PublishCdpOptions): Promise<{ session: CdpSession, url: string, wsUrl: string }> {
+  const endpoint = (options.endpoint ?? DEFAULT_PUBLISH_CDP_ENDPOINT).replace(/\/$/, '')
+  const fetchImpl = options.fetchImpl ?? fetch
+  const targets = await listPublishCdpTargets(options)
+  let target = targets.find(entry => entry.type === 'page' && entry.url.includes(recipe.origin)
+    && entry.webSocketDebuggerUrl !== undefined)
+  if (target === undefined) {
+    let created: PublishCdpTarget | undefined
+    try {
+      const response = await fetchImpl(`${endpoint}/json/new?${encodeURIComponent(recipe.studioUrl)}`, { method: 'PUT' })
+      if (response.ok) created = await response.json() as PublishCdpTarget
+    } catch { /* 下方统一报错 */ }
+    if (created?.webSocketDebuggerUrl === undefined || created === undefined) {
+      throw new PublishCdpError('NO_PAGE', `专用浏览器没有 ${recipe.origin} 页面，且无法自动打开创作页`)
+    }
+    target = created
+  }
+  const wsUrl = target.webSocketDebuggerUrl!
+  const session = await CdpSession.connect(wsUrl, { webSocket: options.webSocket, timeoutMs: options.timeoutMs })
+  return { session, url: target.url, wsUrl }
+}
+
+async function waitUntil(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  sleep: (ms: number) => Promise<void>,
+  failMessage: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await check()) return
+    await sleep(400)
+  }
+  throw new PublishCdpError('TIMEOUT', failMessage)
+}
+
+/** 命中登录/验证码/风控信号立即抛出，由 runOneClickPublish 归类为 awaiting-user。 */
+async function checkStopOrThrow(session: CdpSession): Promise<void> {
+  const signal = await session.evaluate<string>('return stopSignal()')
+  if (signal !== '') throw new PublishCdpError('STOP_SIGNAL', signal)
+}
+
+/** 上传完成后表单字段可能异步挂载，先轮询等待，避免把「还没渲染出来」误判为「平台改版」。 */
+async function waitForField(
+  session: CdpSession,
+  selector: string,
+  attempts: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<boolean> {
+  for (let i = 0; i < attempts; i += 1) {
+    await checkStopOrThrow(session)
+    if (await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(selector)}));`)) return true
+    await sleep(400)
+  }
+  return false
+}
+
+/**
+ * 轮询「写入 + 读回校验」直到稳定成功：上传过程中 Wujie 表单可能多次重挂载，
+ * 单纯先等字段出现再写一次，会遇到「等到旧节点、写入时已卸载」的竞态。
+ */
+async function fillField(
+  session: CdpSession,
+  selector: string,
+  value: string,
+  attempts: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<string | undefined> {
+  const check = value.slice(0, 12)
+  for (let i = 0; i < attempts; i += 1) {
+    await checkStopOrThrow(session)
+    if (await setValue(session, selector, value)) {
+      const readBack = await readValue(session, selector)
+      if (readBack.includes(check)) return readBack
+    }
+    await sleep(400)
+  }
+  return undefined
+}
+
+/** 字段确实找不到时，附上当前可见表单字段摘要，方便定位平台改版。 */
+async function describeVisibleFields(session: CdpSession): Promise<string> {
+  try {
+    return await session.evaluate<string>(`
+      const out = [];
+      const walk = (root) => {
+        if (!root) return;
+        for (const el of root.querySelectorAll('*')) {
+          const tag = el.tagName.toLowerCase();
+          if (tag === 'input' || tag === 'textarea' || el.hasAttribute('contenteditable')) {
+            const visible = Boolean(el.offsetParent || el.getClientRects().length);
+            const attr = el.hasAttribute('placeholder') ? 'placeholder' : 'data-placeholder';
+            const ph = el.getAttribute(attr) || '';
+            if (visible && ph) out.push(tag + '[' + attr + '="' + ph + '"]');
+          }
+          if (el.shadowRoot) walk(el.shadowRoot);
+        }
+      };
+      walk(document);
+      return out.slice(0, 8).join(', ');
+    `)
+  } catch { return '' }
+}
+
+/**
+ * 执行一键发布。返回结构化结果，绝不抛出用户不可读的底层异常。
+ * 任何风控/登录/验证码信号都立即停在当前步骤并返回 `awaiting-user`。
+ */
+export async function runOneClickPublish(
+  input: OneClickPublishInput,
+  options: PublishCdpOptions = {},
+): Promise<OneClickPublishResult> {
+  const recipe = PLATFORM_CDP_RECIPES[input.platform]
+  const steps: OneClickStep[] = []
+  const fields: Record<string, string> = {}
+  const rawSleep = options.sleep ?? defaultSleep
+  const waitTimeoutMs = options.waitTimeoutMs ?? 60_000
+  const base: OneClickPublishResult = { status: 'failed', platform: input.platform, steps }
+  if (recipe === undefined) return { ...base, stopReason: `不支持的平台：${input.platform}` }
+
+  let currentPercent = 0
+  const emit = (key: PublishCdpPhase, status: PublishCdpProgressEvent['status'], detail?: string): void => {
+    currentPercent = PHASE_PERCENT[key][status === 'running' ? 0 : 1]
+    options.onProgress?.({ key, status, percent: currentPercent, ...detail === undefined ? {} : { detail } })
+  }
+  const emitStep = (key: PublishCdpPhase, status: 'ok' | 'skipped' | 'blocked', detail?: string): void => {
+    steps.push({ key, status, ...detail === undefined ? {} : { detail } })
+    emit(key, status, detail)
+  }
+  const assertNotAborted = (): void => {
+    if (options.shouldAbort?.() === true) {
+      throw new PublishCdpError('ABORTED', '用户已停止一键发布，已停在发布前')
+    }
+  }
+  // 拆成 ≤200ms 的短睡眠，停止请求发出后最多 200ms 即退出等待，不点终态按钮
+  const sleep = async (ms: number): Promise<void> => {
+    assertNotAborted()
+    let left = ms
+    while (left > 0) {
+      const chunk = Math.min(left, 200)
+      await rawSleep(chunk)
+      assertNotAborted()
+      left -= chunk
+    }
+  }
+  emit('prepare', 'running')
+
+  // 授权门禁：面板授权时间 + allowPublish（前端已确保「未发过」与二次确认）。
+  const mayClickPublish = recipe.assistPolicy === 'confirm-to-publish'
+    && input.allowPublish && typeof input.authorizedAt === 'string' && input.authorizedAt.trim() !== ''
+
+  // 复制视频到系统临时目录并使用 ASCII 文件名，规避中文/特殊字符与路径长度问题。
+  let tempDir: string | undefined
+  let uploadPath = input.videoPath
+  try {
+    const source = await stat(input.videoPath)
+    if (!source.isFile()) return { ...base, stopReason: `成片文件不存在或不是文件：${input.videoPath}` }
+    tempDir = await mkdtemp(join(tmpdir(), 'dsh-publish-'))
+    uploadPath = join(tempDir, `video${extname(input.videoPath) || '.mp4'}`)
+    await copyFile(input.videoPath, uploadPath)
+    emitStep('prepare', 'ok', '已准备上传副本')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { ...base, stopReason: `成片文件不存在或无法读取：${input.videoPath}（${message}）` }
+  }
+
+  let session: CdpSession | undefined
+  try {
+    emit('attach', 'running', `连接 ${recipe.origin}`)
+    const connected = await connectRecipePage(recipe, options)
+    session = connected.session
+    let pageUrl = connected.url
+    emitStep('attach', 'ok', `已连接 ${recipe.origin}`)
+
+    // 若尚未在创作页则导航过去：只匹配 origin 会停在「视频管理/作品列表」等页，
+    // 那里没有 input[type=file]，上传步骤会误报「平台改版」。
+    if (!pageUrl.startsWith(recipe.studioUrl)) {
+      await session.send('Page.navigate', { url: recipe.studioUrl })
+      // SPA 导航（如视频号从作品列表切到创作页）不会重新触发 readyState=complete，
+      // 以目标 URL 到达为准；具体控件由后续 waitForField 轮询等待。
+      await waitUntil(
+        async () => {
+          await checkStopOrThrow(session!)
+          const href = await session!.evaluate<string>('return location.href')
+          return href.startsWith(recipe.studioUrl)
+        },
+        waitTimeoutMs, sleep, '创作页加载超时',
+      )
+      pageUrl = recipe.studioUrl
+    }
+    await checkStopOrThrow(session)
+    emitStep('page', 'ok', pageUrl)
+
+    // YouTube：先点「上传视频」打开模态框
+    if (recipe.openUploadText !== undefined) {
+      emit('open-upload', 'running', `点击「${recipe.openUploadText}」`)
+      const clicked = await session.evaluate<boolean>(`const b = findButton(${JSON.stringify(recipe.openUploadText)}); if (!b) return false; b.click(); return true;`)
+      if (!clicked) {
+        emitStep('open-upload', 'blocked', `未找到「${recipe.openUploadText}」按钮`)
+        return { ...base, status: 'awaiting-user', pageUrl, stopReason: `未找到「${recipe.openUploadText}」入口`, fallbackText: recipe.fallbackText }
+      }
+      await sleep(600)
+      // 上传对话框/文件输入异步渲染；若仍停在已上传的「详细信息」页则明确提示而不误传缩略图
+      if (!await waitForField(session, recipe.fileSelector, 15, sleep)) {
+        emitStep('open-upload', 'blocked', `未等到视频上传控件：${recipe.fileSelector}`)
+        return { ...base, status: 'awaiting-user', pageUrl, stopReason: '上传对话框未出现视频文件输入，请先关闭已打开的详情窗口再试', fallbackText: recipe.fallbackText }
+      }
+    }
+
+    // 上传文件：Runtime.evaluate 用 returnByValue=false 取 input 的 objectId，再调 DOM.setFileInputFiles
+    emit('upload', 'running', '提交视频文件')
+    // Wujie/SPA 导航后上传控件随微前端异步挂载，先轮询等到再取 objectId
+    if (!await waitForField(session, recipe.fileSelector, Math.ceil(waitTimeoutMs / 400), sleep)) {
+      emitStep('upload', 'blocked', `未等到上传控件：${recipe.fileSelector}`)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `未等到上传控件（${recipe.fileSelector}），请确认创作页已打开`, fallbackText: recipe.fallbackText }
+    }
+    const raw = await session.send('Runtime.evaluate', {
+      expression: `(() => { ${PAGE_HELPERS}; return findEl(${JSON.stringify(recipe.fileSelector)}); })()`,
+      returnByValue: false,
+    })
+    const fileNode = (raw.result as { objectId?: string } | undefined)?.objectId
+    if (fileNode === undefined) {
+      emitStep('upload', 'blocked', `未找到上传控件：${recipe.fileSelector}`)
+      return { ...base, status: 'awaiting-user', pageUrl, stopReason: `未找到上传控件（${recipe.fileSelector}），平台可能改版`, fallbackText: recipe.fallbackText }
+    }
+    assertNotAborted()
+    await session.send('DOM.setFileInputFiles', { files: [uploadPath], objectId: fileNode })
+    emitStep('upload', 'ok', '已提交文件')
+
+    // 等待上传完成 + 实时监听风控信号
+    emit('upload-verify', 'running', '等待上传完成与表单就绪')
+    await waitUntil(
+      async () => {
+        await checkStopOrThrow(session!)
+        const text = await session!.evaluate<string>('return visibleText()')
+        const byText = (recipe.uploadedText ?? []).some(word => text.includes(word))
+        const byDoneSelector = recipe.uploadDoneSelector === undefined ? false
+          : await session!.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.uploadDoneSelector)}));`)
+        const byPreview = recipe.uploadDoneSelector !== undefined ? byDoneSelector
+          : recipe.expectPreview === true
+            ? await session!.evaluate<boolean>('return Boolean(findEl("video")) || /\\d+:\\d{2}/.test(visibleText())')
+            : false
+        return byText || byPreview
+      },
+      waitTimeoutMs, sleep, '等待上传完成超时',
+    )
+    emitStep('upload-verify', 'ok', recipe.uploadDoneSelector === undefined ? '已确认预览/上传完成' : '已确认表单就绪（上传完成）')
+
+    const title = recipe.cleanTitle !== undefined ? recipe.cleanTitle(input.copy.title) : input.copy.title
+    const description = input.copy.description
+    const titleValue = recipe.titleMax === undefined ? title : title.slice(0, recipe.titleMax)
+    const descValue = recipe.descriptionMax === undefined ? description : description.slice(0, recipe.descriptionMax)
+
+    // 表单随上传进度异步挂载/重挂载，等待窗口 15-90s（默认 60s），每 400ms 重试写入并读回
+    const fieldAttempts = Math.ceil(Math.max(15_000, Math.min(waitTimeoutMs, 90_000)) / 400)
+    if (recipe.titleSelector !== undefined) {
+      emit('title', 'running', '回填标题并读回校验')
+      const readBack = await fillField(session, recipe.titleSelector, titleValue, fieldAttempts, sleep)
+      if (readBack === undefined) {
+        const visible = await describeVisibleFields(session)
+        emitStep('title', 'blocked', `未找到或无法回填标题字段：${recipe.titleSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
+        return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: '标题字段定位或回填失败，请核对创作页/平台是否改版', fallbackText: recipe.fallbackText }
+      }
+      fields.title = readBack
+      emitStep('title', 'ok', readBack)
+    }
+    if (recipe.descriptionSelector !== undefined && descValue !== '') {
+      emit('description', 'running', '回填简介并读回校验')
+      const readBack = await fillField(session, recipe.descriptionSelector, descValue, fieldAttempts, sleep)
+      if (readBack === undefined) {
+        const visible = await describeVisibleFields(session)
+        emitStep('description', 'blocked', `未找到或无法回填简介字段：${recipe.descriptionSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
+        return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: '简介字段定位或回填失败，请核对创作页/平台是否改版', fallbackText: recipe.fallbackText }
+      }
+      fields.description = readBack
+      emitStep('description', 'ok', readBack.slice(0, 80))
+    }
+    if (recipe.tagsSelector !== undefined && input.copy.tags.length > 0) {
+      emit('tags', 'running', '添加话题')
+      for (const tag of input.copy.tags) {
+        assertNotAborted()
+        await setValue(session, recipe.tagsSelector, tag)
+        await session.evaluate(`const el = findEl(${JSON.stringify(recipe.tagsSelector)}); if (el) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return Boolean(el);`)
+      }
+      emitStep('tags', 'ok', input.copy.tags.join(' / '))
+      fields.tags = input.copy.tags.join(',')
+    }
+
+    await checkStopOrThrow(session)
+
+    if (!mayClickPublish || recipe.publishText === undefined) {
+      const reason = recipe.assistPolicy === 'prefill-only'
+        ? '该平台仅允许预填，永不代点发布'
+        : !input.allowPublish || typeof input.authorizedAt !== 'string' || input.authorizedAt.trim() === ''
+          ? '未取得面板代点授权，已停在发布按钮前'
+          : '未配置发布终态按钮，已停在发布前'
+      emitStep('publish', 'skipped', reason)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: reason, fallbackText: recipe.fallbackText }
+    }
+
+    emit('publish', 'running', `点击「${recipe.publishText}」`)
+    assertNotAborted()
+    // 视频号等平台在视频 CDN 上传/处理未结束时给按钮挂 weui-desktop-btn_loading，
+    // 此时点击不会发起 post_create；必须等按钮脱离 loading/disabled 再点。
+    let buttonState = 'missing'
+    for (let i = 0; i < Math.ceil(waitTimeoutMs / 400); i += 1) {
+      await checkStopOrThrow(session)
+      buttonState = await session.evaluate<string>(
+        `const b = findButton(${JSON.stringify(recipe.publishText!)}); if (!b) return 'missing';`
+        + ` if (b.disabled || b.getAttribute('aria-disabled') === 'true') return 'disabled';`
+        + ` if ((b.className || '').includes('loading') || b.querySelector?.('[class*="loading-icon"]')) return 'loading';`
+        + ` return 'ready';`,
+      )
+      if (buttonState === 'ready') break
+      await sleep(400)
+    }
+    if (buttonState !== 'ready') {
+      emitStep('publish', 'blocked', `「${recipe.publishText}」按钮不可用（${buttonState}）`)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `发布终态按钮「${recipe.publishText}」仍为 ${buttonState}，请等待平台处理完成或到创作页核对`, fallbackText: recipe.fallbackText }
+    }
+    const clicked = await session.evaluate<boolean>(
+      `const b = findButton(${JSON.stringify(recipe.publishText!)}); if (!b) return false; b.click(); return true;`,
+    )
+    if (!clicked) {
+      emitStep('publish', 'blocked', `未找到「${recipe.publishText}」按钮`)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `未找到发布终态按钮「${recipe.publishText}」`, fallbackText: recipe.fallbackText }
+    }
+    emitStep('publish', 'ok', `已点击「${recipe.publishText}」`)
+
+    // 等待发布结果或作品链接；命中风控立即停
+    emit('verify', 'running', '核对发布结果与作品链接')
+    try {
+      await waitUntil(
+        async () => {
+          await checkStopOrThrow(session!)
+          const text = await session!.evaluate<string>('return visibleText()')
+          const href = await session!.evaluate<string>('return location.href')
+          // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
+          if (/发布成功|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
+          // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
+          // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
+          if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
+            && !text.includes('你还没有发表过视频')) return true
+          const post = await readPostUrl(session!)
+          return post !== ''
+        },
+        60_000, sleep, '点击发布后未读到成功提示或作品链接，请到创作页核对',
+      )
+    } catch (error) {
+      if (error instanceof PublishCdpError && error.code === 'TIMEOUT') {
+        const diag = await session.evaluate<string>(
+          `return location.href + ' | ' + visibleText().replace(/\\s+/g, ' ').slice(0, 240);`,
+        ).catch(() => '')
+        throw new PublishCdpError('TIMEOUT', `${error.message}${diag === '' ? '' : `（当前页面：${diag}）`}`)
+      }
+      throw error
+    }
+    const postUrl = await readPostUrl(session)
+    const finalUrl = await session.evaluate<string>('return location.href')
+    emitStep('verify', 'ok', postUrl === '' ? '已显示发布成功，作品链接待读回' : `作品链接：${postUrl}`)
+    return {
+      status: 'published', platform: input.platform, pageUrl: finalUrl,
+      ...postUrl === '' ? {} : { postUrl }, fields, steps,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const code = error instanceof PublishCdpError ? error.code : 'SELECTOR'
+    if (code === 'ABORTED') {
+      steps.push({ key: 'cancel', status: 'blocked', detail: message })
+      options.onProgress?.({ key: 'cancel', status: 'blocked', percent: currentPercent, detail: message })
+      return {
+        ...base, status: 'awaiting-user', fields, stopReason: message,
+        fallbackText: recipe.fallbackText,
+      }
+    }
+    emitStep('error', 'blocked', message)
+    const softStop = code === 'STOP_SIGNAL' || code === 'TIMEOUT'
+    return {
+      ...base,
+      status: softStop ? 'awaiting-user' : 'failed',
+      fields,
+      stopReason: message,
+      fallbackText: recipe.fallbackText,
+    }
+  } finally {
+    session?.close()
+    if (tempDir !== undefined) await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** 展开前由调用方在页面作用域声明 `el`；不得重复声明，否则整段脚本会 SyntaxError。 */
+function setValueScript(value: string): string {
+  return `
+    const v = ${JSON.stringify(value)};
+    // Wujie/iframe 子应用的元素属于另一个 document realm，setter 与事件构造器都取自元素自身 realm。
+    const doc = el.ownerDocument || document;
+    const win = doc.defaultView || window;
+    const EventCtor = win.Event || Event;
+    if (el.isContentEditable) {
+      el.focus();
+      // 只选中当前可编辑元素的内容（视频号描述 input-editor 位于 Wujie shadowRoot 内）
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      const selection = win.getSelection?.();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      doc.execCommand?.('insertText', false, v);
+      // execCommand 在部分内嵌微前端里静默失败，读回为空时兜底直接写文本并冒泡 input
+      if (String(el.innerText ?? '').trim() === '' && v !== '') {
+        el.textContent = v;
+        el.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+      }
+    } else {
+      const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      setter?.call(el, v);
+      el.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new EventCtor('change', { bubbles: true, composed: true }));
+    }
+  `
+}
+
+async function setValue(session: CdpSession, selector: string, value: string): Promise<boolean> {
+  return await session.evaluate<boolean>(
+    `const el = findEl(${JSON.stringify(selector)}); if (!el) return false; ${setValueScript(value)} return true;`,
+  )
+}
+
+async function readValue(session: CdpSession, selector: string): Promise<string> {
+  return await session.evaluate<string>(
+    `const el = findEl(${JSON.stringify(selector)}); return el ? String(el.value ?? el.innerText ?? '') : '';`,
+  )
+}
+
+async function readPostUrl(session: CdpSession): Promise<string> {
+  return await session.evaluate<string>(`
+    const href = location.href;
+    if (/\\/video\\/BV|\\/video\\/\\d+|watch\\?v=|youtu\\.be\\//.test(href)) return href;
+    const text = visibleText();
+    const urls = text.match(/https?:\\/\\/[^\\s"'<>]+/g) || [];
+    const hit = urls.find((u) => /(bilibili\\.com\\/video\\/|youtube\\.com\\/watch\\?v=|youtu\\.be\\/|douyin\\.com\\/video\\/|xiaohongshu\\.com\\/explore\\/)/.test(u));
+    return hit || '';
+  `)
+}
