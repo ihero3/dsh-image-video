@@ -1,3 +1,9 @@
+## P2-5.7f 一键发布登录提醒与结果卡可关闭（2026-12-29）
+
+- 用户反馈：① 一键发布按钮需要提醒「发布前请先在浏览器登录所有要发布的平台」；② 发布成功后的逐步结果卡无法关闭、占据大片空间且 sticky 顶住下方内容无法滚动。
+- `src/client/Workbench.tsx` / `locales.ts` / `workbench-style.ts`：一键发布按钮 `title` 与 hero 内常驻小字新增中英登录提醒（`deskOneClickLoginTip`）；结果卡顶部加「关闭」按钮（`deskClose`），点击清空 `oneClickResult` 与 `oneClickProgress` 并恢复 sticky hero；进度/结果卡展开时 hero 取消 sticky（`data-publish-hero-expanded`），步骤列表限高 148px 内部滚动；样式版本 `2026-12-29.5`。
+- `tests/client-publish-desk.test.tsx`：新增登录提醒与结果卡关闭恢复 sticky 用例。验证：`typecheck` 0 错；`client-publish-desk` 21/21、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7；`tsdown` + `check:bundle` 通过（入口 43,954 / 14,130，总产物 2,707,410 / 630,505）。
+
 ## P2-5.7e 一键发布视频号按钮禁用态误判修复（2026-12-29）
 
 - 用户复测报 `publish · ok · 已点击「发表」` 但页面实际未触发发表。9223 真机只读探测确认：真正 `<button>` 带 `weui-desktop-btn_disabled` class 而 `disabled` 属性仍为 `false`，外层 popover `.weui-desktop-popover__desc` 提示「文件上传中，请等待完成后再发表。」；此前按钮状态检测只查 `disabled` 属性与 `loading`，把它误判为 `ready` 并点击无效，随后 `verify` 超时。

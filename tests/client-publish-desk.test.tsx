@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
+import type { OneClickPublishView } from '../src/client/api.ts'
+import { buildPublishPlan, createPublishRecord } from '../src/workbench/publish-desk.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
@@ -608,5 +610,89 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     await waitFor(() => { expect(host.publishRecords).toHaveLength(1) })
     expect(host.publishRecords[0]?.copy.title).toBe('从发布 tab 生成')
     expect(host.calls).toContain('timelines/render')
+  })
+})
+
+describe('一键发布进度条与停止（P2-5.7）', () => {
+  it('运行中显示阶段百分比与停止按钮，点击后调用取消端点', async () => {
+    const readyRecord = {
+      ...createPublishRecord(buildPublishPlan({
+        recordId: 'pub-ready', timeline: { id: 'tl-1', projectId: 'prj-1', name: '霓虹雨夜-成片', frameRate: 30, tracks: [] } as never,
+        draft: { platform: 'douyin', title: '雨夜', description: '描述', tags: '' },
+        spec: { width: 1080, height: 1920, frameRate: 30 },
+        durationMs: 5000, estimatedBytes: 1024,
+      })),
+      projectId: 'prj-1', status: 'succeeded',
+      artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+      browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-29T00:00:00.000Z' },
+    }
+    let finishOneClick: ((result: OneClickPublishView) => void) | undefined
+    const { host, view } = await renderTimeline({
+      publishRecords: [readyRecord],
+      browserAssistStatus: { servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready' },
+      oneClickStatus: {
+        jobId: 'cdp-fake', platform: 'douyin', phase: 'upload-verify', status: 'running',
+        percent: 38, steps: [{ key: 'upload', status: 'ok', detail: '已提交文件' }],
+        aborted: false, finished: false,
+      },
+      oneClickPublish: async input => await new Promise<OneClickPublishView>(resolve => {
+        finishOneClick = resolve
+        void input
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    const run = view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement
+    expect(run.disabled).toBe(false)
+    fireEvent.click(run)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-progress="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-one-click-percent="true"]')?.textContent).toBe('38%')
+    expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('38')
+    expect(view.container.querySelector('[data-publish-one-click-progress="true"]')?.textContent)
+      .toContain(en.deskOneClickPhaseUploadVerify)
+    const stop = view.container.querySelector('[data-publish-one-click-stop="true"]') as HTMLButtonElement
+    expect(stop.disabled).toBe(false)
+    expect(stop.textContent).toContain(en.deskOneClickStop)
+    fireEvent.click(stop)
+    await waitFor(() => { expect(host.calls).toContain('publish/one-click-cancel') })
+    finishOneClick?.({
+      status: 'awaiting-user', platform: 'douyin', steps: [{ key: 'cancel', status: 'blocked' }],
+      stopReason: '用户已停止一键发布，已停在发布前',
+    })
+  })
+
+  it('一键发布按钮提醒先登录平台，成功结果卡可关闭并恢复 sticky hero', async () => {
+    const readyRecord = {
+      id: 'rec-1', platform: 'channels', createdAt: '2026-12-29T00:00:00.000Z',
+      timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+      projectId: 'prj-1', status: 'succeeded',
+      artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+      browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-29T00:00:00.000Z' },
+    }
+    const { view } = await renderTimeline({
+      publishRecords: [readyRecord],
+      oneClickPublish: async () => ({
+        status: 'published', platform: 'channels', pageUrl: 'https://channels.weixin.qq.com/platform/post/list',
+        steps: [{ key: 'publish', status: 'ok', detail: '已点击「发表」' }, { key: 'verify', status: 'ok' }],
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'channels' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    const run = view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement
+    expect(run.disabled).toBe(false)
+    expect(view.container.querySelector('[data-publish-login-tip="true"]')?.textContent).toContain(en.deskOneClickLoginTip)
+    expect(run.getAttribute('title')).toContain(en.deskOneClickLoginTip)
+    fireEvent.click(run)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBe('true')
+    fireEvent.click(view.container.querySelector('[data-publish-one-click-dismiss="true"]') as HTMLButtonElement)
+    expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
   })
 })

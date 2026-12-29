@@ -722,6 +722,40 @@ export interface BrowserAssistStatusView {
   readonly recommendation: 'ready' | 'no-provider' | 'no-service'
 }
 
+/** `publish/cdp-status` 的结果：专用浏览器 CDP 直连状态与已打开页面。 */
+export interface PublishCdpStatusView {
+  readonly reachable: boolean
+  readonly endpoint: string
+  readonly targets: readonly { readonly id: string, readonly title: string, readonly url: string }[]
+  readonly reason?: string
+}
+
+/** `publish/one-click-status` 的结果：实时阶段进度与可取消状态。 */
+export interface OneClickProgressView {
+  readonly jobId: string
+  readonly platform: string
+  readonly phase: string
+  readonly status: 'running' | 'ok' | 'skipped' | 'blocked'
+  readonly percent: number
+  readonly steps: readonly { readonly key: string, readonly status: 'ok' | 'skipped' | 'blocked', readonly detail?: string }[]
+  readonly detail?: string
+  readonly aborted: boolean
+  readonly finished: boolean
+}
+
+/** `publish/one-click` 的结果：直连 CDP 执行后的结构化状态。 */
+export interface OneClickPublishView {
+  readonly status: 'published' | 'awaiting-user' | 'failed'
+  readonly jobId?: string
+  readonly platform: string
+  readonly pageUrl?: string
+  readonly postUrl?: string
+  readonly fields?: Readonly<Record<string, string>>
+  readonly steps: readonly { readonly key: string, readonly status: 'ok' | 'skipped' | 'blocked', readonly detail?: string }[]
+  readonly stopReason?: string
+  readonly fallbackText?: string
+}
+
 /** `timelines/cover-candidates` 的结果：候选封面帧。 */
 export interface CoverCandidateView {
   readonly atMs: number
@@ -1898,6 +1932,25 @@ export interface WorkbenchApi {
   openPublishStudio: (platform: string) => Promise<OpenStudioView>
   /** 只读探测宿主 browser-use 服务与 provider（不代表当前会话已 attach）。 */
   browserAssistStatus: () => Promise<BrowserAssistStatusView>
+  /** 只读探测专用浏览器 CDP 端点与页面列表（方案 C 一键发布）。 */
+  publishCdpStatus: (endpoint?: string) => Promise<PublishCdpStatusView>
+  /** 一键发布：插件直连 CDP 完成上传/回填/代点并返回结构化结果。 */
+  oneClickPublish: (input: {
+    readonly jobId?: string
+    readonly recordId?: string
+    readonly platform: string
+    readonly videoPath: string
+    readonly copy: PublishCopy
+    readonly allowPublish: boolean
+    readonly authorizedAt?: string
+    readonly coverAtMs?: number
+    readonly plannedAt?: string
+    readonly endpoint?: string
+  }) => Promise<OneClickPublishView>
+  /** 查询一键发布实时阶段进度（面板进度条轮询）。 */
+  oneClickStatus: (jobId?: string) => Promise<OneClickProgressView | undefined>
+  /** 请求在下一个安全点停止一键发布（绝不点终态发布按钮）。 */
+  oneClickCancel: (jobId?: string) => Promise<{ stopped: boolean }>
   /** 抽取候选封面帧（缺省 0.5s / 25% / 50% / 75%）。 */
   coverCandidates: (timelineId: string, atMs?: readonly number[]) => Promise<CoverCandidatesView>
   /** 诊断快照：版本、数据规模、渲染队列、输出占用、近错。 */
@@ -2409,6 +2462,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     buildPublishPackage: async input => await call<PublishPackageView>('publish/package', input),
     openPublishStudio: async platform => await call<OpenStudioView>('publish/open-studio', { platform }),
     browserAssistStatus: async () => await call<BrowserAssistStatusView>('publish/browser-assist-status', {}),
+    publishCdpStatus: async endpoint => await call<PublishCdpStatusView>('publish/cdp-status',
+      endpoint === undefined ? {} : { endpoint }),
+    oneClickPublish: async input => await call<OneClickPublishView>('publish/one-click', input),
+    oneClickStatus: async jobId => (await call<{ progress?: OneClickProgressView }>('publish/one-click-status',
+      jobId === undefined ? {} : { jobId })).progress,
+    oneClickCancel: async jobId => await call<{ stopped: boolean }>('publish/one-click-cancel',
+      jobId === undefined ? {} : { jobId }),
     coverCandidates: async (timelineId, atMs) => await call<CoverCandidatesView>('timelines/cover-candidates', {
       timelineId,
       ...atMs === undefined ? {} : { atMs },

@@ -100,7 +100,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, OneClickPublishView, PromptSkillOption, PublishCdpStatusView, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, OneClickProgressView, OneClickPublishView, PromptSkillOption, PublishCdpStatusView, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, promptSkillLabel, subtitlePositionLabel, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -1450,7 +1450,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** `P2-5.7` 方案 C：直连 CDP 一键发布状态与最近一次执行结果。 */
   const [publishCdpStatus, setPublishCdpStatus] = useState<PublishCdpStatusView | undefined>(undefined)
   const [oneClickRunning, setOneClickRunning] = useState(false)
+  const [oneClickProgress, setOneClickProgress] = useState<OneClickProgressView | undefined>(undefined)
   const [oneClickResult, setOneClickResult] = useState<OneClickPublishView | undefined>(undefined)
+  const oneClickJobRef = useRef<string | undefined>(undefined)
   /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
   const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
   /** `P2-5.3`：发布前确认单输入与台账作品/数据表单（按记录 id 分表）。 */
@@ -4247,6 +4249,37 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
   useEffect(() => { loadPublishCdpStatus() }, [])
 
+  /** `P2-5.7` 进度条：一键发布是阻塞 RPC，期间按 jobId 轮询宿主实时阶段与百分比。 */
+  useEffect(() => {
+    if (!oneClickRunning) return
+    let cancelled = false
+    const jobId = oneClickJobRef.current
+    const poll = (): void => {
+      void apiRef.current.oneClickStatus(jobId)
+        .then(progress => { if (!cancelled && progress !== undefined) setOneClickProgress(progress) })
+        .catch(() => {})
+    }
+    poll()
+    const timer = window.setInterval(poll, 400)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [oneClickRunning])
+
+  /** `P2-5.7` 停止一键发布：宿主在下一个安全点中止，停止后绝不点终态按钮。 */
+  const cancelOneClickPublish = (): void => {
+    void apiRef.current.oneClickCancel(oneClickJobRef.current)
+      .then(() => setNotice({ text: t('deskOneClickStopping'), tone: 'info' }))
+      .catch(error => setNotice({
+        text: `${t('deskOneClickFail')}：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      }))
+  }
+
+  const oneClickStageLabel = (phase: string): string => {
+    const key = `deskOneClickPhase${phase.split('-').map(part => part[0]?.toUpperCase() + part.slice(1)).join('')}`
+    const localized = t(key as WorkbenchLocaleKey)
+    return localized === key ? phase : localized
+  }
+
   /** `P2-5.7` 一键发布：直连专用 Edge CDP，走已验证配方完成上传、回填与授权代点。 */
   const runOneClickPublish = async (): Promise<void> => {
     const platform = publishSpec.platform
@@ -4270,10 +4303,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         title: publishSpec.title, description: publishSpec.description,
         tags: publishSpec.tags === '' ? [] : publishSpec.tags.split(/[,，\s]+/u),
       }
+    const jobId = `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    oneClickJobRef.current = jobId
+    setOneClickProgress({
+      jobId, platform, phase: 'prepare', status: 'running', percent: 0,
+      steps: [], aborted: false, finished: false,
+    })
     setOneClickRunning(true)
     setOneClickResult(undefined)
     try {
       const result = await apiRef.current.oneClickPublish({
+        jobId,
         ...ready === undefined ? {} : { recordId: ready.id },
         platform, videoPath, copy, allowPublish,
         ...allowPublish ? { authorizedAt: ready?.browserAssist?.authorizedAt ?? new Date().toISOString() } : {},
@@ -4283,7 +4323,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setOneClickResult(result)
       setNotice({
         text: result.status === 'published' ? t('deskOneClickDone')
-          : result.status === 'awaiting-user' ? t('deskOneClickAwait') : t('deskOneClickFail'),
+          : result.stopReason?.includes('用户已停止') ? t('deskOneClickStopped')
+            : result.status === 'awaiting-user' ? t('deskOneClickAwait') : t('deskOneClickFail'),
         tone: result.status === 'failed' ? 'error' : 'info',
       })
       void apiRef.current.listPublishRecords(activeProject?.id === undefined ? {} : { projectId: activeProject.id })
@@ -4293,6 +4334,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setNotice({ text: `${t('deskOneClickFail')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
     } finally {
       setOneClickRunning(false)
+      void apiRef.current.oneClickStatus(jobId)
+        .then(progress => { if (progress !== undefined) setOneClickProgress(progress) })
+        .catch(() => {})
     }
   }
 
@@ -6051,10 +6095,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         : t('deskHeroReady')
     const heroRunLabel = (publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
       ? t('deskRunRemote') : t('deskRun')
+    // 结果/进度卡展开时取消 sticky，否则高卡片会顶住下方内容，无法滚动到上面
+    const heroExpanded = oneClickRunning || oneClickProgress?.finished === false || oneClickResult !== undefined
     return (
     <div className="iv-desk" data-publish-desk="true">
       {/* ① 置顶主操作卡：把发布状态、主按钮与常用捷径放在首屏，不必滚完整张表单 */}
-      <div className="iv-desk-hero" data-publish-section="hero">
+      <div className="iv-desk-hero" data-publish-section="hero"
+        data-publish-hero-expanded={heroExpanded ? 'true' : undefined}>
         <div className="iv-desk-hero-head">
           <div className="iv-desk-hero-title">
             <h4>{publishPlatform === undefined ? t('panePublish') : `${t('panePublish')} · ${publishPlatform.name}`}</h4>
@@ -6103,18 +6150,29 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               return (
                 <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-one-click="true"
                   disabled={oneClickRunning || renderRunning || publishPending !== undefined || !hasVideo}
-                  title={publishCdpStatus?.reachable === false ? t('deskOneClickCdpOff') : undefined}
+                  title={publishCdpStatus?.reachable === false
+                    ? `${t('deskOneClickCdpOff')} · ${t('deskOneClickLoginTip')}`
+                    : t('deskOneClickLoginTip')}
                   onClick={() => void runOneClickPublish()}>
                   <Icon name="check" size={12} />{oneClickRunning ? t('deskOneClickRunning') : t('deskOneClick')}
                 </button>
               )
             })()}
+            {oneClickRunning ? (
+              <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-one-click-stop="true"
+                onClick={cancelOneClickPublish}>
+                <Icon name="x" size={11} />{t('deskOneClickStop')}
+              </button>
+            ) : null}
             {publishPending === undefined ? null : (
               <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
                 onClick={cancelPublishRun}>{t('deskCancel')}</button>
             )}
           </div>
         </div>
+        <p className="iv-hint iv-desk-hero-login-tip" data-publish-login-tip="true">
+          {t('deskOneClickLoginTip')}
+        </p>
         {publishDedupeHit === undefined ? null : (
           <p className="iv-hint iv-desk-hero-dedupe" data-publish-dedupe="true">
             {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
@@ -6129,11 +6187,45 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               onClick={loadPublishCdpStatus}>{t('deskAssistRecheck')}</button>
           </p>
         ) : null}
+        {oneClickRunning || oneClickProgress?.finished === false ? (
+          <div className="iv-desk-fields" data-publish-one-click-progress="true">
+            <div className="iv-genprog">
+              <span className="iv-chip iv-chip--run">
+                <i className="iv-dot" aria-hidden="true" />
+                {t('deskOneClickStage').replace('{stage}', oneClickStageLabel(oneClickProgress?.phase ?? 'prepare'))}
+              </span>
+              <span className="iv-progress iv-progress--live" role="progressbar"
+                aria-label={t('deskOneClickProgressLabel')}
+                aria-valuenow={oneClickProgress?.percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                <i style={{ width: `${oneClickProgress?.percent ?? 0}%` }} />
+              </span>
+              <span className="iv-hint" data-publish-one-click-percent="true">{oneClickProgress?.percent ?? 0}%</span>
+            </div>
+            {oneClickProgress?.detail === undefined || oneClickProgress.status === 'ok' ? null : (
+              <p className="iv-hint" data-publish-one-click-detail="true">{oneClickProgress.detail}</p>
+            )}
+            {oneClickProgress === undefined || oneClickProgress.steps.length === 0 ? null : (
+              <ul className="iv-desk-fields" data-publish-one-click-steps="true">
+                {oneClickProgress.steps.map((step, index) => (
+                  <li key={`${step.key}-${index}`} data-publish-one-click-step={step.key}>
+                    {oneClickStageLabel(step.key)} · {step.status}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
         {oneClickResult === undefined ? null : (
           <div className="iv-desk-fields" data-publish-one-click-result={oneClickResult.status}>
-            <p className="iv-hint" data-publish-one-click-reason="true">
-              {oneClickResult.stopReason ?? (oneClickResult.status === 'published' ? t('deskOneClickDone') : '')}
-            </p>
+            <div className="iv-desk-one-click-head">
+              <p className="iv-hint" data-publish-one-click-reason="true">
+                {oneClickResult.stopReason ?? (oneClickResult.status === 'published' ? t('deskOneClickDone') : '')}
+              </p>
+              <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-one-click-dismiss="true"
+                onClick={() => { setOneClickResult(undefined); setOneClickProgress(undefined) }}>
+                <Icon name="x" size={11} />{t('deskClose')}
+              </button>
+            </div>
             {oneClickResult.postUrl === undefined ? null : (
               <p className="iv-hint" data-publish-one-click-url="true">
                 {t('deskOneClickPostUrl')}：{oneClickResult.postUrl}
@@ -6142,7 +6234,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published' ? null : (
               <p className="iv-hint">{oneClickResult.fallbackText}</p>
             )}
-            <ul className="iv-desk-fields">
+            <ul className="iv-desk-fields iv-desk-one-click-steps">
               {oneClickResult.steps.map(step => (
                 <li key={step.key} data-publish-one-click-step={step.key}>
                   {step.key} · {step.status}{step.detail === undefined ? '' : ` · ${step.detail}`}

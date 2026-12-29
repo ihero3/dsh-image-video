@@ -83,7 +83,10 @@
 // 6 个客户端 API 转发（publish/records|record-save|record-remove、publish/package、
 // publish/open-studio、timelines/cover-candidates），入口实测 43,368 / 13,991；
 // 无新增依赖，按既有「实测 + 约 1% 余量」口径抬。
-export const BUNDLE_BASELINE = Object.freeze({ raw: 36_600, gzip: 11_800 })
+// **2026-12-29 抬入口 raw 基线（36_600 → 36_650）**：P2-5.7b 新增
+// `publish/one-click-status` / `publish/one-click-cancel` 两条 API 转发，入口实测
+// 43,954 / 14,130（gzip 仍在原预算内），无新增依赖，按同一口径微抬。
+export const BUNDLE_BASELINE = Object.freeze({ raw: 36_650, gzip: 11_800 })
 // 2026-11-05 抬总产物基线（raw 905_920 → 915_000，gzip 194_780 → 200_000）：
 // 这一轮按产品清单砍掉一批界面（三步引导 / 风控预检 / 花费提示 / 产出统计 / 严格模式），
 // 但同时**新增**了「生成分镜可编辑」「生成画布」「就地生成」「视频生视频」「参考图缩略图预览」

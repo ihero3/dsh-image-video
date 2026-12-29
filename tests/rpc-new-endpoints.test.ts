@@ -754,4 +754,27 @@ describe('entities/extract (B-23)', () => {
     expect(markdown).toContain('**谁知道什么**')
     expect(markdown).toContain('**时间线**')
   })
+
+  it('exposes one-click publish progress query and safe cancel endpoints', async () => {
+    const { ok } = await harness()
+    const status = await ok<{ progress?: { jobId: string, percent: number, finished: boolean } }>(
+      'publish/one-click-status', { jobId: 'not-exist' },
+    )
+    expect(status.progress).toBeUndefined()
+    const cancel = await ok<{ stopped: boolean }>('publish/one-click-cancel', { jobId: 'not-exist' })
+    expect(cancel.stopped).toBe(false)
+
+    // 不可达 CDP 端点时快速结束，返回值必须带 jobId 供面板查询进度
+    const result = await ok<{ jobId: string, status: string }>('publish/one-click', {
+      jobId: 'cdp-progress-test', platform: 'douyin', videoPath: 'missing.mp4',
+      copy: { title: 't', description: 'd', tags: [] }, allowPublish: false,
+      endpoint: 'http://127.0.0.1:1',
+    })
+    expect(result.jobId).toBe('cdp-progress-test')
+    const finished = await ok<{ progress?: { jobId: string, percent: number, finished: boolean, status: string } }>(
+      'publish/one-click-status', { jobId: 'cdp-progress-test' },
+    )
+    expect(finished.progress?.jobId).toBe('cdp-progress-test')
+    expect(finished.progress?.finished).toBe(true)
+  })
 })

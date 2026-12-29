@@ -1636,6 +1636,25 @@ export type WorkbenchLocaleKey =
   | 'deskOneClickNeedPackage'
   | 'deskOneClickCdpOff'
   | 'deskOneClickPostUrl'
+  | 'deskOneClickStop'
+  | 'deskOneClickStopping'
+  | 'deskOneClickStopped'
+  | 'deskOneClickProgressLabel'
+  | 'deskOneClickStage'
+  | 'deskOneClickPhasePrepare'
+  | 'deskOneClickPhaseAttach'
+  | 'deskOneClickPhasePage'
+  | 'deskOneClickPhaseOpenUpload'
+  | 'deskOneClickPhaseUpload'
+  | 'deskOneClickPhaseUploadVerify'
+  | 'deskOneClickPhaseTitle'
+  | 'deskOneClickPhaseDescription'
+  | 'deskOneClickPhaseTags'
+  | 'deskOneClickPhasePublish'
+  | 'deskOneClickPhaseVerify'
+  | 'deskOneClickPhaseCancel'
+  | 'deskOneClickLoginTip'
+  | 'deskClose'
   | 'deskTabHint'
   | 'deskBatchTargets'
   | 'deskBatchEditTarget'
@@ -3593,6 +3612,25 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOneClickNeedPackage: 'Generate the ready package first, then click one-click publish',
   deskOneClickCdpOff: 'Dedicated browser CDP is offline — start Edge with --remote-debugging-port=9223 and log in',
   deskOneClickPostUrl: 'Post URL',
+  deskOneClickStop: 'Stop publishing',
+  deskOneClickStopping: 'Stopping at the next safe point — will never click publish after stopping',
+  deskOneClickStopped: 'One-click publish stopped before publishing',
+  deskOneClickProgressLabel: 'One-click publish progress',
+  deskOneClickStage: 'Stage: {stage}',
+  deskOneClickPhasePrepare: 'Preparing upload copy',
+  deskOneClickPhaseAttach: 'Connecting dedicated browser',
+  deskOneClickPhasePage: 'Opening studio page',
+  deskOneClickPhaseOpenUpload: 'Opening upload dialog',
+  deskOneClickPhaseUpload: 'Uploading video',
+  deskOneClickPhaseUploadVerify: 'Waiting for upload to finish',
+  deskOneClickPhaseTitle: 'Filling title',
+  deskOneClickPhaseDescription: 'Filling description',
+  deskOneClickPhaseTags: 'Adding tags',
+  deskOneClickPhasePublish: 'Clicking publish',
+  deskOneClickPhaseVerify: 'Verifying publish result',
+  deskOneClickPhaseCancel: 'Stopping',
+  deskOneClickLoginTip: 'Sign in to all target platforms in the browser before one-click publishing',
+  deskClose: 'Close',
   deskAssistConfirmLabel: 'I understand: the assistant will ask me once more in chat before clicking publish, and I can cancel anytime',
   deskTabHint: 'Shares platform, export preset and draft with Timeline',
   deskBatchTargets: 'Multi-platform targets (master + overrides)',
@@ -5632,6 +5670,25 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOneClickNeedPackage: '请先点击「生成就绪包」，再点一键发布',
   deskOneClickCdpOff: '专用浏览器 CDP 未连接：请以 --remote-debugging-port=9223 启动 Edge 并登录平台',
   deskOneClickPostUrl: '作品链接',
+  deskOneClickStop: '停止发布',
+  deskOneClickStopping: '正在停止：将在下一个安全点中止，停止后绝不会点击发布',
+  deskOneClickStopped: '已停止一键发布，已停在发布前',
+  deskOneClickProgressLabel: '一键发布进度',
+  deskOneClickStage: '当前阶段：{stage}',
+  deskOneClickPhasePrepare: '准备上传副本',
+  deskOneClickPhaseAttach: '连接专用浏览器',
+  deskOneClickPhasePage: '打开创作页',
+  deskOneClickPhaseOpenUpload: '打开上传窗口',
+  deskOneClickPhaseUpload: '上传视频',
+  deskOneClickPhaseUploadVerify: '等待上传完成与表单就绪',
+  deskOneClickPhaseTitle: '回填标题并读回校验',
+  deskOneClickPhaseDescription: '回填简介并读回校验',
+  deskOneClickPhaseTags: '添加话题',
+  deskOneClickPhasePublish: '点击发布',
+  deskOneClickPhaseVerify: '核对发布结果与作品链接',
+  deskOneClickPhaseCancel: '正在停止',
+  deskOneClickLoginTip: '发布前请先在浏览器登录所有要发布的平台',
+  deskClose: '关闭',
   deskAssistConfirmLabel: '我了解：助手填完后会在对话里再问我一次再点发布，发布前可随时取消',
   deskTabHint: '与时间轴精剪共享发布平台、导出预设与草稿',
   deskBatchTargets: '多平台目标（母版 + 逐平台覆盖）',

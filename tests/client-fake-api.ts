@@ -16,7 +16,7 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, BrowserAssistStatusView, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, BrowserAssistStatusView, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OneClickProgressView, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
 import type { PublishRecord } from '../src/workbench/publish-desk.ts'
 import type { CloudProject, CloudProjectMedia } from '../src/workbench/project-cloud.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
@@ -125,6 +125,8 @@ export function fakeApi(options: {
   publishPackageRequests?: Parameters<WorkbenchApi['buildPublishPackage']>[0][]
   openStudioResult?: OpenStudioView
   browserAssistStatus?: BrowserAssistStatusView
+  oneClickPublish?: WorkbenchApi['oneClickPublish']
+  oneClickStatus?: OneClickProgressView
   coverCandidates?: CoverCandidatesView
   /** `P2-5.1b`：登录态与云端项目列表（决定云端/审片出口可用性）。 */
   signedIn?: boolean
@@ -1908,6 +1910,27 @@ export function fakeApi(options: {
     browserAssistStatus: async () => {
       calls.push('publish/browser-assist-status')
       return options.browserAssistStatus ?? { servicePresent: false, recommendation: 'no-service' }
+    },
+    publishCdpStatus: async () => {
+      calls.push('publish/cdp-status')
+      return { reachable: false, endpoint: 'http://127.0.0.1:9223', targets: [] }
+    },
+    oneClickPublish: async input => {
+      calls.push('publish/one-click')
+      return options.oneClickPublish?.(input) ?? {
+        status: 'awaiting-user', platform: input.platform, steps: [], stopReason: 'fake api',
+      }
+    },
+    oneClickStatus: async jobId => {
+      calls.push('publish/one-click-status')
+      return options.oneClickStatus ?? {
+        jobId: jobId ?? 'fake-job', platform: 'douyin', phase: 'prepare', status: 'running',
+        percent: 0, steps: [], aborted: false, finished: false,
+      }
+    },
+    oneClickCancel: async () => {
+      calls.push('publish/one-click-cancel')
+      return { stopped: true }
     },
     coverCandidates: async () => {
       calls.push('timelines/cover-candidates')

@@ -119,6 +119,10 @@ import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
 import { buildPublishPackage, extractCoverCandidates, isInsideOutputs, openStudioUrl, type PublishPackageDeskMeta } from './publish-desk.ts'
+import {
+  DEFAULT_PUBLISH_CDP_ENDPOINT, listPublishCdpTargets, runOneClickPublish,
+  type PublishCdpPhase, type PublishCdpProgressEvent, type OneClickStep,
+} from './publish-cdp.ts'
 import type { PublishAssistMode, PublishCopy } from '../workbench/publish-desk.ts'
 import { readPublishRecords, removePublishRecord, savePublishRecord } from '../workbench/publish-ledger.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
@@ -1172,6 +1176,35 @@ const WORKER_CONCURRENCY = 2
  * 导致同一集被并发跑两次。worker 结束（跑完 / 取消 / 异常）时移除。
  */
 const runningGenerationWorkers = new Map<string, AbortController>()
+
+/** 方案 C 一键发布实时进度：面板按 jobId 轮询阶段百分比，并可请求在安全点中止。 */
+interface OneClickJobState {
+  readonly jobId: string
+  readonly platform: string
+  phase: PublishCdpPhase | string
+  status: 'running' | 'ok' | 'skipped' | 'blocked'
+  percent: number
+  steps: OneClickStep[]
+  detail?: string
+  aborted: boolean
+  finished: boolean
+  updatedAt: number
+}
+const oneClickJobs = new Map<string, OneClickJobState>()
+
+function oneClickJobView(job: OneClickJobState): Record<string, unknown> {
+  return {
+    jobId: job.jobId,
+    platform: job.platform,
+    phase: job.phase,
+    status: job.status,
+    percent: job.percent,
+    steps: job.steps,
+    ...job.detail === undefined ? {} : { detail: job.detail },
+    aborted: job.aborted,
+    finished: job.finished,
+  }
+}
 
 /**
  * 组装生成请求：三级数量缺省用产品默认值。
@@ -5187,6 +5220,126 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         ...providerName === undefined ? {} : { providerName },
         recommendation: providerName === undefined ? 'no-provider' : 'ready',
       }
+    }
+    case 'publish/cdp-status': {
+      // 一键发布（方案 C）：只读探测专用浏览器 CDP 与已打开的平台页面。
+      const endpoint = optionalText(payload, 'endpoint') ?? DEFAULT_PUBLISH_CDP_ENDPOINT
+      try {
+        const targets = await listPublishCdpTargets({ endpoint })
+        return {
+          reachable: true, endpoint,
+          targets: targets.filter(entry => entry.type === 'page')
+            .map(entry => ({ id: entry.id, title: entry.title ?? '', url: entry.url })),
+        }
+      } catch (error) {
+        return {
+          reachable: false, endpoint, targets: [],
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      }
+    }
+    case 'publish/one-click': {
+      const platform = text(payload, 'platform')
+      const videoPath = text(payload, 'videoPath')
+      const copyRaw = field(payload, 'copy')
+      const copy: PublishCopy = copyRaw !== null && typeof copyRaw === 'object' && !Array.isArray(copyRaw)
+        ? {
+          title: typeof (copyRaw as Record<string, unknown>).title === 'string' ? String((copyRaw as Record<string, unknown>).title) : '',
+          description: typeof (copyRaw as Record<string, unknown>).description === 'string' ? String((copyRaw as Record<string, unknown>).description) : '',
+          tags: Array.isArray((copyRaw as Record<string, unknown>).tags)
+            ? ((copyRaw as Record<string, unknown>).tags as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+            : [],
+        }
+        : { title: '', description: '', tags: [] }
+      const allowPublish = field(payload, 'allowPublish') === true
+      const authorizedAt = optionalText(payload, 'authorizedAt')
+      const endpoint = optionalText(payload, 'endpoint')
+      const rawCoverAtMs = field(payload, 'coverAtMs')
+      const jobId = optionalText(payload, 'jobId')
+        ?? `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const job: OneClickJobState = {
+        jobId, platform, phase: 'prepare', status: 'running', percent: 0,
+        steps: [], aborted: false, finished: false, updatedAt: Date.now(),
+      }
+      oneClickJobs.set(jobId, job)
+      const onProgress = (event: PublishCdpProgressEvent): void => {
+        job.phase = event.key
+        job.status = event.status
+        job.percent = event.percent
+        job.steps = [...job.steps]
+        job.detail = event.detail
+        job.updatedAt = Date.now()
+      }
+      let result
+      try {
+        result = await runOneClickPublish(
+          {
+            platform, videoPath, copy, allowPublish,
+            ...authorizedAt === undefined ? {} : { authorizedAt },
+            coverAtMs: typeof rawCoverAtMs === 'number' ? rawCoverAtMs : undefined,
+            plannedAt: optionalText(payload, 'plannedAt'),
+          },
+          {
+            ...endpoint === undefined || endpoint === '' ? {} : { endpoint },
+            onProgress,
+            shouldAbort: () => job.aborted,
+          },
+        )
+      } finally {
+        job.finished = true
+        job.updatedAt = Date.now()
+        // 仅保留最近 20 个任务快照，避免长时间运行积累内存
+        if (oneClickJobs.size > 20) {
+          const oldest = [...oneClickJobs.values()].sort((a, b) => a.updatedAt - b.updatedAt)[0]
+          if (oldest !== undefined && oldest.finished && oldest.jobId !== jobId) oneClickJobs.delete(oldest.jobId)
+        }
+      }
+      const recordId = optionalText(payload, 'recordId')
+      if (result.status === 'published' && recordId !== undefined && recordId !== '') {
+        const ledgerDir = publishLedgerDir(deps)
+        const existing = await readPublishRecords(ledgerDir)
+        const record = existing.find(entry => entry.id === recordId)
+        if (record !== undefined) {
+          const now = new Date().toISOString()
+          const postUrl = result.postUrl
+          const prevPost = record.platformPosts?.[platform]
+          await savePublishRecord(ledgerDir, {
+            ...record,
+            updatedAt: now,
+            artifacts: { ...record.artifacts, ...postUrl === undefined ? {} : { postUrl } },
+            platformPosts: {
+              ...record.platformPosts,
+              [platform]: { ...prevPost, ...postUrl === undefined ? {} : { postUrl }, postedAt: now },
+            },
+            browserAssist: {
+              mode: allowPublish ? 'auto-publish' : 'prefill-only',
+              ...authorizedAt === undefined ? {} : { authorizedAt },
+              status: 'published',
+              ...postUrl === undefined ? {} : { postUrl },
+            },
+          })
+        }
+      }
+      return { ...result, jobId }
+    }
+    case 'publish/one-click-status': {
+      const jobId = optionalText(payload, 'jobId')
+      const job = jobId === undefined
+        ? [...oneClickJobs.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        : oneClickJobs.get(jobId)
+      return { progress: job === undefined ? undefined : oneClickJobView(job) }
+    }
+    case 'publish/one-click-cancel': {
+      const jobId = optionalText(payload, 'jobId')
+      let stopped = 0
+      for (const job of oneClickJobs.values()) {
+        if (job.finished) continue
+        if (jobId !== undefined && job.jobId !== jobId) continue
+        job.aborted = true
+        job.updatedAt = Date.now()
+        stopped += 1
+      }
+      return { stopped: stopped > 0 }
     }
     case 'publish/package': {
       const recordId = text(payload, 'recordId')
