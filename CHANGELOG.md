@@ -5,11 +5,11 @@
 ## P2-5.4c §13.10 步骤 7–9 原生复跑与 §13.5 五平台真机验证（2026-12-29）
 
 - §13.10 步骤 7–9：先结束占用 9223 的旧会话释放 attach，再新建宿主会话，用原生 `mcp__chrome-devtools-mcp__*` 复跑抖音预填——`navigate_page` 到上传页、`upload_file` 传 3 秒测试片、自动跳 post/video、`wait_for` 命中「上传成功」、时长 slider `valuemax=3`、标题读回 `attach 连通性测试，勿发布`（16/30）、`take_screenshot` 成功，**未点击发布**；与本机 CDP 预验一致。实测 `upload_file` 只接受系统临时目录/MCP roots，工作区 `outputs/...mp4` 被拒，需先复制测试片；本次未出现「视频预览功能」浮层。证据 `.workbuddy/screenshots/2026-12-28-attach-host-mcp-prefill-done.png`。
-- §13.5 真机验证（专用 Edge `--user-data-dir=D:\li\dsh-publish-profile --remote-debugging-port=9223`，四平台由用户在窗口内手动登录，未读/导出凭据）：
+- §13.5 真机验证（专用 Edge `--user-data-dir=D:\li\dsh-publish-profile --remote-debugging-port=9223`，各平台登录与 B 站短信验证均由用户在窗口内手动完成，未读/导出凭据）：
   - 微信视频号：**已验证**。Wujie 微前端，表单全在 `wujie-app` shadowRoot；实际字段为「视频描述 + 短标题」，短标题对逗号报特殊字符校验、按计权计数上限 20；上传成功以预览 + `video.duration=3`/slider 判据（无 toast）；证据 `2026-12-29-wechat-channels-prefill.png`。
   - 小红书：**已验证**（`prefill-only`，永不代点）。上传 `input.upload-input[type=file]`；标题计权 13/20、正文 ProseMirror 16/1000；发布/暂存控件在 `<xhs-publish-btn>` closed shadow DOM，预填不穿透；证据 `2026-12-29-xiaohongshu-prefill-mcp.png`。
   - YouTube：**已验证**。先点开「上传视频」模态框再对模态框「选择文件」调 `upload_file`（直接对列表页按钮无效）；标题 `#title-textarea #textbox`/说明 `#description-textarea #textbox` 读回一致，上限 100/5000；平台自动保存为私享视频，未进入可见性/发布步骤；证据 `2026-12-29-youtube-studio-prefill.png`。
-  - B 站：**未通过，保持草案不启用预填**。首次 `upload_file` 触发真实 preupload 请求（名称/大小正确）后平台返回 HTTP 406 / `code:601`「您上传视频过快」+ `v_voucher`（11 次）；按用户要求重试并更正到隐藏 BccUpload input 后，`POST /upload/multipart/new` 返回 HTTP 200 但 `code:244001`「您上传视频过快」+ `v_voucher`，并弹出全屏短信验证（「请完成短信验证」）。按 runbook 遇风控立即停止，未点验证码/投稿/发布；证据 `2026-12-29-bilibili-upload-601-stop.png`、`2026-12-29-bilibili-retry-244001-sms.png`。
+  - B 站：**已验证（预填）**。首次 `upload_file` 触发真实 preupload 请求（名称/大小正确）后平台返回 HTTP 406 / `code:601`「您上传视频过快」+ `v_voucher`（11 次）；重试更正到隐藏 BccUpload input 后，`POST /upload/multipart/new` 返回 HTTP 200 但 `code:244001`「您上传视频过快」+ `v_voucher`，并弹出全屏短信验证（「请完成短信验证」）；用户本人在专用 Edge 窗口完成短信验证后，页面进入编辑器并显示 `publish-attach-test`「上传完成」，标题/简介均填入并读回 `attach 连通性测试，勿发布`（16/80、16/2000），未点立即投稿/存草稿/发布。编辑器 DOM 无 video/时长文本（仅封面 canvas），时长/分辨率以本地测试片探测 3.000s/720×1280 + 页面上传完成记录；证据 `2026-12-29-bilibili-prefill-filled.png`、`2026-12-29-bilibili-upload-601-stop.png`、`2026-12-29-bilibili-retry-244001-sms.png`。
 - 同步更新 `docs/P2-5-平台DOM配方.md`（状态表、选择器、实测差异、通用上传路径限制）、设计稿 §13.5/§13.10/§13.11 与 `docs/需求功能台账.md`（F-86）。**代点发布另验未执行**：需 D10 三条同时满足（面板授权 `auto-publish` + 对话内二次确认 + 未发过），本轮未点任何发布/投稿/提交终态按钮。
 - 验证：`pnpm run typecheck` 0 错；本轮仅文档/验证记录与 CHANGELOG，无插件源码改动。
 
