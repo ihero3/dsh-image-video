@@ -270,6 +270,15 @@ const findButton = (text) => {
     && (el.shadowRoot === null || el.shadowRoot.querySelector('button, [role=button]') === null));
   return pick([...leaf].reverse());
 };
+// 视频号在文件上传/处理期间给按钮挂 weui-desktop-btn_disabled（disabled 属性仍为 false），
+// 或 weui-desktop-btn_loading；只有同时脱离两者才真正可点。
+const buttonState = (text) => {
+  const b = findButton(text);
+  if (!b) return 'missing';
+  if (b.disabled || b.getAttribute('aria-disabled') === 'true' || (b.className || '').includes('disabled')) return 'disabled';
+  if ((b.className || '').includes('loading') || b.querySelector?.('[class*="loading-icon"]')) return 'loading';
+  return 'ready';
+};
 const visibleText = () => {
   const parts = [];
   const walk = (root) => {
@@ -640,7 +649,7 @@ export async function runOneClickPublish(
       },
       waitTimeoutMs, sleep, '等待上传完成超时',
     )
-    emitStep('upload-verify', 'ok', recipe.uploadDoneSelector === undefined ? '已确认预览/上传完成' : '已确认表单就绪（上传完成）')
+    emitStep('upload-verify', 'ok', recipe.uploadDoneSelector === undefined ? '已确认预览/上传完成' : '已确认表单字段就绪')
 
     const title = recipe.cleanTitle !== undefined ? recipe.cleanTitle(input.copy.title) : input.copy.title
     const description = input.copy.description
@@ -696,30 +705,47 @@ export async function runOneClickPublish(
 
     emit('publish', 'running', `点击「${recipe.publishText}」`)
     assertNotAborted()
-    // 视频号等平台在视频 CDN 上传/处理未结束时给按钮挂 weui-desktop-btn_loading，
-    // 此时点击不会发起 post_create；必须等按钮脱离 loading/disabled 再点。
-    let buttonState = 'missing'
-    for (let i = 0; i < Math.ceil(waitTimeoutMs / 400); i += 1) {
+    // 视频号在视频 CDN 上传/处理未结束时给按钮挂 weui-desktop-btn_loading 或
+    // weui-desktop-btn_disabled（后者 disabled 属性仍为 false，popover 提示
+    // 「文件上传中，请等待完成后再发表。」），此时点击不会发起 post_create；
+    // 必须等按钮真正脱离 loading/disabled 再点，且点击瞬间再复核一次。
+    const buttonHintExpr = (label: string): string =>
+      `const btn = collectMatches('button', document, []).find((el) => (el.innerText || el.textContent || '').trim() === ${JSON.stringify(label)});`
+      + ` const wrp = btn?.closest('.weui-desktop-popover__wrp');`
+      + ` const tips = collectMatches('.weui-desktop-popover__desc', wrp ?? document, [])`
+      + `   .map((el) => (el.textContent || '').trim())`
+      + `   .filter((t) => /上传|等待|请|不可|无法|失败|限制|稍后/.test(t));`
+      + ` return tips[0] || '';`
+    let btnState = 'missing'
+    // 30s 高清片上传 + CDN 处理可超过 60s，默认按钮等待给足 120s，每轮短睡可随时停止
+    const buttonWaitMs = options.waitTimeoutMs === undefined ? 120_000 : Math.max(waitTimeoutMs, 10_000)
+    for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
       await checkStopOrThrow(session)
-      buttonState = await session.evaluate<string>(
-        `const b = findButton(${JSON.stringify(recipe.publishText!)}); if (!b) return 'missing';`
-        + ` if (b.disabled || b.getAttribute('aria-disabled') === 'true') return 'disabled';`
-        + ` if ((b.className || '').includes('loading') || b.querySelector?.('[class*="loading-icon"]')) return 'loading';`
-        + ` return 'ready';`,
-      )
-      if (buttonState === 'ready') break
+      btnState = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
+      if (btnState === 'ready') break
+      emit('publish', 'running', btnState === 'disabled'
+        ? `等待「${recipe.publishText}」按钮解除禁用（文件上传/处理中）`
+        : btnState === 'loading'
+          ? `等待「${recipe.publishText}」按钮结束加载`
+          : `等待「${recipe.publishText}」按钮出现`)
       await sleep(400)
     }
-    if (buttonState !== 'ready') {
-      emitStep('publish', 'blocked', `「${recipe.publishText}」按钮不可用（${buttonState}）`)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `发布终态按钮「${recipe.publishText}」仍为 ${buttonState}，请等待平台处理完成或到创作页核对`, fallbackText: recipe.fallbackText }
+    if (btnState !== 'ready') {
+      const hint = (await session.evaluate<string>(buttonHintExpr(recipe.publishText!)).catch(() => '')) ?? ''
+      const reason = btnState === 'disabled'
+        ? `「${recipe.publishText}」按钮仍为禁用${hint === '' ? '' : `（${hint}）`}`
+        : `「${recipe.publishText}」按钮不可用（${btnState}）`
+      emitStep('publish', 'blocked', reason)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `${reason}，请等待平台处理完成或到创作页核对`, fallbackText: recipe.fallbackText }
     }
-    const clicked = await session.evaluate<boolean>(
-      `const b = findButton(${JSON.stringify(recipe.publishText!)}); if (!b) return false; b.click(); return true;`,
+    const clicked = await session.evaluate<string>(
+      `if (buttonState(${JSON.stringify(recipe.publishText!)}) !== 'ready') return 'disabled';`
+      + ` const b = findButton(${JSON.stringify(recipe.publishText!)}); b.click(); return 'ok';`,
     )
-    if (!clicked) {
-      emitStep('publish', 'blocked', `未找到「${recipe.publishText}」按钮`)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `未找到发布终态按钮「${recipe.publishText}」`, fallbackText: recipe.fallbackText }
+    if (clicked !== 'ok') {
+      const detail = `「${recipe.publishText}」按钮在点击前变为${clicked === 'disabled' ? '禁用' : '不可用'}`
+      emitStep('publish', 'blocked', detail)
+      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `${detail}，请到创作页核对`, fallbackText: recipe.fallbackText }
     }
     emitStep('publish', 'ok', `已点击「${recipe.publishText}」`)
 

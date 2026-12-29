@@ -38,6 +38,10 @@ interface FakePageState {
   fillReadyAfter?: number
   /** 模拟发布按钮 loading：前 N 次探测返回 loading。 */
   buttonLoadingAttempts?: number
+  /** 模拟视频号按钮 weui-desktop-btn_disabled（disabled 属性为 false）：前 N 次探测返回 disabled。 */
+  buttonDisabledAttempts?: number
+  /** 按钮持续禁用时 popover 给出的原因提示。 */
+  buttonDisabledHint?: string
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -57,11 +61,11 @@ class FakeCdpSocket implements CdpWebSocketLike {
     const request = JSON.parse(data) as { id: number, method: string, params: Record<string, unknown> }
     let result: Record<string, unknown> = {}
     if (request.method === 'Runtime.evaluate') {
-      const expression = String(request.params.expression ?? '')
+      const raw = String(request.params.expression ?? '')
       // 真实 Chrome 会先解析整段表达式；正则替身用 new Function 做同样的语法门禁，
       // 防止重复 const 声明之类的问题被掩盖成「未找到字段」。
       try {
-        new Function(expression)
+        new Function(raw)
       } catch (error) {
         result = {
           result: { type: 'object', subtype: 'error' },
@@ -75,6 +79,12 @@ class FakeCdpSocket implements CdpWebSocketLike {
         return
       }
       const byValue = request.params.returnByValue !== false
+      // 剥掉 CdpSession.evaluate 注入的 PAGE_HELPERS 前缀，避免 helper 内关键字干扰分支识别
+      const prefix = `(() => { ${PAGE_HELPERS}; `
+      const suffix = ' })()'
+      const expression = raw.startsWith(prefix) && raw.endsWith(suffix)
+        ? raw.slice(prefix.length, -suffix.length)
+        : raw
       if (!byValue && expression.includes('return findEl(')) {
         result = { result: { objectId: 'file-node' } }
       } else {
@@ -112,20 +122,22 @@ class FakeCdpSocket implements CdpWebSocketLike {
       return this.fieldProbes > (state.fieldReadyAfter ?? 0)
     }
     if (expression.includes('findEl(') && !byValue) return { objectId: 'file-node' }
-    if (expression.includes("return 'ready';")) {
+    if (expression.includes('buttonState(') && !expression.includes('b.click()')) {
       this.buttonProbes += 1
-      return this.buttonProbes > (state.buttonLoadingAttempts ?? 0) ? 'ready' : 'loading'
+      if (this.buttonProbes <= (state.buttonLoadingAttempts ?? 0)) return 'loading'
+      if (this.buttonProbes <= (state.buttonLoadingAttempts ?? 0) + (state.buttonDisabledAttempts ?? 0)) return 'disabled'
+      return 'ready'
     }
-    if (expression.includes('findButton(')) {
+    if (expression.includes('weui-desktop-popover__desc')) return state.buttonDisabledHint ?? ''
+    if (expression.includes('b.click()') || expression.includes('findButton(')) {
       const match = expression.match(/findButton\(("[^"]+")\)/)
       const label = match?.[1] ? JSON.parse(match[1]) as string : ''
       state.clicks.push(label)
       if ((label === '发布' || label === '发表') && state.publishedUrl !== undefined) {
         state.url = state.publishedUrl
         state.text += label === '发表' ? '\n视频 (1)\n已发表' : '\n发布成功'
-        return true
       }
-      return true
+      return 'ok'
     }
     const setMatch = expression.match(/const el = findEl\((.+)\); if \(!el\) return false;/)
     if (setMatch !== null) {
@@ -272,7 +284,7 @@ describe('一键发布直连 CDP（方案 C）', () => {
     )
     expect(result.status).toBe('published')
     expect(PLATFORM_CDP_RECIPES.channels.uploadDoneSelector).toContain('短标题')
-    expect(result.steps.find(step => step.key === 'upload-verify')?.detail).toContain('表单就绪')
+    expect(result.steps.find(step => step.key === 'upload-verify')?.detail).toContain('表单字段就绪')
     expect(PLATFORM_CDP_RECIPES.channels.descriptionSelector).toContain('div[contenteditable][data-placeholder*="描述"]')
     expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.channels.titleSelector)
     expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.channels.descriptionSelector)
@@ -398,6 +410,39 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.steps.find(step => step.key === 'publish')?.detail).toBe('已点击「发表」')
   })
 
+  it('视频号发表按钮带 weui-desktop-btn_disabled（disabled 属性为 false）时等待解除后才点击', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://channels.weixin.qq.com/platform/post/create',
+      text: '视频号助手 你还没有发表过视频', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      buttonDisabledAttempts: 2, publishedUrl: 'https://channels.weixin.qq.com/platform/post/list',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'channels', copy: { title: '雨夜霓虹', description: '雨天氛围', tags: [] } }),
+      fakeOptions(state),
+    )
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks.filter(click => click === '发表')).toHaveLength(1)
+    expect(result.steps.find(step => step.key === 'publish')?.detail).toBe('已点击「发表」')
+  })
+
+  it('视频号按钮持续禁用时停在发布前并带平台 popover 提示，不误报已点击', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://channels.weixin.qq.com/platform/post/create',
+      text: '视频号助手', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      buttonDisabledAttempts: 999, buttonDisabledHint: '文件上传中，请等待完成后再发表。',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'channels', copy: { title: '雨夜霓虹', description: '雨天氛围', tags: [] } }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('awaiting-user')
+    expect(state.clicks.filter(click => click === '发表')).toHaveLength(0)
+    expect(result.steps.find(step => step.key === 'publish')?.detail).toContain('文件上传中，请等待完成后再发表。')
+    expect(result.stopReason).toContain('文件上传中')
+  })
+
   it('视频号「发表」被多层 popover 包裹时命中真正的 button，非按钮实现仍可取最内层', () => {
     const original = Element.prototype.getClientRects
     Element.prototype.getClientRects = () => [{ width: 1, height: 1 } as DOMRect]
@@ -414,12 +459,23 @@ describe('一键发布直连 CDP（方案 C）', () => {
             </div>
           </span>
         </div>`
-      const findButton = new Function(`${PAGE_HELPERS}; return findButton;`)() as (text: string) => Element | null
-      const hit = findButton('发表')
+      const helpers = new Function(`${PAGE_HELPERS}; return { findButton, buttonState };`)() as {
+        findButton: (text: string) => Element | null
+        buttonState: (text: string) => string
+      }
+      const hit = helpers.findButton('发表')
       expect(hit?.tagName).toBe('BUTTON')
       expect(hit?.classList.contains('weui-desktop-btn_primary')).toBe(true)
+      expect(helpers.buttonState('发表')).toBe('loading')
+      hit?.querySelector('.weui-desktop-loading-icon')?.remove()
+      // 真机视频号禁用态：disabled 属性为 false，仅 class 带 weui-desktop-btn_disabled
+      hit?.classList.add('weui-desktop-btn_disabled')
+      expect(hit?.disabled).toBe(false)
+      expect(helpers.buttonState('发表')).toBe('disabled')
+      hit?.classList.remove('weui-desktop-btn_disabled')
+      expect(helpers.buttonState('发表')).toBe('ready')
       document.body.innerHTML = '<div class="bili-wrap"><span class="submit-add">立即投稿</span></div>'
-      expect(findButton('立即投稿')?.className).toBe('submit-add')
+      expect(helpers.findButton('立即投稿')?.className).toBe('submit-add')
     } finally {
       Element.prototype.getClientRects = original
       document.body.innerHTML = ''

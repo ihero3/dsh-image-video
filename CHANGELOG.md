@@ -1,3 +1,9 @@
+## P2-5.7e 一键发布视频号按钮禁用态误判修复（2026-12-29）
+
+- 用户复测报 `publish · ok · 已点击「发表」` 但页面实际未触发发表。9223 真机只读探测确认：真正 `<button>` 带 `weui-desktop-btn_disabled` class 而 `disabled` 属性仍为 `false`，外层 popover `.weui-desktop-popover__desc` 提示「文件上传中，请等待完成后再发表。」；此前按钮状态检测只查 `disabled` 属性与 `loading`，把它误判为 `ready` 并点击无效，随后 `verify` 超时。
+- `src/host/publish-cdp.ts`：`PAGE_HELPERS` 新增 `buttonState(text)`，统一识别 `disabled` 属性、`aria-disabled`、`className` 含 `disabled`/`loading`、`loading-icon`；终态点击前等待上限默认放宽至 120s 并实时上报具体等待原因，点击瞬间再复核状态；持续禁用时返回 `publish · blocked` 并带平台 popover 提示，不误报「已点击」；`upload-verify` 文案改「已确认表单字段就绪」，避免把字段挂载当成上传完成。
+- `tests/host-publish-cdp.test.ts`：假 CDP 剥离 `PAGE_HELPERS` 前缀避免关键字误判；新增 `buttonDisabledAttempts` 模拟、禁用等待成功与持续禁用带提示两个用例，jsdom 断言 `weui-desktop-btn_disabled`（`disabled` 属性为 false）判为 `disabled`。验证：`typecheck` 0 错；`host-publish-cdp` 16/16。
+
 ## P2-5.7d 一键发布视频号终态点击与成功判据修复（2026-12-29）
 
 - 用户一键发布报 `publish · ok · 已点击「发表」` 后 `verify · blocked`，CDP 只读 + `Network.enable` 真机诊断出四类叠加缺陷：① `findButton('发表')` 精确匹配按文档顺序命中最外层 `div.weui-desktop-popover__wrp.pure-text-popover`（其 `innerText` 也为「发表」），点 wrapper 不触发 `<button>` 的 Vue click handler；② 创作页判断只看 `origin`，从 `/platform/post/list` 进入时停在作品列表页找不到 `input[type=file]`，且 SPA 路由切换不会重新触发 `readyState=complete`；③ 视频 CDN 处理未结束时按钮带 `weui-desktop-btn_loading`，此时点击无效；④ 发表成功后 `post_create` 201 返回 `{"errCode":0,"data":{"baseResp":{"errcode":0}}}`、跳 `/platform/post/list` 并显示「已发表」toast（可能在文本末尾），原 `verify` 只扫前 3000 字且只等 30s。
