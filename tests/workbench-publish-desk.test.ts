@@ -185,6 +185,8 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(result.canRun).toBe(true)
     expect(result.checks.filter(check => check.code.startsWith('compliance:')).map(check => check.code))
       .toEqual(['compliance:最', 'compliance:全网最低', 'compliance:绝对'])
+    expect(result.checks.find(check => check.code === 'compliance:最')?.suggestion)
+      .toBe('命中仅提醒，可判为误报忽略；是否违规以平台审核为准')
     const ignored = validatePublishPlan(p, {
       complianceLexicon: DEFAULT_COMPLIANCE_LEXICON,
       complianceIgnore: ['最', '全网最低', '绝对'],

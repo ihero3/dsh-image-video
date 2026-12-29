@@ -721,4 +721,46 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     expect(view.container.querySelector('[data-publish-compliance-version="true"]')?.textContent).toContain('never block publishing')
     expect(view.container.querySelector('[data-publish-compliance-terms="true"]')?.textContent).toContain('全网最低')
   })
+
+  it('其余文案与行为一致：合规建议无内部免责语、结果卡步骤本地化、状态徽章与禁用原因可见', async () => {
+    const { view } = await renderTimeline({
+      publishRecords: [{
+        id: 'rec-1', platform: 'channels', createdAt: '2026-12-29T00:00:00.000Z',
+        timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+        projectId: 'prj-1', status: 'succeeded',
+        artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+        browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-29T00:00:00.000Z' },
+      }],
+      oneClickPublish: async () => ({
+        status: 'published', platform: 'channels', pageUrl: 'https://channels.weixin.qq.com/platform/post/list',
+        steps: [{ key: 'publish', status: 'ok', detail: '已点击「发表」' }, { key: 'verify', status: 'ok' }],
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'channels' } })
+    fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '全网最低价' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="compliance:全网最低"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-check-code="compliance:全网最低"]')?.textContent)
+      .not.toContain('not authoritative')
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    expect(view.container.querySelector('[data-publish-assist-confirm-row]')?.textContent)
+      .toContain(en.deskAssistConfirmLabel)
+    expect(en.deskAssistConfirmLabel).not.toContain('once more in chat')
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+    const resultText = view.container.querySelector('[data-publish-one-click-result="published"]')?.textContent ?? ''
+    expect(resultText).toContain(en.deskOneClickPhasePublish)
+    expect(resultText).toContain(en.deskStepSucceeded)
+    expect(resultText).not.toContain('publish · ok')
+
+    // 小红书仅预填：禁用原因不再只藏在 title 里
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeTruthy() })
+    const status = view.container.querySelector('[data-publish-hero-status-toggle="true"]') as HTMLButtonElement
+    expect(status.tagName).toBe('BUTTON')
+    fireEvent.click(status)
+    expect(view.container.querySelector('[data-publish-hero-attention-list="true"]')).toBeTruthy()
+  })
 })

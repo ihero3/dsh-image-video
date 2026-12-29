@@ -841,12 +841,11 @@ const EMPTY_PUBLISH_DRAFT: PublishDraft = { platform: '', title: '', description
 
 /** `P2-5.4` 浏览器工具安装指引（纯静态文案 + 一键复制，插件不代装、不改宿主配置）。 */
 const ASSIST_GUIDE_TEXT = [
-  '1. 在 deepseek-harness 插件设置里启用一个浏览器插件（实验）：Chrome DevTools MCP（推荐）或 Playwright MCP，只能启用一个（browserUse 是独占槽）。',
-  '2. 新开一个对话会话或重启宿主：provider 的加载/重载不会接管已活跃的 Session，否则当前对话里仍没有浏览器工具。',
-  '3. 要复用登录态需用 mode: attach 并配 endpoint，同时用调试端口启动「发布专用」浏览器 profile（本机实测 Edge）：msedge --remote-debugging-port=9223 --user-data-dir=<专用目录>；在该窗口登录各平台一次，插件不读写 cookie/密码。',
-  '4. 仅需无登录的页面核对/截图时用 mode: launch（默认无头），不带登录态。',
-  '5. 回到发布面板点「重新检测」，然后在对话里把就绪包交给助手；attach 按 Session 独占，已有会话占用 9223 时同 App 新会话不会拿到工具且不重试。',
-  '6. 面板「打开创作页」唤起系统默认浏览器，与 attach 专用 profile 的登录态不同；要走助手预填/代点，请统一在专用 profile 里登录并操作。',
+  '1. 用发布专用浏览器启动并登录平台：msedge --remote-debugging-port=9223 --user-data-dir=<专用目录>；面板「一键发布」直连该端口上传、回填与代点，插件不读写 cookie/密码。',
+  '2. 请先在该专用浏览器窗口登录所有要发布的平台；面板「打开创作页」唤起的是系统默认浏览器，登录态不互通。',
+  '3. CDP 未连接时点「重新检测」，或按一键发布按钮的提示检查 9223 端口。',
+  '4. 仅当要在对话里交给宿主 Agent 预填时，才需在 deepseek-harness 插件设置里启用一个浏览器插件（实验）：Chrome DevTools MCP 或 Playwright MCP（只能启用一个），并新开对话会话让工具生效。',
+  '5. 对话内 attach 按 Session 独占：已有会话占用 9223 时同 App 新会话不会拿到工具且不重试。',
 ].join('\n')
 
 /**
@@ -4281,6 +4280,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const localized = t(key as WorkbenchLocaleKey)
     return localized === key ? phase : localized
   }
+  const oneClickStepStatusLabel = (status: string): string => {
+    const key = status === 'ok' ? 'deskStepSucceeded'
+      : status === 'blocked' ? 'deskStepBlocked'
+        : status === 'running' ? 'deskStepRunning'
+          : status === 'failed' ? 'deskStepFailed' : undefined
+    return key === undefined ? status : t(key)
+  }
 
   /** `P2-5.7` 一键发布：直连专用 Edge CDP，走已验证配方完成上传、回填与授权代点。 */
   const runOneClickPublish = async (): Promise<void> => {
@@ -6088,12 +6094,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
 
   /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
   const renderPublishDeskBody = (): ReactNode => {
-    const blockedCount = publishValidation?.checks.filter(check => check.tier === 'blocked').length ?? 0
-    const attentionChecks = publishValidation?.checks.filter(check =>
-      check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion') ?? []
+    const checkTierLabel = (check: { readonly tier: string }): string =>
+      t(check.tier === 'blocked' ? 'deskCheckBlocked' : check.tier === 'limit' ? 'deskCheckLimit'
+        : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')
+    const allChecks = publishValidation?.checks ?? []
+    const blockedChecks = allChecks.filter(check => check.tier === 'blocked')
+    const blockedCount = blockedChecks.length
+    const attentionChecks = allChecks.filter(check =>
+      check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion')
     const attentionCount = attentionChecks.length
-    const attentionDetail = attentionChecks.map(check =>
-      `${check.tier === 'limit' ? t('deskCheckLimit') : check.tier === 'review-gate' ? t('deskCheckReviewGate') : t('deskCheckSuggestion')}：${check.message}`)
+    const attentionDetail = attentionChecks.map(check => `${checkTierLabel(check)}：${check.message}`)
+    const blockedDetail = blockedChecks.map(check => `${checkTierLabel(check)}：${check.message}`)
     const heroStatus = publishValidation === undefined ? 'idle' : blockedCount > 0 ? 'blocked' : 'ready'
     const heroStatusText = heroStatus === 'idle' ? t('exportsNeedTimeline')
       : heroStatus === 'blocked' ? t('deskHeroBlocked').replace('{n}', String(blockedCount))
@@ -6113,9 +6124,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <h4>{publishPlatform === undefined ? t('panePublish') : `${t('panePublish')} · ${publishPlatform.name}`}</h4>
             <p>{t('deskTabHint')}</p>
           </div>
-          <span className="iv-desk-status" data-publish-hero-status={heroStatus}>
+          <button type="button" className="iv-desk-status iv-desk-status--action"
+            data-publish-hero-status={heroStatus} data-publish-hero-status-toggle="true"
+            aria-expanded={publishAttentionOpen}
+            title={blockedDetail.length > 0 ? blockedDetail.join('\n') : attentionDetail.join('\n')}
+            onClick={() => setPublishAttentionOpen(open => !open)}>
             <i className="iv-dot" aria-hidden="true" />{heroStatusText}
-          </span>
+          </button>
         </div>
         <div className="iv-desk-hero-foot">
           <div className="iv-desk-hero-meta">
@@ -6179,12 +6194,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             )}
           </div>
         </div>
-        {!publishAttentionOpen || attentionChecks.length === 0 ? null : (
+        {!publishAttentionOpen || allChecks.length === 0 ? null : (
           <ul className="iv-desk-hero-attention-list" data-publish-hero-attention-list="true">
-            {attentionChecks.map(check => (
+            {allChecks.map(check => (
               <li key={`${check.tier}:${check.code}:${check.message}`} data-publish-attention-code={check.code}>
-                <b>{t(check.tier === 'limit' ? 'deskCheckLimit'
-                  : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
+                <b>{checkTierLabel(check)}</b>
                 <span>{check.message}</span>
                 {check.suggestion === undefined ? null : <i className="iv-hint">{check.suggestion}</i>}
               </li>
@@ -6229,7 +6243,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <ul className="iv-desk-fields" data-publish-one-click-steps="true">
                 {oneClickProgress.steps.map((step, index) => (
                   <li key={`${step.key}-${index}`} data-publish-one-click-step={step.key}>
-                    {oneClickStageLabel(step.key)} · {step.status}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                    {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}{step.detail === undefined ? '' : ` · ${step.detail}`}
                   </li>
                 ))}
               </ul>
@@ -6258,7 +6272,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <ul className="iv-desk-fields iv-desk-one-click-steps">
               {oneClickResult.steps.map(step => (
                 <li key={step.key} data-publish-one-click-step={step.key}>
-                  {step.key} · {step.status}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                  {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}{step.detail === undefined ? '' : ` · ${step.detail}`}
                 </li>
               ))}
             </ul>
@@ -6640,7 +6654,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </div>
           </details>
         )}
-        {/* 发布方式：默认仅预填到发布前；代点需显式授权 + 对话二次确认，小红书永不代点 */}
+        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认，小红书永不代点 */}
         <div className="iv-desk-row" data-publish-assist-mode-row="true">
           <label className="iv-check">
             <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"
@@ -6656,6 +6670,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {t('deskAssistModeAuto')}
           </label>
         </div>
+        {publishPlatform !== undefined && publishPlatform.assistPolicy !== 'confirm-to-publish' ? (
+          <p className="iv-hint" data-publish-assist-blocked-note="true">{t('deskAssistAutoBlocked')}</p>
+        ) : null}
         {publishSpec.assistMode !== 'auto-publish' ? null : (
           <label className="iv-check" data-publish-assist-confirm-row="true">
             <input type="checkbox" data-publish-assist-confirm="true" checked={publishAssistConfirmed}

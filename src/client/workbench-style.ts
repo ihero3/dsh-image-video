@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-29.6'
+export const WORKBENCH_STYLE_VERSION = '2026-12-29.7'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -552,8 +552,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-desk-hero-dedupe{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-2) var(--iv-sp-3);
   border:1px solid var(--iv-warn);border-radius:var(--iv-r-sm);background:var(--iv-warn-soft);color:var(--iv-warn-text)}
 .iv-desk-hero-login-tip{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
-.iv-chip--action{cursor:pointer;font:inherit}
+.iv-chip--action,.iv-desk-status--action{cursor:pointer;font:inherit}
 .iv-chip--action:hover{border-color:var(--iv-warn)}
+.iv-desk-status--action:hover{border-color:var(--iv-acc)}
 .iv-desk-hero-attention-list{display:flex;flex-direction:column;gap:var(--iv-sp-1);margin:0;padding:var(--iv-sp-2) var(--iv-sp-3);
   border:1px solid var(--iv-warn);border-radius:var(--iv-r-sm);background:var(--iv-warn-soft);color:var(--iv-warn-text);
   font-size:var(--iv-fs-meta);list-style:none}

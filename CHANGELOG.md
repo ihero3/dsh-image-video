@@ -1,3 +1,11 @@
+## P2-5.7h 发布 tab 全量口径复查（2026-12-29）
+
+- 承接 P2-5.7g，把发布 tab 其余「文案与行为不符 / 只报数不给明细 / 内部口径外露」一并收口：
+  - `publish-desk.ts`：合规命中每条建议仍写「非权威、不替代平台审核」，改为「命中仅提醒，可判为误报忽略；是否违规以平台审核为准」。
+  - `Workbench.tsx`：hero「N 项阻断」状态徽章同样改可点按钮，与「N 项待确认」共用同一明细展开（列出全部检查含阻断）；一键发布进度卡与结果卡步骤统一用 `oneClickStageLabel` + 本地化状态（`deskStepBlocked`），不再出现 `prepare · ok` / `publish · ok` 原始英文；小红书等 `prefill-only` 平台禁用「允许代点」时在选项下方显示可见原因，不再只藏 `title`。
+  - `locales.ts`：`deskAssistConfirmLabel` 改「勾选后一键发布会直接点击发表按钮；发表前可随时点停止发布中止」（旧文案承诺「对话里再问一次」与实际不符）；`deskReadinessNote` / `ASSIST_GUIDE_TEXT` / `deskAssist*` 三条状态文案明确「一键发布走 9223 专用浏览器，浏览器 MCP 插件仅影响对话内助手预填」；`deskPlannedDue` 补「仅本地提醒，不会自动发布」；`deskOneClickNeedAuth` / `deskOneClickStopping` / `deskAutoRetryLabel` 去内部术语；检查档位名「平台硬约束」「审片软闸门」改「平台规格」「审片提醒」（limit 档不阻断 `canRun`）。样式版本 `2026-12-29.7`。
+- `tests/client-publish-desk.test.tsx` / `tests/workbench-publish-desk.test.ts`：新增合规建议措辞、结果卡步骤本地化、状态徽章展开与禁用原因可见断言。验证：`typecheck` 0 错；`workbench-publish-desk` 12/12、`client-publish-desk` 23/23、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7。
+
 ## P2-5.7g 发布面板文案与检查口径修正（2026-12-29）
 
 - 用户反馈四处：① `deskAssistUsage` 仍写「预填与代点在对话里由宿主 Agent 完成」，与已上线的一键发布冲突；② hero「1 项待确认」只是静态徽章，看不到具体是哪一项；③ `1920×1080` 对视频号报「低于推荐的 1080×1920」；④ 合规词表免责口径生硬且词条不可见、不知如何修改。

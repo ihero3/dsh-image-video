@@ -650,7 +650,7 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
       checks.push({
         tier: 'suggestion', code: `compliance:${hit.term}`,
         message: `文案命中本地词表「${hit.term}」（第 ${hit.at + 1} 字），仅提示不阻断`,
-        suggestion: `词表 ${COMPLIANCE_LEXICON_VERSION}，非权威、不替代平台审核；可判为误报忽略`,
+        suggestion: `命中仅提醒，可判为误报忽略；是否违规以平台审核为准`,
       })
     }
   }
