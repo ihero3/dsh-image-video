@@ -1595,6 +1595,8 @@ export type WorkbenchLocaleKey =
   | 'deskPlannedDue'
   | 'deskComplianceIgnore'
   | 'deskComplianceNote'
+  | 'deskComplianceLexicon'
+  | 'deskComplianceLexiconEdit'
   | 'deskApproval'
   | 'deskApprovalNote'
   | 'deskApprovalSummary'
@@ -3571,7 +3573,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskCopyReview: 'Copy review link',
   deskPlannedDue: 'Planned time reached — open the studio to publish manually',
   deskComplianceIgnore: 'Mark as false positive',
-  deskComplianceNote: 'Local compliance lexicon v{version}: suggestions only, not authoritative and not a substitute for platform review.',
+  deskComplianceNote: 'Local keyword check v{version}: hits are reminders only and can be marked as false positives; they never block publishing. Final review is up to the platform.',
+  deskComplianceLexicon: 'View built-in word list & how to edit',
+  deskComplianceLexiconEdit: 'Edit DEFAULT_COMPLIANCE_LEXICON in src/workbench/publish-desk.ts, bump COMPLIANCE_LEXICON_VERSION, then rebuild the plugin.',
   deskApproval: 'Pre-publish sign-off',
   deskApprovalNote: 'Local sign-off only: records reviewer, time and unresolved review comments on the publish record. It never blocks publishing or calls a server approval flow.',
   deskApprovalSummary: 'Signed off by {reviewer} at {time}; {pending} unresolved review comment(s)',
@@ -3599,7 +3603,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskAssistRecheck: 'Recheck',
   deskAssistGuide: 'Install guide',
   deskAssistCopyGuide: 'Copy guide',
-  deskAssistUsage: 'Prefill and assisted publishing run in the chat session with the host Agent; the default stops before the publish button. This panel never enables plugins for you.',
+  deskAssistUsage: 'These options control one-click publishing: "Prefill only" stops before the publish button; clicking publish requires "Allow assistant to click publish" plus the confirmation box. Log in to each platform in the debugging browser first.',
   deskAssistModePrefill: 'Prefill only (default)',
   deskAssistModeAuto: 'Allow assistant to click publish',
   deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
@@ -5629,7 +5633,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskCopyReview: '复制审片链接',
   deskPlannedDue: '计划时间已到，请到创作页手动发布',
   deskComplianceIgnore: '判为误报忽略',
-  deskComplianceNote: '本地合规词表 v{version}：仅提示，非权威、不替代平台审核；不联网、不上模型。',
+  deskComplianceNote: '本地敏感词提示 v{version}：命中只提醒、可判为误报忽略，不阻断发布；是否违规以平台审核为准。',
+  deskComplianceLexicon: '查看内置词表与修改方式',
+  deskComplianceLexiconEdit: '在插件源码 src/workbench/publish-desk.ts 的 DEFAULT_COMPLIANCE_LEXICON 中增删词条，bump COMPLIANCE_LEXICON_VERSION 后重新构建插件即可生效。',
   deskApproval: '发布前确认单',
   deskApprovalNote: '仅本地确认单：把确认人、时间与未解决审片评论数如实写进发布记录；不阻断发布，也不调用服务端审批。',
   deskApprovalSummary: '{reviewer} 于 {time} 确认；未解决审片评论 {pending} 条',
@@ -5657,7 +5663,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskAssistRecheck: '重新检测',
   deskAssistGuide: '查看安装指引',
   deskAssistCopyGuide: '复制指引',
-  deskAssistUsage: '预填与代点在对话里由宿主 Agent 完成，默认停在发布按钮前；本面板不代装插件、不改宿主配置。',
+  deskAssistUsage: '这里控制一键发布的行为：选「仅预填」会填好文案并停在发表按钮前；要代点发表须选「允许助手代点发布」并勾选下方确认。请先在调试浏览器里登录目标平台。',
   deskAssistModePrefill: '仅预填到发布前（默认）',
   deskAssistModeAuto: '允许助手代点发布',
   deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',

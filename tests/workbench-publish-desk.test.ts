@@ -94,6 +94,20 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(validatePublishPlan(p).checks.some(check => check.code === 'copy-title')).toBe(true)
   })
 
+  it('分辨率检查区分横竖屏：1920×1080 对视频号提示画幅不同而非「低于」', () => {
+    const channels = plan({ platform: 'channels' })
+    const rotated = checkPlatformLimits(channels, { actualWidth: 1920, actualHeight: 1080 })
+    expect(rotated.map(check => check.code)).toEqual(['resolution-orientation-mismatch'])
+    expect(rotated[0]?.message).toContain('横屏')
+    expect(rotated[0]?.message).toContain('竖屏')
+    expect(rotated[0]?.message).not.toContain('低于')
+    expect(checkPlatformLimits(channels, { actualWidth: 1080, actualHeight: 1920 })).toEqual([])
+    const bilibili = plan({ platform: 'bilibili' })
+    expect(checkPlatformLimits(bilibili, { actualWidth: 1920, actualHeight: 1080 })).toEqual([])
+    expect(checkPlatformLimits(bilibili, { actualWidth: 1280, actualHeight: 720 })
+      .map(check => check.code)).toEqual(['resolution-below-recommended'])
+  })
+
   it('就绪卡与交接文案如实反映字段状态与平台上限', () => {
     const preset = resolvePlatform('douyin')
     const meta = buildPublishMeta({ platform: preset, title: '雨夜', tags: ['雨夜'] })

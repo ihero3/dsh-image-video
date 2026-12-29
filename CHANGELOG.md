@@ -1,3 +1,11 @@
+## P2-5.7g 发布面板文案与检查口径修正（2026-12-29）
+
+- 用户反馈四处：① `deskAssistUsage` 仍写「预填与代点在对话里由宿主 Agent 完成」，与已上线的一键发布冲突；② hero「1 项待确认」只是静态徽章，看不到具体是哪一项；③ `1920×1080` 对视频号报「低于推荐的 1080×1920」；④ 合规词表免责口径生硬且词条不可见、不知如何修改。
+- `src/client/locales.ts`：重写 `deskAssistUsage` 说明「仅预填」与「允许代点」实际对应一键发布行为并提醒先登录调试浏览器；`deskComplianceNote` 改为「本地敏感词提示 v{version}：命中只提醒、可判为误报忽略，不阻断发布；是否违规以平台审核为准」，新增 `deskComplianceLexicon` / `deskComplianceLexiconEdit` 中英文案。
+- `src/client/Workbench.tsx` / `workbench-style.ts`：hero「N 项待确认」改为可点按钮（`title` 列出明细、点开展开待确认列表并取消 sticky），样式版本 `2026-12-29.6`；发布前检查下方加可折叠「查看内置词表与修改方式」，直接展示 `DEFAULT_COMPLIANCE_LEXICON` 词条与修改路径。
+- `src/workbench/publish-desk.ts`：`checkPlatformLimits` 先按横屏/竖屏/方形分流再比短边与长边，横屏对竖屏平台报 `resolution-orientation-mismatch`（画幅不同）而非「低于推荐」，同画幅分辨率偏低才报 `resolution-below-recommended`；`docs/P2-5-发布功能详细设计.md` §10 同步口径。
+- `tests/workbench-publish-desk.test.ts` / `tests/client-publish-desk.test.tsx`：新增横竖屏分流与待确认徽章展开/词表可查用例。验证：`typecheck` 0 错；`workbench-publish-desk` 12/12、`client-publish-desk` 22/22、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7。
+
 ## P2-5.7f 一键发布登录提醒与结果卡可关闭（2026-12-29）
 
 - 用户反馈：① 一键发布按钮需要提醒「发布前请先在浏览器登录所有要发布的平台」；② 发布成功后的逐步结果卡无法关闭、占据大片空间且 sticky 顶住下方内容无法滚动。

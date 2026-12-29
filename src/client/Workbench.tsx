@@ -1452,6 +1452,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [oneClickRunning, setOneClickRunning] = useState(false)
   const [oneClickProgress, setOneClickProgress] = useState<OneClickProgressView | undefined>(undefined)
   const [oneClickResult, setOneClickResult] = useState<OneClickPublishView | undefined>(undefined)
+  /** 发布 hero 的「N 项待确认」点击后展开明细，避免只报数量不报内容。 */
+  const [publishAttentionOpen, setPublishAttentionOpen] = useState(false)
   const oneClickJobRef = useRef<string | undefined>(undefined)
   /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
   const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
@@ -6087,16 +6089,20 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
   const renderPublishDeskBody = (): ReactNode => {
     const blockedCount = publishValidation?.checks.filter(check => check.tier === 'blocked').length ?? 0
-    const attentionCount = publishValidation?.checks.filter(check =>
-      check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion').length ?? 0
+    const attentionChecks = publishValidation?.checks.filter(check =>
+      check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion') ?? []
+    const attentionCount = attentionChecks.length
+    const attentionDetail = attentionChecks.map(check =>
+      `${check.tier === 'limit' ? t('deskCheckLimit') : check.tier === 'review-gate' ? t('deskCheckReviewGate') : t('deskCheckSuggestion')}：${check.message}`)
     const heroStatus = publishValidation === undefined ? 'idle' : blockedCount > 0 ? 'blocked' : 'ready'
     const heroStatusText = heroStatus === 'idle' ? t('exportsNeedTimeline')
       : heroStatus === 'blocked' ? t('deskHeroBlocked').replace('{n}', String(blockedCount))
         : t('deskHeroReady')
     const heroRunLabel = (publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
       ? t('deskRunRemote') : t('deskRun')
-    // 结果/进度卡展开时取消 sticky，否则高卡片会顶住下方内容，无法滚动到上面
-    const heroExpanded = oneClickRunning || oneClickProgress?.finished === false || oneClickResult !== undefined
+    // 结果/进度/待确认明细展开时取消 sticky，否则高卡片会顶住下方内容，无法滚动到上面
+    const heroExpanded = oneClickRunning || oneClickProgress?.finished === false
+      || oneClickResult !== undefined || publishAttentionOpen
     return (
     <div className="iv-desk" data-publish-desk="true">
       {/* ① 置顶主操作卡：把发布状态、主按钮与常用捷径放在首屏，不必滚完整张表单 */}
@@ -6117,9 +6123,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {exportPreviewFormat === undefined ? null
               : <span className="iv-chip">{exportPreviewFormat.width}×{exportPreviewFormat.height}@{exportPreviewFormat.frameRate}fps</span>}
             {attentionCount === 0 ? null : (
-              <span className="iv-chip iv-chip--warn" data-publish-hero-attention="true">
+              <button type="button" className="iv-chip iv-chip--warn iv-chip--action"
+                data-publish-hero-attention="true" aria-expanded={publishAttentionOpen}
+                title={attentionDetail.join('\n')}
+                onClick={() => setPublishAttentionOpen(open => !open)}>
                 {t('deskHeroAttention').replace('{n}', String(attentionCount))}
-              </span>
+              </button>
             )}
           </div>
           <div className="iv-desk-hero-actions">
@@ -6170,6 +6179,18 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             )}
           </div>
         </div>
+        {!publishAttentionOpen || attentionChecks.length === 0 ? null : (
+          <ul className="iv-desk-hero-attention-list" data-publish-hero-attention-list="true">
+            {attentionChecks.map(check => (
+              <li key={`${check.tier}:${check.code}:${check.message}`} data-publish-attention-code={check.code}>
+                <b>{t(check.tier === 'limit' ? 'deskCheckLimit'
+                  : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
+                <span>{check.message}</span>
+                {check.suggestion === undefined ? null : <i className="iv-hint">{check.suggestion}</i>}
+              </li>
+            ))}
+          </ul>
+        )}
         <p className="iv-hint iv-desk-hero-login-tip" data-publish-login-tip="true">
           {t('deskOneClickLoginTip')}
         </p>
@@ -6571,9 +6592,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               ))}
             </ul>
           )}
-        <p className="iv-hint" data-publish-compliance-version="true">
-          {t('deskComplianceNote').replace('{version}', COMPLIANCE_LEXICON_VERSION)}
-        </p>
+        <div className="iv-desk-compliance">
+          <p className="iv-hint" data-publish-compliance-version="true">
+            {t('deskComplianceNote').replace('{version}', COMPLIANCE_LEXICON_VERSION)}
+          </p>
+          <details className="iv-disclosure" data-publish-compliance-lexicon="true">
+            <summary className="iv-disclosure-head">
+              <Icon name="sliders" size={11} />{t('deskComplianceLexicon')}
+              <Icon name="chevron" size={10} className="iv-caret" />
+            </summary>
+            <div className="iv-disclosure-body iv-desk-fields">
+              <p className="iv-hint" data-publish-compliance-terms="true">{DEFAULT_COMPLIANCE_LEXICON.join('、')}</p>
+              <p className="iv-hint">{t('deskComplianceLexiconEdit')}</p>
+            </div>
+          </details>
+        </div>
       </div>
       {/* ③ 发布执行 */}
       <div className="iv-desk-section" data-publish-section="execute">

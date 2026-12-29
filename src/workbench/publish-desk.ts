@@ -555,10 +555,25 @@ export function checkPlatformLimits(plan: PublishPlan, context: PublishPlanConte
       suggestion: plan.copy.tags.slice(0, preset.tagCountMax).join(' '),
     })
   }
-  // 分辨率低于推荐只建议（高清上传通常仍可），高于推荐不提示
+  // 先分横竖屏再比清晰度：1920×1080 与 1080×1920 像素相同，只是画幅不同，不能说「低于」
   const width = context.actualWidth ?? plan.spec.width
   const height = context.actualHeight ?? plan.spec.height
-  if (width < preset.width || height < preset.height) {
+  const orientationOf = (w: number, h: number): 'landscape' | 'portrait' | 'square' =>
+    w > h ? 'landscape' : h > w ? 'portrait' : 'square'
+  const orientationLabel: Record<'landscape' | 'portrait' | 'square', string> = {
+    landscape: '横屏', portrait: '竖屏', square: '方形',
+  }
+  const actualOrientation = orientationOf(width, height)
+  const presetOrientation = orientationOf(preset.width, preset.height)
+  if (actualOrientation !== presetOrientation && presetOrientation !== 'square') {
+    checks.push({
+      tier: 'suggestion', code: 'resolution-orientation-mismatch',
+      message: `当前 ${width}×${height}（${orientationLabel[actualOrientation]}）与 ${preset.name} 推荐的 ${preset.width}×${preset.height}（${orientationLabel[presetOrientation]}，${preset.ratio}）画幅不同`,
+      suggestion: `需要${orientationLabel[presetOrientation]}就切到 ${preset.width}×${preset.height} 档位；保持原画幅平台会裁切或加边`,
+    })
+  } else if (Math.min(width, height) < Math.min(preset.width, preset.height)
+    || Math.max(width, height) < Math.max(preset.width, preset.height)) {
+    // 同画幅下分辨率低于推荐只建议（高清上传通常仍可），不低于则不提示
     checks.push({
       tier: 'suggestion', code: 'resolution-below-recommended',
       message: `当前 ${width}×${height} 低于 ${preset.name} 推荐的 ${preset.width}×${preset.height}`,

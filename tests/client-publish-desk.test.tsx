@@ -246,7 +246,7 @@ describe('panePublish distribution ledger (P2-5.3)', () => {
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
     fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '全网最低价' } })
     await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="compliance:全网最低"]')).toBeTruthy() })
-    expect(view.container.querySelector('[data-publish-compliance-version]')?.textContent).toContain('not authoritative')
+    expect(view.container.querySelector('[data-publish-compliance-version]')?.textContent).toContain('never block publishing')
     // 仅提示不阻断，原文不静默改
     expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false)
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('全网最低价')
@@ -694,5 +694,31 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     fireEvent.click(view.container.querySelector('[data-publish-one-click-dismiss="true"]') as HTMLButtonElement)
     expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
     expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
+  })
+
+  it('hero 待确认徽章可点开明细，横屏对视频号不误报「低于推荐」，合规词表可查看', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'channels' } })
+    const presetSelect = view.container.querySelector('[data-timeline-export-preset-select]') as HTMLSelectElement
+    const landscape = [...presetSelect.options].find(option => option.textContent?.includes('1920×1080'))
+    expect(landscape).toBeTruthy()
+    fireEvent.change(presetSelect, { target: { value: landscape!.value } })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-check-code="resolution-orientation-mismatch"]')).toBeTruthy()
+    })
+    const chip = view.container.querySelector('[data-publish-hero-attention="true"]') as HTMLButtonElement
+    expect(chip.tagName).toBe('BUTTON')
+    expect(chip.getAttribute('title')).toContain('画幅不同')
+    expect(chip.getAttribute('title')).not.toContain('低于')
+    fireEvent.click(chip)
+    expect(view.container.querySelector('[data-publish-hero-attention-list="true"]')?.textContent).toContain('画幅不同')
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBe('true')
+    fireEvent.click(chip)
+    expect(view.container.querySelector('[data-publish-hero-attention-list="true"]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-assist-usage="true"]')?.textContent).toContain(en.deskAssistUsage)
+    expect(view.container.querySelector('[data-publish-compliance-version="true"]')?.textContent).toContain('never block publishing')
+    expect(view.container.querySelector('[data-publish-compliance-terms="true"]')?.textContent).toContain('全网最低')
   })
 })
