@@ -23,10 +23,11 @@ async function fakeFfmpeg(dir: string, name: string, stderr: string, code: numbe
   const base = name.replace(/\.[^.]+$/, '')
   const fake = process.platform === 'win32' ? join(dir, `${base}.cmd`) : join(dir, `${base}.sh`)
   if (process.platform === 'win32') {
-    const escaped = stderr.replace(/"/g, '""')
-    await writeFile(fake, `@echo off\r\necho ${escaped} 1>&2\r\nexit /b ${code}\r\n`)
+    const lines = stderr.split(/\r?\n/).map(line => `echo ${line.replace(/"/g, '""')} 1>&2`)
+    await writeFile(fake, `@echo off\r\n${lines.join('\r\n')}\r\nexit /b ${code}\r\n`)
   } else {
-    await writeFile(fake, `#!/bin/sh\necho "${stderr}" >&2\nexit ${code}\n`)
+    const lines = stderr.split(/\r?\n/).map(line => `echo "${line.replace(/"/g, '\\"')}" >&2`)
+    await writeFile(fake, `#!/bin/sh\n${lines.join('\n')}\nexit ${code}\n`)
     await chmod(fake, 0o755)
   }
   return fake
@@ -85,6 +86,21 @@ describe('export failure surfaces (T5-6)', () => {
       .rejects.toMatchObject({ code: 'MEDIA_ENCODER_UNSUPPORTED' })
     await expect(defaultRenderRunner({ ffmpegPath: join(work, 'missing-binary'), args: [], durationMs: 1000 }))
       .rejects.toMatchObject({ code: 'MEDIA_FFMPEG_UNAVAILABLE' })
+  }, 30_000)
+
+  it('does not mistake Fontconfig warnings for a missing encoder', async () => {
+    const work = await tempDir('dsh-fail-fontconfig-')
+    const noisy = await fakeFfmpeg(work, 'fontconfig.cmd', [
+      'Fontconfig error: Cannot load default config file: File not found',
+      'Fontconfig error: Cannot load default config file: File not found',
+      'Fontconfig error: Cannot load default config file: File not found',
+      'Error initializing filters: Invalid argument',
+    ].join('\n'), 1)
+
+    await expect(defaultRenderRunner({ ffmpegPath: noisy, args: [], durationMs: 1000 }))
+      .rejects.toMatchObject({ code: 'MEDIA_RENDER_FAILED' })
+    await expect(defaultRenderRunner({ ffmpegPath: noisy, args: [], durationMs: 1000 }))
+      .rejects.toThrow('Error initializing filters: Invalid argument')
   }, 30_000)
 
   it('treats a successful-but-empty output as invalid instead of reporting success', async () => {
