@@ -9278,7 +9278,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             ? '…'
                             : ffmpeg.available
                               ? `${t('ffmpegOk')} ${ffmpeg.version ?? ''}`
-                              : t('healthFailed')}
+                              : t('ffmpegUnavailable')}
                         </summary>
                         <div className="iv-tl-ffmpeg-body">
                           <p className="iv-meta iv-ellipsis" title={ffmpeg?.path ?? ffmpeg?.message ?? ''}>
@@ -10555,7 +10555,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                       .replace('{n}', String(imported.rejected.length))
                                       // 前两条点名 + 剩余条数：界面不静默少几条，也不刷屏
                                       .replace('{detail}', imported.rejected.slice(0, 2).map(entry => entry.message).join('；')
-                                        + (imported.rejected.length > 2 ? `…（共 ${imported.rejected.length} 条）` : ''))],
+                                        + (imported.rejected.length > 2
+                                          ? t('reviewNotesRejectedMore').replace('{n}', String(imported.rejected.length))
+                                          : ''))],
                                 ].join(' · ')
                                 setReviewImportSummary(summary)
                               })
@@ -10647,7 +10649,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         <span className="iv-chip iv-chip--ok" data-timeline-review-share="true"
                           title={[
                             latestReviewShare.fileName,
-                            `${latestReviewShare.targetCount} 镜 · ${latestReviewShare.noteCount} 条评论`,
+                            t('reviewShareMeta')
+                              .replace('{shots}', String(latestReviewShare.targetCount))
+                              .replace('{notes}', String(latestReviewShare.noteCount)),
                             latestReviewShare.createdAt,
                           ].join('\n')}>
                           <i className="iv-dot" aria-hidden="true" />
@@ -12306,15 +12310,17 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       <div className="iv-diag-row">
                         <span className="iv-diag-k">{t('diagOutputs')}</span>
                         <span className="iv-diag-v">
-                          {diagnostics.outputs.files} files · {formatBytes(diagnostics.outputs.bytes)}
-                          · {diagnostics.outputs.referenced} {t('resourceUsedBy').toLowerCase()}
+                          {t('diagOutputFiles').replace('{n}', String(diagnostics.outputs.files))} · {formatBytes(diagnostics.outputs.bytes)}
+                          · {t('diagOutputReferenced').replace('{n}', String(diagnostics.outputs.referenced))}
                           {diagnostics.outputs.oldestAt === undefined ? '' : ` · ${clockTime(diagnostics.outputs.oldestAt)} ~ ${clockTime(diagnostics.outputs.newestAt ?? '')}`}
                         </span>
                       </div>
                       <div className="iv-diag-row">
                         <span className="iv-diag-k">{t('diagRenders')}</span>
                         <span className="iv-diag-v">
-                          {diagnostics.renders.running} running · {diagnostics.renders.queued} queued
+                          {t('diagRendersState')
+                            .replace('{running}', String(diagnostics.renders.running))
+                            .replace('{queued}', String(diagnostics.renders.queued))}
                           {diagnostics.renders.stats === undefined
                             ? ''
                             : ` · ${t('diagRenderFinished')} ${diagnostics.renders.stats.finished} · ${t('diagRenderFailed')} ${diagnostics.renders.stats.failed}${diagnostics.renders.stats.durationMs === undefined ? '' : ` · ${t('diagRenderP50')} ${diagnostics.renders.stats.durationMs.p50}ms / ${t('diagRenderP90')} ${diagnostics.renders.stats.durationMs.p90}ms`}`}
@@ -12429,7 +12435,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                             <span className="iv-mono" title={project.id}>
                               {project.name} · {project.id}
                             </span>
-                            <span className="iv-meta">{impact.episodes} 集 / {impact.shots} 镜</span>
+                            <span className="iv-meta">
+                              {t('removeImpactUnits')
+                                .replace('{episodes}', String(impact.episodes))
+                                .replace('{shots}', String(impact.shots))}
+                            </span>
                             <button
                               type="button"
                               className={`iv-btn iv-btn--sm${isKeep ? ' iv-btn--acc' : ' iv-btn--ghost'}`}
@@ -12623,7 +12633,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <h4>{t('helpVersionTitle')}</h4>
               <div className="iv-help-version">
                 <p className="iv-meta" data-workbench-help-version="true">
-                  v{health.status === 'ok' ? health.version : t('helpVersionUnknown')}
+                  {health.status === 'ok' ? `v${health.version}` : t('helpVersionUnknown')}
                 </p>
                 <button
                   type="button"

@@ -832,6 +832,8 @@ function CanvasSurface({
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([])
   /** 日志抽屉默认收起：校验与运行明细不再抢占画布高度，只在顶部留状态摘要。 */
   const [logOpen, setLogOpen] = useState(false)
+  /** 校验问题默认只列前 6 条；超过时有「展开全部」，不静默吞掉剩余条数。 */
+  const [issuesExpanded, setIssuesExpanded] = useState(false)
   /** 全屏画布：把整个工作流区抬成覆盖视口的浮层，画布独占剩余高度。 */
   const [maximized, setMaximized] = useState(false)
   /** 节点库检索词（分组内实时过滤；`/` 聚焦）。 */
@@ -1435,7 +1437,7 @@ function CanvasSurface({
         onNotice?.(base, 'info')
       } else {
         const detail = [
-          `映射 ${report.mapped.length} 类节点`,
+          t('canvasImportMapped').replace('{n}', String(report.mapped.length)),
           ...report.warnings.slice(0, 3),
         ].join(' · ')
         onNotice?.(`${base} · ${detail}`, 'info')
@@ -1723,7 +1725,7 @@ function CanvasSurface({
                     <button type="button" className="iv-chip iv-chip--warn" data-workflow-log-issue-count="true"
                       title={`${t('validationTitle')} · ${t('issueFocusHint')}`}
                       onClick={focusNextIssue}>
-                      <Icon name="alert" size={11} />{validation.issues.length}
+                      <Icon name="alert" size={11} />{t('canvasIssueCount').replace('{n}', String(validation.issues.length))}
                     </button>
                   )}
                 <span className="iv-wf-runstate" data-workflow-run-status={run.latest?.status ?? 'none'}>
@@ -2301,7 +2303,11 @@ function CanvasSurface({
                 title={state === 'planned' ? t('canvasStatusPlannedOnly') : undefined}
               >
                 <Icon name={state === 'ok' ? 'check' : state === 'planned' ? 'sparkles' : 'alert'} size={11} />
-                {state === 'ok' ? t('validationOk') : `${blockers.length > 0 ? blockers.length : planned}`}
+                {state === 'ok'
+                  ? t('validationOk')
+                  : state === 'issues'
+                    ? t('canvasIssueCount').replace('{n}', String(blockers.length))
+                    : t('canvasPlannedCount').replace('{n}', String(planned))}
               </span>
             )
           })()}
@@ -2363,7 +2369,7 @@ function CanvasSurface({
             )
             : (
               <span className="iv-chip iv-chip--err" data-workflow-log-validation={String(validation.issues.length)}>
-                <Icon name="alert" size={11} />{validation.issues.length}
+                <Icon name="alert" size={11} />{t('canvasIssueCount').replace('{n}', String(validation.issues.length))}
               </span>
             )}
           {run === undefined
@@ -2385,7 +2391,9 @@ function CanvasSurface({
             <strong>{t('validationTitle')}</strong>
             {validation.ok
               ? <span data-workflow-validation="ok"><Icon name="check" size={12} />{t('validationOk')}</span>
-              : validation.issues.slice(0, 6).map((issue: WorkflowIssue, index) => {
+              : (
+                <>
+                  {validation.issues.slice(0, issuesExpanded ? undefined : 6).map((issue: WorkflowIssue, index) => {
                 const key = `${issue.code}-${issue.nodeId ?? issue.edgeId ?? index}`
                 const label = t(issue.code === 'missing-required' ? 'issueRequired'
                   : issue.code === 'port-mismatch' ? 'issuePort'
@@ -2441,6 +2449,23 @@ function CanvasSurface({
                   </button>
                 )
               })}
+                  {validation.issues.length <= 6
+                    ? null
+                    : (
+                      <button
+                        type="button"
+                        className="iv-btn iv-btn--ghost iv-btn--sm"
+                        data-workflow-issues-more="true"
+                        aria-expanded={issuesExpanded ? 'true' : 'false'}
+                        onClick={() => { setIssuesExpanded(current => !current) }}
+                      >
+                        {issuesExpanded
+                          ? t('canvasIssuesCollapse')
+                          : t('canvasIssuesMore').replace('{n}', String(validation.issues.length - 6))}
+                      </button>
+                    )}
+                </>
+              )}
           </div>
 
           {run === undefined ? null : (

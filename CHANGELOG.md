@@ -1,3 +1,14 @@
+## P2-5.7i 发布 tab 之外全局面板同类问题复查（2026-12-29）
+
+- 承接发布 tab 复查，把其他面板的同类「文案与行为不符 / 只报数不给明细 / 内部口径与英文裸值外露」一并收口：
+  - 快速创作：`videoEditPending`「尾帧/参考视频已随请求透传，待宿主 media/generate 转发后生效」是过时提示——宿主 `rpc.ts` 已透传 `media`、`generate-video.ts` 已消费 `last_frame` / `reference_video`，改为「尾帧/参考视频会随本次请求一起发送」；`videoContinuationHint` 去「直接拒绝、不静默降级」；`continuityHint` 去「绝不阻断生成」；`pipelineTextModelMissing` / `pipelineTextModelHint` / `scriptSplitNeedsModel` / `defaultsOptionsMissing` / `generateCannotCancel` 去「宿主没有…」内部措辞；`beatGridHint` 去 `ffmpeg` 字样。
+  - 工作流画布：状态条校验徽章、工具条问题胶囊、日志头徽章由裸数字改「N 项问题 / N 项提醒」；校验问题列表原来 `slice(0, 6)` 静默截断，现超过 6 条显示「还有 N 条，展开全部」可展全部；导入工作流成功提示里的硬编码中文「映射 N 类节点」走 `canvasImportMapped` 本地化。
+  - 时间轴：ffmpeg 不可用时时间轴头原误用 `healthFailed`（显示「宿主未就绪」），改为新增的 `ffmpegUnavailable`「ffmpeg 不可用」。
+  - 诊断与素材体检：`diagnostics` 输出/渲染行的 `files` / `running` / `queued` 改本地化（`diagOutputFiles` / `diagOutputReferenced` / `diagRendersState`）；素材体检重复文件摘要的 `files` 改 `healthScannedFiles`，体积排行 `top.length/count · percent%` 改 `healthTopShare`（「前 N 项 / 共 M 项 · 占 x%」）。
+  - 枚举/硬编码：技能云可见性 `official/team/private` 本地化为「公开 / 团队可见 / 仅自己可见」；引用选择器素材类型 `image/video/audio` 本地化；模型卡「（¥x/秒）」走 `modelCardPerSec`（英文 `/s`）；删除确认的「N 集 / M 镜」、审片分享 meta 的「N 镜 · M 条评论」、评论拒收「（共 N 条）」也走字典键（`removeImpactUnits` / `reviewShareMeta` / `reviewNotesRejectedMore`）。
+  - 帮助面板版本号：未连接时不再显示「v未连接宿主」，改为只显示本地化状态文案。
+- 测试：`tests/workflow-canvas.client.test.tsx` 新增「校验徽章带单位 + 超过 6 条可展开」用例；`tests/client-skill-cloud.test.tsx` 新增可见性本地化断言；`tests/client-models-catalog.test.tsx` 单价断言改随字典。验证：`typecheck` 0 错；`workflow-canvas.client` 48/48、`client-skill-cloud` 19/19、`client-episode-workspace` 71/71、`client-i18n` 4/4、`client-models-catalog` 14/14、`client-asset-health` 3/3、`client-prompt-library` 14/14、`client-review-export`/`client-storage`/`client-templates-diagnostics`/`client-dupe-badge` 27/27。
+
 ## P2-5.7h 发布 tab 全量口径复查（2026-12-29）
 
 - 承接 P2-5.7g，把发布 tab 其余「文案与行为不符 / 只报数不给明细 / 内部口径外露」一并收口：

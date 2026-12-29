@@ -1939,6 +1939,29 @@ export type WorkbenchLocaleKey =
   | 'shotCopyDone'
   | 'shotCopyFailed'
   | 'shotTableActions'
+  // ---- 2026-12-30 全局面板文案一致性复查（去内部术语 / 补本地化 / 计数带单位） ----
+  | 'diagOutputFiles'
+  | 'diagOutputReferenced'
+  | 'diagRendersState'
+  | 'ffmpegUnavailable'
+  | 'healthScannedFiles'
+  | 'healthTopShare'
+  | 'canvasIssueCount'
+  | 'canvasPlannedCount'
+  | 'canvasIssuesMore'
+  | 'canvasIssuesCollapse'
+  | 'canvasImportMapped'
+  | 'skillVisibilityOfficial'
+  | 'skillVisibilityTeam'
+  | 'skillVisibilityPrivate'
+  | 'skillCloudWorkflowSummary'
+  | 'assetKindImage'
+  | 'assetKindVideo'
+  | 'assetKindAudio'
+  | 'modelCardPerSec'
+  | 'removeImpactUnits'
+  | 'reviewShareMeta'
+  | 'reviewNotesRejectedMore'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -2285,7 +2308,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptSplitHint: 'Split the script into segments with rules or the selected text model',
   episodeScriptJump: 'Jump to segment',
   episodeScriptAll: 'All segments',
-  scriptSplitNeedsModel: 'The host provides no text model, so model splitting cannot be used.',
+  scriptSplitNeedsModel: 'No text model is available, so model-based splitting cannot be used.',
   scriptSplitNeedsScript: 'Write a script before auto-splitting.',
   scriptSplitDone: 'Created {n} segments',
   scriptSplitFailed: 'Auto-split failed',
@@ -2341,7 +2364,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateCancel: 'Cancel',
   generateCancelling: 'Cancelling…',
   generateCancelled: 'Generation cancelled',
-  generateCannotCancel: 'The host has no cancellable task for this generation',
+  generateCannotCancel: 'This generation can no longer be cancelled — wait for the current request to finish',
   generateDone: 'Result retrieved and filed as an asset',
   generateFailed: 'Generation failed',
   generateRetrievalFailed: 'Could not retrieve the result',
@@ -3320,7 +3343,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   beatDetectNoClip: 'This track has no audio clip yet — add a BGM clip first',
   beatGridClear: 'Clear beats',
   beatGridCleared: 'Cleared the beat grid',
-  beatGridHint: 'Analyse this track\'s audio for BPM and first-beat phase (ffmpeg decode, no network). Beat lines snap clip edges; hand-placed cut points are kept.',
+  beatGridHint: 'Analyse this track\'s audio for BPM and the first-beat position (runs on this machine, no network). Beat lines snap clip handles; manual cuts stay untouched.',
   preflightRun: 'Pre-export check',
   preflightRunning: 'Checking…',
   preflightHint: 'First checks whether the timeline can export, then scans the media for black frames, long silences and clipping. The scan decodes media, so it only runs when you click.',
@@ -3393,7 +3416,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   videoLastFrame: 'Last frame image',
   videoReferenceVideo: 'Reference video',
   videoRealPerson: 'The reference video shows a real person',
-  videoEditPending: 'Last frame / reference video ride along in the request (media field) — they take effect once the host forwards them on media/generate.',
+  videoEditPending: 'Last frame / reference video will be sent with this request.',
 
   resourceLibraries: 'Libraries',
   resourceTabOther: 'More types',
@@ -3740,7 +3763,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-4 视频续写显式模式 ----
   videoContinuation: 'Continuation (extend)',
-  videoContinuationHint: 'Keep shooting right after the reference video. A reference video is required; missing it is rejected, not silently downgraded.',
+  videoContinuationHint: 'Keep shooting right after the reference video. A reference video is required; without one you get an error instead of a silent fallback.',
   videoContinuationNeedsRefVideo: 'Continuation needs a reference video — pick one first.',
 
   // ---- B-5 成片多比例切片 ----
@@ -3787,7 +3810,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelLiveUnknown: 'cannot verify',
   modelLiveProbeOk: 'Checked provider model catalog',
   modelLiveProbeFailed: 'Model catalog check failed',
-  defaultsOptionsMissing: 'This host did not send the option list — update or restart the plugin, then reopen.',
+  defaultsOptionsMissing: 'The option list did not load — update or restart the plugin, then reopen.',
   defaultsOptionsLoading: 'Loading options…',
 
   modelCardUnverified: 'Unverified',
@@ -3820,7 +3843,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: 'Script model',
   pipelineTextModelHint: 'Turns a one-line idea into a script and suggests the three counts; falls back to rules when the model fails.',
-  pipelineTextModelMissing: 'No text model available in this host — rules only.',
+  pipelineTextModelMissing: 'No text model is available — this run uses built-in rules.',
   pipelineImportScript: 'Import local file',
   pipelineScriptChars: 'Full script: {chars} characters.',
   pipelineImportScriptHint: 'Pick one or more txt / md / docx / pdf scripts',
@@ -3896,6 +3919,28 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: 'Copied to clipboard',
   shotCopyFailed: 'Clipboard unavailable',
   shotTableActions: 'Actions',
+  diagOutputFiles: '{n} files',
+  diagOutputReferenced: '{n} referenced',
+  diagRendersState: '{running} running · {queued} queued',
+  ffmpegUnavailable: 'ffmpeg unavailable',
+  healthScannedFiles: 'scanned {hashed} · skipped {skipped}',
+  healthTopShare: 'top {top} of {total} · {percent}%',
+  canvasIssueCount: '{n} issue(s)',
+  canvasPlannedCount: '{n} note(s)',
+  canvasIssuesMore: '{n} more — expand all',
+  canvasIssuesCollapse: 'Collapse',
+  canvasImportMapped: 'mapped {n} node type(s)',
+  skillVisibilityOfficial: 'Public',
+  skillVisibilityTeam: 'Team',
+  skillVisibilityPrivate: 'Private',
+  skillCloudWorkflowSummary: '{name}: {nodes} nodes / {edges} edges',
+  assetKindImage: 'Image',
+  assetKindVideo: 'Video',
+  assetKindAudio: 'Audio',
+  modelCardPerSec: ' (¥{price}/s)',
+  removeImpactUnits: '{episodes} episodes / {shots} shots',
+  reviewShareMeta: '{shots} shots · {notes} notes',
+  reviewNotesRejectedMore: '… ({n} total)',
 }
 
 /** Simplified Chinese copy. */
@@ -3931,7 +3976,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-4 视频续写显式模式 ----
   videoContinuation: '续写（延续视频）',
-  videoContinuationHint: '紧接参考视频往后拍。必须有参考视频，缺参考视频直接拒绝，不静默降级。',
+  videoContinuationHint: '紧接参考视频往后拍。需要先选参考视频；没选时会直接提示，不会自动改成普通生成。',
   videoContinuationNeedsRefVideo: '续写需要参考视频——先选一条。',
 
   // ---- B-5 成片多比例切片 ----
@@ -3978,7 +4023,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelLiveUnknown: '无法校验',
   modelLiveProbeOk: '已核对服务商模型目录',
   modelLiveProbeFailed: '模型目录校验失败',
-  defaultsOptionsMissing: '宿主没有下发可选项——请更新或重启插件后重新打开。',
+  defaultsOptionsMissing: '没有拿到可选参数——请更新或重启插件后重新打开。',
   defaultsOptionsLoading: '正在读取可选项…',
 
   modelCardUnverified: '未校验',
@@ -4347,7 +4392,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptSplitHint: '用默认规则或所选文本模型把剧本拆成分段',
   episodeScriptJump: '跳到分段',
   episodeScriptAll: '全部内容',
-  scriptSplitNeedsModel: '宿主没有提供文本模型，无法用大模型分段。',
+  scriptSplitNeedsModel: '当前没有可用的文本模型，无法用模型分段。',
   scriptSplitNeedsScript: '先写一段剧本再自动拆段。',
   scriptSplitDone: '已生成 {n} 个分段',
   scriptSplitFailed: '自动拆段失败',
@@ -4403,7 +4448,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateCancel: '取消生成',
   generateCancelling: '取消中…',
   generateCancelled: '已取消生成',
-  generateCannotCancel: '宿主没有可取消的任务（这条生成已不可中断）',
+  generateCannotCancel: '这次生成已无法取消（需要等当前请求结束）',
   generateDone: '已获取生成结果，并登记为剧集素材',
   generateFailed: '生成失败',
   generateRetrievalFailed: '获取结果失败',
@@ -4831,7 +4876,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   continuityNoRef: '角色「{name}」没有参考图——跨镜头长相容易漂。',
   continuityMultiRole: '本镜有多个角色（{names}）——多张参考图互相竞争，容易穿帮。',
   continuityRemind: '生成前请核对：首尾帧是否为同一角色、服装道具是否连贯、场景光线是否接续。',
-  continuityHint: '连续性检查（仅提示，绝不阻断生成）',
+  continuityHint: '连续性检查（只做提醒，不会拦截生成）',
   // 导演3：节奏标记
   beatTagLabel: '节奏标记',
   beatTagNone: '无',
@@ -5381,7 +5426,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   beatDetectNoClip: '这条轨还没有音频片段，先放一段 BGM 再检测',
   beatGridClear: '清除节拍',
   beatGridCleared: '已清除节拍网格',
-  beatGridHint: '分析这条轨的音频得出 BPM 与第一拍相位（本机 ffmpeg 解码，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
+  beatGridHint: '分析这条轨的音频，得到 BPM 与第一拍位置（在本机分析，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
   preflightRun: '导出前检查',
   preflightRunning: '检查中…',
   preflightHint: '先看结构能不能导，再扫一遍素材：黑屏、长时间静音、音频削波。质检要解码素材，只在点按钮时跑。',
@@ -5454,7 +5499,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   videoLastFrame: '尾帧图',
   videoReferenceVideo: '参考视频',
   videoRealPerson: '参考视频含真人出镜',
-  videoEditPending: '尾帧/参考视频已随请求透传（media 字段），待宿主 media/generate 转发后生效。',
+  videoEditPending: '尾帧/参考视频会随本次请求一起发送。',
 
   resourceLibraries: '物料分栏',
   resourceTabOther: '更多类型',
@@ -5774,8 +5819,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exampleProjectDone: '示例剧集已建好——去画布试试「快速图片」模板。',
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: '剧本模型',
-  pipelineTextModelHint: '一句话创意由模型扩写成剧本，并推荐三级数量；模型失败时回落到内置规则。',
-  pipelineTextModelMissing: '当前宿主没有可用的文本模型——只能走规则拆解。',
+  pipelineTextModelHint: '一句话创意由模型扩写成剧本，并推荐三级数量；模型调用失败时改用内置规则。',
+  pipelineTextModelMissing: '当前没有可用的文本模型——本次按内置规则拆分镜。',
   pipelineImportScript: '导入本地文件',
   pipelineScriptChars: '全文 {chars} 字',
   pipelineImportScriptHint: '可一次选多个 txt / md / docx / pdf 剧本',
@@ -5851,6 +5896,28 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: '已复制到剪贴板',
   shotCopyFailed: '剪贴板不可用',
   shotTableActions: '操作',
+  diagOutputFiles: '{n} 个文件',
+  diagOutputReferenced: '{n} 个已被使用',
+  diagRendersState: '{running} 运行中 · {queued} 排队中',
+  ffmpegUnavailable: 'ffmpeg 不可用',
+  healthScannedFiles: '已扫描 {hashed} 个 · 跳过 {skipped} 个',
+  healthTopShare: '前 {top} 项 / 共 {total} 项 · 占 {percent}%',
+  canvasIssueCount: '{n} 项问题',
+  canvasPlannedCount: '{n} 项提醒',
+  canvasIssuesMore: '还有 {n} 条，展开全部',
+  canvasIssuesCollapse: '收起',
+  canvasImportMapped: '映射 {n} 类节点',
+  skillVisibilityOfficial: '公开',
+  skillVisibilityTeam: '团队可见',
+  skillVisibilityPrivate: '仅自己可见',
+  skillCloudWorkflowSummary: '{name}：{nodes} 节点 / {edges} 连线',
+  assetKindImage: '图片',
+  assetKindVideo: '视频',
+  assetKindAudio: '音频',
+  modelCardPerSec: '（¥{price}/秒）',
+  removeImpactUnits: '{episodes} 集 / {shots} 镜',
+  reviewShareMeta: '{shots} 镜 · {notes} 条评论',
+  reviewNotesRejectedMore: '…（共 {n} 条）',
 }
 
 /**

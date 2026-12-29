@@ -278,7 +278,9 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                                       <span>{row.resolution}</span>
                                       <span className="iv-model-card-pricing-col-price">
                                         ¥{row.perClip.toFixed(2)}
-                                        <small className="iv-model-card-price-sub">（¥{row.perSec.toFixed(2)}/秒）</small>
+                                        <small className="iv-model-card-price-sub">
+                                          {t('modelCardPerSec').replace('{price}', row.perSec.toFixed(2))}
+                                        </small>
                                       </span>
                                     </div>
                                   ))}

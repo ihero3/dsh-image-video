@@ -306,6 +306,33 @@ describe('workflow canvas', () => {
     expect(view.container.querySelector('[data-workflow-issues]')?.getAttribute('data-workflow-runnable')).toBe('true')
   })
 
+  it('校验徽章带「N 项问题」而不是裸数字，超过 6 条可展开全部', async () => {
+    const record: WorkflowRecord = {
+      ...makeRecord(),
+      nodes: Array.from({ length: 7 }, (_, index) => ({
+        id: `n${index + 1}`, kind: 'image-generate' as const, position: { x: index * 220, y: 0 }, params: {},
+      })),
+      edges: [],
+    }
+    const view = render(<WorkflowCanvas record={record} onChange={() => {}} t={t} />)
+    const expected = en.canvasIssueCount.replace('{n}', '7')
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-workflow-issues]')?.getAttribute('data-workflow-issues')).toBe('7')
+    })
+    expect(view.container.querySelector('[data-workflow-status-validation="issues"]')?.textContent).toContain(expected)
+    expect(view.container.querySelector('[data-workflow-log-validation]')?.textContent).toContain(expected)
+
+    // 默认只列 6 条问题，但不静默吞掉第 7 条：提示里点名剩余条数，点一下展开
+    expect(view.container.querySelectorAll('[data-workflow-issue]')).toHaveLength(6)
+    const more = view.container.querySelector('[data-workflow-issues-more="true"]') as HTMLElement
+    expect(more.textContent).toContain(en.canvasIssuesMore.replace('{n}', '1'))
+    fireEvent.click(more)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll('[data-workflow-issue]')).toHaveLength(7)
+    })
+    expect(more.textContent).toContain(en.canvasIssuesCollapse)
+  })
+
   it('keeps the transient selection out of the record', async () => {
     const { current } = renderCanvas()
     fireEvent.click(screen.getByRole('button', { name: `${en.canvasAdd} ${en.nodeCreativeInput}` }))
