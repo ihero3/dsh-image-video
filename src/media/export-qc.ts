@@ -142,8 +142,13 @@ function parsePeakDb(stderr: string): number | undefined {
  * @param limits - 阈值（默认 {@link EXPORT_QC_LIMITS}）。
  * @returns 问题清单（按时间升序，最多 `limits.maxIssues` 条）+ 被截掉的条数。
  */
-export function parseQcStderr(stderr: string, limits: ExportQcLimits = EXPORT_QC_LIMITS): ExportQcParseResult {
+export function parseQcStderr(
+  stderr: string,
+  limits: ExportQcLimits = EXPORT_QC_LIMITS,
+  locale: 'zh' | 'en' = 'zh',
+): ExportQcParseResult {
   const issues: ExportQcIssue[] = []
+  const text = QC_TEXT[locale]
 
   for (const span of parseBlackSpans(stderr)) {
     if (span.endMs === undefined) continue
@@ -153,7 +158,7 @@ export function parseQcStderr(stderr: string, limits: ExportQcLimits = EXPORT_QC
       kind: 'black',
       startMs: span.startMs,
       endMs: span.endMs,
-      message: `素材里 ${formatQcTime(span.startMs)}–${formatQcTime(span.endMs)}（${(duration / 1000).toFixed(1)} 秒）是黑屏：素材可能没渲染成功，或者这段本来就是空镜。`,
+      message: text.black(formatQcTime(span.startMs), formatQcTime(span.endMs), (duration / 1000).toFixed(1)),
     })
   }
 
@@ -165,7 +170,7 @@ export function parseQcStderr(stderr: string, limits: ExportQcLimits = EXPORT_QC
       kind: 'silence',
       startMs: span.startMs,
       endMs: span.endMs,
-      message: `素材里 ${formatQcTime(span.startMs)}–${formatQcTime(span.endMs)}（${(duration / 1000).toFixed(1)} 秒）完全没有声音：确认配音 / BGM 是不是漏了。`,
+      message: text.silence(formatQcTime(span.startMs), formatQcTime(span.endMs), (duration / 1000).toFixed(1)),
     })
   }
 
@@ -173,7 +178,7 @@ export function parseQcStderr(stderr: string, limits: ExportQcLimits = EXPORT_QC
   if (peak !== undefined && peak >= limits.clipPeakDb) {
     issues.push({
       kind: 'loud',
-      message: `音频峰值 ${peak.toFixed(1)} dB 已经削波：导出会有爆音，把这段素材的音量降 1–2 dB 再导。`,
+      message: text.loud(peak.toFixed(1)),
     })
   }
 
@@ -187,7 +192,29 @@ export interface ExportQcOptions {
   readonly maxSeconds?: number
   /** 解码超时（毫秒）：坏文件不该把预检挂死。 */
   readonly timeoutMs?: number
+  /** 提示文案语言（默认中文，英文界面由 RPC 透传）。 */
+  readonly locale?: 'zh' | 'en'
 }
+
+/** 质检提示双语模板。 */
+const QC_TEXT = {
+  zh: {
+    black: (start: string, end: string, sec: string) =>
+      `素材里 ${start}–${end}（${sec} 秒）是黑屏：素材可能没渲染成功，或者这段本来就是空镜。`,
+    silence: (start: string, end: string, sec: string) =>
+      `素材里 ${start}–${end}（${sec} 秒）完全没有声音：确认配音 / BGM 是不是漏了。`,
+    loud: (peak: string) =>
+      `音频峰值 ${peak} dB 已经削波：导出会有爆音，把这段素材的音量降 1–2 dB 再导。`,
+  },
+  en: {
+    black: (start: string, end: string, sec: string) =>
+      `Black screen in the asset at ${start}–${end} (${sec}s): the clip may not have rendered, or it may be an intentional blank shot.`,
+    silence: (start: string, end: string, sec: string) =>
+      `Completely silent at ${start}–${end} (${sec}s): check whether voiceover / BGM is missing.`,
+    loud: (peak: string) =>
+      `Audio peak ${peak} dB is clipping: export will distort. Lower this clip's volume by 1–2 dB before exporting.`,
+  },
+} as const
 
 /**
  * 质检用的 ffmpeg 参数：一遍解出黑场、静音与峰值电平（`-f null` 不写文件）。
@@ -241,7 +268,7 @@ export async function inspectExportQc(
     child.on('close', value => { clearTimeout(timer); resolve(value ?? 0) })
   })
   if (code !== 0) return undefined
-  return parseQcStderr(Buffer.concat(chunks, bytes).toString('utf8'))
+  return parseQcStderr(Buffer.concat(chunks, bytes).toString('utf8'), EXPORT_QC_LIMITS, options.locale ?? 'zh')
 }
 
 /** 质检问题在时间轴上的落点。 */

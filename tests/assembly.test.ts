@@ -44,4 +44,17 @@ describe('summarizePreflight (A140)', () => {
     expect(line).toContain('3 个素材从未使用')
     expect(line).toContain('可选清理 88 MB')
   })
+
+  it('locale=en renders an English summary', () => {
+    const line = summarizePreflight({
+      blockingIssues: 2, humanBytes: '80 MB', humanPredicted: '45s', unusedAssets: 3, unusedBytes: '88 MB',
+      durationAndAspect: '15s / 16:9', locale: 'en',
+    })
+    expect(line).toContain('Not recommended yet (2 issue(s) to fix)')
+    expect(line).toContain('Estimated export 45s')
+    expect(line).toContain('Est. 15s / 16:9')
+    expect(line).toContain('3 unused asset(s)')
+    expect(line).toContain('optional cleanup 88 MB')
+    expect(/[\u4e00-\u9fff]/.test(line)).toBe(false)
+  })
 })

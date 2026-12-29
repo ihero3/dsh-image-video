@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
+import { createWorkbenchApi } from '../src/client/api.ts'
 import { createWorkbenchHandler } from '../src/host/rpc.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
 import { GenerationRegistry } from '../src/workbench/cancel.ts'
@@ -164,6 +165,26 @@ describe('new endpoint coverage (A136)', () => {
       await rm(outputsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   }, 60_000)
+
+  it('locale=en 时时间轴校验与导出前检查返回英文提示，默认仍为中文', async () => {
+    const { ok, store, project } = await harness()
+    const saved = await store.saveTimeline({ projectId: project.id, tracks: [] })
+    const zh = await ok<{ summaryLine: string; issues: Array<{ code: string; message: string }> }>(
+      'timelines/preflight', { timelineId: saved.id },
+    )
+    const en = await ok<{ summaryLine: string; issues: Array<{ code: string; message: string }> }>(
+      'timelines/preflight', { timelineId: saved.id, locale: 'en' },
+    )
+    expect(zh.issues.map(issue => issue.code)).toEqual(en.issues.map(issue => issue.code))
+    expect(zh.issues[0]?.message).toContain('视频轨是空的')
+    expect(en.issues[0]?.message).toContain('The video track is empty')
+    expect(en.summaryLine).toContain('Not recommended yet (1 issue(s) to fix)')
+    expect(/[\u4e00-\u9fff]/.test(en.summaryLine + en.issues.map(i => i.message).join(''))).toBe(false)
+    const validated = await ok<{ issues: Array<{ message: string }> }>(
+      'timelines/validate', { timelineId: saved.id, locale: 'en' },
+    )
+    expect(validated.issues[0]?.message).toContain('The video track is empty')
+  })
 
   it('generates episodes → segments → shots in one call (rules fallback)', async () => {
     const { ok, store, project } = await harness({ llm: failingLlm })
@@ -776,5 +797,56 @@ describe('entities/extract (B-23)', () => {
     )
     expect(finished.progress?.jobId).toBe('cdp-progress-test')
     expect(finished.progress?.finished).toBe(true)
+  })
+})
+
+describe('客户端 locale 透传（领域提示双语）', () => {
+  it('rhythmCheck 与 preflightTimeline 把 locale 带进对应端点', async () => {
+    const calls: Array<{ endpoint: string; payload: Record<string, unknown> }> = []
+    const api = createWorkbenchApi({
+      rpc: {
+        call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+          calls.push({ endpoint, payload })
+          if (endpoint === 'episodes/rhythm-check') {
+            return { ok: true, value: { findings: [], checkedEpisodes: 0, skipped: [], limits: {} } }
+          }
+          if (endpoint === 'background/submit') {
+            return {
+              ok: true,
+              value: {
+                job: {
+                  schemaVersion: 1, id: 'bg-1', kind: 'text', lane: 'text',
+                  endpoint: String(payload['endpoint']), payload: payload['payload'], status: 'queued',
+                  createdAt: '2026-12-26T00:00:00.000Z', updatedAt: '2026-12-26T00:00:00.000Z',
+                },
+              },
+            }
+          }
+          if (endpoint === 'background/get') {
+            return {
+              ok: true,
+              value: {
+                job: {
+                  schemaVersion: 1, id: 'bg-1', kind: 'text', lane: 'text',
+                  endpoint: 'timelines/preflight', payload: {}, status: 'succeeded',
+                  result: { ok: true, issues: [], summaryLine: 'Ready to export' },
+                  createdAt: '2026-12-26T00:00:00.000Z', updatedAt: '2026-12-26T00:00:00.000Z',
+                },
+              },
+            }
+          }
+          return { ok: false, error: { message: `unexpected endpoint ${endpoint}` } }
+        },
+      },
+    } as never)
+    await api.rhythmCheck({ projectId: 'prj-1', locale: 'en' })
+    await api.preflightTimeline('tl-1', { qc: true, locale: 'en' })
+    expect(calls[0]).toEqual({
+      endpoint: 'episodes/rhythm-check', payload: { projectId: 'prj-1', locale: 'en' },
+    })
+    expect(calls[1]).toEqual({
+      endpoint: 'background/submit',
+      payload: { endpoint: 'timelines/preflight', payload: { timelineId: 'tl-1', qc: true, locale: 'en' } },
+    })
   })
 })

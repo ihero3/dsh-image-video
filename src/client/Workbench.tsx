@@ -839,14 +839,23 @@ interface PublishDraft extends PublishDraftV3 {
 
 const EMPTY_PUBLISH_DRAFT: PublishDraft = { platform: '', title: '', description: '', tags: '', slices: [] }
 
-/** `P2-5.4` 浏览器工具安装指引（纯静态文案 + 一键复制，插件不代装、不改宿主配置）。 */
-const ASSIST_GUIDE_TEXT = [
-  '1. 用发布专用浏览器启动并登录平台：msedge --remote-debugging-port=9223 --user-data-dir=<专用目录>；面板「一键发布」直连该端口上传、回填与代点，插件不读写 cookie/密码。',
-  '2. 请先在该专用浏览器窗口登录所有要发布的平台；面板「打开创作页」唤起的是系统默认浏览器，登录态不互通。',
-  '3. CDP 未连接时点「重新检测」，或按一键发布按钮的提示检查 9223 端口。',
-  '4. 仅当要在对话里交给宿主 Agent 预填时，才需在 deepseek-harness 插件设置里启用一个浏览器插件（实验）：Chrome DevTools MCP 或 Playwright MCP（只能启用一个），并新开对话会话让工具生效。',
-  '5. 对话内 attach 按 Session 独占：已有会话占用 9223 时同 App 新会话不会拿到工具且不重试。',
-].join('\n')
+/** 发布专用浏览器与对话内预填的操作指引（双语，一键复制）。 */
+const ASSIST_GUIDE_TEXT = {
+  zh: [
+    '1. 用发布专用浏览器启动并登录平台：msedge --remote-debugging-port=9223 --user-data-dir=<专用目录>；面板「一键发布」直连该端口上传、回填与代点，插件不读写 cookie/密码。',
+    '2. 请先在该专用浏览器窗口登录所有要发布的平台；面板「打开创作页」唤起的是系统默认浏览器，登录态不互通。',
+    '3. 未检测到专用浏览器时点「重新检测」，或按一键发布按钮的提示检查 9223 端口。',
+    '4. 只有需要在对话里让助手代填时，才需在应用设置里启用浏览器辅助插件（Chrome DevTools MCP 或 Playwright MCP，二选一），并新开对话会话让工具生效。',
+    '5. 同一时间只能有一个对话会话占用该专用浏览器；已有会话占用时新会话需先关闭旧会话。',
+  ].join('\n'),
+  en: [
+    '1. Launch a dedicated publishing browser and sign in: msedge --remote-debugging-port=9223 --user-data-dir=<profile dir>. One-click Publish connects to that port for upload, prefill and clicking publish; the plugin never reads or writes cookies/passwords.',
+    '2. Sign in to every target platform in that dedicated browser window. "Open studio" launches your system default browser, whose login state is separate.',
+    '3. If the dedicated browser is not detected, click "Recheck", or follow the one-click publish hint to check port 9223.',
+    '4. Only if you want the assistant to prefill in chat, enable a browser assistant plugin in app settings (Chrome DevTools MCP or Playwright MCP, pick one) and start a new chat session for it to take effect.',
+    '5. Only one chat session can use the dedicated browser at a time; close the existing session before starting another.',
+  ].join('\n'),
+} as const
 
 /**
  * 读一条时间轴的发布草稿。
@@ -1001,6 +1010,8 @@ const UPDATE_CHECK_STAMP_KEY = 'image-video:update-checked-at'
 
 export function Workbench(props: WorkbenchProps): ReactNode {
   const { api, kind, t, maintenancePanes, registerDictionaries, registerExtraLocale, bindLocale, autoCreateSeries, seedDemo } = props
+  /** 当前界面语言（供需要向宿主请求对应语言提示的端点使用）。 */
+  const workbenchLocale: 'zh' | 'en' = t('workbenchLocaleCode') === 'en' ? 'en' : 'zh'
   // N5：chunk 已经载入 → 把完整字典交回入口注册。用 layout effect 保证在首次绘制前完成，
   // 不会出现"闪一下键名"。重复挂载幂等（入口侧只注册一次）。
   useLayoutEffect(() => { registerDictionaries?.(workbenchDictionaries) }, [registerDictionaries])
@@ -2688,7 +2699,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (current === undefined || preflightBusy) return
     setPreflightBusy(true)
     try {
-      setPreflight(await apiRef.current.preflightTimeline(current.id, { qc: true }))
+      setPreflight(await apiRef.current.preflightTimeline(current.id, { qc: true, locale: workbenchLocale }))
     } catch (error) {
       setNotice({
         text: `${t('preflightFailed')}：${error instanceof Error ? error.message : String(error)}`,
@@ -6644,10 +6655,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <Icon name="chevron" size={10} className="iv-caret" />
             </summary>
             <div className="iv-disclosure-body iv-tl-params">
-              <pre className="iv-hint iv-desk-guide">{ASSIST_GUIDE_TEXT}</pre>
+              <pre className="iv-hint iv-desk-guide">{ASSIST_GUIDE_TEXT[workbenchLocale]}</pre>
               <div className="iv-desk-row">
                 <button type="button" className="iv-btn iv-btn--sm" data-publish-assist-copy-guide="true"
-                  onClick={() => copyDeskText(ASSIST_GUIDE_TEXT)}>{t('deskAssistCopyGuide')}</button>
+                  onClick={() => copyDeskText(ASSIST_GUIDE_TEXT[workbenchLocale])}>{t('deskAssistCopyGuide')}</button>
                 <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-assist-guide-recheck="true"
                   onClick={loadBrowserAssistStatus}>{t('deskAssistRecheck')}</button>
               </div>

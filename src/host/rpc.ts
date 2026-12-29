@@ -2015,11 +2015,12 @@ async function outlineEpisodes(
 async function rhythmCheck(deps: WorkbenchRpcDeps, payload: unknown): Promise<RhythmReport> {
   const projectId = text(payload, 'projectId')
   const episodeId = optionalText(payload, 'episodeId')
+  const locale = requestLocale(payload)
   const episodes = [...await deps.store.listEpisodes(projectId)].sort((left, right) => left.no - right.no)
-  if (episodeId === undefined) return checkRhythm(episodes)
+  if (episodeId === undefined) return checkRhythm(episodes, { locale })
   const target = episodes.filter(episode => episode.id === episodeId)
-  if (target.length === 0) throw new Error('未知的集')
-  return checkRhythm(target, { singleEpisode: true })
+  if (target.length === 0) throw new Error(locale === 'en' ? 'Unknown episode' : '未知的集')
+  return checkRhythm(target, { singleEpisode: true, locale })
 }
 
 /**
@@ -4465,6 +4466,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'timelines/validate': {
       const inline = field(payload, 'document')
       const timelineId = optionalText(payload, 'timelineId')
+      const locale = requestLocale(payload)
       let document: TimelineRecord | undefined
       if (inline !== undefined && typeof inline === 'object') {
         // 未保存文档不受存储层规模校验保护 → 这里补边界，超限直接给出可操作错误
@@ -4478,7 +4480,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         throw new Error('timelines/validate 需要 timelineId 或 document')
       }
       const known = new Set(await deps.store.referencedAssetPaths())
-      const issues = [...validateTimeline(document, { knownAssetPaths: known })]
+      const issues = [...validateTimeline(document, { knownAssetPaths: known, locale })]
       // `A45`：探测真实素材时长，找出"片段比素材还长"（导出后半段没画面，用户很难自查）
       try {
         const probe = await probeFfmpeg()
@@ -4495,7 +4497,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
               : await deps.probeCache.get(absolute)
             if (spec?.durationMs !== undefined) durations.set(relative, spec.durationMs)
           }
-          issues.push(...findClipOverruns(document, durations))
+          issues.push(...findClipOverruns(document, durations, 120, locale))
         }
       } catch {
         // 探测失败不影响校验结果（只是少了这一项检查）
@@ -5612,10 +5614,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // `A84`：导出前体检 —— 一次拿到"能不能导 / 会有多大 / 有没有素材浪费"
     case 'timelines/preflight': {
       const timelineId = text(payload, 'timelineId')
+      const locale = requestLocale(payload)
       const timeline = await deps.store.findTimeline(timelineId)
       if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
       const known = new Set(await deps.store.referencedAssetPaths())
-      const issues = [...validateTimeline(timeline, { knownAssetPaths: known })]
+      const issues = [...validateTimeline(timeline, { knownAssetPaths: known, locale })]
       // 与 timelines/validate 相同的"片段比素材长"检查（有上限、可失败）
       try {
         const probe = await probeFfmpeg()
@@ -5631,7 +5634,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
               : await deps.probeCache.get(absolute)
             if (spec?.durationMs !== undefined) durations.set(relative, spec.durationMs)
           }
-          issues.push(...findClipOverruns(timeline, durations))
+          issues.push(...findClipOverruns(timeline, durations, 120, locale))
         }
       } catch {
         // 探测失败只影响这一项检查，不影响体检结果
@@ -5659,32 +5662,39 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         const notes: string[] = []
         const ffmpeg = await probeFfmpeg()
         if (!ffmpeg.available || ffmpeg.path === undefined) {
-          notes.push(ffmpeg.message ?? 'ffmpeg 不可用，跳过画面/声音质检')
+          notes.push(locale === 'en' ? 'ffmpeg unavailable; skipped visual/audio QC'
+            : (ffmpeg.message ?? 'ffmpeg 不可用，跳过画面/声音质检'))
         } else {
           const paths = [...new Set(timeline.tracks.flatMap(track => track.clips)
             .map(clip => clip.assetPath)
             .filter((path): path is string => typeof path === 'string' && path !== ''))]
           for (const relative of paths.slice(0, QC_MAX_ASSETS)) {
-            const scanned = await inspectExportQc(ffmpeg.path, resolve(deps.outputsDir, relative))
+            const scanned = await inspectExportQc(ffmpeg.path, resolve(deps.outputsDir, relative), { locale })
             if (scanned === undefined) {
-              notes.push(`${relative}：ffmpeg 没读出来（文件缺失或解码失败），这条没质检`)
+              notes.push(locale === 'en'
+                ? `${relative}: could not read (missing file or decode error); skipped`
+                : `${relative}：ffmpeg 没读出来（文件缺失或解码失败），这条没质检`)
               continue
             }
             if (scanned.dropped > 0) {
-              notes.push(`${relative}：问题太多，只列了前 ${scanned.issues.length} 条（还有 ${scanned.dropped} 条）`)
+              notes.push(locale === 'en'
+                ? `${relative}: too many issues; showing first ${scanned.issues.length} (${scanned.dropped} more)`
+                : `${relative}：问题太多，只列了前 ${scanned.issues.length} 条（还有 ${scanned.dropped} 条）`)
             }
             for (const issue of scanned.issues) {
               const anchor = anchorQcIssue(timeline.tracks, relative, issue)
               qcIssues.push({
                 kind: issue.kind,
-                message: `${relative}：${issue.message}`,
+                message: locale === 'en' ? `${relative}: ${issue.message}` : `${relative}：${issue.message}`,
                 assetPath: relative,
                 ...anchor === undefined ? {} : { trackId: anchor.trackId, clipId: anchor.clipId, startMs: anchor.startMs },
               })
             }
           }
           if (paths.length > QC_MAX_ASSETS) {
-            notes.push(`素材太多：只质检了前 ${QC_MAX_ASSETS} 个（共 ${paths.length} 个）`)
+            notes.push(locale === 'en'
+              ? `Too many assets: checked first ${QC_MAX_ASSETS} of ${paths.length}`
+              : `素材太多：只质检了前 ${QC_MAX_ASSETS} 个（共 ${paths.length} 个）`)
           }
         }
         qc = qcIssues
@@ -5693,10 +5703,16 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const summaryLine = summarizePreflight({
         blockingIssues: blocking.length,
         humanBytes: formatBytes(estimate.estimatedBytes),
-        humanPredicted: formatDuration(predictRenderMs({ durationMs: estimate.durationMs, width: estimate.width, height: estimate.height, frameRate: estimate.frameRate }, deps.renders.exportSamples())),
-        durationAndAspect: `${Math.round(estimate.durationMs / 1000)} 秒 / ${estimate.aspect}`,
+        humanPredicted: formatDuration(
+          predictRenderMs({ durationMs: estimate.durationMs, width: estimate.width, height: estimate.height, frameRate: estimate.frameRate }, deps.renders.exportSamples()),
+          locale,
+        ),
+        durationAndAspect: locale === 'en'
+          ? `${Math.round(estimate.durationMs / 1000)}s / ${estimate.aspect}`
+          : `${Math.round(estimate.durationMs / 1000)} 秒 / ${estimate.aspect}`,
         unusedAssets: usage.summary.unused,
         ...usage.summary.unused > 0 ? { unusedBytes: formatBytes(usage.summary.unusedBytes) } : {},
+        locale,
       })
       return {
         ok: issues.length === 0,
@@ -6104,6 +6120,11 @@ function optionalText(payload: unknown, key: string): string | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'string') throw new Error(`invalid workbench payload: ${key} must be a string`)
   return value
+}
+
+/** 界面提示语言：客户端按当前 locale 透传，未传时保持中文以兼容老调用方。 */
+function requestLocale(payload: unknown): 'zh' | 'en' {
+  return optionalText(payload, 'locale') === 'en' ? 'en' : 'zh'
 }
 
 /** Read one optional number field. */

@@ -84,10 +84,11 @@ export function predictRenderMs(
 }
 
 /** 人话耗时文案（`2 分 15 秒` / `48 秒`）。 */
-export function formatDuration(ms: number): string {
+export function formatDuration(ms: number, locale: 'zh' | 'en' = 'zh'): string {
   const totalSeconds = Math.max(1, Math.round(ms / 1000))
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
+  if (locale === 'en') return minutes === 0 ? `${seconds}s` : `${minutes}m ${seconds}s`
   return minutes === 0 ? `${seconds} 秒` : `${minutes} 分 ${seconds} 秒`
 }
 

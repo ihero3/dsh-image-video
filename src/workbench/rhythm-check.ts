@@ -76,10 +76,51 @@ export interface RhythmReport {
   readonly limits: typeof RHYTHM_LIMITS
 }
 
-/** 体检选项：单集模式下不评估「全剧付费卡点」。 */
+/** 体检选项：单集模式下不评估「全剧付费卡点」；`locale` 控制提示文案语言（默认中文）。 */
 export interface RhythmCheckOptions {
   readonly singleEpisode?: boolean
+  readonly locale?: 'zh' | 'en'
 }
+
+/** 提示文案双语表：领域层不 import 界面字典，宿主按界面语言透传 `locale`。 */
+const RHYTHM_TEXT = {
+  zh: {
+    episode: (no: number) => `第 ${no} 集`,
+    duration: (label: string, sec: number, side: string) =>
+      `${label}预估时长 ${sec} 秒，${side}（常见 ${RHYTHM_LIMITS.episodeSecMin}–${RHYTHM_LIMITS.episodeSecMax} 秒）`,
+    durationShort: '偏短', durationLong: '偏长',
+    shots: (label: string, count: number, side: string, bound: number) =>
+      `${label}共 ${count} 镜，${side} ${bound} 镜（短剧一集常见 ${RHYTHM_LIMITS.shotsMin}–${RHYTHM_LIMITS.shotsMax} 镜）`,
+    shotsFewer: '少于', shotsMore: '多于',
+    average: (label: string, avg: number) =>
+      `${label}平均每镜 ${avg} 秒（常见 ${RHYTHM_LIMITS.shotSecMin}–${RHYTHM_LIMITS.shotSecMax} 秒）`,
+    uniform: (label: string, sec: number) => `${label}所有镜头等长（${sec} 秒），节奏可能发平`,
+    openingHook: (label: string) => `${label}开场前 ${RHYTHM_LIMITS.openingHookSec} 秒没有台词或动作节拍`,
+    closing: (label: string) => `${label}最后一镜没有台词或动作节拍，集尾可能落在空画面上`,
+    skippedCard: (label: string) => `${label}没有分集表卡片，跳过钩子 / 爽点检查`,
+    hookMissing: (label: string) => `${label}分集表未填集尾钩子`,
+    payoffMissing: (label: string) => `${label}分集表未填爽点 / 反转`,
+    paywallMissing: '全剧未标记付费卡点集',
+  },
+  en: {
+    episode: (no: number) => `Episode ${no}`,
+    duration: (label: string, sec: number, side: string) =>
+      `${label} estimated length is ${sec}s, ${side} (typical ${RHYTHM_LIMITS.episodeSecMin}–${RHYTHM_LIMITS.episodeSecMax}s)`,
+    durationShort: 'too short', durationLong: 'too long',
+    shots: (label: string, count: number, side: string, bound: number) =>
+      `${label} has ${count} shots, ${side} ${bound} (typical ${RHYTHM_LIMITS.shotsMin}–${RHYTHM_LIMITS.shotsMax} shots per episode)`,
+    shotsFewer: 'fewer than', shotsMore: 'more than',
+    average: (label: string, avg: number) =>
+      `${label} averages ${avg}s per shot (typical ${RHYTHM_LIMITS.shotSecMin}–${RHYTHM_LIMITS.shotSecMax}s)`,
+    uniform: (label: string, sec: number) => `${label} uses equal-length shots (${sec}s each); pacing may feel flat`,
+    openingHook: (label: string) => `${label} has no dialogue or action beat in the first ${RHYTHM_LIMITS.openingHookSec}s`,
+    closing: (label: string) => `${label} has no dialogue or action beat in the last shot; the ending may be an empty frame`,
+    skippedCard: (label: string) => `${label} has no episode table card; hook / payoff checks skipped`,
+    hookMissing: (label: string) => `${label} has no episode-end hook in the episode table`,
+    payoffMissing: (label: string) => `${label} has no payoff / twist in the episode table`,
+    paywallMissing: 'No paywall episode marked for this series',
+  },
+} as const
 
 /** 集内按段顺序展开后的镜（带段 / 镜下标，供界面定位）。 */
 interface OrderedShot {
@@ -126,47 +167,49 @@ function round1(value: number): number {
 }
 
 /** 单集的结构提示（按规则表顺序，调用方负责按集截断）。 */
-function episodeFindings(episode: EpisodeRecord, episodeIndex: number): {
+function episodeFindings(episode: EpisodeRecord, episodeIndex: number, locale: 'zh' | 'en'): {
   readonly findings: readonly RhythmFinding[]
   readonly skipped: readonly string[]
   readonly checked: boolean
 } {
   const shots = orderedShots(episode)
   if (shots.length === 0) return { findings: [], skipped: [], checked: false }
+  const text = RHYTHM_TEXT[locale]
   // EpisodeRecord.no 从 0 起（FIRST_EPISODE_NO=0），界面集号与编剧包都按 no+1 显示。
   // 这里曾直接用 no，导致第一集的体检提示写成「第 0 集」，与顶部「第 1 集」对不上。
-  const label = `第 ${episode.no + 1} 集`
+  const label = text.episode(episode.no + 1)
   const findings: RhythmFinding[] = []
   const skipped: string[] = []
   const totalSec = shots.reduce((sum, entry) => sum + entry.shot.durationSec, 0)
   const count = shots.length
 
   if (totalSec < RHYTHM_LIMITS.episodeSecMin || totalSec > RHYTHM_LIMITS.episodeSecMax) {
-    const side = totalSec < RHYTHM_LIMITS.episodeSecMin ? '偏短' : '偏长'
+    const side = totalSec < RHYTHM_LIMITS.episodeSecMin ? text.durationShort : text.durationLong
     findings.push({
       ruleId: 'rhythm-episode-duration', severity: 'hint', episodeIndex,
-      message: `${label}预估时长 ${totalSec} 秒，${side}（常见 ${RHYTHM_LIMITS.episodeSecMin}–${RHYTHM_LIMITS.episodeSecMax} 秒）`,
+      message: text.duration(label, totalSec, side),
     })
   }
   if (count < RHYTHM_LIMITS.shotsMin || count > RHYTHM_LIMITS.shotsMax) {
-    const side = count < RHYTHM_LIMITS.shotsMin ? '少于' : '多于'
+    const short = count < RHYTHM_LIMITS.shotsMin
     findings.push({
       ruleId: 'rhythm-shot-count', severity: 'hint', episodeIndex,
-      message: `${label}共 ${count} 镜，${side} ${count < RHYTHM_LIMITS.shotsMin ? RHYTHM_LIMITS.shotsMin : RHYTHM_LIMITS.shotsMax} 镜（短剧一集常见 ${RHYTHM_LIMITS.shotsMin}–${RHYTHM_LIMITS.shotsMax} 镜）`,
+      message: text.shots(label, count, short ? text.shotsFewer : text.shotsMore,
+        short ? RHYTHM_LIMITS.shotsMin : RHYTHM_LIMITS.shotsMax),
     })
   }
   const average = round1(totalSec / count)
   if (average < RHYTHM_LIMITS.shotSecMin || average > RHYTHM_LIMITS.shotSecMax) {
     findings.push({
       ruleId: 'rhythm-avg-shot-length', severity: 'hint', episodeIndex,
-      message: `${label}平均每镜 ${average} 秒（常见 ${RHYTHM_LIMITS.shotSecMin}–${RHYTHM_LIMITS.shotSecMax} 秒）`,
+      message: text.average(label, average),
     })
   }
   const firstDuration = shots[0]!.shot.durationSec
   if (count >= 3 && shots.every(entry => entry.shot.durationSec === firstDuration)) {
     findings.push({
       ruleId: 'rhythm-uniform-duration', severity: 'hint', episodeIndex,
-      message: `${label}所有镜头等长（${firstDuration} 秒），节奏可能发平`,
+      message: text.uniform(label, firstDuration),
     })
   }
   const opening = shots[0]!
@@ -174,7 +217,7 @@ function episodeFindings(episode: EpisodeRecord, episodeIndex: number): {
     findings.push({
       ruleId: 'rhythm-opening-hook', severity: 'warn', episodeIndex,
       segmentIndex: opening.segmentIndex, shotIndex: opening.shotIndex,
-      message: `${label}开场前 ${RHYTHM_LIMITS.openingHookSec} 秒没有台词或动作节拍`,
+      message: text.openingHook(label),
     })
   }
   const closing = shots[shots.length - 1]!
@@ -182,23 +225,23 @@ function episodeFindings(episode: EpisodeRecord, episodeIndex: number): {
     findings.push({
       ruleId: 'rhythm-closing', severity: 'hint', episodeIndex,
       segmentIndex: closing.segmentIndex, shotIndex: closing.shotIndex,
-      message: `${label}最后一镜没有台词或动作节拍，集尾可能落在空画面上`,
+      message: text.closing(label),
     })
   }
   if (episode.card === undefined) {
     // 缺表不等于缺钩子：旧集只有 remark 文本，不能拿它当「没填」。
-    skipped.push(`${label}没有分集表卡片，跳过钩子 / 爽点检查`)
+    skipped.push(text.skippedCard(label))
   } else {
     if ((episode.card.hook ?? '').trim() === '') {
       findings.push({
         ruleId: 'rhythm-hook-missing', severity: 'warn', episodeIndex,
-        message: `${label}分集表未填集尾钩子`,
+        message: text.hookMissing(label),
       })
     }
     if ((episode.card.payoff ?? '').trim() === '') {
       findings.push({
         ruleId: 'rhythm-payoff-missing', severity: 'hint', episodeIndex,
-        message: `${label}分集表未填爽点 / 反转`,
+        message: text.payoffMissing(label),
       })
     }
   }
@@ -212,18 +255,19 @@ function episodeFindings(episode: EpisodeRecord, episodeIndex: number): {
  * 每集最多 {@link RHYTHM_LIMITS.maxFindingsPerEpisode} 条，按规则表顺序截断。
  * `rhythm-paywall-missing` 只在整项目检查时评估。
  * @param episodes - 要检查的集。
- * @param options - `singleEpisode: true` 时不评估全剧付费卡点。
+ * @param options - `singleEpisode: true` 时不评估全剧付费卡点；`locale` 选提示语言。
  * @returns 体检报告。
  */
 export function checkRhythm(
   episodes: readonly EpisodeRecord[],
   options: RhythmCheckOptions = {},
 ): RhythmReport {
+  const locale = options.locale ?? 'zh'
   const findings: RhythmFinding[] = []
   const skipped: string[] = []
   let checkedEpisodes = 0
   episodes.forEach((episode, episodeIndex) => {
-    const result = episodeFindings(episode, episodeIndex)
+    const result = episodeFindings(episode, episodeIndex, locale)
     if (result.checked) checkedEpisodes += 1
     findings.push(...result.findings.slice(0, RHYTHM_LIMITS.maxFindingsPerEpisode))
     skipped.push(...result.skipped)
@@ -232,7 +276,7 @@ export function checkRhythm(
     && !episodes.some(episode => episode.card?.paywall === true)) {
     findings.push({
       ruleId: 'rhythm-paywall-missing', severity: 'hint', episodeIndex: 0,
-      message: '全剧未标记付费卡点集',
+      message: RHYTHM_TEXT[locale].paywallMissing,
     })
   }
   return { findings, checkedEpisodes, skipped, limits: RHYTHM_LIMITS }

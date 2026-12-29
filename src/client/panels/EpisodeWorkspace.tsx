@@ -983,7 +983,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     setRhythmBusy(true)
     void (async () => {
       try {
-        setRhythmReport(await api.rhythmCheck({ projectId }))
+        setRhythmReport(await api.rhythmCheck({ projectId, locale: t('workbenchLocaleCode') === 'en' ? 'en' : 'zh' }))
       } catch (error) {
         onNotice(`${t('rhythmFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
       } finally {

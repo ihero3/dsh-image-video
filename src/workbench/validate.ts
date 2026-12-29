@@ -86,7 +86,74 @@ export interface TimelineIssue {
 export interface ValidateTimelineOptions {
   /** 已知素材路径（给了就检查引用是否悬空；不给就跳过该项）。 */
   readonly knownAssetPaths?: ReadonlySet<string>
+  /** 提示文案语言（默认中文，英文界面由 RPC 透传）。 */
+  readonly locale?: 'zh' | 'en'
 }
+
+/** 校验提示双语表：领域层不 import 界面字典，宿主按界面语言透传 `locale`。 */
+const VALIDATE_TEXT = {
+  zh: {
+    overrun: (id: string, needed: number, inMs: number, durationMs: number, available: number) =>
+      `片段 ${id} 需要 ${needed}ms（源内偏移 ${inMs}ms + 时长 ${durationMs}ms），但素材只有 ${available}ms：缩短片段或降低速度，否则成片后半段没画面。`,
+    emptyVideoTrack: '视频轨是空的：导出会失败，先从素材面板往视频轨加片段。',
+    overlap: (kind: string, id: string, startMs: number, cursor: number) =>
+      `${kind} 轨片段 ${id} 与前一片段重叠（起点 ${startMs}ms < 前一段结束 ${cursor}ms）：错开起点或缩短前一片段。`,
+    transitionGap: (id: string, gap: number) =>
+      `片段 ${id} 设了转场，但与上一片段之间有 ${gap}ms 空档：转场不会生效，把两段接上或取消转场。`,
+    emptySubtitle: (id: string) => `字幕片段 ${id} 文本为空。`,
+    missingPlaceholder: (id: string) => `片段 ${id} 的素材不在本机（结构导入占位）：补齐素材后再导出。`,
+    missingReference: (id: string, path: string) =>
+      `片段 ${id} 引用的素材 ${path} 不在素材库里：先登记素材或换成已有素材。`,
+    duckingNonAudio: (kind: string, id: string) => `${kind} 轨 ${id} 设了侧链压缩：只有音频轨支持。`,
+    selfDucking: (id: string) =>
+      `音轨 ${id} 的侧链指向了自己：自身压自身在导出时会造出非法滤镜链，指向另一条音轨（通常是旁白轨）。`,
+    danglingDucking: (id: string, trigger: string) =>
+      `音轨 ${id} 的侧链触发轨 ${trigger} 不存在：指向一条实际存在的音轨（通常是旁白轨）。`,
+    emptyDuckingTrigger: (id: string) => `侧链触发轨 ${id} 是空的：旁白轨没有片段，背景音乐不会被压低。`,
+    gappedCrossfade: (id: string, prev: string, next: string, gap: number) =>
+      `音轨 ${id} 设了交叉淡化，但片段 ${prev} 与 ${next} 之间有 ${gap}ms 空档：会回落成普通拼接，接上或调小 crossfadeMs。`,
+    transitionTooLong: (id: string, declared: number, applied: number) =>
+      `片段 ${id} 的转场时长 ${declared}ms 超过生效上限 ${applied}ms（不能超过任一侧片段时长的一半）：会被夹到 ${applied}ms。`,
+    danglingBurnLanguage: (lang: string) =>
+      `导出指定只烧语言「${lang}」的字幕，但没有任何字幕轨带这个语言：改 burnLanguage 或给字幕轨加 language。`,
+    duplicateSubtitleLanguage: (lang: string) =>
+      `有多条字幕轨都标了语言「${lang}」：烧录时会叠在一起，删掉多余的或改语言。`,
+    subtitleBurnOverlap: (count: number) =>
+      `会有 ${count} 条字幕轨同时烧进画面（会叠在一起看不清）：设置 burnLanguage 只烧其中一种语言。`,
+  },
+  en: {
+    overrun: (id: string, needed: number, inMs: number, durationMs: number, available: number) =>
+      `Clip ${id} needs ${needed}ms (source offset ${inMs}ms + duration ${durationMs}ms), but the asset is only ${available}ms: shorten the clip or lower its speed, otherwise the latter half will have no picture.`,
+    emptyVideoTrack: 'The video track is empty: export will fail. Add clips from the asset panel first.',
+    overlap: (kind: string, id: string, startMs: number, cursor: number) =>
+      `${kind} clip ${id} overlaps the previous clip (start ${startMs}ms < previous end ${cursor}ms): move its start or shorten the previous clip.`,
+    transitionGap: (id: string, gap: number) =>
+      `Clip ${id} has a transition, but there is a ${gap}ms gap before the previous clip: the transition will not apply. Join the clips or remove the transition.`,
+    emptySubtitle: (id: string) => `Subtitle clip ${id} has empty text.`,
+    missingPlaceholder: (id: string) =>
+      `Clip ${id}'s asset is not on this device (placeholder from a structure import): add the asset before exporting.`,
+    missingReference: (id: string, path: string) =>
+      `Clip ${id} references asset ${path}, which is not in the library: register the asset or pick an existing one.`,
+    duckingNonAudio: (kind: string, id: string) =>
+      `${kind} track ${id} has sidechain ducking enabled: only audio tracks support it.`,
+    selfDucking: (id: string) =>
+      `Audio track ${id} ducks itself: self-ducking produces an invalid filter chain at export. Point it to another audio track (usually the voiceover).`,
+    danglingDucking: (id: string, trigger: string) =>
+      `Audio track ${id} references missing ducking trigger track ${trigger}: point it to an existing audio track (usually the voiceover).`,
+    emptyDuckingTrigger: (id: string) =>
+      `Ducking trigger track ${id} is empty: with no voiceover clips, background music will not be lowered.`,
+    gappedCrossfade: (id: string, prev: string, next: string, gap: number) =>
+      `Audio track ${id} has crossfade enabled, but there is a ${gap}ms gap between clips ${prev} and ${next}: it falls back to a plain cut. Join the clips or reduce crossfadeMs.`,
+    transitionTooLong: (id: string, declared: number, applied: number) =>
+      `Clip ${id} declares a ${declared}ms transition above the ${applied}ms limit (at most half of either adjacent clip): it will be clamped to ${applied}ms.`,
+    danglingBurnLanguage: (lang: string) =>
+      `Export is set to burn only "${lang}" subtitles, but no subtitle track has that language: change burnLanguage or set language on a subtitle track.`,
+    duplicateSubtitleLanguage: (lang: string) =>
+      `Multiple subtitle tracks are marked "${lang}": burned subtitles will overlap. Remove the extra track or change its language.`,
+    subtitleBurnOverlap: (count: number) =>
+      `${count} subtitle tracks will be burned into the picture at once (overlapping and unreadable): set burnLanguage to burn only one language.`,
+  },
+} as const
 
 /**
  * 校验一条时间轴。
@@ -109,7 +176,9 @@ export function findClipOverruns(
   timeline: TimelineRecord,
   durations: ReadonlyMap<string, number>,
   toleranceMs = 120,
+  locale: 'zh' | 'en' = 'zh',
 ): TimelineIssue[] {
+  const text = VALIDATE_TEXT[locale]
   const issues: TimelineIssue[] = []
   for (const track of timeline.tracks) {
     for (const clip of track.clips) {
@@ -122,7 +191,7 @@ export function findClipOverruns(
           code: 'clip-longer-than-asset',
           trackId: track.id,
           clipId: clip.id,
-          message: `片段 ${clip.id} 需要 ${needed}ms（源内偏移 ${clip.inMs ?? 0}ms + 时长 ${clip.durationMs}ms），但素材只有 ${available}ms：缩短片段或降低速度，否则成片后半段没画面。`,
+          message: text.overrun(clip.id, needed, clip.inMs ?? 0, clip.durationMs, available),
         })
       }
     }
@@ -134,11 +203,12 @@ export function validateTimeline(
   timeline: TimelineRecord,
   options: ValidateTimelineOptions = {},
 ): TimelineIssue[] {
+  const text = VALIDATE_TEXT[options.locale ?? 'zh']
   const issues: TimelineIssue[] = []
   const tracks = timeline.tracks as readonly TimelineTrack[]
   const videoTrack = tracks.find(track => track.kind === 'video')
   if (videoTrack === undefined || videoTrack.clips.length === 0) {
-    issues.push({ code: 'empty-video-track', message: '视频轨是空的：导出会失败，先从素材面板往视频轨加片段。' })
+    issues.push({ code: 'empty-video-track', message: text.emptyVideoTrack })
   }
 
   for (const track of tracks) {
@@ -150,7 +220,7 @@ export function validateTimeline(
       if (clip.startMs < cursor) {
         issues.push({
           code: 'overlap', trackId: track.id, clipId: clip.id,
-          message: `${track.kind} 轨片段 ${clip.id} 与前一片段重叠（起点 ${clip.startMs}ms < 前一段结束 ${cursor}ms）：错开起点或缩短前一片段。`,
+          message: text.overlap(track.kind, clip.id, clip.startMs, cursor),
         })
       }
       // 转场只在"首尾相接"时生效，否则会被静默忽略 → 提前提示
@@ -159,24 +229,24 @@ export function validateTimeline(
         if (Math.abs(clip.startMs - previousEnd) > 1) {
           issues.push({
             code: 'transition-not-adjacent', trackId: track.id, clipId: clip.id,
-            message: `片段 ${clip.id} 设了转场，但与上一片段之间有 ${clip.startMs - previousEnd}ms 空档：转场不会生效，把两段接上或取消转场。`,
+            message: text.transitionGap(clip.id, clip.startMs - previousEnd),
           })
         }
       }
       // 侧链只在音频轨上有意义
       if (clip.text !== undefined && clip.text.trim() === '') {
-        issues.push({ code: 'empty-subtitle', trackId: track.id, clipId: clip.id, message: `字幕片段 ${clip.id} 文本为空。` })
+        issues.push({ code: 'empty-subtitle', trackId: track.id, clipId: clip.id, message: text.emptySubtitle(clip.id) })
       }
       if (clip.missingAsset === true) {
         // L2 结构导入的占位片段：结构在、文件不在，导出前必须说清楚，不能让 ffmpeg 报个看不懂的错
         issues.push({
           code: 'missing-asset', trackId: track.id, clipId: clip.id,
-          message: `片段 ${clip.id} 的素材不在本机（结构导入占位）：补齐素材后再导出。`,
+          message: text.missingPlaceholder(clip.id),
         })
       } else if (options.knownAssetPaths !== undefined && clip.assetPath !== undefined && !options.knownAssetPaths.has(clip.assetPath)) {
         issues.push({
           code: 'missing-asset', trackId: track.id, clipId: clip.id,
-          message: `片段 ${clip.id} 引用的素材 ${clip.assetPath} 不在素材库里：先登记素材或换成已有素材。`,
+          message: text.missingReference(clip.id, clip.assetPath),
         })
       }
       cursor = Math.max(cursor, clip.startMs + effectiveDurationMs(clip))
@@ -185,22 +255,22 @@ export function validateTimeline(
 
     if (track.duckUnderTrackId !== undefined) {
       if (track.kind !== 'audio') {
-        issues.push({ code: 'ducking-on-non-audio', trackId: track.id, message: `${track.kind} 轨 ${track.id} 设了侧链压缩：只有音频轨支持。` })
+        issues.push({ code: 'ducking-on-non-audio', trackId: track.id, message: text.duckingNonAudio(track.kind, track.id) })
       }
       if (track.duckUnderTrackId === track.id) {
         issues.push({
           code: 'self-ducking', trackId: track.id,
-          message: `音轨 ${track.id} 的侧链指向了自己：自身压自身在导出时会造出非法滤镜链，指向另一条音轨（通常是旁白轨）。`,
+          message: text.selfDucking(track.id),
         })
       }
       const trigger = tracks.find(candidate => candidate.id === track.duckUnderTrackId)
       if (trigger === undefined) {
         issues.push({
           code: 'dangling-ducking', trackId: track.id,
-          message: `音轨 ${track.id} 的侧链触发轨 ${track.duckUnderTrackId} 不存在：指向一条实际存在的音轨（通常是旁白轨）。`,
+          message: text.danglingDucking(track.id, track.duckUnderTrackId),
         })
       } else if (trigger.clips.length === 0) {
-        issues.push({ code: 'dangling-ducking', trackId: track.id, message: `侧链触发轨 ${trigger.id} 是空的：旁白轨没有片段，背景音乐不会被压低。` })
+        issues.push({ code: 'dangling-ducking', trackId: track.id, message: text.emptyDuckingTrigger(trigger.id) })
       }
     }
 
@@ -213,7 +283,7 @@ export function validateTimeline(
         if (Math.abs(clip.startMs - previousEnd) > 1) {
           issues.push({
             code: 'gapped-crossfade', trackId: track.id, clipId: clip.id,
-            message: `音轨 ${track.id} 设了交叉淡化，但片段 ${previousClip.id} 与 ${clip.id} 之间有 ${clip.startMs - previousEnd}ms 空档：会回落成普通拼接，接上或调小 crossfadeMs。`,
+            message: text.gappedCrossfade(track.id, previousClip.id, clip.id, clip.startMs - previousEnd),
           })
           break
         }
@@ -230,7 +300,7 @@ export function validateTimeline(
       if (declared !== undefined && declared > applied) {
         issues.push({
           code: 'transition-not-adjacent', trackId: track.id, clipId: clip.id,
-          message: `片段 ${clip.id} 的转场时长 ${declared}ms 超过生效上限 ${applied}ms（不能超过任一侧片段时长的一半）：会被夹到 ${applied}ms。`,
+          message: text.transitionTooLong(clip.id, declared, applied),
         })
       }
     }
@@ -241,7 +311,7 @@ export function validateTimeline(
     if (!subtitleTracks.some(track => track.language === timeline.burnLanguage)) {
       issues.push({
         code: 'dangling-burn-language',
-        message: `导出指定只烧语言「${timeline.burnLanguage}」的字幕，但没有任何字幕轨带这个语言：改 burnLanguage 或给字幕轨加 language。`,
+        message: text.danglingBurnLanguage(timeline.burnLanguage),
       })
     }
   }
@@ -253,7 +323,7 @@ export function validateTimeline(
     if (count === 2) {
       issues.push({
         code: 'duplicate-subtitle-language', trackId: track.id,
-        message: `有多条字幕轨都标了语言「${track.language}」：烧录时会叠在一起，删掉多余的或改语言。`,
+        message: text.duplicateSubtitleLanguage(track.language),
       })
     }
   }
@@ -261,7 +331,7 @@ export function validateTimeline(
   if (burnedTracks.length > 1) {
     issues.push({
       code: 'subtitle-burn-overlap',
-      message: `会有 ${burnedTracks.length} 条字幕轨同时烧进画面（会叠在一起看不清）：设置 burnLanguage 只烧其中一种语言。`,
+      message: text.subtitleBurnOverlap(burnedTracks.length),
     })
   }
 

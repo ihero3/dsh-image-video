@@ -1,3 +1,9 @@
+## P2-5.7j 遗留口径与业务域提示双语收口（2026-12-29）
+
+- **统一「宿主」口径**：11 条面向用户的中英字典（`healthChecking` / `healthFailed` / `hostRpcNotReady` / `hostHintRemote` / `plannedLipSync` / `plannedFaceSwap` / `outputDirDialogHint` / `quickAdvancedHint` / `studioModelEmpty` / `deskAssistNoService` / `helpVersionUnknown`）改为「应用 / 插件」措辞，去掉 `browser-use` 等内部包名；发布安装指引 `ASSIST_GUIDE_TEXT` 改双语并去「宿主 Agent / deepseek-harness / CDP / Session」术语。新增 `workbenchLocaleCode` 字典键供客户端向宿主透传当前语言。
+- **业务域提示双语化**：`rhythm-check.ts`、`export-qc.ts`、`validate.ts`、`render-predict.ts:formatDuration`、`assembly.ts:summarizePreflight` 及 `rpc.ts` 的 `qcNotes` / `summaryLine` 全部支持 `locale: 'zh' | 'en'`，默认中文向后兼容；RPC 新增可选 `locale` 字段，由 `createWorkbenchApi` 的 `episodes/rhythm-check` 与 `timelines/preflight` 按当前界面语言透传，`timelines/validate` 同步支持。
+- 测试：`rhythm-check` / `export-qc` / `assembly` / `timeline-validate` / `rpc-new-endpoints` 新增英文与 locale 透传用例（含真 `createWorkbenchHandler` 端到端断言）。验证：`typecheck` 0 错；11 个定向测试文件 261/261 通过；`tsdown` + `check:bundle` 通过。
+
 ## P2-5.7i 发布 tab 之外全局面板同类问题复查（2026-12-29）
 
 - 承接发布 tab 复查，把其他面板的同类「文案与行为不符 / 只报数不给明细 / 内部口径与英文裸值外露」一并收口：

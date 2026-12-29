@@ -1004,6 +1004,8 @@ export interface OutlineEpisodesResult {
 export interface RhythmCheckInput {
   readonly projectId: string
   readonly episodeId?: string
+  /** 提示文案语言（由界面按当前 locale 透传）。 */
+  readonly locale?: 'zh' | 'en'
 }
 
 /** 模型推荐的三级数量（已夹取到合法区间）。 */
@@ -1813,7 +1815,7 @@ export interface WorkbenchApi {
    * 导出前体检（`A84` + `F-64`）：结构问题、体积/耗时预估、素材浪费；
    * 传 `qc: true` 再扫一遍素材内容（黑屏 / 长静音 / 削波）。质检只是建议，不阻断导出。
    */
-  preflightTimeline: (timelineId: string, options?: { qc?: boolean }) => Promise<TimelinePreflightView>
+  preflightTimeline: (timelineId: string, options?: { qc?: boolean, locale?: 'zh' | 'en' }) => Promise<TimelinePreflightView>
   /**
    * 检测一段音频的节拍（`P1` BGM 卡点）：宿主用 ffmpeg 解码后回 BPM 与第一拍相位，
    * 不落库——拍点由界面写回轨道（`beatGrid`）。
@@ -2377,7 +2379,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     removeExportPreset: async id => (await call<{ removed: boolean }>('presets/remove', { id })).removed,
     preflightTimeline: async (timelineId, options) => callBackground<TimelinePreflightView>(
       'timelines/preflight',
-      { timelineId, ...options?.qc === true ? { qc: true } : {} },
+      { timelineId, ...options },
     ),
     detectBeats: async input => callBackground<{
       bpm: number; offsetMs: number; confidence: number

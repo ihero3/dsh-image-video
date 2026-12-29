@@ -49,7 +49,21 @@ export function summarizePreflight(input: {
   readonly unusedBytes?: string
   /** 成片时长与比例的人话（如 `45 秒 / 16:9`）。 */
   readonly durationAndAspect?: string
+  /** 摘要语言（默认中文，英文界面由 RPC 透传）。 */
+  readonly locale?: 'zh' | 'en'
 }): string {
+  if (input.locale === 'en') {
+    const parts = [
+      input.blockingIssues === 0 ? 'Ready to export' : `Not recommended yet (${input.blockingIssues} issue(s) to fix)`,
+      `~${input.humanBytes}`,
+      `Estimated export ${input.humanPredicted}`,
+      ...input.durationAndAspect === undefined ? [] : [`Est. ${input.durationAndAspect}`],
+      input.unusedAssets > 0
+        ? `${input.unusedAssets} unused asset(s) in the project${input.unusedBytes === undefined ? '' : ` (optional cleanup ${input.unusedBytes})`}`
+        : 'All assets are in use',
+    ]
+    return parts.join('; ')
+  }
   const parts = [
     input.blockingIssues === 0 ? '可以导出' : `暂不建议导出（${input.blockingIssues} 个问题要先处理）`,
     `约 ${input.humanBytes}`,
