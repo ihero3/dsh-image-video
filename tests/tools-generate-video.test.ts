@@ -161,6 +161,30 @@ describe('generate_video 参数与编排', () => {
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/clip.mp4' })
   })
 
+  it('纯文本自动比例未覆盖运行时默认时用内置默认 9:16，提示词与实发参数一致', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
+    const { tool } = harness({ runtime: { videoAspectRatio: undefined }, promptSkills: { apply } })
+    const value = await tool.execute({ prompt: '海面日落' }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ aspectRatio: '9:16' })
+    expect(String(value.prompt)).toContain('- Aspect Ratio: 9:16')
+  })
+
+  it('带参考图等 media 时上游不传 ratio，提示词 Generation Settings 同步写 auto', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
+    const { tool } = harness({ runtime: { videoAspectRatio: '9:16' }, promptSkills: { apply } })
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_image', url: 'data:image/png;base64,A' }])
+    const value = await tool.execute({
+      prompt: '让画面动起来',
+      media: [{ image: '/out/ref.png', type: 'reference_image' }],
+    }, exec) as Record<string, unknown>
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.aspectRatio).toBeUndefined()
+    expect(String(value.prompt)).toContain('- Aspect Ratio: auto')
+    expect(String(value.prompt)).not.toContain('- Aspect Ratio: 9:16')
+  })
+
   it('视频水印默认关闭；启用并填写名称后调用后处理并更新字节/notes', async () => {
     reset()
     const watermarkConfig = (): WatermarkConfig => ({

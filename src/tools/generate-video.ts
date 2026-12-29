@@ -12,7 +12,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ApiKeyResolver, NormalizedConfig, Provider, WatermarkConfig } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
+import { BUILT_IN_DEFAULTS, resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
 import { builtinVideoModel } from '../media/builtin-models.ts'
 import { isRetiredModel } from '../media/model-catalog.ts'
 import { canTryNextModel, fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
@@ -314,16 +314,20 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       // - 首帧：起始画面锚点；尾帧：结束画面锚点；
       // - 续写：参考视频尾帧作为动作/构图延续锚点（同时有用户首帧时作为身份/场景覆盖锚点）；
       // - 非续写：参考视频作为复刻模板（运镜/动作/人物替换）；
-      // - 视频比例/时长/分辨率/模型进入 Generation Settings。
+      // - 视频比例/时长/分辨率/模型进入 Generation Settings；比例写实际发送值，
+      //   有素材（media）时服务端不接收 ratio，提示词里也不写死比例。
       const hasFirstFrame = hasMedia
         ? (mediaRef?.some((entry) => entry.type === 'first_frame') ?? false)
         : imageRef !== undefined
       const hasLastFrame = mediaRef?.some((entry) => entry.type === 'last_frame') ?? false
       const videoReferenceImageCount = mediaRef?.filter((entry) => entry.type === 'reference_image').length ?? 0
       const referenceVideoMode = hasRefVideo ? (continuation ? 'continuation' : 'replicate') : undefined
-      const generationAspectRatio = hasRefVideo
+      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio；
+      // 参考视频用 adaptive 保持原片宽高比；纯文本优先显式值，否则用运行时覆盖，
+      // 都没设时用与「当前生效参数」一致的内置默认（9:16），不再写死 16:9。
+      const videoAspectRatio = hasRefVideo
         ? (typedArgs.aspectRatio || 'adaptive')
-        : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
+        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || BUILT_IN_DEFAULTS.videoAspectRatio)
       const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
       let promptParameters: MediaPromptParameters | undefined
       let effectivePrompt = typedArgs.prompt
@@ -332,7 +336,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         promptParameters = {
           provider: preferred ?? config.provider,
           ...(model === undefined || model === '' ? {} : { model }),
-          ...(generationAspectRatio === undefined || generationAspectRatio === '' ? {} : { aspectRatio: generationAspectRatio }),
+          ...(videoAspectRatio === undefined || videoAspectRatio === '' ? {} : { aspectRatio: videoAspectRatio }),
           duration,
           ...(resolution === undefined ? {} : { resolution }),
           ...(hasFirstFrame ? { firstFrame: true } : {}),
@@ -365,10 +369,6 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const finalPrompt = settings === undefined || /(^|\n)Generation Settings\s*(\n|$)/u.test(composedPrompt)
         ? composedPrompt
         : `${composedPrompt.trim()}\n\n${settings}`
-      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio。
-      const videoAspectRatio = hasRefVideo
-        ? (typedArgs.aspectRatio || 'adaptive')
-        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
       /** 换模型重试时，Generation Settings 里的 Model 同步改成实际要用的模型。 */
       const promptForModel = (attemptModel: string | undefined): string => {
         if (attemptModel === model) return finalPrompt
