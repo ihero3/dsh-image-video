@@ -66,7 +66,7 @@ describe('quick create skill selection', () => {
       return select
     })
     expect([...imageSelect.options].map(option => option.textContent)).toEqual([
-      '选择（可以不选）', zh.promptSkillExpand, zh.promptSkillOptimize, zh.promptSkillVisualize,
+      '技能选择（可选）', zh.promptSkillExpand, zh.promptSkillOptimize, zh.promptSkillVisualize,
     ])
     // value 仍是 slug，透传宿主的契约不变
     fireEvent.change(imageSelect, { target: { value: 'prompt-optimize' } })
@@ -79,7 +79,7 @@ describe('quick create skill selection', () => {
       return select
     })
     expect([...videoSelect.options].map(option => option.textContent)).toEqual([
-      '选择（可以不选）', zh.promptSkillVideoAssist,
+      '技能选择（可选）', zh.promptSkillVideoAssist,
     ])
   })
 
@@ -104,7 +104,7 @@ describe('quick create skill selection', () => {
       expect([...pending.options].map(option => option.value)).toEqual(IMAGE_OPTIONS)
     })
     const select = view.container.querySelector('[data-generate-skill="image"]') as HTMLSelectElement
-    // 技能区不再显示改写提示；空选项显示「选择（可以不选）」
+    // 技能区不再显示改写提示；空选项显示「技能选择（可选）」
     expect(select.closest('.iv-qc-field--skill')?.querySelector('.iv-qc-field-hint')).toBeNull()
     expect(select.options[0]?.textContent).toBe(en.quickSkillNone)
     // 参考图空态提示使用新的「参考图，可以多张；…」文案，不再有下方的重复说明

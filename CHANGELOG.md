@@ -1,3 +1,11 @@
+## 视频自动比例与提示词参数对齐 + 两处文案（2026-12-29）
+
+- 用户反馈（截图）：快速创作视频选「自动（跟随当前生效值）」时，提示词 Generation Settings 里的 `Aspect Ratio` 显示 `16:9`；界面「当前生效参数」与高级参数显示 `9:16`，且带参考图（`media`）时真正的服务器请求不传 `ratio`，提示词却写死具体比例。
+- 根因：`generate-video.ts` 读 `runtimeDefaults.get()`（只是未合并的内存覆盖）；没有覆盖时比例兜底写死 `'16:9'`，与界面共用的 `BUILT_IN_DEFAULTS.videoAspectRatio = '9:16'` 不一致。提示词参数另算了一份 `generationAspectRatio`，即使实际 `videoAspectRatio` 因 `media` 为 `undefined`，提示词仍写具体比例。
+- 改法：`videoAspectRatio` 提前计算并让提示词 Generation Settings 与实际提交共用它——`hasRefVideo → 显式值/adaptive`；有 `media`（参考图/首帧等）→ `undefined`（上游不传 ratio，提示词写 auto）；纯文本 → `显式值 || runtime.videoAspectRatio || BUILT_IN_DEFAULTS.videoAspectRatio`（默认 9:16）。未改 provider 的请求规则（image/media 存在时不传 ratio），未改聊天/工作流的其他默认值。
+- 文案：`quickSkillNone` 中英改为「技能选择（可选）」/ `Skill selection (optional)`；`generateReferenceNone` 中英改为「可以为空」/ `Can be empty`；同步 README 与测试断言。
+- 验证：`pnpm run typecheck` 0 错；定向 `tools-generate-video` 30/30（新增 2 例：无运行时覆盖时默认 9:16 并写进提示词；带参考图时实发无 ratio、提示词写 auto）、`client-quick-skill` 5/5、`providers` 49/49、`runtime-defaults` 59/59；全量 `npx vitest run --maxWorkers=2 --retry=0`（并入 origin/main P2-5.7 后）：**359 文件通过 / 7 跳过（366），2852 通过 / 14 跳过（2866），0 失败**；`pnpm run build` 通过，`pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,719,161 / gzip 627,765）。macOS 实测；`check:emphasis` 未跑（本机无 playwright）。
+
 ## P2-5.7j 遗留口径与业务域提示双语收口（2026-12-29）
 
 - **统一「宿主」口径**：11 条面向用户的中英字典（`healthChecking` / `healthFailed` / `hostRpcNotReady` / `hostHintRemote` / `plannedLipSync` / `plannedFaceSwap` / `outputDirDialogHint` / `quickAdvancedHint` / `studioModelEmpty` / `deskAssistNoService` / `helpVersionUnknown`）改为「应用 / 插件」措辞，去掉 `browser-use` 等内部包名；发布安装指引 `ASSIST_GUIDE_TEXT` 改双语并去「宿主 Agent / deepseek-harness / CDP / Session」术语。新增 `workbenchLocaleCode` 字典键供客户端向宿主透传当前语言。
