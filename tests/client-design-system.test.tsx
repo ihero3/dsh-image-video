@@ -595,4 +595,11 @@ describe('视觉层级契约（R7）', () => {
     expect(deskCheck).toContain('min-width:0')
     expect(deskCheck).toContain('max-width:100%')
   })
+
+  it('发布工作台的字段在纵向卡片里恢复自然高度（2026-12-29 截图缺陷）', () => {
+    // 起因：现代主题 .iv .iv-publish-field{flex:1 1 200px} 原本给横向换行导出条用，
+    // 放到纵向 .iv-desk-group 后 flex-basis 变成 200px 高度，字段间出现大片空白。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-publish-field{flex:1 1 200px;min-width:0}')
+    expect(WORKBENCH_STYLE).toContain('.iv .iv-desk .iv-publish-field,.iv .iv-desk .iv-publish-files,.iv .iv-desk .iv-publish-slices{flex:none;min-width:0}')
+  })
 })

@@ -10,6 +10,7 @@
 - 发布配置按「平台与规格 / 标题描述与话题 / 封面取帧 / 出口与定时 / 多平台目标 / 交付物料与就绪卡」分组卡片，多平台目标排在交付物料前；四档检查按级别加色条与底色，发布记录按状态左缘着色，字数超限标红；顺带修掉 `.iv-desk-target-edit`/`.iv-desk-record-meta b`/`.iv-desk-batch>li b` 误用 `--iv-bg2`/`--iv-tx1` 导致的透明底与颜色回落。新增 9 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-29.1`。
 - 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 19/19、`client-publish-panel` 9/9、`client-i18n` 4/4 共 32/32；`tsdown` + `check:bundle` 通过（入口 43,719 / 14,081，总产物 2,697,693 / 628,426，均在预算内）。未跑全量（按验证口径）。
 - 修复（同日截图缺陷）：全局 `.iv-check` 的 `white-space:nowrap` 让「发布执行」卡的授权确认与自动重试长句单行撑破双栏卡片；在 `.iv-desk` 内覆盖为 `white-space:normal` + `min-width:0` + `overflow-wrap:anywhere`，样式版本 → `2026-12-29.2`，`tests/client-design-system.test.tsx` 增回归断言。真机复现：380px 容器下文案旧宽 1151px 溢出、修复后 380/380 折 4 行；定向 87/87 与 `tsdown` + `check:bundle` 通过。
+- 修复（同日第二处截图缺陷）：发布配置「标题、描述与话题」卡字段间出现约 200px 空白，源于现代主题 `.iv .iv-publish-field{flex:1 1 200px}` 为横向导出条设计，搬到纵向 `.iv-desk-group` 后 `flex-basis` 变成字段最小高度；在 `.iv .iv-desk` 内覆盖 `.iv-publish-field`/`.iv-publish-files`/`.iv-publish-slices` 为 `flex:none`，样式版本 → `2026-12-29.3`，补设计系统回归断言。真机复现：字段 200px→36px、分组 457px→129px；定向 88/88 与 `tsdown` + `check:bundle` 通过。
 
 ## [1.1.11] - 2026-12-28
 

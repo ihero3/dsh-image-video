@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-29.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-29.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -580,6 +580,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* 发布工作台的勾选项含长说明，覆盖全局 .iv-check 的 nowrap 以免撑破双栏卡片 */
 .iv-desk .iv-check{display:flex;align-items:flex-start;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .iv-desk .iv-check input{flex:none;margin-top:2px}
+/* 发布字段沿用导出条的 class，但这里是纵向 flex 卡片；现代主题的 flex:1 1 200px/100%
+   在纵轴会变成每个字段至少 200px 高，恢复自然高度 */
+.iv .iv-desk .iv-publish-field,.iv .iv-desk .iv-publish-files,.iv .iv-desk .iv-publish-slices{flex:none;min-width:0}
 .iv-desk-cover{display:flex;flex-direction:column;gap:var(--iv-sp-3)}
 .iv-desk-cover-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--iv-sp-2)}
 .iv-desk-cover-item{display:flex;flex-direction:column;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);
