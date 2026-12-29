@@ -100,7 +100,7 @@ import {
   sortGridShots,
   type GridShot,
 } from '../workbench/storyboard-grid.ts'
-import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, PromptSkillOption, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
+import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, OneClickPublishView, PromptSkillOption, PublishCdpStatusView, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, promptSkillLabel, subtitlePositionLabel, type WorkbenchLocaleKey } from './locales.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
@@ -1447,6 +1447,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   /** `P2-5.4`：宿主浏览器工具只读状态与授权代点确认条。 */
   const [browserAssistStatus, setBrowserAssistStatus] = useState<BrowserAssistStatusView | undefined>(undefined)
   const [publishAssistConfirmed, setPublishAssistConfirmed] = useState(false)
+  /** `P2-5.7` 方案 C：直连 CDP 一键发布状态与最近一次执行结果。 */
+  const [publishCdpStatus, setPublishCdpStatus] = useState<PublishCdpStatusView | undefined>(undefined)
+  const [oneClickRunning, setOneClickRunning] = useState(false)
+  const [oneClickResult, setOneClickResult] = useState<OneClickPublishView | undefined>(undefined)
   /** 渲染步重跑要先提示会覆盖既有成片，确认后才执行。 */
   const [publishRerunTarget, setPublishRerunTarget] = useState<{ readonly recordId: string, readonly step: PublishStepKey } | undefined>(undefined)
   /** `P2-5.3`：发布前确认单输入与台账作品/数据表单（按记录 id 分表）。 */
@@ -4235,6 +4239,63 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }
   useEffect(() => { loadBrowserAssistStatus() }, [])
 
+  /** `P2-5.7` 方案 C：只读探测发布专用浏览器的 CDP 端点。 */
+  const loadPublishCdpStatus = (): void => {
+    void apiRef.current.publishCdpStatus()
+      .then(setPublishCdpStatus)
+      .catch(() => setPublishCdpStatus({ reachable: false, endpoint: '', targets: [] }))
+  }
+  useEffect(() => { loadPublishCdpStatus() }, [])
+
+  /** `P2-5.7` 一键发布：直连专用 Edge CDP，走已验证配方完成上传、回填与授权代点。 */
+  const runOneClickPublish = async (): Promise<void> => {
+    const platform = publishSpec.platform
+    const ready = publishActiveRecord?.platform === platform && publishActiveRecord.artifacts.outputPath !== undefined
+      ? publishActiveRecord
+      : [...publishRecords].reverse().find(entry =>
+        entry.platform === platform && entry.status === 'succeeded' && entry.artifacts.outputPath !== undefined)
+    const videoPath = ready?.artifacts.outputPath
+    if (videoPath === undefined) {
+      setNotice({ text: t('deskOneClickNeedPackage'), tone: 'error' })
+      return
+    }
+    const prefillOnly = publishPlatform?.assistPolicy === 'prefill-only'
+    const allowPublish = !prefillOnly && publishSpec.assistMode === 'auto-publish' && publishAssistConfirmed
+    if (!prefillOnly && !allowPublish) {
+      setNotice({ text: t('deskOneClickNeedAuth'), tone: 'error' })
+      return
+    }
+    const copy = ready?.copy ?? publishPreview?.meta
+      ?? {
+        title: publishSpec.title, description: publishSpec.description,
+        tags: publishSpec.tags === '' ? [] : publishSpec.tags.split(/[,，\s]+/u),
+      }
+    setOneClickRunning(true)
+    setOneClickResult(undefined)
+    try {
+      const result = await apiRef.current.oneClickPublish({
+        ...ready === undefined ? {} : { recordId: ready.id },
+        platform, videoPath, copy, allowPublish,
+        ...allowPublish ? { authorizedAt: ready?.browserAssist?.authorizedAt ?? new Date().toISOString() } : {},
+        ...publishSpec.coverAtMs === undefined ? {} : { coverAtMs: publishSpec.coverAtMs },
+        ...publishSpec.plannedAt === undefined || publishSpec.plannedAt === '' ? {} : { plannedAt: publishSpec.plannedAt },
+      })
+      setOneClickResult(result)
+      setNotice({
+        text: result.status === 'published' ? t('deskOneClickDone')
+          : result.status === 'awaiting-user' ? t('deskOneClickAwait') : t('deskOneClickFail'),
+        tone: result.status === 'failed' ? 'error' : 'info',
+      })
+      void apiRef.current.listPublishRecords(activeProject?.id === undefined ? {} : { projectId: activeProject.id })
+        .then(setPublishRecords).catch(() => {})
+      loadPublishCdpStatus()
+    } catch (error) {
+      setNotice({ text: `${t('deskOneClickFail')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
+    } finally {
+      setOneClickRunning(false)
+    }
+  }
+
   /**
    * `A31/A48` 导出预设：宿主是唯一数据源。拉失败只留空列表，不挡导出——
    * 预设是便捷入口，没有它档位下拉仍然能用。
@@ -5980,26 +6041,141 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
   /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
-  const renderPublishDeskBody = (): ReactNode => (
+  const renderPublishDeskBody = (): ReactNode => {
+    const blockedCount = publishValidation?.checks.filter(check => check.tier === 'blocked').length ?? 0
+    const attentionCount = publishValidation?.checks.filter(check =>
+      check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion').length ?? 0
+    const heroStatus = publishValidation === undefined ? 'idle' : blockedCount > 0 ? 'blocked' : 'ready'
+    const heroStatusText = heroStatus === 'idle' ? t('exportsNeedTimeline')
+      : heroStatus === 'blocked' ? t('deskHeroBlocked').replace('{n}', String(blockedCount))
+        : t('deskHeroReady')
+    const heroRunLabel = (publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
+      ? t('deskRunRemote') : t('deskRun')
+    return (
     <div className="iv-desk" data-publish-desk="true">
-      {/* ① 发布配置：共享控件 + 发布专用字段 */}
-      <div className="iv-desk-section" data-publish-section="config">
-        <h4 className="iv-desk-title">{t('deskConfig')}</h4>
-        <PublishSpecControls anchor="publish" t={t} disabled={renderRunning || timeline === undefined}
-          platform={publishSpec.platform} exportPresets={exportPresets}
-          activeExportPresetId={activeExportPresetId} newExportPresetName={newExportPresetName}
-          spec={exportPreviewFormat}
-          onPlatformChange={selectPublishPlatform} onSelectPreset={selectExportPreset}
-          onRemovePreset={removeSelectedPreset}
-          onNameChange={setNewExportPresetName} onSavePreset={saveCurrentAsPreset} />
+      {/* ① 置顶主操作卡：把发布状态、主按钮与常用捷径放在首屏，不必滚完整张表单 */}
+      <div className="iv-desk-hero" data-publish-section="hero">
+        <div className="iv-desk-hero-head">
+          <div className="iv-desk-hero-title">
+            <h4>{publishPlatform === undefined ? t('panePublish') : `${t('panePublish')} · ${publishPlatform.name}`}</h4>
+            <p>{t('deskTabHint')}</p>
+          </div>
+          <span className="iv-desk-status" data-publish-hero-status={heroStatus}>
+            <i className="iv-dot" aria-hidden="true" />{heroStatusText}
+          </span>
+        </div>
+        <div className="iv-desk-hero-foot">
+          <div className="iv-desk-hero-meta">
+            {publishPlatform === undefined ? null : <span className="iv-chip">{publishPlatform.name} · {publishPlatform.ratio}</span>}
+            {exportPreviewFormat === undefined ? null
+              : <span className="iv-chip">{exportPreviewFormat.width}×{exportPreviewFormat.height}@{exportPreviewFormat.frameRate}fps</span>}
+            {attentionCount === 0 ? null : (
+              <span className="iv-chip iv-chip--warn" data-publish-hero-attention="true">
+                {t('deskHeroAttention').replace('{n}', String(attentionCount))}
+              </span>
+            )}
+          </div>
+          <div className="iv-desk-hero-actions">
+            {publishPreview === undefined ? null : (
+              <>
+                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-copy="true"
+                  onClick={() => copyDeskText(publishCopyText(publishPreview.meta))}>
+                  <Icon name="copy" size={11} />{t('deskCopy')}
+                </button>
+                {publishReadiness?.studioUrl === undefined ? null : (
+                  <button type="button" className="iv-btn iv-btn--sm" data-publish-open-studio="true"
+                    onClick={() => openPublishStudioFor(publishReadiness.platform, publishPreview.meta)}>
+                    {t('deskOpenStudio')}
+                  </button>
+                )}
+              </>
+            )}
+            <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
+              disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
+              onClick={runPublishDesk}>
+              <Icon name="download" size={12} />{heroRunLabel}
+            </button>
+            {(() => {
+              const hasVideo = publishActiveRecord?.platform === publishSpec.platform
+                && publishActiveRecord.artifacts.outputPath !== undefined
+                || publishRecords.some(entry => entry.platform === publishSpec.platform
+                  && entry.status === 'succeeded' && entry.artifacts.outputPath !== undefined)
+              return (
+                <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-one-click="true"
+                  disabled={oneClickRunning || renderRunning || publishPending !== undefined || !hasVideo}
+                  title={publishCdpStatus?.reachable === false ? t('deskOneClickCdpOff') : undefined}
+                  onClick={() => void runOneClickPublish()}>
+                  <Icon name="check" size={12} />{oneClickRunning ? t('deskOneClickRunning') : t('deskOneClick')}
+                </button>
+              )
+            })()}
+            {publishPending === undefined ? null : (
+              <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
+                onClick={cancelPublishRun}>{t('deskCancel')}</button>
+            )}
+          </div>
+        </div>
+        {publishDedupeHit === undefined ? null : (
+          <p className="iv-hint iv-desk-hero-dedupe" data-publish-dedupe="true">
+            {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-dedupe-dismiss="true"
+              onClick={() => setPublishDedupeHit(undefined)}>{t('deskDismiss')}</button>
+          </p>
+        )}
+        {publishCdpStatus?.reachable === false ? (
+          <p className="iv-hint" data-publish-cdp-offline="true">
+            {t('deskOneClickCdpOff')}
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cdp-recheck="true"
+              onClick={loadPublishCdpStatus}>{t('deskAssistRecheck')}</button>
+          </p>
+        ) : null}
+        {oneClickResult === undefined ? null : (
+          <div className="iv-desk-fields" data-publish-one-click-result={oneClickResult.status}>
+            <p className="iv-hint" data-publish-one-click-reason="true">
+              {oneClickResult.stopReason ?? (oneClickResult.status === 'published' ? t('deskOneClickDone') : '')}
+            </p>
+            {oneClickResult.postUrl === undefined ? null : (
+              <p className="iv-hint" data-publish-one-click-url="true">
+                {t('deskOneClickPostUrl')}：{oneClickResult.postUrl}
+              </p>
+            )}
+            {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published' ? null : (
+              <p className="iv-hint">{oneClickResult.fallbackText}</p>
+            )}
+            <ul className="iv-desk-fields">
+              {oneClickResult.steps.map(step => (
+                <li key={step.key} data-publish-one-click-step={step.key}>
+                  {step.key} · {step.status}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {/* ② 主体双栏：左列配置，右列检查与执行；窄栏停靠时自动退化为单列 */}
+      <div className="iv-desk-grid">
+        <div className="iv-desk-main" data-publish-section="config">
+          <h4 className="iv-desk-title">{t('deskConfig')}</h4>
+          <div className="iv-desk-group" data-publish-group="platform">
+            <h5 className="iv-desk-group-title">{t('deskGroupPlatform')}</h5>
+            <PublishSpecControls anchor="publish" t={t} disabled={renderRunning || timeline === undefined}
+              platform={publishSpec.platform} exportPresets={exportPresets}
+              activeExportPresetId={activeExportPresetId} newExportPresetName={newExportPresetName}
+              spec={exportPreviewFormat}
+              onPlatformChange={selectPublishPlatform} onSelectPreset={selectExportPreset}
+              onRemovePreset={removeSelectedPreset}
+              onNameChange={setNewExportPresetName} onSavePreset={saveCurrentAsPreset} />
+          </div>
         {publishPlatform === undefined || publishPreview === undefined
           ? <p className="iv-hint">{t('publishNone')}</p>
           : (
             <>
+              <div className="iv-desk-group" data-publish-group="copy">
+                <h5 className="iv-desk-group-title">{t('deskGroupCopy')}</h5>
               <label className="iv-field iv-publish-field">
                 <span className="iv-field-label">
                   {t('publishTitle')}
-                  <i className="iv-field-note" data-publish-title-count="true">
+                  <i className={`iv-field-note${publishCharCount(publishPreview.meta.title) > publishPlatform.titleMax ? ' iv-field-note--warn' : ''}`} data-publish-title-count="true">
                     {publishCharCount(publishPreview.meta.title)}/{publishPlatform.titleMax}
                   </i>
                 </span>
@@ -6010,7 +6186,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <label className="iv-field iv-publish-field">
                 <span className="iv-field-label">
                   {t('publishDescription')}
-                  <i className="iv-field-note">
+                  <i className={`iv-field-note${publishCharCount(publishPreview.meta.description) > publishPlatform.descriptionMax ? ' iv-field-note--warn' : ''}`}>
                     {publishCharCount(publishPreview.meta.description)}/{publishPlatform.descriptionMax}
                   </i>
                 </span>
@@ -6047,8 +6223,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   })}
                 </div>
               </div>
+              </div>
               {/* 封面取帧：候选缩略图来自宿主抽帧；裁切示意按平台 coverWidth:coverHeight */}
-              <div className="iv-desk-cover" data-publish-cover="true">
+              <div className="iv-desk-group" data-publish-group="cover">
+                <h5 className="iv-desk-group-title">{t('deskGroupCover')}</h5>
+                <div className="iv-desk-cover" data-publish-cover="true">
                 <span className="iv-field-label">{t('deskCoverAt')}</span>
                 <div className="iv-desk-row">
                   <input type="number" min={0} className="iv-input iv-input--sm" data-publish-cover-at="true"
@@ -6086,7 +6265,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     {t('deskCoverCrop').replace('{ratio}', `${publishPlatform.coverWidth}:${publishPlatform.coverHeight}`)}
                   </p>
                 </div>
+                </div>
               </div>
+              <div className="iv-desk-group" data-publish-group="outputs">
+                <h5 className="iv-desk-group-title">{t('deskGroupOutputs')}</h5>
               {/* 出口勾选（D3 四类）：远程出口按真实登录态/云端项目/审片上限决定可用性 */}
               <div className="iv-desk-row iv-desk-exits" data-publish-exits="true">
                 <span className="iv-field-label">{t('deskExits')}</span>
@@ -6134,6 +6316,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               {publishPlatform.timingWindowHint === undefined
                 ? null
                 : <p className="iv-hint">{t('deskTimingHint').replace('{hint}', publishPlatform.timingWindowHint)}</p>}
+              </div>
+              <div className="iv-desk-group iv-desk-group--quiet" data-publish-group="deliverables">
+                <h5 className="iv-desk-group-title">{t('deskGroupDeliverables')}</h5>
               <div className="iv-publish-files" data-publish-files="true">
                 <span className="iv-field-label">{t('publishFiles')}</span>
                 <ul>
@@ -6163,22 +6348,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       </ul>
                       <p className="iv-hint">{publishReadiness.limits.join(' · ')}</p>
                       <p className="iv-hint">{t('deskReadinessNote')}</p>
-                      <button type="button" className="iv-btn iv-btn--sm" data-publish-copy="true"
-                        onClick={() => copyDeskText(publishCopyText(publishPreview.meta))}>
-                        <Icon name="copy" size={11} />{t('deskCopy')}
-                      </button>
-                      {publishReadiness.studioUrl === undefined
-                        ? null
-                        : (
-                          <button type="button" className="iv-btn iv-btn--sm" data-publish-open-studio="true"
-                            onClick={() => openPublishStudioFor(publishReadiness.platform, publishPreview.meta)}>
-                            {t('deskOpenStudio')}
-                          </button>
-                        )}
                     </div>
                   </details>
                 )}
+              </div>
               {/* `P2-5.2` 多平台目标：母版 + 逐平台覆盖 + 回退母版，各按平台规格独立渲染 */}
+              <div className="iv-desk-group" data-publish-group="targets">
+                <h5 className="iv-desk-group-title">{t('deskGroupTargets')}</h5>
               <div className="iv-desk-targets" data-publish-targets="true">
                 <span className="iv-field-label">{t('deskBatchTargets')}</span>
                 <div className="iv-desk-row">
@@ -6259,9 +6435,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </div>
                   )}
               </div>
+              </div>
             </>
           )}
-      </div>
+        </div>
+        <div className="iv-desk-side">
       {/* ② 发布前检查四档 */}
       <div className="iv-desk-section" data-publish-section="checks">
         <h4 className="iv-desk-title">{t('deskChecks')}</h4>
@@ -6361,26 +6539,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           </label>
         )}
         <p className="iv-hint" data-publish-assist-usage="true">{t('deskAssistUsage')}</p>
-        {publishDedupeHit === undefined ? null : (
-          <p className="iv-hint" data-publish-dedupe="true">
-            {t('deskDedupeHit').replace('{time}', clockTime(publishDedupeHit.createdAt))}
-            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-dedupe-dismiss="true"
-              onClick={() => setPublishDedupeHit(undefined)}>{t('deskDismiss')}</button>
-          </p>
-        )}
-        <div className="iv-desk-row">
-          <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
-            disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
-            onClick={runPublishDesk}>
-            <Icon name="download" size={12} />
-            {(publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
-              ? t('deskRunRemote') : t('deskRun')}
-          </button>
-          {publishPending === undefined ? null : (
-            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cancel="true"
-              onClick={cancelPublishRun}>{t('deskCancel')}</button>
-          )}
-        </div>
         {/* `P2-5.2` 网络类失败有界自动重试开关 */}
         <label className="iv-check" data-publish-auto-retry-row="true">
           <input type="checkbox" data-publish-auto-retry="true" checked={publishAutoRetry}
@@ -6480,18 +6638,22 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           </div>
         </details>
       </div>
+        </div>
+      </div>
       {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
       <div className="iv-desk-section" data-publish-section="records">
         <h4 className="iv-desk-title">
-          {t('deskRecords')}
-          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
-            onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
-          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="json"
-            onClick={() => downloadPublishRecords('json')}>{t('deskExportJson')}</button>
-          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-refresh="true"
-            onClick={() => { void loadPublishRecords(activeProject?.id) }}>
-            {t('deskRefresh')}
-          </button>
+          <span>{t('deskRecords')}</span>
+          <div className="iv-desk-title-actions">
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
+              onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="json"
+              onClick={() => downloadPublishRecords('json')}>{t('deskExportJson')}</button>
+            <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-refresh="true"
+              onClick={() => { void loadPublishRecords(activeProject?.id) }}>
+              {t('deskRefresh')}
+            </button>
+          </div>
         </h4>
         {publishRecords.length === 0
           ? <p className="iv-hint">{t('deskEmptyRecords')}</p>
@@ -6638,7 +6800,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           )}
       </div>
     </div>
-  )
+    )
+  }
 
   return (
 

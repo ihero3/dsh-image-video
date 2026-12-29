@@ -1,3 +1,15 @@
+## P2-5.7 一键发布（方案 C：插件直连 CDP，2026-12-29）
+
+- 用户选定「真单点一键、不切对话」，按 §13.7 路径 A 实现：新增 `src/host/publish-cdp.ts`（无新增依赖，Node 内置 `fetch`/`WebSocket`），直连发布专用 Edge `http://127.0.0.1:9223` 执行 `docs/P2-5-平台DOM配方.md` 五平台已验证配方——`Runtime.evaluate` 穿透 open shadowRoot（微信视频号 Wujie）、`DOM.setFileInputFiles` 上传（先复制到系统临时目录并使用 ASCII 文件名，结束后清理）、按平台顺序回填标题/简介/话题并逐字段读回校验、命中登录/短信/滑块/`601`/`244001`/`v_voucher` 风控立即停、发布后读回作品链接。
+- 新增 `publish/cdp-status`（只读探测端点与页面列表）与 `publish/one-click`（执行并写回 `artifacts.postUrl`/`platformPosts[platform]`/`browserAssist`）；面板 hero 新增「一键发布」按钮、CDP 离线提示与逐步结果卡，10 条中英文案三处同步。安全门不变：面板 `auto-publish` 授权 + 「未发过」+ 按钮点击承接二次确认，小红书恒 `prefill-only` 永不代点，不保存凭据、不绕验证码。
+- 同步设计稿 v3.8（§13.7 决议）、配方文档执行者口径、`docs/API-SURFACE.md` 两端点与需求台账 F-88。验证：`pnpm run typecheck` 0 错；`tests/host-publish-cdp.test.ts` 6/6；定向 13 文件 137/137（含契约漂移与台账门禁）；`tsdown` + `check:bundle` 通过（入口 43,719 / 14,081，总产物 2,697,693 / 628,426，均在预算内）。
+
+## P2-5.6 发布 tab 版面重排（2026-12-29）
+
+- 顶部「发布」tab 由约 2900px 的单列长表单改为「置顶主操作卡 + 双栏主体 + 全宽记录台账」：新增 `data-publish-section="hero"` 常驻卡（平台/规格、可发布/阻断/待确认状态徽章、主按钮、复制文案与打开创作页捷径、重复发布提示），顶部 tab 下 sticky 吸附，右侧 dock 窄栏与窄视口自动退化为单列；`data-publish-run`/`copy`/`open-studio`/`dedupe` 全页仍保持唯一一份，执行逻辑与契约零改动。
+- 发布配置按「平台与规格 / 标题描述与话题 / 封面取帧 / 出口与定时 / 多平台目标 / 交付物料与就绪卡」分组卡片，多平台目标排在交付物料前；四档检查按级别加色条与底色，发布记录按状态左缘着色，字数超限标红；顺带修掉 `.iv-desk-target-edit`/`.iv-desk-record-meta b`/`.iv-desk-batch>li b` 误用 `--iv-bg2`/`--iv-tx1` 导致的透明底与颜色回落。新增 9 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-29.1`。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 19/19、`client-publish-panel` 9/9、`client-i18n` 4/4 共 32/32；`tsdown` + `check:bundle` 通过（入口 43,719 / 14,081，总产物 2,697,693 / 628,426，均在预算内）。未跑全量（按验证口径）。
+
 ## [1.1.11] - 2026-12-28
 
 本版汇总 1.1.10 之后的改动：新增发布工作台（多平台批次、合规自检、远程出口、批量就绪包、有界重试与五平台配方）；模型展示名统一取服务商 `/models` id、wan3 与 wan3-video 归一；分镜漏镜硬补与跨集外貌锁定；登录网络失败展开真实原因；技能选择默认留空；所有工作台长任务改宿主后台执行；水印默认关闭且支持自定义名称（图片+视频）；当前生效参数条恢复分组并对齐 1.1.10 内容；云端成片去重与同步修复；文案与交互打磨。逐条明细见下方各条（按日期倒序排列）。

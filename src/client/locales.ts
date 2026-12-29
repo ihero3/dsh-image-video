@@ -1501,6 +1501,15 @@ export type WorkbenchLocaleKey =
   | 'storyboardEmptyPrompt'
   | 'paneExports'
   | 'panePublish'
+  | 'deskHeroReady'
+  | 'deskHeroBlocked'
+  | 'deskHeroAttention'
+  | 'deskGroupPlatform'
+  | 'deskGroupCopy'
+  | 'deskGroupCover'
+  | 'deskGroupOutputs'
+  | 'deskGroupTargets'
+  | 'deskGroupDeliverables'
   | 'deskConfig'
   | 'deskChecks'
   | 'deskExecute'
@@ -1618,6 +1627,15 @@ export type WorkbenchLocaleKey =
   | 'deskAssistModeAuto'
   | 'deskAssistAutoBlocked'
   | 'deskAssistConfirmLabel'
+  | 'deskOneClick'
+  | 'deskOneClickRunning'
+  | 'deskOneClickDone'
+  | 'deskOneClickAwait'
+  | 'deskOneClickFail'
+  | 'deskOneClickNeedAuth'
+  | 'deskOneClickNeedPackage'
+  | 'deskOneClickCdpOff'
+  | 'deskOneClickPostUrl'
   | 'deskTabHint'
   | 'deskBatchTargets'
   | 'deskBatchEditTarget'
@@ -3441,6 +3459,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardEmptyPrompt: 'This shot has no shot prompt yet — write one first.',
   paneExports: 'Export history',
   panePublish: 'Publish',
+  deskHeroReady: 'Ready to publish',
+  deskHeroBlocked: '{n} blocker(s)',
+  deskHeroAttention: '{n} item(s) to review',
+  deskGroupPlatform: 'Platform & export spec',
+  deskGroupCopy: 'Title, description & tags',
+  deskGroupCover: 'Cover frame',
+  deskGroupOutputs: 'Outputs & schedule',
+  deskGroupTargets: 'Multi-platform targets',
+  deskGroupDeliverables: 'Deliverables & platform readiness',
   deskConfig: 'Publish setup',
   deskChecks: 'Pre-publish checks',
   deskExecute: 'Execution',
@@ -3557,6 +3584,15 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskAssistModePrefill: 'Prefill only (default)',
   deskAssistModeAuto: 'Allow assistant to click publish',
   deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
+  deskOneClick: 'One-click publish',
+  deskOneClickRunning: 'Publishing via dedicated browser...',
+  deskOneClickDone: 'Published successfully',
+  deskOneClickAwait: 'Stopped before publishing — check the page in the dedicated browser',
+  deskOneClickFail: 'One-click publish failed',
+  deskOneClickNeedAuth: 'Select "Allow assistant to click publish" and tick the authorization box first',
+  deskOneClickNeedPackage: 'Generate the ready package first, then click one-click publish',
+  deskOneClickCdpOff: 'Dedicated browser CDP is offline — start Edge with --remote-debugging-port=9223 and log in',
+  deskOneClickPostUrl: 'Post URL',
   deskAssistConfirmLabel: 'I understand: the assistant will ask me once more in chat before clicking publish, and I can cancel anytime',
   deskTabHint: 'Shares platform, export preset and draft with Timeline',
   deskBatchTargets: 'Multi-platform targets (master + overrides)',
@@ -5462,6 +5498,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardEmptyPrompt: '这一镜还没有分镜提示词——先写一个。',
   paneExports: '导出历史',
   panePublish: '发布',
+  deskHeroReady: '可发布',
+  deskHeroBlocked: '{n} 项阻断',
+  deskHeroAttention: '{n} 项待确认',
+  deskGroupPlatform: '平台与规格',
+  deskGroupCopy: '标题、描述与话题',
+  deskGroupCover: '封面取帧',
+  deskGroupOutputs: '出口与定时',
+  deskGroupTargets: '多平台目标',
+  deskGroupDeliverables: '交付物料与就绪卡',
   deskConfig: '发布配置',
   deskChecks: '发布前检查',
   deskExecute: '发布执行',
@@ -5578,6 +5623,15 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskAssistModePrefill: '仅预填到发布前（默认）',
   deskAssistModeAuto: '允许助手代点发布',
   deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
+  deskOneClick: '一键发布',
+  deskOneClickRunning: '正在通过专用浏览器发布…',
+  deskOneClickDone: '已发布成功',
+  deskOneClickAwait: '已停在发布前，请在专用浏览器窗口核对',
+  deskOneClickFail: '一键发布失败',
+  deskOneClickNeedAuth: '请先选择「允许助手代点发布」并勾选授权条',
+  deskOneClickNeedPackage: '请先点击「生成就绪包」，再点一键发布',
+  deskOneClickCdpOff: '专用浏览器 CDP 未连接：请以 --remote-debugging-port=9223 启动 Edge 并登录平台',
+  deskOneClickPostUrl: '作品链接',
   deskAssistConfirmLabel: '我了解：助手填完后会在对话里再问我一次再点发布，发布前可随时取消',
   deskTabHint: '与时间轴精剪共享发布平台、导出预设与草稿',
   deskBatchTargets: '多平台目标（母版 + 逐平台覆盖）',
