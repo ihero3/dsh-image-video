@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import {
   newWorkbenchId, normalizeMediaKind, normalizeProjectName, normalizeTaskStatus, WORKBENCH_SCHEMA_VERSION,
   normalizeKeyframes, normalizeResourceFolder, normalizeResourceKind, normalizeResourceName, normalizeResourceScope, normalizeRoleCard,
+  assetSortTimestamp,
   type AssetRecord, type MediaKind, type MotionKeyframe, type ProjectRecord, type ResourceKind, type ResourceRecord,
   type RoleCard, type TaskRecord, type TaskStatus,
 } from './records.ts'
@@ -441,7 +442,7 @@ export class WorkbenchStore {
     const document = await this.load()
     return document.assets
       .filter(asset => projectId === undefined || asset.projectId === projectId)
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .sort((left, right) => assetSortTimestamp(right).localeCompare(assetSortTimestamp(left)))
   }
 
   /**
@@ -460,6 +461,7 @@ export class WorkbenchStore {
     if (project === undefined) throw new Error(`unknown project: ${input.projectId}`)
     const existing = document.assets.find(asset => asset.projectId === project.id && asset.path === input.path)
     if (existing !== undefined) return { asset: existing, created: false }
+    const fileInfo = await stat(input.path).catch(() => undefined)
     const asset: AssetRecord = {
       schemaVersion: WORKBENCH_SCHEMA_VERSION,
       id: newWorkbenchId('ast'),
@@ -468,6 +470,7 @@ export class WorkbenchStore {
       path: input.path,
       bytes: input.bytes ?? 0,
       createdAt: this.now().toISOString(),
+      ...fileInfo === undefined ? {} : { modifiedAt: fileInfo.mtime.toISOString() },
       ...input.provider === undefined ? {} : { provider: input.provider },
       ...input.model === undefined ? {} : { model: input.model },
       ...input.prompt === undefined ? {} : { prompt: input.prompt },
@@ -1234,9 +1237,18 @@ export class WorkbenchStore {
    */
   async compactAssets(): Promise<number> {
     const document = await this.load()
+    // 刷新入口同时校准实际文件时间：旧记录只存登记时间 createdAt，批量补登记会把
+    // 很早生成的产物统一记成现在；这里用真实 mtime 回填 modifiedAt（供最新优先排序）。
+    const stamped = await Promise.all(document.assets.map(async (asset): Promise<AssetRecord> => {
+      const info = await stat(asset.path).catch(() => undefined)
+      if (info === undefined || !info.isFile()) return asset
+      const modifiedAt = info.mtime.toISOString()
+      return asset.modifiedAt === modifiedAt ? asset : { ...asset, modifiedAt }
+    }))
+    const changedTimes = stamped.some((asset, index) => asset !== document.assets[index])
     const seen = new Map<string, AssetRecord>()
     const kept: AssetRecord[] = []
-    for (const asset of document.assets) {
+    for (const asset of stamped) {
       const key = `${asset.projectId}\u0000${asset.path}`
       const previous = seen.get(key)
       if (previous === undefined) { seen.set(key, asset); kept.push(asset); continue }
@@ -1245,7 +1257,7 @@ export class WorkbenchStore {
       seen.set(key, earliest)
     }
     const removed = document.assets.length - kept.length
-    if (removed === 0) return 0
+    if (removed === 0 && !changedTimes) return 0
     document.assets = kept
     await this.save(document)
     return removed

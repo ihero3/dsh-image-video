@@ -1,3 +1,12 @@
+## 素材库「最新优先」按实际文件时间排序（2026-12-30）
+
+- 用户反馈：素材库选择「最新优先」时，新生成的素材刷新后没有排在第一个。
+- 排查证据：本地 workbench 数据里 `1791972775533-…` 等 3 个旧产物的 `createdAt` 都是 `2026-12-30T10:27:32.902Z`（一次刷新批量补登记），而文件 mtime 是 `2026-10-14`；09:35 新生成的 `我叫吕布-E00-002.mp4` 反而排在它们后面。原因是 `listAssets` 与客户端排序只用登记时间 `createdAt`，批量补登记旧产物会被记成「刚刚」。
+- 改法：`AssetRecord` 增加可选 `modifiedAt`（真实文件 mtime）；`attachAsset` 新登记时写 `stat().mtime`；`compactAssets`（刷新按钮调用的维护入口）为全部资产回填/校准 `modifiedAt`；`listAssets` 与客户端「最新/最早」排序统一用 `assetSortTimestamp = modifiedAt ?? createdAt`（旧记录无该字段仍回落 `createdAt`）。未改 `outputs/list` 扫描数量与登记规则。
+- 说明：旧记录首次需点一次「刷新」由 `compactAssets` 回填 `modifiedAt`；此后新生成的素材在登记时即带 mtime，无需再刷新。
+- 测试：`workbench-store` 新增真实 mtime 排序与旧记录回填用例；`client-asset-search` 新增 `modifiedAt` 与 `createdAt` 冲突时排序用例。
+- 验证：`pnpm run typecheck` 0 错；定向 `workbench-store` 15/15、`client-asset-search` 7/7、`store-scale`、`workbench-tools` 19/19、`package-roundtrip-lossless` 2/2；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2936 通过 / 14 跳过（2950），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,730,659 / gzip 632,382）。`check:emphasis` 未跑（本机无 playwright）。
+
 ## 右侧栏发布框全模式可见（2026-12-30）
 
 - 用户反馈：顶部切到「发布」tab 后右侧栏「发布」框为空、点标题没反应。原因是 `panePublish` 原只在 `mode === 'timeline'` 渲染 `renderPublishDeskBody()`，其余模式输出 `null` 并强制 `iv-pane--folded`，标题按钮只切折叠态。

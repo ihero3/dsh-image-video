@@ -81,6 +81,26 @@ describe('素材搜索与排序（T6）', () => {
     await waitFor(() => { expect(rowIds(view.container)).toEqual(['a3', 'a2', 'a1']) })
   })
 
+  it('最新/最早按实际文件时间 modifiedAt 排序，缺失时才回落 createdAt', async () => {
+    const host = fakeApi({
+      assets: [
+        mk('a1', '/tmp/outputs/a.png', 100, '2026-10-03T00:00:00.000Z', { modifiedAt: '2026-10-01T00:00:00.000Z' }),
+        mk('a2', '/tmp/outputs/b.png', 100, '2026-10-01T00:00:00.000Z', { modifiedAt: '2026-10-03T00:00:00.000Z' }),
+        mk('a3', '/tmp/outputs/c.png', 100, '2026-10-02T00:00:00.000Z'),
+      ],
+    })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '素材项目',
+      createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-03T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await waitFor(() => { expect(rowIds(view.container).length).toBe(3) })
+    const sort = view.container.querySelector('[data-asset-sort]') as HTMLSelectElement
+    expect(rowIds(view.container)).toEqual(['a2', 'a3', 'a1'])
+    fireEvent.change(sort, { target: { value: 'oldest' } })
+    await waitFor(() => { expect(rowIds(view.container)).toEqual(['a1', 'a3', 'a2']) })
+  })
+
   it('音频素材能单独筛出来，预览里是播放器而不是图片（F12）', async () => {
     const host = fakeApi({
       assets: [

@@ -18,7 +18,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import type { BackgroundJobSummary } from '../workbench/background-jobs.ts'
-import { newWorkbenchId } from '../workbench/records.ts'
+import { assetSortTimestamp, newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { mediaKindForPreview as kindForPath } from './media-kind.ts'
 import { AUTH_CHANGED_EVENT } from './auth/auth-events.ts'
@@ -4090,10 +4090,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         || (asset.model ?? '').toLowerCase().includes(query))
     const sorted = [...searched]
     switch (assetSort) {
-      case 'oldest': sorted.sort((left, right) => left.createdAt.localeCompare(right.createdAt)); break
+      case 'oldest': sorted.sort((left, right) => assetSortTimestamp(left).localeCompare(assetSortTimestamp(right))); break
       case 'largest': sorted.sort((left, right) => right.bytes - left.bytes); break
       case 'name': sorted.sort((left, right) => baseName(left.path).localeCompare(baseName(right.path), 'zh')); break
-      default: sorted.sort((left, right) => right.createdAt.localeCompare(left.createdAt)); break
+      default: sorted.sort((left, right) => assetSortTimestamp(right).localeCompare(assetSortTimestamp(left))); break
     }
     return sorted
   })()
