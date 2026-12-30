@@ -1,3 +1,10 @@
+## 右侧栏模块背景统一为浅灰底（2026-12-30）
+
+- 用户反馈右侧折叠卡片背景灰白交替。真机 DOM 核对：9 个面板中 6 个带 `iv-pane--quiet`（`--iv-surface` 浅灰底），`paneResources` / `panePreview` / `panePublish` 3 个不带（白底），分布无规律；而 `0f69ea3` 已给图标按功能族着语义色，背景再交替属于双重编码、互相干扰。
+- 按用户选择全部统一为浅灰底：`panePublish`、`panePreview`、`paneResources`、`paneHealth` 补 `iv-pane--quiet`，右侧栏全部面板统一使用 `--iv-surface` 与 quiet 边界色；未改 CSS 令牌与 `WORKBENCH_STYLE_VERSION`（仅类名调整，样式表未变）。
+- `tests/client-design-system.test.tsx` 新增契约：右侧栏 `.iv-dock > .iv-pane` 全部带 `iv-pane--quiet`，防止后续新增面板再出现灰白交替。
+- 验证：`pnpm run typecheck` 0 错；定向 4 文件 93/93 通过（按验证口径未跑全量）。
+
 ## 右侧「任务」「发布」模块标题去重（2026-12-30）
 
 - 用户反馈两处 title 重复：任务面板折叠头「任务」与内容区「后台任务」并列；非精剪模式右侧发布模块折叠头「发布」与台账「发布记录」并列。
