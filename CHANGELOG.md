@@ -1,3 +1,10 @@
+## 右侧栏发布模块移至最后 + 内容出口术语统一（2026-12-30）
+
+- 用户反馈右侧模块顺序应调整，发布放最后：`panePublish` 的 `data-dock-order` 由 `1` 改为 `11`，`workbench-style.ts` 补 `[data-dock-order="11"]{order:11}` 并移除空置的 `order:1`，视觉顺序变为「云端同步 → 资源 → 预览 → 素材 → 技能 → 提示词库 → 导出 → 任务 → 发布 → 运维体检/诊断」，先看内容、再导出、最后交付发布。`WORKBENCH_STYLE_VERSION` → `2026-12-30.1`。
+- 术语统一为「发布 / Publish」：全仓（含 `src/`、`docs/`、`tests/`、`lib/`、中英字典）检索确认已无「发行」；宿主仓 `deepseek-harness` 中的「发行版 / 发行来源」属软件 release 语义，不在本次范围。`tests/client-i18n.test.tsx` 新增术语门禁防回退。
+- 同步 `docs/P2-5-发布功能详细设计.md` §4、`docs/需求功能台账.md` F-98 与 `tests/workbench.client.test.tsx`、`tests/client-publish-desk.test.tsx` 的顺序断言。
+- 验证：`typecheck` 0 错；定向 `workbench.client` 45/45、`client-publish-desk` 27/27、`client-i18n` 5/5 共 77/77（按验证口径未跑全量）。
+
 ## 素材库「最新优先」按实际文件时间排序（2026-12-30）
 
 - 用户反馈：素材库选择「最新优先」时，新生成的素材刷新后没有排在第一个。

@@ -11055,11 +11055,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           </button>
           {/* 用户面板：顺序见 data-dock-order / 样式表 */}
           <div className="iv-dock">
-            {/* `P2-5.1a` 右侧发布模块：精剪模式为完整发布工作台，其它模式只展示「发布记录」台账（D2） */}
+            {/* `P2-5.1a` 右侧发布模块：精剪模式为完整发布工作台，其它模式只展示「发布记录」台账（D2）；
+                `P2-5.8` 按用户动线移到右侧最后，先看内容、再导出、最后交付发布 */}
             <section
               className={`iv-pane${dockFolded.publish ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePublish"
-              data-dock-order="1"
+              data-dock-order="11"
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('panePublish')} t={t}>

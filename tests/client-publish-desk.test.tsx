@@ -39,7 +39,7 @@ describe('panePublish (P2-5.1a)', () => {
   it('shares platform and export preset state with the timeline export bar (D1/D2)', async () => {
     const { view } = await renderTimeline()
     const desk = view.container.querySelector('[data-workbench-pane="panePublish"]')
-    expect(desk?.getAttribute('data-dock-order')).toBe('1')
+    expect(desk?.getAttribute('data-dock-order')).toBe('11')
     const deskPlatform = view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement
     const timelinePlatform = view.container.querySelector('[data-timeline-publish-platform]') as HTMLSelectElement
     expect(deskPlatform).toBeTruthy()
