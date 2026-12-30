@@ -1,3 +1,10 @@
+## 右侧模块图标按功能族着语义色（2026-12-30）
+
+- 用户反馈右侧各模块图标一片灰、不好看。根因是 `modern-theme.ts` 的 `.iv .iv-pane-tile` 把图标色覆盖为 `--iv-tx2`、底色设为中性灰 `--iv-acc-soft`，所有模块用同一套灰。
+- 按「一族一色、60-30-10」上色，不搞 11 色彩虹：蓝（`--iv-acc-text` + 12% 淡蓝底）给同步/预览/导出与主区 pane；绿（`--iv-ok-text` / `--iv-ok-soft`）给素材/资源/任务；琥珀（`--iv-warn-text` / `--iv-warn-soft`）给技能/提示词/体检/诊断；**珊瑚（`--iv-danger-text` / `--iv-danger-soft`）只给发布**，作为右侧最底部唯一暖色锚点，一眼找到交付出口。全局 `--iv-acc-soft` 保持中性灰不动，避免染花空态与 hover 背景；前景全部走已有 `-text` AA 对比度令牌，深浅主题自适应。
+- `MODERN_THEME_VERSION` → `2026-12-30.1`；`tests/client-modern-theme.test.tsx` 新增功能族配色契约（20/20）。
+- 验证：`typecheck` 0 错；定向 `client-modern-theme` 20/20、`client-design-system` 53/53、`client-publish-desk` 27/27。
+
 ## 右侧栏发布模块移至最后 + 内容出口术语统一（2026-12-30）
 
 - 用户反馈右侧模块顺序应调整，发布放最后：`panePublish` 的 `data-dock-order` 由 `1` 改为 `11`，`workbench-style.ts` 补 `[data-dock-order="11"]{order:11}` 并移除空置的 `order:1`，视觉顺序变为「云端同步 → 资源 → 预览 → 素材 → 技能 → 提示词库 → 导出 → 任务 → 发布 → 运维体检/诊断」，先看内容、再导出、最后交付发布。`WORKBENCH_STYLE_VERSION` → `2026-12-30.1`。

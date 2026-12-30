@@ -97,8 +97,30 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('--iv-acc:var(--dsw-alias-button-info-fill,#4176e6)')
     // 生成/导出这类提交动作仍用近黑，与蓝色交互形成视觉重量分层。
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--acc,.iv .iv-btn--acc:hover:not(:disabled){background:var(--iv-solid)')
-    // acc-soft 铺在面板图标底/空态图标底，必须保持中性灰，染蓝会把整页染花。
+    // acc-soft 铺在空态图标底/hover 背景，必须保持中性灰，染蓝会把整页染花；
+    // 模块图标底改用局部淡彩，不污染该令牌。
     expect(MODERN_THEME_STYLE).toContain('--iv-acc-soft:color-mix(in srgb,var(--iv-tx) 6%,transparent)')
+  })
+
+  it('模块图标按功能族着语义色，发布为唯一暖色锚点（2026-12-30）', () => {
+    const rules = MODERN_THEME_STYLE.split('\n')
+    expect(rules.find(line => line.startsWith('.iv .iv-pane-tile{')))
+      .toContain('color:var(--iv-acc-text);background:color-mix(in srgb,var(--iv-acc) 12%,transparent)')
+    const okRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-ok-text);background:var(--iv-ok-soft)'))
+    expect(okRule).toBeDefined()
+    for (const pane of ['paneAssets', 'paneResources', 'paneTasks']) {
+      expect(okRule).toContain(`data-workbench-pane="${pane}"`)
+    }
+    const warnRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-warn-text);background:var(--iv-warn-soft)'))
+    expect(warnRule).toBeDefined()
+    for (const pane of ['paneSkills', 'panePromptLibrary', 'paneHealth', 'paneDiagnostics']) {
+      expect(warnRule).toContain(`data-workbench-pane="${pane}"`)
+    }
+    const publishRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-danger-text);background:var(--iv-danger-soft)'))
+    expect(publishRule).toBeDefined()
+    for (const pane of ['panePublish', 'panePublishMain']) {
+      expect(publishRule).toContain(`data-workbench-pane="${pane}"`)
+    }
   })
 
   it('分镜提示词区：模型行紧贴输入框，下一组提示词留间隔，字段不被 flex-basis 撑高', () => {

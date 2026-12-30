@@ -18,7 +18,8 @@
  *
  * 强调色分层（2026-12-17）：`--iv-acc` 恢复为 Harness info 蓝（浅 #4176E6 / 深经令牌提亮），
  * 用于导航选中/焦点/播放头/交互色；`.iv-btn--acc` 主按钮仍用 `--iv-solid` 近黑，专用于生成/导出这类提交动作。
- * `--iv-acc-soft` 刻意保持中性灰：它铺在面板图标底、空态图标底、hover 背景上，若染蓝会把整页染花。
+ * `--iv-acc-soft` 刻意保持中性灰：它铺在空态图标底、hover 背景上，若染蓝会把整页染花；
+ * 模块图标底（.iv-pane-tile）改为按功能族局部着淡彩，不污染全局令牌（2026-12-30）。
  * 字重只用 400/500/600 三档，去掉非标准的 650（跨平台会回退到 600/700 导致不一致）。
  *
  * @module dsh-image-video/client/modern-theme
@@ -29,7 +30,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-18.6'
+export const MODERN_THEME_VERSION = '2026-12-30.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -199,7 +200,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-toggle .iv-ellipsis{flex:1 1 auto}
 .iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-actions{flex:none;flex-wrap:nowrap}
 .iv .iv-pane-title{font-size:15px;font-weight:600;letter-spacing:0}
-.iv .iv-pane-tile{width:28px;height:28px;border-radius:8px;color:var(--iv-tx2);background:var(--iv-acc-soft);border:1px solid var(--iv-line)}
+.iv .iv-pane-tile{width:28px;height:28px;border-radius:8px;color:var(--iv-acc-text);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);border:1px solid color-mix(in srgb,var(--iv-acc) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="paneAssets"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneTasks"] .iv-pane-tile{color:var(--iv-ok-text);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="paneSkills"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="panePromptLibrary"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneHealth"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneDiagnostics"] .iv-pane-tile{color:var(--iv-warn-text);background:var(--iv-warn-soft);border-color:color-mix(in srgb,var(--iv-warn) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="panePublish"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="panePublishMain"] .iv-pane-tile{color:var(--iv-danger-text);background:var(--iv-danger-soft);border-color:color-mix(in srgb,var(--iv-danger) 34%,transparent)}
 .iv .iv-sub,.iv .iv-fusion,.iv .iv-prompt-studio,.iv .iv-storyboard,.iv .iv-compose-params,.iv .iv-pipeline-pick,.iv .iv-card{gap:10px;padding:14px;border:1px solid var(--iv-line);border-radius:12px;background:var(--iv-surface)}
 .iv .iv-sub-title{font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--iv-tx3)}
 .iv .iv-card-head strong{font-size:13px;font-weight:600}
