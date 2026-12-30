@@ -597,7 +597,7 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
   const checks: PublishCheck[] = []
   const preset = plan.preset
   if (preset === undefined) {
-    checks.push({ tier: 'blocked', code: 'unknown-platform', message: '发布平台未选或未知，先在上方选一个平台' })
+    checks.push({ tier: 'blocked', code: 'unknown-platform', message: '发布平台未选或未知，先在发布配置中选一个发布平台' })
   }
   if (context.hasVideoClips === false) {
     checks.push({ tier: 'blocked', code: 'no-video-clips', message: '时间轴没有画面片段，无法生成成片' })

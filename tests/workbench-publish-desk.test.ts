@@ -54,6 +54,8 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     })
     expect(unknown.preset).toBeUndefined()
     expect(validatePublishPlan(unknown).blocked.map(check => check.code)).toContain('unknown-platform')
+    expect(validatePublishPlan(unknown).blocked.find(check => check.code === 'unknown-platform')?.message)
+      .toBe('发布平台未选或未知，先在发布配置中选一个发布平台')
     expect(splitDraftTags(' #a，b  c #a ')).toEqual(['a', 'b', 'c'])
     expect(normalizeExits(undefined)).toEqual(['local'])
     expect(normalizeExits(['cloud-library', 'cloud-library'])).toEqual(['cloud-library'])
