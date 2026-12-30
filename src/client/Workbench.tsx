@@ -1726,7 +1726,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 展示列各块的收起态：高频块（预览）默认展开，低频块（资源/导出/任务）默认收起。
   const [dockFolded, setDockFolded] = useState<{ publish: boolean, sync: boolean, resources: boolean, preview: boolean, assets: boolean, skills: boolean, prompts: boolean, exports: boolean, tasks: boolean }>({
     // 云端同步与发布默认展开：发布是「作品出口」的唯一入口，收起就没人找得到；
-    // 其余低频块照旧默认收起。发布面板只在时间轴模式默认展开（其它模式由 mode 关闭）。
+    // 其余低频块照旧默认收起。发布面板在所有模式都随右侧栏展示，不因切 tab 变空。
     publish: false, sync: false, resources: true, preview: false, assets: false, skills: false, prompts: false, exports: true, tasks: true,
   })
   const toggleDockFold = (key: keyof typeof dockFolded): void => {
@@ -11052,7 +11052,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           <div className="iv-dock">
             {/* `P2-5.1a` 发布工作台：与精剪导出条共享发布平台/导出预设状态（D1），右侧独立面板（D2） */}
             <section
-              className={`iv-pane${dockFolded.publish || mode !== 'timeline' ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane${dockFolded.publish ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePublish"
               data-dock-order="1"
               data-workbench-planned="false"
@@ -11086,7 +11086,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </button>
                   </div>
                 </div>
-              {mode === 'timeline' ? renderPublishDeskBody() : null}
+              {renderPublishDeskBody()}
               </PaneBoundary>
             </section>
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}

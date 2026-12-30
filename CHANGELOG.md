@@ -1,3 +1,9 @@
+## 右侧栏发布框全模式可见（2026-12-30）
+
+- 用户反馈：顶部切到「发布」tab 后右侧栏「发布」框为空、点标题没反应。原因是 `panePublish` 原只在 `mode === 'timeline'` 渲染 `renderPublishDeskBody()`，其余模式输出 `null` 并强制 `iv-pane--folded`，标题按钮只切折叠态。
+- 按用户选择调整 D2：右侧栏在所有模式都渲染发布工作台，不再因切 tab 变空；`dockFolded.publish` 仍控制手动折叠/展开。顶部「发布」tab 与右侧栏可同时挂载同一份工作台（共享平台/预设/草稿与执行逻辑）。同步 `docs/P2-5-发布功能详细设计.md` D2、`docs/需求功能台账.md` F-97，并更新 `tests/client-publish-desk.test.tsx` 原「全页只挂一份」断言为双份共享状态 + 新增非精剪模式非空/折叠用例。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 27/27、`client-publish-panel` 9/9、`client-i18n` 4/4 共 40/40 通过（按验证口径未跑全量）。
+
 ## 发布工作台「假就绪 / 引导不全」收口（2026-12-30）
 
 - 就绪卡不再把 `video` / `cover` 显示成「已填」：`PublishReadinessField` 新增 `source?: 'tool'`，`platformReadinessCard()` 给工具产出的两项打标，界面显示「待渲染」（`deskFieldToRender` / `To render`）；折叠标题由「平台就绪卡」/ `Platform readiness card` 改为「平台上传字段与规格」/ `Platform upload fields & specs`，✓ 装饰图标换为 `sliders`。英文 `deskFieldFilled` 由 `Ready` 改为 `Filled`。

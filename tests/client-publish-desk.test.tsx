@@ -584,12 +584,13 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     fireEvent.click(tab)
     await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
     expect(tab.getAttribute('aria-pressed')).toBe('true')
-    // 全页只挂一份发布工作台，顶部 tab 与精剪右侧不会同时出现两套同名控件
-    expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(1)
-    expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(1)
+    // 右侧栏在所有模式都展示发布工作台：主区 tab 与右侧栏各一份，共享同一份草稿状态
+    expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(2)
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('bilibili')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('母版标题')
-    expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).toContain('iv-pane--folded')
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).not.toContain('iv-pane--folded')
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-desk="true"]')).toBeTruthy()
 
     // 在发布 tab 改标题与平台，切回精剪后共享草稿仍一致
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
@@ -598,6 +599,19 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('douyin')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('发布页标题')
+  })
+
+  it('非时间轴模式下右侧栏发布框也不为空，点击标题可折叠/展开', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.click(screen.getByRole('button', { name: en.modeScript }))
+    await waitFor(() => { expect(screen.getByRole('button', { name: en.modeScript }).getAttribute('aria-pressed')).toBe('true') })
+    const dock = view.container.querySelector('[data-workbench-pane="panePublish"]')
+    expect(dock?.className).not.toContain('iv-pane--folded')
+    expect(dock?.querySelector('[data-publish-section="hero"]')).toBeTruthy()
+    fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
+    expect(dock?.className).toContain('iv-pane--folded')
+    fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
+    expect(dock?.className).not.toContain('iv-pane--folded')
   })
 
   it('can run the publish flow from the top-level tab', async () => {
