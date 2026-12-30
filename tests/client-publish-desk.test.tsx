@@ -647,6 +647,57 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     expect(lane?.querySelector('button[aria-label^="Add to track"]')).toBeTruthy()
     expect(lane?.querySelectorAll('[data-timeline-clip]')).toHaveLength(0)
   })
+
+  it('hero 阻断明细同样带直达按钮，就绪卡标待渲染，一键发布禁用说明先产出成片', async () => {
+    const emptyTimeline: TimelineRecord = {
+      schemaVersion: 1, id: 'tl-empty', projectId: 'prj-1', name: '霓虹雨夜 成片', frameRate: 30,
+      tracks: [
+        { id: 'track-video', kind: 'video', clips: [] },
+        { id: 'track-subtitle', kind: 'subtitle', clips: [
+          { id: 'sub-1', startMs: 0, durationMs: 3000, text: '字幕在，画面还没加' },
+        ] },
+      ],
+      burnSubtitles: false,
+      createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z',
+    }
+    const host = fakeApi({ timelines: [emptyTimeline] })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="no-video-clips"]')).toBeTruthy() })
+
+    fireEvent.click(view.container.querySelector('[data-publish-hero-status-toggle="true"]') as HTMLElement)
+    const heroItem = view.container.querySelector('[data-publish-hero-attention-list="true"] [data-publish-attention-code="no-video-clips"]')
+    expect(heroItem?.querySelector('[data-publish-goto-video-track="true"]')?.textContent).toBe(en.deskGotoVideoTrack)
+
+    expect(view.container.querySelector('[data-publish-readiness="true"] summary')?.textContent).toContain(en.deskReadiness)
+    for (const key of ['video', 'cover']) {
+      const field = view.container.querySelector(`[data-publish-readiness-field="${key}"]`)
+      expect(field?.textContent).toContain(en.deskFieldToRender)
+      expect(field?.textContent).not.toContain(en.deskFieldFilled)
+    }
+
+    const oneClick = view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement
+    expect(oneClick.disabled).toBe(true)
+    expect(oneClick.getAttribute('title')).toContain(en.deskOneClickNeedPackage)
+  })
+
+  it('未选平台阻断给出直达发布配置的跳转', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    const check = view.container.querySelector('[data-publish-check-code="unknown-platform"]')
+    expect(check).toBeTruthy()
+    const goto = check?.querySelector('[data-publish-goto-publish-config="true"]') as HTMLButtonElement
+    expect(goto?.textContent).toBe(en.deskGotoPublishConfig)
+    fireEvent.click(goto)
+    expect(view.container.querySelector('[data-publish-group="platform"]')?.className).toContain('iv-pane--flash')
+  })
 })
 
 describe('一键发布进度条与停止（P2-5.7）', () => {

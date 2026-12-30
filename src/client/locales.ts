@@ -1514,6 +1514,8 @@ export type WorkbenchLocaleKey =
   | 'deskGroupTargets'
   | 'deskGroupDeliverables'
   | 'deskGotoVideoTrack'
+  | 'deskGotoPublishConfig'
+  | 'deskFieldToRender'
   | 'deskConfig'
   | 'deskChecks'
   | 'deskExecute'
@@ -3523,6 +3525,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskGroupTargets: 'Multi-platform targets',
   deskGroupDeliverables: 'Expected deliverables & platform fields',
   deskGotoVideoTrack: 'Go to video track',
+  deskGotoPublishConfig: 'Go to publish setup',
   deskConfig: 'Publish setup',
   deskChecks: 'Pre-publish checks',
   deskExecute: 'Execution',
@@ -3540,7 +3543,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskExitReview: 'Review link',
   deskPlannedAt: 'Planned time (local reminder)',
   deskTimingHint: 'Official timing window: {hint}',
-  deskReadiness: 'Platform readiness card',
+  deskReadiness: 'Platform upload fields & specs',
   deskReadinessNote: 'No personal publishing API. Use one-click publish to upload and fill in the form, or open the studio and copy the text. Clicking publish requires "Allow assistant to click publish" plus the confirmation box (never auto-publishes on Xiaohongshu).',
   deskCopy: 'Copy copy',
   deskCopyDone: 'Copy text written to clipboard',
@@ -3575,8 +3578,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskStepSucceeded: 'Done',
   deskStepFailed: 'Failed',
   deskStepSkipped: 'Skipped',
-  deskFieldFilled: 'Ready',
+  deskFieldFilled: 'Filled',
   deskFieldMissing: 'Missing',
+  deskFieldToRender: 'To render',
   deskReuseExisting: 'Ready package already exists — reusing it; rerun to rebuild',
   deskReuseCloud: 'Already in the cloud library — reusing the existing entry',
   deskReuseReview: 'Review link already exists — reusing it',
@@ -5611,6 +5615,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskGroupTargets: '多平台目标',
   deskGroupDeliverables: '预计交付文件与平台字段',
   deskGotoVideoTrack: '去视频轨添加片段',
+  deskGotoPublishConfig: '去发布配置',
   deskConfig: '发布配置',
   deskChecks: '发布前检查',
   deskExecute: '发布执行',
@@ -5628,7 +5633,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskExitReview: '审片链接',
   deskPlannedAt: '计划发布时间（仅本地提醒）',
   deskTimingHint: '平台官方定时窗口：{hint}',
-  deskReadiness: '平台就绪卡',
+  deskReadiness: '平台上传字段与规格',
   deskReadinessNote: '平台没有个人发布 API。可用「一键发布」自动上传回填；也可打开创作页并复制文案，或在对话里交给助手预填。代点发表需选「允许助手代点发布」并勾选确认（小红书永不代点）。',
   deskCopy: '复制文案',
   deskCopyDone: '文案已复制到剪贴板',
@@ -5665,6 +5670,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskStepSkipped: '已跳过',
   deskFieldFilled: '已填',
   deskFieldMissing: '待填',
+  deskFieldToRender: '待渲染',
   deskReuseExisting: '已有就绪包，直接复用；重跑才会重新整理',
   deskReuseCloud: '云端已有该成片，直接复用既有条目',
   deskReuseReview: '已有审片链接，直接复用',

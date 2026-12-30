@@ -49,7 +49,7 @@ import {
   platformReadinessCard, publishRetryDelayMs, shouldRetryPublishFailure,
   stepRequiresOverwriteNotice, publishCharCount, publishCopyText, validatePublishBatch,
   validatePublishPlan,
-  type PublishAssistMode, type PublishDraftV3, type PublishExitKind, type PublishRecord,
+  type PublishAssistMode, type PublishCheck, type PublishDraftV3, type PublishExitKind, type PublishRecord,
   type PublishRetryOptions, type PublishStepKey, type PublishTargetOverride,
 } from '../workbench/publish-desk.ts'
 import type { CloudProject } from '../workbench/project-cloud.ts'
@@ -1527,6 +1527,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (typeof lane.scrollIntoView === 'function') lane.scrollIntoView({ behavior: 'smooth', block: 'center' })
       flashJumpTarget(lane)
     }, 0)
+  }
+  /** 发布前检查提示「未选平台」时，直达「平台与规格」分组。 */
+  const jumpToPublishConfig = (): void => {
+    const target = document.querySelector<HTMLElement>('[data-publish-group="platform"]')
+    if (target === null) return
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    flashJumpTarget(target)
   }
   /** 发布计划快照（纯函数，按草稿/规格实时重算；真正生成记录时再换新 id）。 */
   const publishPlan = timeline === undefined
@@ -6131,6 +6138,44 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const allChecks = publishValidation?.checks ?? []
     const blockedChecks = allChecks.filter(check => check.tier === 'blocked')
     const blockedCount = blockedChecks.length
+    /** 阻断与建议的直达操作：hero 明细与「发布前检查」分组共用，避免一处有引导一处没有。 */
+    const renderCheckActions = (check: PublishCheck): ReactNode => (
+      <>
+        {check.code === 'no-video-clips' ? (
+          <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-video-track="true"
+            onClick={jumpToVideoTrack}>
+            {t('deskGotoVideoTrack')}
+          </button>
+        ) : null}
+        {check.code === 'unknown-platform' ? (
+          <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-publish-config="true"
+            onClick={jumpToPublishConfig}>
+            {t('deskGotoPublishConfig')}
+          </button>
+        ) : null}
+        {check.suggestion === undefined ? null : check.code.startsWith('copy-')
+          ? (
+            <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
+              onClick={() => {
+                const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
+                updatePublishSpec({ [field]: check.suggestion ?? '' })
+              }}>
+              {t('deskCopySuggestion')}
+            </button>
+          )
+          : <i className="iv-hint">{check.suggestion}</i>}
+        {!check.code.startsWith('compliance:') ? null : (
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
+            data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
+            onClick={() => {
+              const term = check.code.slice('compliance:'.length)
+              updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
+            }}>
+            {t('deskComplianceIgnore')}
+          </button>
+        )}
+      </>
+    )
     const attentionChecks = allChecks.filter(check =>
       check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion')
     const attentionCount = attentionChecks.length
@@ -6205,9 +6250,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               return (
                 <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-one-click="true"
                   disabled={oneClickRunning || renderRunning || publishPending !== undefined || !hasVideo}
-                  title={publishCdpStatus?.reachable === false
-                    ? `${t('deskOneClickCdpOff')} · ${t('deskOneClickLoginTip')}`
-                    : t('deskOneClickLoginTip')}
+                  title={!hasVideo ? t('deskOneClickNeedPackage')
+                    : publishCdpStatus?.reachable === false
+                      ? `${t('deskOneClickCdpOff')} · ${t('deskOneClickLoginTip')}`
+                      : t('deskOneClickLoginTip')}
                   onClick={() => void runOneClickPublish()}>
                   <Icon name="check" size={12} />{oneClickRunning ? t('deskOneClickRunning') : t('deskOneClick')}
                 </button>
@@ -6231,7 +6277,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <li key={`${check.tier}:${check.code}:${check.message}`} data-publish-attention-code={check.code}>
                 <b>{checkTierLabel(check)}</b>
                 <span>{check.message}</span>
-                {check.suggestion === undefined ? null : <i className="iv-hint">{check.suggestion}</i>}
+                {renderCheckActions(check)}
               </li>
             ))}
           </ul>
@@ -6492,7 +6538,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 : (
                   <details className="iv-disclosure" data-publish-readiness="true">
                     <summary className="iv-disclosure-head">
-                      <Icon name="check" size={11} />{t('deskReadiness')}
+                      <Icon name="sliders" size={11} />{t('deskReadiness')}
                       <Icon name="chevron" size={10} className="iv-caret" />
                     </summary>
                     <div className="iv-disclosure-body">
@@ -6500,7 +6546,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         {publishReadiness.fields.map(field => (
                           <li key={field.key} data-publish-readiness-field={field.key}>
                             {field.label} · {field.required ? '*' : ''}
-                            <i>{t(field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
+                            <i>{t(field.source === 'tool' ? 'deskFieldToRender'
+                              : field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
                           </li>
                         ))}
                       </ul>
@@ -6612,33 +6659,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     : check.tier === 'limit' ? 'deskCheckLimit'
                       : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
                   <span>{check.message}</span>
-                  {check.code === 'no-video-clips' ? (
-                    <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-video-track="true"
-                      onClick={jumpToVideoTrack}>
-                      {t('deskGotoVideoTrack')}
-                    </button>
-                  ) : null}
-                  {check.suggestion === undefined ? null : check.code.startsWith('copy-')
-                    ? (
-                      <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
-                        onClick={() => {
-                          const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
-                          updatePublishSpec({ [field]: check.suggestion ?? '' })
-                        }}>
-                        {t('deskCopySuggestion')}
-                      </button>
-                    )
-                    : <i className="iv-hint">{check.suggestion}</i>}
-                  {!check.code.startsWith('compliance:') ? null : (
-                    <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
-                      data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
-                      onClick={() => {
-                        const term = check.code.slice('compliance:'.length)
-                        updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
-                      }}>
-                      {t('deskComplianceIgnore')}
-                    </button>
-                  )}
+                  {renderCheckActions(check)}
                 </li>
               ))}
             </ul>

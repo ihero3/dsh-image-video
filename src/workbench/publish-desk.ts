@@ -207,6 +207,11 @@ export interface PublishReadinessField {
   readonly label: string
   readonly required: boolean
   readonly filled: boolean
+  /**
+   * 字段由本工具渲染产出而非用户填写（`video` / `cover`）。
+   * 发布前尚未生成文件，界面据此显示「待渲染」，避免把 `filled: true` 误读成已有产物。
+   */
+  readonly source?: 'tool'
 }
 
 /** 平台就绪卡。 */
@@ -679,7 +684,7 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
 export function platformReadinessCard(preset: PlatformPreset, meta: PublishMeta): PublishReadinessCard {
   const hasCopy = (value: string): boolean => value.trim() !== ''
   const filledByKey: Record<string, boolean> = {
-    video: true, // 主成片由本工具渲染产出
+    video: true, // 主成片由本工具渲染产出（发布前尚未生成，见 source）
     cover: true,
     title: hasCopy(meta.title),
     description: hasCopy(meta.description),
@@ -688,6 +693,7 @@ export function platformReadinessCard(preset: PlatformPreset, meta: PublishMeta)
   const fields = (preset.uploadFields ?? []).map(field => ({
     ...field,
     filled: filledByKey[field.key] ?? false,
+    ...field.key === 'video' || field.key === 'cover' ? { source: 'tool' as const } : {},
   }))
   const limits: string[] = [
     `${preset.width}×${preset.height} · ${preset.frameRate}fps`,

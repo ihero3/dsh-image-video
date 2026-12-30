@@ -1,3 +1,10 @@
+## 发布工作台「假就绪 / 引导不全」收口（2026-12-30）
+
+- 就绪卡不再把 `video` / `cover` 显示成「已填」：`PublishReadinessField` 新增 `source?: 'tool'`，`platformReadinessCard()` 给工具产出的两项打标，界面显示「待渲染」（`deskFieldToRender` / `To render`）；折叠标题由「平台就绪卡」/ `Platform readiness card` 改为「平台上传字段与规格」/ `Platform upload fields & specs`，✓ 装饰图标换为 `sliders`。英文 `deskFieldFilled` 由 `Ready` 改为 `Filled`。
+- 阻断直达操作统一：`renderCheckActions()` 抽出供置顶 hero 明细与「发布前检查」分组共用，`no-video-clips`、`unknown-platform`（新增 `deskGotoPublishConfig`「去发布配置」，滚动并高亮 `[data-publish-group="platform"]`）、`copy-*` 采纳建议与 `compliance:*` 误报忽略在两处表现一致。
+- 「一键发布」按钮无成功成片记录时禁用提示由通用登录提醒改为 `deskOneClickNeedPackage`（「请先点击「生成就绪包」，再点一键发布」），说明真正的前置条件。
+- `tests/client-publish-desk.test.tsx` 补 2 例回归；验证：`pnpm run typecheck` 0 错，定向 `client-i18n` 4/4、`client-publish-desk` 26/26、`workbench-publish-desk` 12/12 共 42/42 通过（按验证口径未跑全量）。
+
 ## 空视频轨阻断直达跳转（2026-12-30）
 
 - 发布前检查命中 `no-video-clips` 时新增「去视频轨添加片段」按钮（`deskGotoVideoTrack` 中英三处同步，`data-publish-goto-video-track`）：点击切到「时间轴精剪」，滚动并一次性高亮 `[data-timeline-track="video"]` 的「选择素材 / 添加片段」行；不替用户自动塞素材。抽出 `flashJumpTarget` 复用原有的面板/剧本步骤脉冲高亮。
