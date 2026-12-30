@@ -339,20 +339,20 @@ describe('POST 协议校验', () => {
     expect(IMAGE_SIZE_OPTIONS.map((o) => o.size)).toEqual(['1024*1024', '1152*864', '1152*1536', '1280*720', '720*1280'])
   })
 
-  it('MULTI_FRAME_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，且包含 HappyWan / MiniMax-H3 / wan3.0-video / seedance 2.0 系列（不含已下线的 seedance-2.0）', () => {
+  it('MULTI_FRAME_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，且包含 HappyWan / MiniMax-H3 / wan3-video / seedance 2.0 系列（不含已下线的 seedance-2.0）', () => {
     expect(MULTI_FRAME_CAPABLE_MODELS[0]).toBe('seedance-2.0-mini')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('happywan')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('MiniMax-H3')
-    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('wan3.0-video')
+    expect(MULTI_FRAME_CAPABLE_MODELS).toContain('wan3-video')
     expect(MULTI_FRAME_CAPABLE_MODELS).not.toContain('seedance-2.0')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0-fast')
     expect(MULTI_FRAME_CAPABLE_MODELS).toContain('seedance-2.0-mini')
   })
 
-  it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，保留 happywan / wan3.0-video', () => {
+  it('REFERENCE_VIDEO_CAPABLE_MODELS 首项为默认视频模型 seedance-2.0-mini，保留 happywan / wan3-video', () => {
     expect(REFERENCE_VIDEO_CAPABLE_MODELS[0]).toBe('seedance-2.0-mini')
     expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('happywan')
-    expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('wan3.0-video')
+    expect(REFERENCE_VIDEO_CAPABLE_MODELS).toContain('wan3-video')
     // 其它 Seedance 2.x 仍未列入（待真机证据）
     expect(REFERENCE_VIDEO_CAPABLE_MODELS).not.toContain('seedance-2.0-fast')
   })
@@ -667,12 +667,12 @@ describe('默认值来源标注（resolveDefaultsSources）', () => {
 
 describe('视频模型分辨率表', () => {
   it('分辨率档位与能力卡价格表一致：wan3/HappyWan=480P/720P/1080P，H3=768P/2K，Highspeed=480P/768P', () => {
-    expect(VIDEO_MODEL_RESOLUTIONS['wan3.0-video']).toEqual(['480P', '720P', '1080P'])
+    expect(VIDEO_MODEL_RESOLUTIONS['wan3-video']).toEqual(['480P', '720P', '1080P'])
     expect(VIDEO_MODEL_RESOLUTIONS.happywan).toEqual(['480P', '720P', '1080P'])
     expect(VIDEO_MODEL_RESOLUTIONS['minimax-h3']).toEqual(['768P', '2K'])
     expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3']).toEqual(['768P', '2K'])
     expect(VIDEO_MODEL_RESOLUTIONS['MiniMax-H3-Highspeed']).toEqual(['480P', '768P'])
-    expect(VIDEO_MODEL_DEFAULT_RESOLUTION['wan3.0-video']).toBe('720P')
+    expect(VIDEO_MODEL_DEFAULT_RESOLUTION['wan3-video']).toBe('720P')
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION.happywan).toBe('720P')
     expect(VIDEO_MODEL_DEFAULT_RESOLUTION['MiniMax-H3-Highspeed']).toBe('768P')
     for (const [model, options] of Object.entries(VIDEO_MODEL_RESOLUTIONS)) {

@@ -925,7 +925,7 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
 
   it('段级视频模型用实时目录，并保存分辨率', async () => {
     const { host, view } = await renderWorkspace({
-      modelCards: [{ id: 'happywan', name: 'HappyWan' }, { id: 'minimax-h3', name: 'MiniMax H3' }],
+      modelCards: [{ id: 'happywan', name: 'happywan' }, { id: 'minimax-h3', name: 'minimax-h3' }],
     })
     const modelSelect = await waitFor(() => {
       const element = view.container.querySelector(`[data-segment-video-model="seg-1"]`)

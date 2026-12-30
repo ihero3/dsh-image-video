@@ -15,7 +15,7 @@
 - `prompt-visualize`：抽象情绪与概念转具体视觉描述；
 - `video-prompt-assist`（视频可选）：结合首帧/尾帧、参考视频（续写或复刻）与高级生成参数生成视频提示词，要求用自然语言描述素材角色（禁止 `@图片1` / `@视频1` 编号语法）。
 
-所有生图/生视频统一经过 `generate_image` / `generate_video` → `PromptSkillService` 管道：**只有用户显式选择**（`/skill` 命令、模型加载、`promptSkill` 参数或快速创作/工作流下拉）时才加载该 skill；**没选就不加载任何技能、不做提示词优化**，原提示词直接进入生成（视频仍由宿主追加 `Generation Settings` 参数段）。不再有默认 `prompt-expand` / `video-prompt-assist`，界面的技能下拉空项显示「选择（可以不选）」。`ctx.get('skills')` 不可用或注册失败时，没选技能按原链路静默跳过；显式选择的内置 skill 缺失按降级处理，显式选择的其它不可用 skill 响亮报错。快速创作与工作流生图/生视频节点都支持选择内置 skill 或云端/工作台技能库中的技能。
+所有生图/生视频统一经过 `generate_image` / `generate_video` → `PromptSkillService` 管道：**只有用户显式选择**（`/skill` 命令、模型加载、`promptSkill` 参数或快速创作/工作流下拉）时才加载该 skill；**没选就不加载任何技能、不做提示词优化**，原提示词直接进入生成（视频仍由宿主追加 `Generation Settings` 参数段）。不再有默认 `prompt-expand` / `video-prompt-assist`，界面的技能下拉空项显示「技能选择（可选）」。`ctx.get('skills')` 不可用或注册失败时，没选技能按原链路静默跳过；显式选择的内置 skill 缺失按降级处理，显式选择的其它不可用 skill 响亮报错。快速创作与工作流生图/生视频节点都支持选择内置 skill 或云端/工作台技能库中的技能。
 
 视频快速创作额外支持多张「参考图」（可用于替换参考视频中的人物、锁定身份或风格），与首帧/尾帧/参考视频独立、同样支持多选、拖拽排序和删除。全插件参考图统一从 1 开始标号（`参考图1`、`参考图2`……），编号方法收口在 `src/workbench/reference-images.ts`；界面徽标与提示词上下文共用同一口径。
 
@@ -68,7 +68,7 @@
 候选序列 = **配置链服务商**（composer 会话选定 > 配置默认 > 激活服务商，配置优先）→ 家族直连商 → **threevideo 聚合器兜底**（其目录覆盖所有家族的模型）。回退规则：
 
 - 提交阶段「模型不被该服务商接受」类错误（模型不存在 / 能力缺失，判定见 `isModelNotAcceptedError`）会先在同一服务商内换能力兼容的备选模型，再（图片链路）换下一候选服务商；
-- **上游明确额度 / 余额不足**（HTTP 402、429，或 400 / 403 明确返回 `insufficient_quota` / 余额不足文案，判定见 `isQuotaExhaustedError`）且服务端在创建任务前已拒绝（4xx、非 409）时，同样自动切换备选模型：视频默认模型为 threevideo 内置 `seedance-2.0-mini`（2026-12-24 起），换模型固定在同一服务商 threevideo 内按能力兼容顺序（happywan → wan3.0-video → minimax-h3 …；参考视频只换支持参考视频的 happywan → wan3.0-video，带分辨率/宽高比/多关键帧约束时只换支持该约束的模型）；图片先换同服务商兼容模型，再按候选服务商序列兜底；
+- **上游明确额度 / 余额不足**（HTTP 402、429，或 400 / 403 明确返回 `insufficient_quota` / 余额不足文案，判定见 `isQuotaExhaustedError`）且服务端在创建任务前已拒绝（4xx、非 409）时，同样自动切换备选模型：视频默认模型为 threevideo 内置 `seedance-2.0-mini`（2026-12-24 起），换模型固定在同一服务商 threevideo 内按能力兼容顺序（happywan → wan3-video → minimax-h3 …；参考视频只换支持参考视频的 happywan → wan3-video，带分辨率/宽高比/多关键帧约束时只换支持该约束的模型）；图片先换同服务商兼容模型，再按候选服务商序列兜底；
 - 403 **分组/模型未开通该能力**（threevideo 实测：`permission_error`「Image generation is not enabled for this group」，文档语义 403=无该分组/模型权限或未开通生图 `allow_image_generation`）视为「该候选无法服务此请求」，同样回退下一候选；
 - 鉴权 Key 无效（401）、无权限语义的 403、网络 / 超时错误、5xx、提交状态未知**响亮失败不回退**，不掩盖配置错误，也绝不重复扣费；
 - 拿到任务 ID 之后的任何失败**不回退**，绝不重复生成、双重扣费；
@@ -239,7 +239,9 @@ dsh --profile <profile>
 → 完成后视频首帧即该图片
 ```
 
-`resolution` 为可选分辨率档位；插件按模型给出三档：`wan3.0-video` / `happywan` 为 `480P/720P/1080P`（默认 `720P`），`minimax-h3` / `MiniMax-H3` / `MiniMax-H3-Highspeed` 为 `480P/768P/2K`（默认 `768P`）。留空时适配器自动注入模型默认值，不支持的值由上游响亮报错。图生视频的字段映射：threevideo `image`、wanx `input.img_url`、Seedance content 数组 `image_url` 块、MiniMax 官方 `first_frame_image`（MiniMax/Seedance 分支按官方协议实现，未在真实账号验证）。
+`generate_video` 的提示词 Generation Settings 与实际提交同源：纯文生视频未显式选比例时按运行时覆盖或内置默认 `9:16` 提交 `ratio` 并同步写入提示词；存在参考图/首帧等 `media` 时上游不传 `ratio`，提示词写 `auto`（参考视频写 `adaptive`，保持原片宽高比）。
+
+`resolution` 为可选分辨率档位；插件按模型给出三档：`wan3-video` / `happywan` 为 `480P/720P/1080P`（默认 `720P`），`minimax-h3` / `MiniMax-H3` / `MiniMax-H3-Highspeed` 为 `480P/768P/2K`（默认 `768P`）。留空时适配器自动注入模型默认值，不支持的值由上游响亮报错。图生视频的字段映射：threevideo `image`、wanx `input.img_url`、Seedance content 数组 `image_url` 块、MiniMax 官方 `first_frame_image`（MiniMax/Seedance 分支按官方协议实现，未在真实账号验证）。
 
 **视频编辑（参考视频换主体 / 改元素）：**
 
@@ -327,7 +329,7 @@ dsh --profile <profile>
 
 对比片两侧等比缩放放进同一格（单格高度取 720 与原片高度的较小值）、统一 30fps、按较短者截断；命中常见系统字体时叠加 `ORIGINAL` / `AI RECREATED` 角标（字体全部未命中则不加，合成照常完成）。合成失败**只写进 `notes`**，不影响已经下载完成的复刻结果。
 
-**视频编辑的能力与边界**：`wan3.0-video` 是 All-in-One 视频模型，按 `input.media[].type` 与提示词意图自动路由任务类型——`reference_video` + 含编辑意图的提示词（"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」，**不需要额外的控制参数**（该模型没有 depth/pose 控制入参，深度等信息由服务端自原片自行提取）。上游文档声明：参考视频单段 ≤15 秒、最多 5 段、总时长 ≤15 秒、单文件 ≤100MB；**插件本地只强制**「单段 ≤15 秒」与「压缩后 ≤6MB」（`REFERENCE_VIDEO_MAX_BYTES`），其余不做事前拦截；参考图最多 10 张、单张 ≤20MB；`reference_*` 与 `first_frame`/`last_frame` 不可混用。
+**视频编辑的能力与边界**：`wan3-video` 是 All-in-One 视频模型，按 `input.media[].type` 与提示词意图自动路由任务类型——`reference_video` + 含编辑意图的提示词（"替换""改成""去掉"等）即「保留原片构图与动作、只改写指定元素」，**不需要额外的控制参数**（该模型没有 depth/pose 控制入参，深度等信息由服务端自原片自行提取）。上游文档声明：参考视频单段 ≤15 秒、最多 5 段、总时长 ≤15 秒、单文件 ≤100MB；**插件本地只强制**「单段 ≤15 秒」与「压缩后 ≤6MB」（`REFERENCE_VIDEO_MAX_BYTES`），其余不做事前拦截；参考图最多 10 张、单张 ≤20MB；`reference_*` 与 `first_frame`/`last_frame` 不可混用。
 
 **本地素材为何要压缩**：threevideo **没有文件上传端点**（2026-09-22 探测 `/v1/files`、`/v1/uploads`、`/v1/assets` 全 404），本地视频/图片只能以 data URL 提交，而过大的请求体会被网关拒绝（生图端点实测 2.4MB 载荷连续 502、≤1MB 稳定通过）。因此插件在客户端完成压缩，并对压缩后仍超过 6MB 的参考视频**响亮报错**（提示改用公网 URL 或裁短），而不是提交一个必然失败的巨型请求体。
 

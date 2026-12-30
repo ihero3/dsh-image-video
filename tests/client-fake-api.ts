@@ -16,7 +16,9 @@ import { expect } from 'vitest'
 import type { WorkbenchProps } from '../src/client/Workbench.tsx'
 import type { PluginUpdateStatus } from '../src/workbench-contract.ts'
 import { en } from '../src/client/locales.ts'
-import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, CloudSkillDefinitionView, CloudSkillSubmissionView, ExportRecord, PromptRecord, PromptSkillOption, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { AssetDuplicatesReport, AssetProjectStats, AssetSizeReport, BrowserAssistStatusView, CloudSkillDefinitionView, CloudSkillSubmissionView, CoverCandidatesView, ExportRecord, OneClickProgressView, OpenStudioView, PromptRecord, PromptSkillOption, PublishPackageView, RunningGeneration, SpeechAudioView, TimelinePreflightView, VoiceCloneView, VoiceStatus, VoiceSynthesizeInput, WorkbenchApi } from '../src/client/api.ts'
+import type { PublishRecord } from '../src/workbench/publish-desk.ts'
+import type { CloudProject, CloudProjectMedia } from '../src/workbench/project-cloud.ts'
 import type { AssetRecord, ExportPresetRecord, ProjectRecord, ResourceRecord, TaskRecord } from '../src/workbench/records.ts'
 import type { IntegrityReport } from '../src/workbench/integrity.ts'
 import { EXPORT_PRESETS } from '../src/workbench/presets.ts'
@@ -51,9 +53,9 @@ export const OPTIONS = {
   videoResolutionOptions: {
     'minimax-h3': ['480P', '768P', '2K'],
     happywan: ['480P', '720P', '1080P'],
-    'wan3.0-video': ['480P', '720P', '1080P'],
+    'wan3-video': ['480P', '720P', '1080P'],
   },
-  videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
+  videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3-video': '720P' },
 }
 
 export const HEALTH = {
@@ -112,6 +114,27 @@ export function fakeApi(options: {
   sizeReport?: AssetSizeReport
   /** `outputs/reveal` 的返回（测试替身）：默认成功并回显 outputsDir。 */
   revealResult?: { ok: boolean; path: string; reason?: string }
+  /** `P2-5.1a` 发布工作台替身：让 `renderTimeline` 直接返回完成态（省掉轮询）。 */
+  publishRenderImmediate?: boolean
+  /** `P2-5.2` 批次取消替身：渲染一直保持 running，直到 `cancelRender` 置为 cancelled。 */
+  publishRenderHang?: boolean
+  /** `P2-5.1a` 发布工作台替身：记录账本、就绪包、创作页、封面候选。 */
+  publishRecords?: PublishRecord[]
+  publishPackage?: PublishPackageView
+  /** `P2-5.4`：记录 `buildPublishPackage` 的入参，核对 `publishDesk` 交接块。 */
+  publishPackageRequests?: Parameters<WorkbenchApi['buildPublishPackage']>[0][]
+  openStudioResult?: OpenStudioView
+  browserAssistStatus?: BrowserAssistStatusView
+  oneClickPublish?: WorkbenchApi['oneClickPublish']
+  oneClickStatus?: OneClickProgressView
+  coverCandidates?: CoverCandidatesView
+  /** `P2-5.1b`：登录态与云端项目列表（决定云端/审片出口可用性）。 */
+  signedIn?: boolean
+  cloudProjects?: CloudProject[]
+  cloudMediaWebUrl?: string
+  /** `P2-5.1b`：云端上传失败注入或自定义实现（用来测失败不连坐与单步重跑）。 */
+  uploadCloudMediaError?: string
+  uploadCloudMedia?: (input: { projectId: string, path: string, revision?: number }) => Promise<CloudProjectMedia>
   duplicates?: AssetDuplicatesReport
   projectStats?: AssetProjectStats
   /** `P2-3`：`reviewExport` 直接返回完成态（省掉轮询；用来断言完成后的界面）。 */
@@ -188,6 +211,7 @@ export function fakeApi(options: {
   let skillPackPath: string | undefined
   const workflows: WorkflowRecord[] = [...(options.workflows ?? [])]
   const runs: WorkflowRunRecord[] = [...(options.runs ?? [])]
+  const fakeApiOptions = options
   const timelines: TimelineRecord[] = [...(options.timelines ?? [])]
   /** `P2-3` L1 审片评论（替身内存态，与宿主同语义：按 timelineId 一份，整份覆盖）。 */
   const noteStores = new Map<string, ReviewNote[]>(
@@ -203,6 +227,8 @@ export function fakeApi(options: {
   /** `renderTimeline` 最近一次收到的导出选项（B6 测试断言用）。 */
   let lastExportOptions: import('../src/client/api.ts').TimelineExportOptions | undefined
   const savedDefaults: Array<Record<string, string | number | boolean | null>> = []
+  // `P2-5` 发布账本替身要能被用例直接读回（不传初始值时也给一个稳定数组）
+  options.publishRecords ??= []
   const calls: string[] = []
   /** `assets/probe` 收到的路径（断言入轨前确实探测过）。 */
   const probePaths: string[] = []
@@ -546,7 +572,7 @@ export function fakeApi(options: {
     },
     // auth/*：默认是「未登录、凭证缝可用、一个服务商」。连接弹层的用例按需覆盖。
     authHealth: async () => ({
-      ready: true, credentials: true, signedIn: false, hasKey: false, provider: 'threevideo',
+      ready: true, credentials: true, signedIn: options.signedIn === true, hasKey: options.signedIn === true, provider: 'threevideo',
       providers: [{ id: 'threevideo', label: 'Threevideo', settable: true, testable: true }],
     }),
     authLogin: async input => ({
@@ -567,7 +593,7 @@ export function fakeApi(options: {
     authInviteLink: async () => ({ url: 'https://example.com/register' }),
     listProjects: async () => { calls.push('projects/list'); return [...projects] },
     // `P2-3 L2-D`：云同步替身（默认空远端；需要具体形状时用 api 覆写的用例自己包一层）。
-    listCloudProjects: async () => { calls.push('projects/cloud-list'); return [] },
+    listCloudProjects: async () => { calls.push('projects/cloud-list'); return options.cloudProjects ?? [] },
     createCloudProject: async input => {
       calls.push('projects/cloud-create')
       return { id: 'pj_fake', clientKey: input.clientKey, name: input.name, role: 'owner', latestRevision: 0 }
@@ -585,10 +611,12 @@ export function fakeApi(options: {
     // `P2-4 L3-A`：云端成片（默认"云端空、上传直接成功"；具体形状由用例覆写）。
     listCloudProjectMedia: async () => {
       calls.push('projects/cloud-media-list')
-      return { media: [], webUrl: 'https://www.example.test/projects/pj_fake' }
+      return { media: [], webUrl: options.cloudMediaWebUrl ?? 'https://www.example.test/projects/pj_fake' }
     },
     uploadCloudProjectMedia: async input => {
       calls.push('projects/cloud-media-upload')
+      if (options.uploadCloudMediaError !== undefined) throw new Error(options.uploadCloudMediaError)
+      if (options.uploadCloudMedia !== undefined) return options.uploadCloudMedia(input)
       return {
         id: 'md_fake', kind: 'video', fileName: input.path.split(/[\\/]/).pop() ?? 'fake.mp4',
         bytes: 1024, durationMs: 0, width: 0, height: 0, revision: input.revision ?? 0,
@@ -1594,7 +1622,15 @@ export function fakeApi(options: {
       lastExportOptions = options
       // 批量导出要断言「每条时间轴各自的档位/发布预设」，只留最后一次不够
       renderRequests.push({ timelineId, options })
-      renderJobs = [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
+      renderJobs = fakeApiOptions.publishRenderImmediate === true
+        ? [{
+          id: 'render-1', timelineId, projectId: 'prj-1', status: 'succeeded', percent: 100,
+          startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:02.000Z',
+          outputPath: '/tmp/outputs/成片-douyin.mp4',
+          coverPath: '/tmp/outputs/成片-douyin.jpg',
+          manifestPath: '/tmp/outputs/成片-douyin.json',
+        }]
+        : [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
       return renderJobs[0]!
     },
     // `P2-3` L1：审片包替身。清单用**真实域函数**算（替身要仿真宿主，不能自己编锚点），
@@ -1698,7 +1734,7 @@ export function fakeApi(options: {
       calls.push('timelines/renders')
       // 第二次轮询就"渲染完成"，模拟真实进度收尾
       renderPolls += 1
-      if (renderPolls > 1 && renderJobs[0] !== undefined) {
+      if (options.publishRenderHang !== true && renderPolls > 1 && renderJobs[0] !== undefined) {
         renderJobs = [{ ...renderJobs[0]!, status: 'succeeded', percent: 100, outputPath: '/tmp/outputs/movie.mp4', bytes: 2048, durationMs: 1000 }]
       }
       return [...renderJobs]
@@ -1837,6 +1873,69 @@ export function fakeApi(options: {
       return updated
     },
     listOutputs: async () => { calls.push('outputs/list'); return options.outputs ?? [OUTPUT_IMAGE, OUTPUT_VIDEO] },
+    // `P2-5.1a` 发布工作台端点替身：只记端点与返回空/默认结果，不伪造发布成功
+    listPublishRecords: async input => {
+      calls.push('publish/records')
+      const all = options.publishRecords ?? []
+      return input?.projectId === undefined ? all : all.filter(record => record.projectId === input.projectId)
+    },
+    savePublishRecord: async record => {
+      calls.push('publish/record-save')
+      const all = options.publishRecords ?? []
+      const index = all.findIndex(entry => entry.id === record.id)
+      if (index === -1) all.unshift(record)
+      else all[index] = record
+      return record
+    },
+    removePublishRecord: async recordId => {
+      calls.push('publish/record-remove')
+      const all = options.publishRecords ?? []
+      const index = all.findIndex(entry => entry.id === recordId)
+      if (index === -1) return false
+      all.splice(index, 1)
+      return true
+    },
+    buildPublishPackage: async input => {
+      calls.push('publish/package')
+      options.publishPackageRequests?.push(input)
+      return options.publishPackage ?? {
+        packageDir: `/tmp/outputs/publish/${input.recordId}`,
+        files: [], missing: [],
+      }
+    },
+    openPublishStudio: async platform => {
+      calls.push('publish/open-studio')
+      return options.openStudioResult ?? { ok: true, url: `https://studio.example/${platform}` }
+    },
+    browserAssistStatus: async () => {
+      calls.push('publish/browser-assist-status')
+      return options.browserAssistStatus ?? { servicePresent: false, recommendation: 'no-service' }
+    },
+    publishCdpStatus: async () => {
+      calls.push('publish/cdp-status')
+      return { reachable: false, endpoint: 'http://127.0.0.1:9223', targets: [] }
+    },
+    oneClickPublish: async input => {
+      calls.push('publish/one-click')
+      return options.oneClickPublish?.(input) ?? {
+        status: 'awaiting-user', platform: input.platform, steps: [], stopReason: 'fake api',
+      }
+    },
+    oneClickStatus: async jobId => {
+      calls.push('publish/one-click-status')
+      return options.oneClickStatus ?? {
+        jobId: jobId ?? 'fake-job', platform: 'douyin', phase: 'prepare', status: 'running',
+        percent: 0, steps: [], aborted: false, finished: false,
+      }
+    },
+    oneClickCancel: async () => {
+      calls.push('publish/one-click-cancel')
+      return { stopped: true }
+    },
+    coverCandidates: async () => {
+      calls.push('timelines/cover-candidates')
+      return options.coverCandidates ?? { frames: [], reason: '当前没有可抽帧的成片' }
+    },
     getDiagnostics: async () => {
       calls.push('diagnostics')
       return {
@@ -1896,9 +1995,9 @@ export function fakeApi(options: {
         videoResolutionOptions: {
           'minimax-h3': ['480P', '768P', '2K'],
           happywan: ['480P', '720P', '1080P'],
-          'wan3.0-video': ['480P', '720P', '1080P'],
+          'wan3-video': ['480P', '720P', '1080P'],
         },
-        videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3.0-video': '720P' },
+        videoResolutionDefaults: { 'minimax-h3': '768P', happywan: '720P', 'wan3-video': '720P' },
             }
     },
     // `B-5`：多比例切片（测试替身）。短边不变：9:16=720×1280、1:1=720×720、4:3=960×720。
@@ -1955,7 +2054,7 @@ export function fakeApi(options: {
   if ((options.initialCreateTab ?? 'image') !== 'app-default') {
     setWorkbenchField(api, 'createTab', options.initialCreateTab ?? 'image')
   }
-  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
+  return { api, calls, probePaths, projects, assets, tasks, resources, workflows, timelines, publishRecords: options.publishRecords!, savedDefaults, runPayloads, runningGenerations, referencedAssetIds, composePayloads, extractInputs, entityExtractInputs, promptGenerateInputs, framePromptInputs, prompts, exportOptions: () => lastExportOptions, storyboardPayloads, syncShotFieldPayloads, exports: exportRecords, exportPresets, generatePayloads, transcribePayloads, modelCards, ratioPayloads, renderRequests, reviewRequests, reviewImportRequests, reviewSaveRequests, reviewUploadRequests, preflightRequests, reviewNotes: noteStores, reviewShares: shareStores, pipelinePayloads, episodes: episodeRecords, skills: skillRecords, submittedPacks, reviewedPacks, promotedPacks, importedDefinitions, cloudSubmissions: () => cloudSubmissions }
 }
 
 /** Props for one render; the seat binds far more than this component reads. */

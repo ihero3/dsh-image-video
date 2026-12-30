@@ -161,6 +161,30 @@ describe('generate_video 参数与编排', () => {
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/clip.mp4' })
   })
 
+  it('纯文本自动比例未覆盖运行时默认时用内置默认 9:16，提示词与实发参数一致', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
+    const { tool } = harness({ runtime: { videoAspectRatio: undefined }, promptSkills: { apply } })
+    const value = await tool.execute({ prompt: '海面日落' }, exec) as Record<string, unknown>
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ aspectRatio: '9:16' })
+    expect(String(value.prompt)).toContain('- Aspect Ratio: 9:16')
+  })
+
+  it('带参考图等 media 时上游不传 ratio，提示词 Generation Settings 同步写 auto', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
+    const { tool } = harness({ runtime: { videoAspectRatio: '9:16' }, promptSkills: { apply } })
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_image', url: 'data:image/png;base64,A' }])
+    const value = await tool.execute({
+      prompt: '让画面动起来',
+      media: [{ image: '/out/ref.png', type: 'reference_image' }],
+    }, exec) as Record<string, unknown>
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.aspectRatio).toBeUndefined()
+    expect(String(value.prompt)).toContain('- Aspect Ratio: auto')
+    expect(String(value.prompt)).not.toContain('- Aspect Ratio: 9:16')
+  })
+
   it('视频水印默认关闭；启用并填写名称后调用后处理并更新字节/notes', async () => {
     reset()
     const watermarkConfig = (): WatermarkConfig => ({
@@ -197,10 +221,10 @@ describe('generate_video 参数与编排', () => {
     reset()
     const explicit = harness({ runtime: { videoModel: 'happywan', videoResolution: '720P' } })
     await explicit.tool.execute({
-      prompt: '猫奔跑', model: 'wan3.0-video', resolution: '480P',
+      prompt: '猫奔跑', model: 'wan3-video', resolution: '480P',
     }, exec)
     expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({
-      model: 'wan3.0-video', resolution: '480P',
+      model: 'wan3-video', resolution: '480P',
     })
   })
 
@@ -208,9 +232,9 @@ describe('generate_video 参数与编排', () => {
     reset()
     const frames = [{ video: '/out/src.mp4', type: 'reference_video' }]
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
-    const capable = harness({ runtime: { videoModel: 'wan3.0-video' } })
+    const capable = harness({ runtime: { videoModel: 'wan3-video' } })
     await capable.tool.execute({ prompt: '把猫换成狗', media: frames }, exec)
-    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'wan3.0-video' })
+    expect(adapters.threevideo.submitVideo.mock.calls[0]![0]).toMatchObject({ model: 'wan3-video' })
 
     reset()
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
@@ -304,7 +328,7 @@ describe('generate_video 参数与编排', () => {
     expect(joined).toContain('模型自动切换')
     expect(joined).toContain('seedance-2.0-mini')
     expect(joined).toContain('happywan')
-    expect(joined).toContain('wan3.0-video')
+    expect(joined).toContain('wan3-video')
     expect(joined).toContain('调用参数指定 model')
     expect(joined).toContain('其它可用模型')
   })
@@ -314,7 +338,7 @@ describe('generate_video 参数与编排', () => {
     const { tool } = harness()
     const quota = new GenerationError('quota', '额度不足（HTTP 402）', false, 402)
     adapters.threevideo.submitVideo.mockRejectedValue(quota)
-    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/已依次尝试模型：seedance-2\.0-mini、happywan、wan3\.0-video/)
+    await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/已依次尝试模型：seedance-2\.0-mini、happywan、wan3-video/)
     expect(adapters.threevideo.submitVideo.mock.calls.length).toBeGreaterThan(1)
     await expect(tool.execute({ prompt: '猫' }, exec)).rejects.toThrow(/可改用其它可用模型/)
   })
@@ -389,7 +413,7 @@ describe('generate_video 参数与编排', () => {
     ]
     const value = await tool.execute({
       prompt: '把里面的人换成首帧里的人', promptSkill: 'video-prompt-assist',
-      continuation: true, model: 'wan3.0-video',
+      continuation: true, model: 'wan3-video',
       aspectRatio: '9:16', duration: 5, resolution: '720P', media: frames,
     }, exec) as Record<string, unknown>
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
@@ -397,7 +421,7 @@ describe('generate_video 参数与编排', () => {
       skill: 'video-prompt-assist',
       mediaMode: 'video',
       parameters: {
-        provider: 'threevideo', model: 'wan3.0-video', aspectRatio: '9:16', duration: 5, resolution: '720P',
+        provider: 'threevideo', model: 'wan3-video', aspectRatio: '9:16', duration: 5, resolution: '720P',
         firstFrame: true, lastFrame: true, referenceVideoMode: 'continuation', referenceVideoTailAsFirstFrame: true,
       },
     }))
@@ -407,7 +431,7 @@ describe('generate_video 参数与编排', () => {
     expect(String(params.prompt)).toContain('- Aspect Ratio: 9:16')
     expect(String(params.prompt)).toContain('- Duration: 5s')
     expect(String(params.prompt)).toContain('- Resolution: 720P')
-    expect(String(params.prompt)).toContain('- Model: wan3.0-video')
+    expect(String(params.prompt)).toContain('- Model: wan3-video')
     expect(value.promptSkill).toBe('video-prompt-assist')
   })
 

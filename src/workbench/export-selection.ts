@@ -47,6 +47,17 @@ export interface ExportSelection {
   readonly resolution?: string
   readonly fps?: number
   readonly aspect?: string
+  /**
+   * `P2-5.2` 多平台批次的精确规格：跨平台时每个平台有自己的宽高/帧率（如抖音 1080×1920、
+   * B 站 1920×1080），档位字符串表达不了，直接给 `exportFormat` 层的最终尺寸。
+   * 给了它就优先于档位，宿主用同一份 `normalizeExportFormat` 校验。
+   */
+  readonly format?: {
+    readonly width: number
+    readonly height: number
+    readonly frameRate: number
+    readonly bitrateKbps?: number
+  }
 }
 
 /** 夹到导出允许范围并取偶（与 `derive-ratios` 同口径）。 */
@@ -55,9 +66,10 @@ function clampEven(value: number): number {
   return Math.max(EXPORT_DIMENSION_RANGE.min, Math.min(EXPORT_DIMENSION_RANGE.max, rounded))
 }
 
-/** 是否带了任何一个能改变规格的档位。 */
+/** 是否带了任何一个能改变规格的档位或精确规格。 */
 export function hasExportSelection(selection: ExportSelection): boolean {
-  return selection.resolution !== undefined || selection.fps !== undefined || selection.aspect !== undefined
+  return selection.format !== undefined
+    || selection.resolution !== undefined || selection.fps !== undefined || selection.aspect !== undefined
 }
 
 /**
@@ -75,6 +87,8 @@ export function hasExportSelection(selection: ExportSelection): boolean {
  * @throws {Error} 档位未知、帧率不支持、尺寸越界时。
  */
 export function resolveExportFormat(base: unknown, selection: ExportSelection): TimelineExportFormat {
+  // 精确规格优先于档位：多平台批次里每个平台一份尺寸，不能再被下拉档位改写
+  if (selection.format !== undefined) return normalizeExportFormat(selection.format)
   const kept = normalizeExportFormat(base)
   const baseShort = Math.min(kept.width, kept.height)
 

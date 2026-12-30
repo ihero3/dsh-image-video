@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-28.2'
+export const WORKBENCH_STYLE_VERSION = '2026-12-29.7'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -536,6 +536,116 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-dock > [data-dock-order="7"]{order:7}
 .iv-dock > [data-dock-order="8"]{order:8}
 .iv-dock > [data-dock-order="9"]{order:9}
+.iv-dock > [data-dock-order="10"]{order:10}
+/* P2-5.1a / P2-5.6 发布工作台：置顶主操作卡 + 分段卡片 + 顶部 tab 双栏，全部走令牌 */
+.iv-desk{display:flex;flex-direction:column;gap:var(--iv-sp-5);min-width:0}
+.iv-desk-hero{display:flex;flex-direction:column;gap:var(--iv-sp-3);padding:var(--iv-sp-5);
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-lg);background:var(--iv-panel-2)}
+.iv-pane[data-publish-tab="true"] .iv-desk-hero{position:sticky;top:0;z-index:var(--iv-z-sticky);background:var(--iv-surface)}
+.iv-desk-hero-head,.iv-desk-hero-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--iv-sp-3)}
+.iv-desk-hero-head{align-items:flex-start}
+.iv-desk-hero-title{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
+.iv-desk-hero-title h4{margin:0;font-size:var(--iv-fs-lead);font-weight:var(--iv-fw-bold);color:var(--iv-tx)}
+.iv-desk-hero-title p{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
+.iv-desk-hero-meta,.iv-desk-hero-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
+.iv-desk-hero-actions{margin-left:auto}
+.iv-desk-hero-dedupe{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-2) var(--iv-sp-3);
+  border:1px solid var(--iv-warn);border-radius:var(--iv-r-sm);background:var(--iv-warn-soft);color:var(--iv-warn-text)}
+.iv-desk-hero-login-tip{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
+.iv-chip--action,.iv-desk-status--action{cursor:pointer;font:inherit}
+.iv-chip--action:hover{border-color:var(--iv-warn)}
+.iv-desk-status--action:hover{border-color:var(--iv-acc)}
+.iv-desk-hero-attention-list{display:flex;flex-direction:column;gap:var(--iv-sp-1);margin:0;padding:var(--iv-sp-2) var(--iv-sp-3);
+  border:1px solid var(--iv-warn);border-radius:var(--iv-r-sm);background:var(--iv-warn-soft);color:var(--iv-warn-text);
+  font-size:var(--iv-fs-meta);list-style:none}
+.iv-desk-hero-attention-list li{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--iv-sp-2)}
+.iv-desk-compliance{display:flex;flex-direction:column;gap:var(--iv-sp-2)}
+.iv-pane[data-publish-tab="true"] .iv-desk-hero[data-publish-hero-expanded="true"]{position:static}
+.iv-desk-one-click-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--iv-sp-2)}
+.iv-desk-one-click-head p{margin:0}
+.iv-desk-one-click-steps{max-height:148px;overflow-y:auto}
+.iv-desk-status{display:inline-flex;align-items:center;gap:var(--iv-sp-2);flex:none;padding:var(--iv-sp-2) var(--iv-sp-3);
+  border:1px solid var(--iv-line-2);border-radius:var(--iv-r-pill);background:var(--iv-panel);
+  font-size:var(--iv-fs-body);font-weight:var(--iv-fw-bold);color:var(--iv-tx2)}
+.iv-desk-status[data-publish-hero-status="ready"]{color:var(--iv-ok-text);border-color:var(--iv-ok);background:var(--iv-ok-soft)}
+.iv-desk-status[data-publish-hero-status="blocked"]{color:var(--iv-danger-text);border-color:var(--iv-danger);background:var(--iv-danger-soft)}
+.iv-desk-grid,.iv-desk-main,.iv-desk-side{display:flex;flex-direction:column;gap:var(--iv-sp-5);min-width:0}
+.iv-desk-side{gap:var(--iv-sp-4)}
+.iv-pane[data-publish-tab="true"] .iv-desk-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+.iv-pane[data-publish-tab="true"] .iv-desk{max-width:1180px}
+.iv-desk-section,.iv-desk-group{display:flex;flex-direction:column;gap:var(--iv-sp-3);min-width:0;
+  padding:var(--iv-sp-4);border:1px solid var(--iv-line);border-radius:var(--iv-r);background:var(--iv-panel-2)}
+.iv-desk-group--quiet{border-style:dashed;background:var(--iv-panel)}
+.iv-desk-main>.iv-desk-title{order:-3}
+.iv-desk-main>[data-publish-group="platform"]{order:-2}
+.iv-desk-main>[data-publish-group="targets"]{order:-1}
+.iv-desk-title{display:flex;align-items:center;justify-content:space-between;gap:var(--iv-sp-3);margin:0;
+  font-size:var(--iv-fs-title);font-weight:var(--iv-fw-bold);color:var(--iv-tx)}
+.iv-desk-title-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
+.iv-desk-group-title{margin:0;font-size:var(--iv-fs-body);font-weight:var(--iv-fw-bold);color:var(--iv-tx2)}
+.iv-desk .iv-field-label{display:inline-flex;align-items:center;gap:var(--iv-sp-2);color:var(--iv-tx2)}
+.iv-desk .iv-field-note{font-size:var(--iv-fs-micro);font-style:normal;font-family:var(--iv-mono);color:var(--iv-tx3);
+  padding:0 var(--iv-sp-2);border-radius:var(--iv-r-xs);background:var(--iv-panel)}
+.iv-desk .iv-field-note--warn{color:var(--iv-danger-text);background:var(--iv-danger-soft)}
+.iv-desk-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-3)}
+.iv-desk-exits{gap:var(--iv-sp-2) var(--iv-sp-4)}
+.iv-check--off{opacity:.55}
+/* 发布工作台的勾选项含长说明，覆盖全局 .iv-check 的 nowrap 以免撑破双栏卡片 */
+.iv-desk .iv-check{display:flex;align-items:flex-start;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.iv-desk .iv-check input{flex:none;margin-top:2px}
+/* 发布字段沿用导出条的 class，但这里是纵向 flex 卡片；现代主题的 flex:1 1 200px/100%
+   在纵轴会变成每个字段至少 200px 高，恢复自然高度 */
+.iv .iv-desk .iv-publish-field,.iv .iv-desk .iv-publish-files,.iv .iv-desk .iv-publish-slices{flex:none;min-width:0}
+.iv-desk-cover{display:flex;flex-direction:column;gap:var(--iv-sp-3)}
+.iv-desk-cover-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--iv-sp-2)}
+.iv-desk-cover-item{display:flex;flex-direction:column;align-items:center;gap:var(--iv-sp-1);padding:var(--iv-sp-1);
+  border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel);cursor:pointer;min-width:0}
+.iv-desk-cover-item--active{border-color:var(--iv-ok);box-shadow:0 0 0 1px var(--iv-ok)}
+.iv-desk-cover-item img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:var(--iv-r-xs);display:block}
+.iv-desk-cover-item i{font-size:var(--iv-fs-micro);font-style:normal;color:var(--iv-tx3)}
+.iv-desk-crop{display:flex;align-items:center;gap:var(--iv-sp-3)}
+.iv-desk-crop-frame{flex:none;width:34px;height:46px;border:1px dashed var(--iv-ok);border-radius:var(--iv-r-xs);
+  background:color-mix(in srgb,var(--iv-ok) 10%,transparent)}
+.iv-desk-fields,.iv-desk-checks,.iv-desk-steps,.iv-desk-records{display:flex;flex-direction:column;gap:var(--iv-sp-2);
+  margin:0;padding:0;list-style:none;min-width:0}
+.iv-desk-fields li,.iv-desk-checks li,.iv-desk-steps li,.iv-desk-records li{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
+.iv-desk-checks li i,.iv-desk-records li p,.iv-desk-steps li i[data-publish-step-error]{width:100%}
+.iv-desk-checks li{padding:var(--iv-sp-2) var(--iv-sp-3);border:1px solid var(--iv-line);
+  border-left:2px solid var(--iv-acc);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-desk-checks li[data-publish-check-tier="blocked"]{border-left-color:var(--iv-danger);background:var(--iv-danger-soft)}
+.iv-desk-checks li[data-publish-check-tier="limit"],
+.iv-desk-checks li[data-publish-check-tier="review-gate"]{border-left-color:var(--iv-warn);background:var(--iv-warn-soft)}
+.iv-desk-checks b{color:var(--iv-acc-text)}
+.iv-desk-checks li[data-publish-check-tier="blocked"] b{color:var(--iv-danger-text)}
+.iv-desk-checks li[data-publish-check-tier="limit"] b,
+.iv-desk-checks li[data-publish-check-tier="review-gate"] b{color:var(--iv-warn-text)}
+.iv-desk-guide{white-space:pre-wrap;word-break:break-word}
+.iv-desk-targets,.iv-desk-target-edit,.iv-desk-batch{display:flex;flex-direction:column;gap:var(--iv-sp-2);min-width:0}
+.iv-desk-targets .iv-desk-row{flex-wrap:wrap;gap:var(--iv-sp-1) var(--iv-sp-2)}
+.iv-desk-target-chip{display:inline-flex;align-items:center;gap:var(--iv-sp-1)}
+.iv-desk-target-edit{padding:var(--iv-sp-2);border:1px solid var(--iv-line);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-desk-batch{list-style:none;margin:0;padding:0}
+.iv-desk-batch>li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2);padding:var(--iv-sp-2);
+  border:1px solid var(--iv-line);border-radius:var(--iv-r-sm)}
+.iv-desk-batch>li b{font-weight:var(--iv-fw-medium);color:var(--iv-tx)}
+.iv-desk-batch>li[data-publish-batch-status="failed"] b{color:var(--iv-danger-text)}
+.iv-desk-batch>li[data-publish-batch-status="succeeded"] b{color:var(--iv-ok-text)}
+.iv-desk-batch .iv-desk-steps{width:100%}
+.iv-desk-step-status{font-weight:var(--iv-fw-medium)}
+.iv-desk-records li{padding:var(--iv-sp-3);border:1px solid var(--iv-line);
+  border-left:2px solid var(--iv-line-2);border-radius:var(--iv-r-sm);background:var(--iv-panel)}
+.iv-desk-records li[data-publish-record-status="failed"]{border-left-color:var(--iv-danger)}
+.iv-desk-records li[data-publish-record-status="partial"]{border-left-color:var(--iv-warn)}
+.iv-desk-records li[data-publish-record-status="succeeded"]{border-left-color:var(--iv-ok)}
+.iv-desk-record-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2) var(--iv-sp-3);width:100%}
+.iv-desk-record-meta b{color:var(--iv-tx);font-weight:var(--iv-fw-bold)}
+.iv-desk-record-meta i{font-style:normal;color:var(--iv-tx3)}
+.iv-desk-record-actions{display:flex;flex-wrap:wrap;gap:var(--iv-sp-2)}
+@container iv-panel (max-width:1040px){
+  .iv-pane[data-publish-tab="true"] .iv-desk-grid{grid-template-columns:minmax(0,1fr)}
+  .iv-pane[data-publish-tab="true"] .iv-desk-hero{position:static}
+}
 .iv-pane{display:flex;flex-direction:column;gap:var(--iv-sp-4);min-width:0;border:1px solid var(--iv-line);
   border-radius:var(--iv-r-lg);background:var(--iv-panel);padding:var(--iv-sp-4) var(--iv-sp-5);scroll-margin:var(--iv-sp-5)}
 /* 工作流画布独占主栏剩余高度，画布本身再在其中弹性拉伸 */
@@ -622,6 +732,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 /* F3：生成没有百分比——不定进度条（色带往返），配"生成中 · 12s"文案 */
 .iv-progress--run>i{width:38%;animation:iv-progress-run 1.15s ease-in-out infinite}
 @keyframes iv-progress-run{0%{margin-left:-38%}100%{margin-left:100%}}
+/* 方案 C：一键发布有阶段百分比，但长等待时保留流动高光表示仍在运行 */
+.iv-progress--live>i{background-image:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);background-size:200% 100%;animation:iv-progress-shimmer 1.2s linear infinite}
+@keyframes iv-progress-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .iv-add-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
 .iv-add-row .iv-select{flex:1;min-width:110px}
 

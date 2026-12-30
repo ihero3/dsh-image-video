@@ -1,3 +1,194 @@
+## [1.1.12] - 2026-12-29
+
+本版汇总 1.1.11 之后的改动：新增顶部「发布」tab 与版面重排、一键发布（方案 C：插件直连专用浏览器 CDP，含上传/回填/读回校验/风控即停、阶段进度条与可停止、视频号回填与终态点击根因修复）、五平台真机预填与代点配方验证、发布面板文案与双语口径收口；修复渲染时 Windows 字幕字体、混合链时基与 Fontconfig 误判，视频自动比例与提示词参数对齐；全量 359 文件 / 2852 用例通过。逐条明细见下方各条（按日期倒序排列）。
+
+## 视频自动比例与提示词参数对齐 + 两处文案（2026-12-29）
+
+- 用户反馈（截图）：快速创作视频选「自动（跟随当前生效值）」时，提示词 Generation Settings 里的 `Aspect Ratio` 显示 `16:9`；界面「当前生效参数」与高级参数显示 `9:16`，且带参考图（`media`）时真正的服务器请求不传 `ratio`，提示词却写死具体比例。
+- 根因：`generate-video.ts` 读 `runtimeDefaults.get()`（只是未合并的内存覆盖）；没有覆盖时比例兜底写死 `'16:9'`，与界面共用的 `BUILT_IN_DEFAULTS.videoAspectRatio = '9:16'` 不一致。提示词参数另算了一份 `generationAspectRatio`，即使实际 `videoAspectRatio` 因 `media` 为 `undefined`，提示词仍写具体比例。
+- 改法：`videoAspectRatio` 提前计算并让提示词 Generation Settings 与实际提交共用它——`hasRefVideo → 显式值/adaptive`；有 `media`（参考图/首帧等）→ `undefined`（上游不传 ratio，提示词写 auto）；纯文本 → `显式值 || runtime.videoAspectRatio || BUILT_IN_DEFAULTS.videoAspectRatio`（默认 9:16）。未改 provider 的请求规则（image/media 存在时不传 ratio），未改聊天/工作流的其他默认值。
+- 文案：`quickSkillNone` 中英改为「技能选择（可选）」/ `Skill selection (optional)`；`generateReferenceNone` 中英改为「可以为空」/ `Can be empty`；同步 README 与测试断言。
+- 验证：`pnpm run typecheck` 0 错；定向 `tools-generate-video` 30/30（新增 2 例：无运行时覆盖时默认 9:16 并写进提示词；带参考图时实发无 ratio、提示词写 auto）、`client-quick-skill` 5/5、`providers` 49/49、`runtime-defaults` 59/59；全量 `npx vitest run --maxWorkers=2 --retry=0`（并入 origin/main P2-5.7 后）：**359 文件通过 / 7 跳过（366），2852 通过 / 14 跳过（2866），0 失败**；`pnpm run build` 通过，`pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,719,161 / gzip 627,765）。macOS 实测；`check:emphasis` 未跑（本机无 playwright）。
+
+## P2-5.7j 遗留口径与业务域提示双语收口（2026-12-29）
+
+- **统一「宿主」口径**：11 条面向用户的中英字典（`healthChecking` / `healthFailed` / `hostRpcNotReady` / `hostHintRemote` / `plannedLipSync` / `plannedFaceSwap` / `outputDirDialogHint` / `quickAdvancedHint` / `studioModelEmpty` / `deskAssistNoService` / `helpVersionUnknown`）改为「应用 / 插件」措辞，去掉 `browser-use` 等内部包名；发布安装指引 `ASSIST_GUIDE_TEXT` 改双语并去「宿主 Agent / deepseek-harness / CDP / Session」术语。新增 `workbenchLocaleCode` 字典键供客户端向宿主透传当前语言。
+- **业务域提示双语化**：`rhythm-check.ts`、`export-qc.ts`、`validate.ts`、`render-predict.ts:formatDuration`、`assembly.ts:summarizePreflight` 及 `rpc.ts` 的 `qcNotes` / `summaryLine` 全部支持 `locale: 'zh' | 'en'`，默认中文向后兼容；RPC 新增可选 `locale` 字段，由 `createWorkbenchApi` 的 `episodes/rhythm-check` 与 `timelines/preflight` 按当前界面语言透传，`timelines/validate` 同步支持。
+- 测试：`rhythm-check` / `export-qc` / `assembly` / `timeline-validate` / `rpc-new-endpoints` 新增英文与 locale 透传用例（含真 `createWorkbenchHandler` 端到端断言）。验证：`typecheck` 0 错；11 个定向测试文件 261/261 通过；`tsdown` + `check:bundle` 通过。
+
+## P2-5.7i 发布 tab 之外全局面板同类问题复查（2026-12-29）
+
+- 承接发布 tab 复查，把其他面板的同类「文案与行为不符 / 只报数不给明细 / 内部口径与英文裸值外露」一并收口：
+  - 快速创作：`videoEditPending`「尾帧/参考视频已随请求透传，待宿主 media/generate 转发后生效」是过时提示——宿主 `rpc.ts` 已透传 `media`、`generate-video.ts` 已消费 `last_frame` / `reference_video`，改为「尾帧/参考视频会随本次请求一起发送」；`videoContinuationHint` 去「直接拒绝、不静默降级」；`continuityHint` 去「绝不阻断生成」；`pipelineTextModelMissing` / `pipelineTextModelHint` / `scriptSplitNeedsModel` / `defaultsOptionsMissing` / `generateCannotCancel` 去「宿主没有…」内部措辞；`beatGridHint` 去 `ffmpeg` 字样。
+  - 工作流画布：状态条校验徽章、工具条问题胶囊、日志头徽章由裸数字改「N 项问题 / N 项提醒」；校验问题列表原来 `slice(0, 6)` 静默截断，现超过 6 条显示「还有 N 条，展开全部」可展全部；导入工作流成功提示里的硬编码中文「映射 N 类节点」走 `canvasImportMapped` 本地化。
+  - 时间轴：ffmpeg 不可用时时间轴头原误用 `healthFailed`（显示「宿主未就绪」），改为新增的 `ffmpegUnavailable`「ffmpeg 不可用」。
+  - 诊断与素材体检：`diagnostics` 输出/渲染行的 `files` / `running` / `queued` 改本地化（`diagOutputFiles` / `diagOutputReferenced` / `diagRendersState`）；素材体检重复文件摘要的 `files` 改 `healthScannedFiles`，体积排行 `top.length/count · percent%` 改 `healthTopShare`（「前 N 项 / 共 M 项 · 占 x%」）。
+  - 枚举/硬编码：技能云可见性 `official/team/private` 本地化为「公开 / 团队可见 / 仅自己可见」；引用选择器素材类型 `image/video/audio` 本地化；模型卡「（¥x/秒）」走 `modelCardPerSec`（英文 `/s`）；删除确认的「N 集 / M 镜」、审片分享 meta 的「N 镜 · M 条评论」、评论拒收「（共 N 条）」也走字典键（`removeImpactUnits` / `reviewShareMeta` / `reviewNotesRejectedMore`）。
+  - 帮助面板版本号：未连接时不再显示「v未连接宿主」，改为只显示本地化状态文案。
+- 测试：`tests/workflow-canvas.client.test.tsx` 新增「校验徽章带单位 + 超过 6 条可展开」用例；`tests/client-skill-cloud.test.tsx` 新增可见性本地化断言；`tests/client-models-catalog.test.tsx` 单价断言改随字典。验证：`typecheck` 0 错；`workflow-canvas.client` 48/48、`client-skill-cloud` 19/19、`client-episode-workspace` 71/71、`client-i18n` 4/4、`client-models-catalog` 14/14、`client-asset-health` 3/3、`client-prompt-library` 14/14、`client-review-export`/`client-storage`/`client-templates-diagnostics`/`client-dupe-badge` 27/27。
+
+## P2-5.7h 发布 tab 全量口径复查（2026-12-29）
+
+- 承接 P2-5.7g，把发布 tab 其余「文案与行为不符 / 只报数不给明细 / 内部口径外露」一并收口：
+  - `publish-desk.ts`：合规命中每条建议仍写「非权威、不替代平台审核」，改为「命中仅提醒，可判为误报忽略；是否违规以平台审核为准」。
+  - `Workbench.tsx`：hero「N 项阻断」状态徽章同样改可点按钮，与「N 项待确认」共用同一明细展开（列出全部检查含阻断）；一键发布进度卡与结果卡步骤统一用 `oneClickStageLabel` + 本地化状态（`deskStepBlocked`），不再出现 `prepare · ok` / `publish · ok` 原始英文；小红书等 `prefill-only` 平台禁用「允许代点」时在选项下方显示可见原因，不再只藏 `title`。
+  - `locales.ts`：`deskAssistConfirmLabel` 改「勾选后一键发布会直接点击发表按钮；发表前可随时点停止发布中止」（旧文案承诺「对话里再问一次」与实际不符）；`deskReadinessNote` / `ASSIST_GUIDE_TEXT` / `deskAssist*` 三条状态文案明确「一键发布走 9223 专用浏览器，浏览器 MCP 插件仅影响对话内助手预填」；`deskPlannedDue` 补「仅本地提醒，不会自动发布」；`deskOneClickNeedAuth` / `deskOneClickStopping` / `deskAutoRetryLabel` 去内部术语；检查档位名「平台硬约束」「审片软闸门」改「平台规格」「审片提醒」（limit 档不阻断 `canRun`）。样式版本 `2026-12-29.7`。
+- `tests/client-publish-desk.test.tsx` / `tests/workbench-publish-desk.test.ts`：新增合规建议措辞、结果卡步骤本地化、状态徽章展开与禁用原因可见断言。验证：`typecheck` 0 错；`workbench-publish-desk` 12/12、`client-publish-desk` 23/23、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7。
+
+## P2-5.7g 发布面板文案与检查口径修正（2026-12-29）
+
+- 用户反馈四处：① `deskAssistUsage` 仍写「预填与代点在对话里由宿主 Agent 完成」，与已上线的一键发布冲突；② hero「1 项待确认」只是静态徽章，看不到具体是哪一项；③ `1920×1080` 对视频号报「低于推荐的 1080×1920」；④ 合规词表免责口径生硬且词条不可见、不知如何修改。
+- `src/client/locales.ts`：重写 `deskAssistUsage` 说明「仅预填」与「允许代点」实际对应一键发布行为并提醒先登录调试浏览器；`deskComplianceNote` 改为「本地敏感词提示 v{version}：命中只提醒、可判为误报忽略，不阻断发布；是否违规以平台审核为准」，新增 `deskComplianceLexicon` / `deskComplianceLexiconEdit` 中英文案。
+- `src/client/Workbench.tsx` / `workbench-style.ts`：hero「N 项待确认」改为可点按钮（`title` 列出明细、点开展开待确认列表并取消 sticky），样式版本 `2026-12-29.6`；发布前检查下方加可折叠「查看内置词表与修改方式」，直接展示 `DEFAULT_COMPLIANCE_LEXICON` 词条与修改路径。
+- `src/workbench/publish-desk.ts`：`checkPlatformLimits` 先按横屏/竖屏/方形分流再比短边与长边，横屏对竖屏平台报 `resolution-orientation-mismatch`（画幅不同）而非「低于推荐」，同画幅分辨率偏低才报 `resolution-below-recommended`；`docs/P2-5-发布功能详细设计.md` §10 同步口径。
+- `tests/workbench-publish-desk.test.ts` / `tests/client-publish-desk.test.tsx`：新增横竖屏分流与待确认徽章展开/词表可查用例。验证：`typecheck` 0 错；`workbench-publish-desk` 12/12、`client-publish-desk` 22/22、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7。
+
+## P2-5.7f 一键发布登录提醒与结果卡可关闭（2026-12-29）
+
+- 用户反馈：① 一键发布按钮需要提醒「发布前请先在浏览器登录所有要发布的平台」；② 发布成功后的逐步结果卡无法关闭、占据大片空间且 sticky 顶住下方内容无法滚动。
+- `src/client/Workbench.tsx` / `locales.ts` / `workbench-style.ts`：一键发布按钮 `title` 与 hero 内常驻小字新增中英登录提醒（`deskOneClickLoginTip`）；结果卡顶部加「关闭」按钮（`deskClose`），点击清空 `oneClickResult` 与 `oneClickProgress` 并恢复 sticky hero；进度/结果卡展开时 hero 取消 sticky（`data-publish-hero-expanded`），步骤列表限高 148px 内部滚动；样式版本 `2026-12-29.5`。
+- `tests/client-publish-desk.test.tsx`：新增登录提醒与结果卡关闭恢复 sticky 用例。验证：`typecheck` 0 错；`client-publish-desk` 21/21、`client-i18n` 4/4、`client-design-system` 53/53、`client-style-injection` 7/7；`tsdown` + `check:bundle` 通过（入口 43,954 / 14,130，总产物 2,707,410 / 630,505）。
+
+## P2-5.7e 一键发布视频号按钮禁用态误判修复（2026-12-29）
+
+- 用户复测报 `publish · ok · 已点击「发表」` 但页面实际未触发发表。9223 真机只读探测确认：真正 `<button>` 带 `weui-desktop-btn_disabled` class 而 `disabled` 属性仍为 `false`，外层 popover `.weui-desktop-popover__desc` 提示「文件上传中，请等待完成后再发表。」；此前按钮状态检测只查 `disabled` 属性与 `loading`，把它误判为 `ready` 并点击无效，随后 `verify` 超时。
+- `src/host/publish-cdp.ts`：`PAGE_HELPERS` 新增 `buttonState(text)`，统一识别 `disabled` 属性、`aria-disabled`、`className` 含 `disabled`/`loading`、`loading-icon`；终态点击前等待上限默认放宽至 120s 并实时上报具体等待原因，点击瞬间再复核状态；持续禁用时返回 `publish · blocked` 并带平台 popover 提示，不误报「已点击」；`upload-verify` 文案改「已确认表单字段就绪」，避免把字段挂载当成上传完成。
+- `tests/host-publish-cdp.test.ts`：假 CDP 剥离 `PAGE_HELPERS` 前缀避免关键字误判；新增 `buttonDisabledAttempts` 模拟、禁用等待成功与持续禁用带提示两个用例，jsdom 断言 `weui-desktop-btn_disabled`（`disabled` 属性为 false）判为 `disabled`。验证：`typecheck` 0 错；`host-publish-cdp` 16/16。
+
+## P2-5.7d 一键发布视频号终态点击与成功判据修复（2026-12-29）
+
+- 用户一键发布报 `publish · ok · 已点击「发表」` 后 `verify · blocked`，CDP 只读 + `Network.enable` 真机诊断出四类叠加缺陷：① `findButton('发表')` 精确匹配按文档顺序命中最外层 `div.weui-desktop-popover__wrp.pure-text-popover`（其 `innerText` 也为「发表」），点 wrapper 不触发 `<button>` 的 Vue click handler；② 创作页判断只看 `origin`，从 `/platform/post/list` 进入时停在作品列表页找不到 `input[type=file]`，且 SPA 路由切换不会重新触发 `readyState=complete`；③ 视频 CDN 处理未结束时按钮带 `weui-desktop-btn_loading`，此时点击无效；④ 发表成功后 `post_create` 201 返回 `{"errCode":0,"data":{"baseResp":{"errcode":0}}}`、跳 `/platform/post/list` 并显示「已发表」toast（可能在文本末尾），原 `verify` 只扫前 3000 字且只等 30s。
+- `src/host/publish-cdp.ts`：导出 `PAGE_HELPERS`；`findButton` 优先选 `button`/`[role=button]`，回退时排除包裹按钮的容器并取最内层叶节点；导航判据改为 `location.href.startsWith(studioUrl)` 并对上传控件做 `waitForField` 轮询；终态点击前轮询等按钮脱离 `loading`/`disabled`；`verify` 全文匹配成功文案、增加视频号「列表非空且非『你还没有发表过视频』」判据、等待窗口放宽到 60s，超时消息附当前 URL 与文本摘要。
+- `tests/host-publish-cdp.test.ts`：新增 jsdom DOM 回归（多层 popover 包裹命中真 `<button>`、非按钮实现取最内层）、按钮 loading 等待与跳列表「已发表」判据用例；假 CDP 对上传控件探测豁免表单异步挂载计数。9223 真机验证：点击真 `<button>` 后 `post_create` 201 `errcode:0`、页面跳作品列表「视频 (1)」「已发表」；从列表页出发的预填复跑 6s 内完成导航/上传/回填并停在发布前，未新增作品。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 14/14；`tsdown` + `check:bundle` 通过（入口 43,954 / 14,130，总产物 2,705,674 / 630,167）。配方文档视频号段已回写实测选择器、loading 判据与成功判据。
+
+## P2-5.7c 一键发布真机回填根因修复（2026-12-29）
+
+- 视频号真机复测仍报「标题字段定位或回填失败」，而诊断显示 `input[placeholder="填写短标题有机会获得更多流量"]` 可见且选择器匹配。只读 CDP 探测定位到两处叠加缺陷：`setValue` 展开 `setValueScript('el', ...)` 时生成重复 `const el` 声明，真实浏览器直接 `SyntaxError: Identifier 'el' has already been declared`；`CdpSession.evaluate` 又把 `exceptionDetails` 读成 `response.result.exceptionDetails`（CDP 实际与 `result` 同级），导致脚本异常被静默吞成 `undefined`，`fillField` 空转 60s 后误报「标题字段定位失败，平台可能改版」。
+- `src/host/publish-cdp.ts`：`setValueScript` 不再重复声明 `el`；`CdpSession.evaluate` 正确识别响应顶层 `exceptionDetails` 并带出 `exception.description`；`findButton` 与 `visibleText` 穿透 shadowRoot（视频号 Wujie 子应用的「发表」按钮、风控与「发布成功」文本此前都读不到）；`setValueScript` 的 setter/Range/Event 改取元素自身 `ownerDocument.defaultView` realm，兼容 iframe/Wujie 微前端。
+- `tests/host-publish-cdp.test.ts`：假 CDP 对每条 `Runtime.evaluate` 表达式做 `new Function` 真实语法门禁（并模拟顶层 `exceptionDetails`），新增「CDP 顶层 exceptionDetails 不被静默吞掉」用例。9223 真实视频号页面只读复验通过：命中「发表」、`visibleText()` 215 字、`stopSignal()` 为空，标题与描述写入读回一致并已清空恢复。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 12/12。
+
+## P2-5.7b 一键发布进度条与可停止（2026-12-29）
+
+- 用户反馈点击「一键发布」后按钮一直灰、看不到阶段、也无法停止。根因：`publish/one-click` 是单次阻塞 RPC，期间没有阶段回报与取消入口。
+- `src/host/publish-cdp.ts`：新增 `onProgress`（阶段 `running`/`ok`/`skipped`/`blocked` + 0→100 单调百分比 + 已完成步骤）与 `shouldAbort`（等待拆成 ≤200ms 短睡眠，在上传提交前、终态点击前与各轮询点检查；中止返回 `awaiting-user` + `cancel` 步骤，绝不点终态）；所有安全门不变。
+- `src/host/rpc.ts`：新增 `publish/one-click-status`（按 `jobId` 查询，保留最近 20 个快照）与 `publish/one-click-cancel`；`publish/one-click` 接受 `jobId` 并在返回值中带回，同步写回台账逻辑不变。`src/client/api.ts` 同步封装两端点。
+- `src/client/Workbench.tsx` / `locales.ts` / `workbench-style.ts`：发布中每 400ms 轮询进度，hero 显示阶段名、百分比、流动高光进度条、逐步清单与「停止发布」按钮；18 条中英文案三处同步，样式版本 `2026-12-29.4`。
+- 验证：`typecheck` 0 错；`host-publish-cdp` 11/11（含进度单调与中止不点终态）、`client-publish-desk` 20/20（含进度条与停止按钮）、`rpc-new-endpoints` 31/31、定向 9 文件 136/136（含契约漂移与台账门禁；两份重交互客户端测试串行复跑避免并发超时）。因新增两条 API 转发，入口 raw 基线按既定「实测 + 约 1% 余量」口径由 36,600 抬至 36,650（预算 43,980，实测 43,954 / 14,130；gzip 未超原预算），见 `scripts/bundle-budget.mjs`。
+
+## P2-5.7 一键发布（方案 C：插件直连 CDP，2026-12-29）
+
+- 用户选定「真单点一键、不切对话」，按 §13.7 路径 A 实现：新增 `src/host/publish-cdp.ts`（无新增依赖，Node 内置 `fetch`/`WebSocket`），直连发布专用 Edge `http://127.0.0.1:9223` 执行 `docs/P2-5-平台DOM配方.md` 五平台已验证配方——`Runtime.evaluate` 穿透 open shadowRoot（微信视频号 Wujie）、`DOM.setFileInputFiles` 上传（先复制到系统临时目录并使用 ASCII 文件名，结束后清理）、按平台顺序回填标题/简介/话题并逐字段读回校验、命中登录/短信/滑块/`601`/`244001`/`v_voucher` 风控立即停、发布后读回作品链接。
+- 新增 `publish/cdp-status`（只读探测端点与页面列表）与 `publish/one-click`（执行并写回 `artifacts.postUrl`/`platformPosts[platform]`/`browserAssist`）；面板 hero 新增「一键发布」按钮、CDP 离线提示与逐步结果卡，10 条中英文案三处同步。安全门不变：面板 `auto-publish` 授权 + 「未发过」+ 按钮点击承接二次确认，小红书恒 `prefill-only` 永不代点，不保存凭据、不绕验证码。
+- 同步设计稿 v3.8（§13.7 决议）、配方文档执行者口径、`docs/API-SURFACE.md` 两端点与需求台账 F-88。验证：`pnpm run typecheck` 0 错；`tests/host-publish-cdp.test.ts` 6/6；定向 13 文件 137/137（含契约漂移与台账门禁）；`tsdown` + `check:bundle` 通过（入口 43,719 / 14,081，总产物 2,697,693 / 628,426，均在预算内）。
+
+## P2-5.6 发布 tab 版面重排（2026-12-29）
+
+- 顶部「发布」tab 由约 2900px 的单列长表单改为「置顶主操作卡 + 双栏主体 + 全宽记录台账」：新增 `data-publish-section="hero"` 常驻卡（平台/规格、可发布/阻断/待确认状态徽章、主按钮、复制文案与打开创作页捷径、重复发布提示），顶部 tab 下 sticky 吸附，右侧 dock 窄栏与窄视口自动退化为单列；`data-publish-run`/`copy`/`open-studio`/`dedupe` 全页仍保持唯一一份，执行逻辑与契约零改动。
+- 发布配置按「平台与规格 / 标题描述与话题 / 封面取帧 / 出口与定时 / 多平台目标 / 交付物料与就绪卡」分组卡片，多平台目标排在交付物料前；四档检查按级别加色条与底色，发布记录按状态左缘着色，字数超限标红；顺带修掉 `.iv-desk-target-edit`/`.iv-desk-record-meta b`/`.iv-desk-batch>li b` 误用 `--iv-bg2`/`--iv-tx1` 导致的透明底与颜色回落。新增 9 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-29.1`。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 19/19、`client-publish-panel` 9/9、`client-i18n` 4/4 共 32/32；`tsdown` + `check:bundle` 通过（入口 43,719 / 14,081，总产物 2,697,693 / 628,426，均在预算内）。未跑全量（按验证口径）。
+- 修复（同日截图缺陷）：全局 `.iv-check` 的 `white-space:nowrap` 让「发布执行」卡的授权确认与自动重试长句单行撑破双栏卡片；在 `.iv-desk` 内覆盖为 `white-space:normal` + `min-width:0` + `overflow-wrap:anywhere`，样式版本 → `2026-12-29.2`，`tests/client-design-system.test.tsx` 增回归断言。真机复现：380px 容器下文案旧宽 1151px 溢出、修复后 380/380 折 4 行；定向 87/87 与 `tsdown` + `check:bundle` 通过。
+- 修复（同日第二处截图缺陷）：发布配置「标题、描述与话题」卡字段间出现约 200px 空白，源于现代主题 `.iv .iv-publish-field{flex:1 1 200px}` 为横向导出条设计，搬到纵向 `.iv-desk-group` 后 `flex-basis` 变成字段最小高度；在 `.iv .iv-desk` 内覆盖 `.iv-publish-field`/`.iv-publish-files`/`.iv-publish-slices` 为 `flex:none`，样式版本 → `2026-12-29.3`，补设计系统回归断言。真机复现：字段 200px→36px、分组 457px→129px；定向 88/88 与 `tsdown` + `check:bundle` 通过。
+
+## [1.1.11] - 2026-12-28
+
+本版汇总 1.1.10 之后的改动：新增发布工作台（多平台批次、合规自检、远程出口、批量就绪包、有界重试与五平台配方）；模型展示名统一取服务商 `/models` id、wan3 与 wan3-video 归一；分镜漏镜硬补与跨集外貌锁定；登录网络失败展开真实原因；技能选择默认留空；所有工作台长任务改宿主后台执行；水印默认关闭且支持自定义名称（图片+视频）；当前生效参数条恢复分组并对齐 1.1.10 内容；云端成片去重与同步修复；文案与交互打磨。逐条明细见下方各条（按日期倒序排列）。
+
+## P2-5.4c §13.10 步骤 7–9 原生复跑与 §13.5 五平台真机验证（2026-12-29）
+
+- §13.10 步骤 7–9：先结束占用 9223 的旧会话释放 attach，再新建宿主会话，用原生 `mcp__chrome-devtools-mcp__*` 复跑抖音预填——`navigate_page` 到上传页、`upload_file` 传 3 秒测试片、自动跳 post/video、`wait_for` 命中「上传成功」、时长 slider `valuemax=3`、标题读回 `attach 连通性测试，勿发布`（16/30）、`take_screenshot` 成功，**未点击发布**；与本机 CDP 预验一致。实测 `upload_file` 只接受系统临时目录/MCP roots，工作区 `outputs/...mp4` 被拒，需先复制测试片；本次未出现「视频预览功能」浮层。证据 `.workbuddy/screenshots/2026-12-28-attach-host-mcp-prefill-done.png`。
+- §13.5 真机验证（专用 Edge `--user-data-dir=D:\li\dsh-publish-profile --remote-debugging-port=9223`，各平台登录与 B 站短信验证均由用户在窗口内手动完成，未读/导出凭据）：
+  - 微信视频号：**已验证**。Wujie 微前端，表单全在 `wujie-app` shadowRoot；实际字段为「视频描述 + 短标题」，短标题对逗号报特殊字符校验、按计权计数上限 20；上传成功以预览 + `video.duration=3`/slider 判据（无 toast）；证据 `2026-12-29-wechat-channels-prefill.png`。
+  - 小红书：**已验证**（`prefill-only`，永不代点）。上传 `input.upload-input[type=file]`；标题计权 13/20、正文 ProseMirror 16/1000；发布/暂存控件在 `<xhs-publish-btn>` closed shadow DOM，预填不穿透；证据 `2026-12-29-xiaohongshu-prefill-mcp.png`。
+  - YouTube：**已验证**。先点开「上传视频」模态框再对模态框「选择文件」调 `upload_file`（直接对列表页按钮无效）；标题 `#title-textarea #textbox`/说明 `#description-textarea #textbox` 读回一致，上限 100/5000；平台自动保存为私享视频，未进入可见性/发布步骤；证据 `2026-12-29-youtube-studio-prefill.png`。
+  - B 站：**已验证（预填）**。首次 `upload_file` 触发真实 preupload 请求（名称/大小正确）后平台返回 HTTP 406 / `code:601`「您上传视频过快」+ `v_voucher`（11 次）；重试更正到隐藏 BccUpload input 后，`POST /upload/multipart/new` 返回 HTTP 200 但 `code:244001`「您上传视频过快」+ `v_voucher`，并弹出全屏短信验证（「请完成短信验证」）；用户本人在专用 Edge 窗口完成短信验证后，页面进入编辑器并显示 `publish-attach-test`「上传完成」，标题/简介均填入并读回 `attach 连通性测试，勿发布`（16/80、16/2000），未点立即投稿/存草稿/发布。编辑器 DOM 无 video/时长文本（仅封面 canvas），时长/分辨率以本地测试片探测 3.000s/720×1280 + 页面上传完成记录；证据 `2026-12-29-bilibili-prefill-filled.png`、`2026-12-29-bilibili-upload-601-stop.png`、`2026-12-29-bilibili-retry-244001-sms.png`。
+- 同步更新 `docs/P2-5-平台DOM配方.md`（状态表、选择器、实测差异、通用上传路径限制）、设计稿 §13.5/§13.10/§13.11 与 `docs/需求功能台账.md`（F-86）。**代点发布另验未执行**：需 D10 三条同时满足（面板授权 `auto-publish` + 对话内二次确认 + 未发过），本轮未点任何发布/投稿/提交终态按钮。
+- 验证：`pnpm run typecheck` 0 错；本轮仅文档/验证记录与 CHANGELOG，无插件源码改动。
+
+## P2-5.5 顶部「发布」模式 tab（2026-12-28）
+
+- 按用户反馈在顶部模式栏新增第 5 个「发布」tab（`mode='publish'`、`data-workbench-pane="panePublishMain"`、`data-publish-tab="true"`），与快速创作/剧本/工作流/时间轴精剪并列；`WorkbenchMode` / `WorkbenchModeName` 同步扩类型，`MODE_KEYS.publish` 复用 `panePublish` 文案（中英无需新增词条）。
+- 把原右侧 dock 的发布工作台 JSX 抽成 `renderPublishDeskBody()`：仅在 `mode==='timeline'` 时挂右侧 `panePublish`、仅在 `mode==='publish'` 时挂主区 `panePublishMain`，**全页始终只有一套发布控件**，共享平台/导出预设/草稿与全部执行逻辑；mode 相关 effect（载入时间轴、落库去抖、ffmpeg 探测、渲染队列、发布账本、候选封面）同步覆盖 `publish` 模式。右侧标题按钮加 `aria-label` 避免与顶部 tab 的可访问名重复；样式版本 `2026-12-28.7`，主区 `.iv-desk` 限宽 960px。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 222/222（`client-publish-desk` 19/19，新增顶部 tab 共享状态与从 tab 执行两例）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,676,711 / 625,064）。未跑全量（按验证口径）。
+
+## P2-5.4b 宿主 Agent 交接清单与五平台配方 runbook（2026-12-28）
+
+- 补齐 §13.2 契约缺口：`publish/package` 新增可选 `publishDesk`（四处同步 `src/host/publish-desk.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），在 `package-manifest.json` 加法写出 `publishDesk`（`platform`/`platformRev`/`packageDir`/`files`/`copy`/`coverAtMs`/`slices`/`plannedAt`/`readiness`/`assist` 含 `assistPolicy`）；界面执行 `ready-package` 时把 `PublishRecord` 的封面点、切片、四档检查与 `browserAssist` 授权时间随请求送出。宿主 Agent 只读这一份清单即可按 §13.4 判定预填/代点，不读 `workbench.json`、不执行浏览器动作；缺省不写该块，旧清单结构不变。
+- 新增 `docs/P2-5-平台DOM配方.md`：五平台页面识别、字段顺序、候选选择器、停点与降级文案及真机验证门槛；明确抖音已验证（CDP 预验 + 宿主 `list_pages`）、其余四平台为草案，未真机验证前不提供预填、维持第②层降级。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 220/220（`host-publish-desk` 8/8、`client-publish-desk` 17/17 等）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,684,329 / 625,085，均在既有预算内）。未跑全量（按验证口径）。
+
+## P2-5.2 发布工作台：多平台批次、多作品批量就绪包与有界自动重试（2026-12-28）
+
+- 契约加法扩展：`timelines/render` 可选 `format: {width,height,frameRate,bitrateKbps?}` 精确规格，给出时优先于档位（四处同步 `src/workbench/export-selection.ts` / `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md`），让同一条时间轴的多平台批次能按各自平台预设独立渲染，不改时间轴存储。
+- 多平台批次：`PublishDraftV3` 加 `targets`/`overrides`（平铺即母版，旧草稿天然兼容），域层新增 `normalizeBatchTargets` / `resolvePlatformDraft` / `buildPublishBatch` / `validatePublishBatch`；面板支持「+ 添加目标平台」、逐平台「沿用母版 / 单独编辑」（标题/描述/话题/封面帧）与「回退母版」，「按 N 个平台分别生成」按平台精确规格串行渲染与整理，某平台检查阻断或渲染失败只标该行、不连坐其它平台，可取消剩余。
+- 多作品批量就绪包：项目内逐条时间轴串行队列，只做本地渲染 + 就绪包整理（不碰云端/审片出口），批量前先刷写当前未落库时间轴避免误判空轨；空时间轴与未选平台逐条点名跳过，失败逐条点名且其余照跑，可取消剩余。
+- 网络类有界自动重试：`shouldRetryPublishFailure` / `publishRetryDelayMs`（仅 `cloud`/`package` 的 `network` 类错误、≤2 次、2s/6s 退避、可开关）；重试前用 `outputs/list` 探测产物，云端按内容哈希服务端去重，渲染/审片/切片可能已提交任务不盲目重来，失败仍可单步重跑。新增 28 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.6`。
+- 验证：`pnpm run typecheck` 0 错；定向 13 个文件 217/217（`workbench-publish-desk` 11/11、`client-publish-desk` 16/16、`workbench-rpc-endpoints` 35/35、`export-selection` 11/11 等）；`tsdown` + `check:bundle` 通过（入口 43,524 / 14,033，总产物 2,683,458 / 624,877，均在既有预算内）。未跑全量（按验证口径）。
+
+## P2-5.4 发布工作台：浏览器工具状态指引与授权代点门禁（2026-12-28）
+
+- 宿主只读状态端点 `publish/browser-assist-status`（四处同步 `src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md` / 本 CHANGELOG）：返回 `servicePresent` / `providerName?` / `recommendation: 'ready' | 'no-provider' | 'no-service'`；handler 内实时惰性 `ctx.get('browserUse')` 并吞掉未注入异常，**绝不进插件顶层必需 inject**；`ready` 只代表 provider 已注册，不代表当前 Session 已 attach。
+- 面板执行段三态提示 + 重新检测 + 可复制的 6 步安装指引（启用 `chrome-devtools-mcp` 独占槽、新会话/重启宿主、attach + 9223 专用 Edge profile、launch 无登录态、按 Session 独占、默认浏览器与 attach profile 登录态不互通）；插件不代装、不改宿主配置、不读写 cookie/密码。
+- 发布方式门禁：`PublishDraftV3.assistMode`（`prefill-only` 默认 / `auto-publish`）与 `PublishRecord.browserAssist`（mode/authorizedAt/status/postUrl）；仅 `assistPolicy === 'confirm-to-publish'` 的平台（小红书 `prefill-only` 永不代点）且在面板显式勾选确认条才写 `auto-publish` 授权，对话内仍需二次确认；新增 12 条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.5`。
+- 顺带修复一个真实竞态：时间轴落库有 800ms 去抖，未落库就切出再切回时间轴模式时 `emptyTimeline` 会换随机 id，导致按时间轴存的发布草稿与未保存轨道改动一起丢；复用同项目最近一份时间轴（含 id 与未保存轨道）并在切回后继续触发落库，新增回归用例。
+- 验证：`pnpm run typecheck` 0 错；定向 11 个文件 164/164（`workbench-publish-desk` 9/9、`client-publish-desk` 11/11、`host-publish-desk` 6/6、`publish-spec` 17/17、`client-publish-panel` 9/9、`workbench.client` 45/45、`client-design-system` 51/51、`client-i18n` 4/4、`client-style-injection` 7/7、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3，连续多轮全绿）；`tsdown` + `check:bundle` 通过（入口 43,454 / 14,013 未变，总产物 2,645,837 / 617,657，按实测 + 约 1% 余量把总产物基线抬到 2,300,000 / 540,000）。未跑全量（按验证口径）。
+
+## wan3 与 wan3-video 归一成一个模型（2026-12-28）
+
+- 用户原话：「wan3 对应 wan3-video，对应成一个；wan3 不是图」——上一条把 `wan3` 归到「图」框是错的：它是同一个 Wan 3.0 视频模型，上游 `/v1/models` 只是把两个 id 都列了出来。
+- 改法：`model-catalog.ts` 新增 `MODEL_ID_ALIASES = { wan3: 'wan3-video' }` 与 `canonicalModelId()`，在 `cardsForProviderCatalog()` / `providerModelsFromIds()` 去重前先归一，展示与匹配统一用 `wan3-video`；`providerModelKind()`、`isRetiredModel()` 同样先归一，所以 `wan3` 现在判定为 video、命中已登记能力卡（480P/720P/1080P），不再补最小卡、不再落「图」框。删掉 `PROVIDER_KIND_BY_ID` 里的 `wan3: 'image'`；`MEDIA_MODEL_IDS` 保留 `wan3`，只为把它挡在剧本 / 分段模型下拉之外。
+- 取舍：归一后目录同时返回 `wan3` 与 `wan3-video` 时只出**一条**（顺序取先出现的规范 id）；调用仍按 `wan3-video` 下发，不猜上游是否接受 `wan3`。
+- 验证：`pnpm run typecheck` 0 错；定向 `model-catalog-safety` / `model-health` 34 例；全量 `npx vitest run --maxWorkers=2 --retry=0`：358 文件通过 / 7 跳过（365），2801 通过 / 14 跳过（2815），0 失败；`npx tsdown` + `pnpm run check:bundle` 通过（入口 raw 43,368 / gzip 13,726；总产物 raw 2,634,853 / gzip 608,978）；用真实 `/v1/models` 返回跑目录函数核对——芯片 8 条（`wan3` 已并入 `wan3-video`），生成卡 6 张全部为已登记卡，无「图」框 wan3。macOS 实测；Windows 未实机（纯 id 归一，无平台分支）。
+
+## 模型展示名统一取服务商目录 id + wan3-video 修正（2026-12-28）
+
+- 用户原话：「HappyWan 应该按照获取模型名称展示，应该对应接口获取到的名字，大小写你自己看下对应，服务端应该是 happywan；你就展示这个小写吧；还有 wan3、wan3-video，展示 wan3-video，你现在展示的是「Wan 3.0 Video」，为什么不按照接口 /models 展示呢？」
+- 事实核对：用本机已存 Key 只读请求 `GET https://www.threevideo.com/v1/models`，返回 `deepseek-flash`、`deepseek-v4.1-flash-1214`、`happywan`、`seedance-2.0-fast`、`seedance-2.0-mini`、`seedance-2.5`、`seedance-2.5-flash`、`wan3`、`wan3-video`。能力卡里登记的是 `wan3.0-video`，而 `compactModelId()` 会把 `.` / `-` 都剥掉（`wan30video` ≠ `wan3video`），所以这张卡对真实的 `wan3-video` 完全不生效——目录结论、价格表、分辨率档位、参考视频校验全都对不上。
+- 改法（三处）：
+  1. **展示名恒等于目录 id**：`ModelCapabilityCard.name` 全部改成 id（`happywan`、`wan3-video`、`qwen-image-3.0`、`minimax-image-01`、`minimax-h3`），`providerModelsFromIds()` 直接 `name = id`（即使上游大小写变化也以目录原文为准）。目录芯片、模型下拉、能力卡标题三处口径一致；新增测试守 `card.name === card.id`。
+  2. **能力卡 id `wan3.0-video` → `wan3-video`**：同步 `runtime-defaults`（分辨率档位 / 默认分辨率 / 多关键帧清单 / 参考视频清单）、`model-fallback` 的 threevideo 视频候选、README 与相关注释，改完这张卡才真正命中目录。
+  3. **`wan3` 归类**（当日随后修正）：最初按图像归类，用户确认 `wan3` 与 `wan3-video` 是同一个视频模型后改为「同义 id 归一成一个」（见上一条）。
+- 取舍：旧配置里若显式存过 `wan3.0-video`，升级后不再匹配任何卡片与档位表，界面会显示这个裸 id，需在模型下拉里重选 `wan3-video`；不做两套 id 兼容别名，避免第二真源。
+- 验证：`pnpm run typecheck` 0 错；定向 `model-catalog-safety` / `model-health` / `runtime-defaults` / `model-fallback` / `providers` / `tools-generate-video` 177 例（其中一条断言旧 id 的正则已同步更新）；全量 `npx vitest run --maxWorkers=2 --retry=0`（已变基到 P2-5.x 发布工作台之上）：358 文件通过 / 7 跳过（365），2801 通过 / 14 跳过（2815），0 失败；`npx tsdown` + `pnpm run check:bundle` 通过（入口 raw 43,368 / gzip 13,726；总产物 raw 2,634,853 / gzip 608,978）；用真实 `/v1/models` 返回跑目录函数核对——芯片展示 `happywan` / `wan3-video`，`wan3` 落 `image`，`wan3-video` 命中已登记卡（480P/720P/1080P），`wan3` 为未登记最小卡。macOS 实测；Windows 未实机（只改数据与展示映射，无平台分支）。
+
+## P2-5.3 发布工作台：合规自检、本地确认单与台账导出（2026-12-28）
+
+- 合规自检（`COMPLIANCE_LEXICON_VERSION = 2026-12-28.1`）：`publish-desk.ts` 新增 `complianceScan` 与 21 条本地小词表（绝对化/极限词与医疗金融宣称词），`validatePublishPlan` 接入后按「建议」档输出命中位置与版本说明，**仅提示不阻断、原文不静默改**；命中行提供「判为误报忽略」，忽略词存按时间轴的发布草稿（`ignoredCompliance`，旧草稿天然兼容）。零联网、不上模型、标注非权威不替代平台审核。
+- 发布前确认单：记录扩 `approval`（确认人/时间/未解决审片评论数/备注），执行段折叠卡写进当前发布记录，明确「不阻断、不调服务端审批」；验收口径如实记录，不伪造审批结论。
+- 账号别名与手动数据台账：记录扩 `platformPosts[platform]`（作品链接、账号别名、播放/点赞/评论、记录时间、`source:'manual'`），每条记录提供表单保存与「打开作品」入口，不爬取、不存凭据；`plannedAt` 到期的记录展示时置顶，仍只提醒不自动发。
+- 台账导出：`exportPublishRecords(records, 'csv'|'json')` 纯函数，CSV 标准转义并带 BOM 便于 Excel 打开；界面「导出 CSV / 导出 JSON」下载当前筛选记录，无 `createObjectURL` 时回退到复制文本。新增 25 条中英文案三处同步。
+- 验证：`pnpm run typecheck` 0 错；定向 10 个文件 153/153（`workbench-publish-desk` 9/9、`client-publish-desk` 9/9、其余既有 135/135）；`tsdown` + `check:bundle` 通过（入口 43,368 / 13,991 未变，总产物 2,634,793 / 614,951，按实测 + 约 1% 余量把总产物基线抬到 2,225,000 / 520,000）。未跑全量（按验证口径）。
+
+## P2-5.1b 发布工作台：远程出口与完整步骤状态机（2026-12-28）
+
+- 开放 D3 四类出口中的远程出口：`cloud-library`（`projects/cloud-media-upload` + 云端项目页面链接，宿主自动探测规格、同版本同内容服务端去重）、`review-link`（`review/export` → 等渲染终态 → `review/upload`，并刷新审片链接列表）、以及 `slices`（`timelines/render-ratios` 多比例切片提交）。云/审片出口按真实登录态、当前项目的云端镜像（`clientKey`）与审片 10 条上限决定是否可用，未就绪只禁用该出口并点名原因，不连坐本地渲染。
+- 步骤执行器统一编排 `render → package → review → cloud → slices`：每步独立落 `publishes.json`，失败不连坐（渲染失败才终止依赖步骤；云失败不影响切片与审片）；新增 `classifyPublishFailure`（auth/network/file/cloud-conflict/render/review/unknown）、`findDuplicatePublishRecord`（同指纹+平台+规格命中只提示不阻断）、`isStepRerunnable` / `stepRequiresOverwriteNotice`；记录台账可按「查看步骤 / 重跑」对历史记录单步重跑，已有产物默认复用，重跑渲染须确认覆盖。
+- 链接交接：云端/审片链接各给打开与复制按钮，剪贴板失败时把 URL 原样贴进提示，不假装成功；执行中步骤按秒显示「已用 Ns」（云上传无进度回调），渲染可取消、已提交的上传如实说明不可中断；`plannedAt` 到期高亮提醒仍不自动发。新增 30 余条中英文案三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.4`。
+- 验证：`pnpm run typecheck` 0 错；定向 10 个文件 150/150（`workbench-publish-desk` 8/8、`client-publish-desk` 7/7、`host-publish-desk` 5/5、`publish-spec` 17/17、`client-publish-panel` 8/8、`workbench.client` 45/45、`client-design-system` 51/51、`client-i18n` 4/4、`client-style-injection` 7/7、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3）；`tsdown` + `check:bundle` 通过（入口 43,368 / 13,991 未变，总产物 2,611,871 / 610,187，按实测 + 约 1% 余量把总产物基线抬到 2,200,000 / 514,000）。未跑全量（按验证口径）。
+
+## P2-5.1a 发布工作台：域层与宿主契约（2026-12-28）
+
+- 新增同构域层 `src/workbench/publish-desk.ts`：发布计划快照、纯 JS 双路 FNV-1a 指纹（不引 `node:crypto`）、四档检查（阻断/平台硬约束/建议/审片软闸门）、就绪卡、交接文案、步骤状态机与授权守卫；`src/workbench/publish-spec.ts` 加法扩 `studioUrl`/`timingWindowHint`/`uploadFields`/`assistPolicy`/体积时长帧率上限，bump `PUBLISH_PLATFORM_REV` 到 `2026-12-28`（小红书 `prefill-only`，其余允许确认后代点）。
+- 新增宿主端点四处同步（`src/host/rpc.ts` / `src/client/api.ts` / `docs/API-SURFACE.md` / 本 CHANGELOG）：`publish/records`、`publish/record-save`、`publish/record-remove`（独立账本 `publishes.json`，tmp+rename 原子写，不进 `timeline.json`/项目包）、`publish/package`（只写 `文案.txt`/`上传说明.md`/`package-manifest.json`，不复制 mp4，缺失产物点名）、`publish/open-studio`（只开平台预设 https 白名单）、`timelines/cover-candidates`（ffmpeg 抽 4 帧，无成片时退回素材并标 `approximate`）。
+- 界面：抽 `PublishSpecControls`（`anchor='timeline'|'publish'`，两侧锚点不撞），dock 插入 `panePublish`（`data-dock-order="1"`，原 1..9 顺移 2..10）；封面候选帧/裁切示意、`plannedAt`、出口勾选、四档检查、就绪包执行与发布记录台账；中英文案 52 键三处同步，`WORKBENCH_STYLE_VERSION` → `2026-12-28.3`。
+- 平台无个人发布 API；默认仅「打开创作页 + 复制文案 + 就绪包」，不保存凭据、不模拟登录、不静默截断文案。
+- 体积门禁：新增面板/域层/文案与 6 个 API 转发落在懒加载 chunk，入口实测 43,368 / 13,991、总产物 2,590,190 / 604,529；无新增依赖，按「实测 + 约 1% 余量」把 `scripts/bundle-budget.mjs` 基线抬到入口 36,600 / 11,800、总产物 2,180,000 / 509,000。
+
+## 登录网络失败带出真实原因（fetch failed → ECONNREFUSED/DNS）（2026-12-28）
+
+- 用户反馈：本机插件登录弹层只显示「无法连接服务端：fetch failed」，而浏览器打开 https://www.threevideo.com 正常，无法判断该改什么。
+- 真机排障结论（非服务端故障）：Harness Dev 宿主进程从启动终端继承了 `HTTP_PROXY` / `HTTPS_PROXY` = `http://127.0.0.1:10808`，而该端口已无监听（本机 mihomo 实际用 `mixed-port: 7890`，`lsof -iTCP:10808 -sTCP:LISTEN` 为空），宿主侧 `fetch` 全部 `connect ECONNREFUSED 127.0.0.1:10808`；系统代理是关的，所以浏览器直连正常。宿主进程内实测 fetch 复现 `TypeError: fetch failed`，cause 为 `ECONNREFUSED 127.0.0.1:10808`。
+- 改法（只改报错可读性，不改网络行为）：`src/host/auth.ts` 新增 `networkCauseDetail()` / `networkFailureMessage()`，把 fetch 的 `cause` 链（`code` / `address` / `hostname` / `port`，兼容 `AggregateError` 双栈与嵌套 cause，同类去重、最多三条）拼进「无法连接服务端：…（原因）」；顶层 message 不重复拼接（避免「boom（boom）」），无原因时不留空括号。`auth/login` 等上游请求与 `auth/test-key` 连通性测试共用同一文案。
+- 取舍：不动 `http-client.ts` 的生成类错误（影响面大且与本次登录排障无关）；不自动改用户代理配置，只让错误可判断。
+- 验证：`pnpm run typecheck` 0 错；定向 `tests/host-auth-connection.test.ts` 23/23（新增 3 例：ECONNREFUSED 带出地址、AggregateError 双栈逐条列出、无 cause 不重复/不空括号）；真实网络用例（baseUrl 指向 `http://127.0.0.1:10808`）实测回包 `无法连接服务端：fetch failed（ECONNREFUSED 127.0.0.1:10808）`；全量 `npx vitest run --maxWorkers=2 --retry=0`：355 文件通过 / 7 跳过（362），2776 通过 / 14 跳过（2790），0 失败；`npx tsdown` 与 `pnpm run check:bundle` 通过（入口 raw 42,741 / gzip 13,582；总产物 raw 2,523,226 / gzip 584,048）。macOS 实测；Windows 未实机跑（逻辑只用 `Error.cause` 标准字段，无平台分支）。
+
+## 修复：分镜漏镜硬补、跨集外貌锁定与余额 403 提示（2026-12-28）
+
+- 分镜漏镜硬补：`buildMissingShotPatch` 把重试仍漏的关键句规则补成兜底镜头，`missingShotCoverage` 复用引号金句认领判据，结尾情节不再只留在正文里。
+- 跨集外貌锁定：从首集分镜自动推断角色外貌基线（零额外模型调用，不受网关 403/429 影响），落库前强制统一到全部集 `imagePrompt`，只锁生理外貌、服饰可换。
+- 模型目录刷新：余额不足等 403 识别为「账户余额不足」并标红；文本模型下拉订阅目录刷新事件，充值/重探后不再卡在旧列表。
+
 ## 提示词「使用」悬停说明 + 面板标题栏整行可折叠（2026-12-28）
 
 - 用户反馈「在全部提示词中点使用后，本集提示词数量没变」：这是口径差异而非 bug——「使用」只把文本送进内容生产页生图框（`onApplyPrompt`），不改归属；真正改变「本集提示词」计数的是「归到本集」（按原 id 更新 `episodeId`）。按用户要求给「使用」加悬停提示 `promptLibraryApplyTitle`：中文「仅带入生图框，不改变归属」，英文对应说明，字典三处同步。

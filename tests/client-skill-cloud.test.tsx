@@ -50,6 +50,9 @@ describe('云端技能库页签（B3）', () => {
       return found as HTMLElement
     })
     expect(item.textContent).toContain('云端入门包 v1.0.0')
+    // 可见性徽章用本地化文案，不直接把 official / team / private 枚举印给用户
+    expect(item.textContent).toContain(en.skillVisibilityOfficial)
+    expect(item.textContent).not.toContain('official')
     expect(host.skills).toHaveLength(0)
 
     fireEvent.click(item.querySelector('[data-skill-cloud-sync="pack-1"]') as HTMLElement)

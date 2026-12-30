@@ -586,4 +586,20 @@ describe('视觉层级契约（R7）', () => {
     expect(en.canvasAutoSave.toLowerCase()).toContain('automatic')
     expect(en.canvasAutoSave.toLowerCase()).not.toContain('this machine')
   })
+
+  it('发布工作台勾选项允许长说明换行，不再撑破双栏卡片（2026-12-29 截图缺陷）', () => {
+    // 起因：全局 .iv-check 带 white-space:nowrap，发布执行卡的授权说明与自动重试说明过长，
+    // 单行撑出卡片右边界；发布工作台内改为可换行并允许收缩。
+    const deskCheck = WORKBENCH_STYLE.match(/\.iv-desk \.iv-check\{[^}]*\}/)?.[0] ?? ''
+    expect(deskCheck).toContain('white-space:normal')
+    expect(deskCheck).toContain('min-width:0')
+    expect(deskCheck).toContain('max-width:100%')
+  })
+
+  it('发布工作台的字段在纵向卡片里恢复自然高度（2026-12-29 截图缺陷）', () => {
+    // 起因：现代主题 .iv .iv-publish-field{flex:1 1 200px} 原本给横向换行导出条用，
+    // 放到纵向 .iv-desk-group 后 flex-basis 变成 200px 高度，字段间出现大片空白。
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-publish-field{flex:1 1 200px;min-width:0}')
+    expect(WORKBENCH_STYLE).toContain('.iv .iv-desk .iv-publish-field,.iv .iv-desk .iv-publish-files,.iv .iv-desk .iv-publish-slices{flex:none;min-width:0}')
+  })
 })

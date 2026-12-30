@@ -34,6 +34,21 @@ const STDERR = [
 ].join('\n')
 
 describe('parseQcStderr（纯解析）', () => {
+  it('locale=en 输出英文质检提示，默认仍为中文', () => {
+    const stderr = [
+      'black_start:1.2 black_end:4.6 black_duration:3.4',
+      'silence_start: 0.3',
+      'silence_end: 3.4 | silence_duration: 3.1',
+      'max_volume: -0.1 dB',
+    ].join('\n')
+    const en = parseQcStderr(stderr, EXPORT_QC_LIMITS, 'en')
+    expect(en.issues.map(issue => issue.kind)).toEqual(['silence', 'black', 'loud'])
+    expect(en.issues.every(issue => /[\u4e00-\u9fff]/.test(issue.message) === false)).toBe(true)
+    expect(en.issues[1]?.message).toContain('Black screen')
+    expect(en.issues[2]?.message).toContain('clipping')
+    expect(parseQcStderr(stderr).issues[1]?.message).toContain('黑屏')
+  })
+
   it('黑场/静音按阈值过滤，短闪黑与短停顿不报', () => {
     const { issues, dropped } = parseQcStderr(STDERR)
     expect(dropped).toBe(0)

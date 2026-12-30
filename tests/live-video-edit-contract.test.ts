@@ -1,5 +1,5 @@
 /**
- * 线上契约测试：wan3.0-video「参考视频（视频编辑）」是否被 threevideo 接受。
+ * 线上契约测试：wan3-video「参考视频（视频编辑）」是否被 threevideo 接受。
  *
  * 目的：单元测试只能证明「客户端拼出了预期的请求体」；本文件真的打
  * www.threevideo.com/v1/media/generations，证明**服务端确实按该契约服务**——
@@ -15,7 +15,7 @@
  *
  * 可选环境变量：
  *   DSH_IMAGE_VIDEO_LIVE_BASE   接口地址，默认 https://www.threevideo.com/v1
- *   DSH_IMAGE_VIDEO_LIVE_MODEL  模型，默认 wan3.0-video
+ *   DSH_IMAGE_VIDEO_LIVE_MODEL  模型，默认 wan3-video
  *   DSH_IMAGE_VIDEO_LIVE_PROMPT 编辑提示词（缺省用「替换人物」的示例指令）
  *   DSH_IMAGE_VIDEO_LIVE_OUT    产物保存目录（缺省写到系统临时目录）
  */
@@ -31,7 +31,7 @@ import type { HttpOpts } from '../src/providers/types.ts'
 const LIVE = process.env.DSH_IMAGE_VIDEO_LIVE === '1'
 const API_KEY = process.env.THREEVIDEO_MEDIA_API_KEY ?? ''
 const BASE = (process.env.DSH_IMAGE_VIDEO_LIVE_BASE ?? 'https://www.threevideo.com/v1').replace(/\/$/, '')
-const MODEL = process.env.DSH_IMAGE_VIDEO_LIVE_MODEL ?? 'wan3.0-video'
+const MODEL = process.env.DSH_IMAGE_VIDEO_LIVE_MODEL ?? 'wan3-video'
 const REF_VIDEO = process.env.DSH_IMAGE_VIDEO_LIVE_REF_VIDEO ?? ''
 const REF_IMAGES = (process.env.DSH_IMAGE_VIDEO_LIVE_REF_IMAGES ?? '')
   .split(',')
@@ -52,7 +52,7 @@ const opts: HttpOpts = {
   retryTimes: 0,
 }
 
-describe.skipIf(!LIVE || API_KEY === '' || REF_VIDEO === '')('wan3.0-video 参考视频线上契约', () => {
+describe.skipIf(!LIVE || API_KEY === '' || REF_VIDEO === '')('wan3-video 参考视频线上契约', () => {
   it('提交参考视频 + 参考图，服务端接受并返回可用视频', async () => {
     const media = await resolveVideoMedia([
       { video: REF_VIDEO, type: 'reference_video' },

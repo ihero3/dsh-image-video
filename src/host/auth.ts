@@ -320,6 +320,51 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * 展开 fetch 失败的真实原因：Node / Electron 只把顶层错误报成 `fetch failed`，
+ * 真正的 `ECONNREFUSED 127.0.0.1:10808`（常见于代理端口没人监听）、`ENOTFOUND`
+ * （DNS 解析失败）全在 `error.cause` 里。不展开的话用户只看到「无法连接服务端」，
+ * 完全无法判断该改代理、改 DNS 还是改接口地址。
+ *
+ * 兼容 `AggregateError`（双栈地址各失败一次）与嵌套 cause；同类原因去重，最多三条。
+ */
+function networkCauseDetail(error: unknown): string {
+  const seen = new Set<unknown>()
+  const details: string[] = []
+  // 顶层只看机器可读信息（code / address）：顶层 message 就是调用方已经拿到的那句话，
+  // 重复拼一遍只会变成「boom（boom）」。原因链上的 message 才允许兜底。
+  const walk = (value: unknown, allowMessage: boolean): void => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    // 双栈地址各失败一次时 fetch 抛的是 AggregateError：逐个展开，自身也照常读 code。
+    if (value instanceof AggregateError) {
+      for (const inner of value.errors) walk(inner, true)
+    }
+    const record = value as Record<string, unknown>
+    const code = typeof record.code === 'string' ? record.code.trim() : ''
+    const address = typeof record.address === 'string' ? record.address.trim() : ''
+    const hostname = typeof record.hostname === 'string' ? record.hostname.trim() : ''
+    const port = typeof record.port === 'number' ? `:${record.port}` : ''
+    const target = address !== '' ? `${address}${port}` : hostname
+    const fallback = allowMessage && typeof record.message === 'string' ? record.message.trim() : ''
+    const detail = [code, target].filter(part => part !== '').join(' ').trim() || fallback
+    if (detail !== '' && !details.includes(detail)) details.push(detail)
+    walk(record.cause, true)
+  }
+  walk(error, false)
+  return details.slice(0, 3).join('；')
+}
+
+/**
+ * 网络类失败的统一文案：`无法连接服务端：<顶层信息>（<真实原因>）`。
+ * 原因缺失时退回顶层信息，保证不出现空括号。
+ */
+function networkFailureMessage(error: unknown): string {
+  const detail = networkCauseDetail(error)
+  const base = `无法连接服务端：${messageOf(error)}`
+  return detail === '' ? base : `${base}（${detail}）`
+}
+
 /** 只保留 Key 末四位——脱敏的唯一出口。 */
 export function keyLast4(value: string): string | undefined {
   const trimmed = value.trim()
@@ -755,7 +800,7 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
         ...requestSignal() === undefined ? {} : { signal: requestSignal() },
       })
     } catch (error) {
-      throw upstreamFailure(`无法连接服务端：${messageOf(error)}`)
+      throw upstreamFailure(networkFailureMessage(error))
     }
     let text = ''
     try {
@@ -902,7 +947,7 @@ export function createAuthDispatcher(ctx: Context, options: AuthDispatcherOption
       }
       return { valid: false, testable: true, reason: `服务端返回 HTTP ${response.status}` }
     } catch (error) {
-      return { valid: false, testable: true, reason: `无法连接服务端：${messageOf(error)}` }
+      return { valid: false, testable: true, reason: networkFailureMessage(error) }
     }
   }
 

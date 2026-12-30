@@ -304,8 +304,13 @@ export function transformGeometry(
   ].join(',')
 }
 
-/** 字幕烧录用的字体（macOS 常见中文字体，找不到就退回 ffmpeg 内置）。 */
+/** 字幕烧录用的字体（Windows / macOS 常见中文字体，找不到就退回 ffmpeg 内置）。 */
 export const SUBTITLE_FONT_CANDIDATES: readonly string[] = [
+  // Windows 上给 drawtext 显式 fontfile，避免依赖 fontconfig 默认配置（gyan.dev 等构建会打 Fontconfig error）。
+  'C:/Windows/Fonts/msyh.ttc',
+  'C:/Windows/Fonts/simhei.ttf',
+  'C:/Windows/Fonts/simsun.ttc',
+  'C:/Windows/Fonts/arial.ttf',
   '/System/Library/Fonts/PingFang.ttc',
   '/System/Library/Fonts/STHeiti Light.ttc',
   '/Library/Fonts/Arial Unicode.ttf',
@@ -433,8 +438,10 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
     // 没有不透明度关键帧时保持老链路（输出标签不变），旧工程导出结果零改动。
     const opacity = segment.kind === 'clip' ? keyframeExpression(keyframes, 'opacity', 'T') : undefined
     const contentLabel = opacity === undefined ? `v${index}` : `v${index}i`
+    // 显式钉住每段输出的 timebase = 1/fps：tpad/trim/blend 之后不变量仍是 1/fps，
+    // 这样与下面拼接链的 xfade 输入一致（2026-12-29：concat 会把 timebase 重置成 1/1000000）。
     chains.push(
-      `[${index}:v]${prefix}${geometry},setsar=1,fps=${fps},format=yuv420p${hold}[${contentLabel}]`,
+      `[${index}:v]${prefix}${geometry},setsar=1,fps=${fps},format=yuv420p${hold},settb=expr=1/${fps}[${contentLabel}]`,
     )
     if (opacity !== undefined) {
       chains.push(
@@ -448,11 +455,14 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
   const hasTransition = overlaps.some(ms => ms > 0)
   if (!hasTransition) {
     const concat = `${labels.join('')}concat=n=${segments.length}:v=1:a=0`
-    chains.push(`${concat}[vcat]`)
+    chains.push(`${concat},settb=expr=1/${fps}[vcat]`)
   } else {
     let accumulator = labels[0]!
     // 累加器当前可用的流长度（含本段为此后转场多给的尾巴）
     let accumulatorMs = segmentMs(segments[0]!) + padMs(0)
+    // concat/xfade 混合链里，concat 会把输出 timebase 重置为 AV_TIME_BASE(1/1000000)，
+    // 而 xfade 要求两路输入 timebase 一致；每次拼接输出都归一回 1/fps 并重排帧 PTS。
+    const normalize = `settb=expr=1/${fps},setpts=N/(${fps}*TB)`
     for (let index = 1; index < segments.length; index += 1) {
       const segment = segments[index]!
       const overlapMs = overlaps[index] ?? 0
@@ -462,11 +472,11 @@ export function buildRenderArgs(snapshot: TimelineSnapshot, options: {
         // 混叠从 A 的**内容末尾**开始（A 的尾巴正好被这段混叠吃掉，B 从自己的起点接上）
         const offsetMs = Math.max(0, accumulatorMs - overlapMs)
         chains.push(
-          `${accumulator}[v${index}]xfade=transition=${transition}:duration=${(overlapMs / 1000).toFixed(3)}:offset=${(offsetMs / 1000).toFixed(3)}[${output}]`,
+          `${accumulator}[v${index}]xfade=transition=${transition}:duration=${(overlapMs / 1000).toFixed(3)}:offset=${(offsetMs / 1000).toFixed(3)},${normalize}[${output}]`,
         )
         accumulatorMs = offsetMs + segmentMs(segment) + padMs(index)
       } else {
-        chains.push(`${accumulator}[v${index}]concat=n=2:v=1:a=0[${output}]`)
+        chains.push(`${accumulator}[v${index}]concat=n=2:v=1:a=0,${normalize}[${output}]`)
         accumulatorMs += segmentMs(segment) + padMs(index)
       }
       accumulator = `[${output}]`
@@ -792,24 +802,29 @@ export const defaultRenderRunner: RenderRunner = async ({ ffmpegPath, args, sign
       if (settled) return
       if (code === 0) { finish(); return }
       const text = stderr.trim()
-      if (/No space left on device|ENOSPC/i.test(text)) {
+      // Windows 上带 --enable-fontconfig 的静态 ffmpeg（如 gyan.dev 构建）在字体初始化时会打印
+      // `Fontconfig error: Cannot load default config file: ...` 警告，但它本身不导致渲染失败；
+      // 若不先剔掉，里面的 "not found" 会命中下方的编码器判据，把真正的报错截断掩盖掉。
+      const diagnostics = text.split(/\r?\n/).filter(line => !/^\s*Fontconfig error:/i.test(line)).join('\n').trim()
+      if (/No space left on device|ENOSPC/i.test(diagnostics)) {
         finish(new RenderError('MEDIA_DISK_FULL', '磁盘空间不足：清出空间再导出。'))
         return
       }
-      if (/Unknown encoder|not found|Unrecognized option/i.test(text)) {
-        finish(new RenderError('MEDIA_ENCODER_UNSUPPORTED', `这份 ffmpeg 缺需要的编码器：${text.slice(0, 200)}`))
+      if (/Unknown encoder|Encoder\s+[^\n]*not found|Unrecognized option|No such filter/i.test(diagnostics)) {
+        finish(new RenderError('MEDIA_ENCODER_UNSUPPORTED', `这份 ffmpeg 缺需要的编码器：${(diagnostics || text).slice(0, 200)}`))
         return
       }
-      if (/No such file or directory/i.test(text)) {
-        finish(new RenderError('MEDIA_ASSET_MISSING', `素材读不到（可能已被移动或删除）：${text.slice(0, 200)}`))
+      if (/No such file or directory/i.test(diagnostics)) {
+        finish(new RenderError('MEDIA_ASSET_MISSING', `素材读不到（可能已被移动或删除）：${diagnostics.slice(0, 200)}`))
         return
       }
       // Windows shell spawn：找不到可执行文件时 cmd.exe 在 stderr 打印而不是触发 Node 的 error 事件
-      if (/not recognized as an internal or external command|The system cannot find the (path|file) specified/i.test(text)) {
-        finish(new RenderError('MEDIA_FFMPEG_UNAVAILABLE', `ffmpeg 无法启动：${text.split('\n')[0]}`))
+      if (/not recognized as an internal or external command|The system cannot find the (path|file) specified/i.test(diagnostics)) {
+        finish(new RenderError('MEDIA_FFMPEG_UNAVAILABLE', `ffmpeg 无法启动：${diagnostics.split('\n')[0]}`))
         return
       }
-      finish(new RenderError('MEDIA_RENDER_FAILED', `ffmpeg 渲染失败（退出码 ${code}）：${text.slice(0, 300)}`))
+      const detail = diagnostics === '' ? text.slice(-300) : diagnostics.slice(0, 300)
+      finish(new RenderError('MEDIA_RENDER_FAILED', `ffmpeg 渲染失败（退出码 ${code}）：${detail}`))
     })
   })
 }

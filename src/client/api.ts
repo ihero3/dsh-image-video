@@ -39,6 +39,7 @@ import type {
   ReviewManifest, ReviewNote, ReviewNoteImport, ReviewShare,
 } from '../workbench/review-package.ts'
 import type { OutputFile } from '../workbench/outputs.ts'
+import type { PublishCopy, PublishExitKind, PublishRecord } from '../workbench/publish-desk.ts'
 import type {
   BackgroundJobRecord, BackgroundJobStatus, BackgroundJobSummary,
 } from '../workbench/background-jobs.ts'
@@ -92,6 +93,13 @@ export interface TimelineExportOptions {
   aspect?: string
   /** 发布规格（`P2-4`）：带上就产出规范文件名 + 平台封面 + 交付清单。 */
   publish?: PublishExportOptions
+  /** 精确导出规格（`P2-5.2` 多平台批次）：与档位互斥，优先于 resolution/fps/aspect。 */
+  format?: {
+    readonly width: number
+    readonly height: number
+    readonly frameRate: number
+    readonly bitrateKbps?: number
+  }
 }
 
 /** 导出前质检的一条问题（`F-64`，`timelines/preflight` 的 `qc`）。 */
@@ -693,6 +701,74 @@ export interface RevealResultView {
   readonly reason?: string
 }
 
+/** `publish/package` 的结果：只写小文本文件，大产物用绝对路径引用。 */
+export interface PublishPackageView {
+  readonly packageDir: string
+  readonly files: readonly { readonly kind: string, readonly path: string }[]
+  readonly missing: readonly string[]
+}
+
+/** `publish/open-studio` 的结果：只打开平台预设白名单 URL。 */
+export interface OpenStudioView {
+  readonly ok: boolean
+  readonly url: string
+  readonly reason?: string
+}
+
+/** `publish/browser-assist-status` 的结果：只读探测宿主 browserUse 服务（不代表当前 Session 已 attach）。 */
+export interface BrowserAssistStatusView {
+  readonly servicePresent: boolean
+  readonly providerName?: string
+  readonly recommendation: 'ready' | 'no-provider' | 'no-service'
+}
+
+/** `publish/cdp-status` 的结果：专用浏览器 CDP 直连状态与已打开页面。 */
+export interface PublishCdpStatusView {
+  readonly reachable: boolean
+  readonly endpoint: string
+  readonly targets: readonly { readonly id: string, readonly title: string, readonly url: string }[]
+  readonly reason?: string
+}
+
+/** `publish/one-click-status` 的结果：实时阶段进度与可取消状态。 */
+export interface OneClickProgressView {
+  readonly jobId: string
+  readonly platform: string
+  readonly phase: string
+  readonly status: 'running' | 'ok' | 'skipped' | 'blocked'
+  readonly percent: number
+  readonly steps: readonly { readonly key: string, readonly status: 'ok' | 'skipped' | 'blocked', readonly detail?: string }[]
+  readonly detail?: string
+  readonly aborted: boolean
+  readonly finished: boolean
+}
+
+/** `publish/one-click` 的结果：直连 CDP 执行后的结构化状态。 */
+export interface OneClickPublishView {
+  readonly status: 'published' | 'awaiting-user' | 'failed'
+  readonly jobId?: string
+  readonly platform: string
+  readonly pageUrl?: string
+  readonly postUrl?: string
+  readonly fields?: Readonly<Record<string, string>>
+  readonly steps: readonly { readonly key: string, readonly status: 'ok' | 'skipped' | 'blocked', readonly detail?: string }[]
+  readonly stopReason?: string
+  readonly fallbackText?: string
+}
+
+/** `timelines/cover-candidates` 的结果：候选封面帧。 */
+export interface CoverCandidateView {
+  readonly atMs: number
+  readonly url: string
+  readonly path: string
+}
+
+export interface CoverCandidatesView {
+  readonly frames: readonly CoverCandidateView[]
+  readonly approximate?: boolean
+  readonly reason?: string
+}
+
 export interface ModelRegistryProbeView {
   readonly attemptedAt: string
   readonly ok: boolean
@@ -928,6 +1004,8 @@ export interface OutlineEpisodesResult {
 export interface RhythmCheckInput {
   readonly projectId: string
   readonly episodeId?: string
+  /** 提示文案语言（由界面按当前 locale 透传）。 */
+  readonly locale?: 'zh' | 'en'
 }
 
 /** 模型推荐的三级数量（已夹取到合法区间）。 */
@@ -1737,7 +1815,7 @@ export interface WorkbenchApi {
    * 导出前体检（`A84` + `F-64`）：结构问题、体积/耗时预估、素材浪费；
    * 传 `qc: true` 再扫一遍素材内容（黑屏 / 长静音 / 削波）。质检只是建议，不阻断导出。
    */
-  preflightTimeline: (timelineId: string, options?: { qc?: boolean }) => Promise<TimelinePreflightView>
+  preflightTimeline: (timelineId: string, options?: { qc?: boolean, locale?: 'zh' | 'en' }) => Promise<TimelinePreflightView>
   /**
    * 检测一段音频的节拍（`P1` BGM 卡点）：宿主用 ffmpeg 解码后回 BPM 与第一拍相位，
    * 不落库——拍点由界面写回轨道（`beatGrid`）。
@@ -1826,6 +1904,57 @@ export interface WorkbenchApi {
   assetProjectStats: () => Promise<AssetProjectStats>
   /** Newest media files under the output directory. */
   listOutputs: (limit?: number) => Promise<OutputFile[]>
+  /** `P2-5` 发布记录独立账本（按项目/时间轴过滤，新的在前）。 */
+  listPublishRecords: (input?: { projectId?: string, timelineId?: string }) => Promise<PublishRecord[]>
+  savePublishRecord: (record: PublishRecord) => Promise<PublishRecord>
+  removePublishRecord: (recordId: string) => Promise<boolean>
+  /** 整理发布就绪包（只写文案/说明/manifest，不复制 mp4）。 */
+  buildPublishPackage: (input: {
+    recordId: string
+    timelineId?: string
+    platform?: string
+    copy?: PublishCopy
+    files?: readonly { readonly kind: string, readonly path: string }[]
+    exits?: readonly PublishExitKind[]
+    destDir?: string
+    /** `P2-5.4` 宿主 Agent 交接元数据（写进 `package-manifest.json.publishDesk`）。 */
+    publishDesk?: {
+      readonly coverAtMs?: number
+      readonly slices?: readonly string[]
+      readonly plannedAt?: string
+      readonly readiness?: { readonly required: readonly string[], readonly recommended: readonly string[] }
+      readonly assist?: {
+        readonly mode?: 'prefill-only' | 'auto-publish'
+        readonly authorizedAt?: string
+        readonly status?: string
+      }
+    }
+  }) => Promise<PublishPackageView>
+  /** 唤起系统默认浏览器打开平台创作页（白名单 URL）。 */
+  openPublishStudio: (platform: string) => Promise<OpenStudioView>
+  /** 只读探测宿主 browser-use 服务与 provider（不代表当前会话已 attach）。 */
+  browserAssistStatus: () => Promise<BrowserAssistStatusView>
+  /** 只读探测专用浏览器 CDP 端点与页面列表（方案 C 一键发布）。 */
+  publishCdpStatus: (endpoint?: string) => Promise<PublishCdpStatusView>
+  /** 一键发布：插件直连 CDP 完成上传/回填/代点并返回结构化结果。 */
+  oneClickPublish: (input: {
+    readonly jobId?: string
+    readonly recordId?: string
+    readonly platform: string
+    readonly videoPath: string
+    readonly copy: PublishCopy
+    readonly allowPublish: boolean
+    readonly authorizedAt?: string
+    readonly coverAtMs?: number
+    readonly plannedAt?: string
+    readonly endpoint?: string
+  }) => Promise<OneClickPublishView>
+  /** 查询一键发布实时阶段进度（面板进度条轮询）。 */
+  oneClickStatus: (jobId?: string) => Promise<OneClickProgressView | undefined>
+  /** 请求在下一个安全点停止一键发布（绝不点终态发布按钮）。 */
+  oneClickCancel: (jobId?: string) => Promise<{ stopped: boolean }>
+  /** 抽取候选封面帧（缺省 0.5s / 25% / 50% / 75%）。 */
+  coverCandidates: (timelineId: string, atMs?: readonly number[]) => Promise<CoverCandidatesView>
   /** 诊断快照：版本、数据规模、渲染队列、输出占用、近错。 */
   getDiagnostics: () => Promise<WorkbenchDiagnostics>
   /** 数据完整性巡检（`A104`）：只读报告悬空引用与孤儿记录，不修复。 */
@@ -2219,6 +2348,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         timelineId,
         ...(projectId !== undefined ? { projectId } : {}),
         ...(options !== undefined ? { resolution: options.resolution, fps: options.fps, aspect: options.aspect } : {}),
+        ...(options?.format === undefined ? {} : { format: options.format }),
         ...(options?.publish === undefined ? {} : { publish: options.publish }),
       })).render,
     reviewExport: async timelineId => callBackground<{ render: RenderJob; review: ReviewManifest }>('review/export', { timelineId }),
@@ -2249,7 +2379,7 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     removeExportPreset: async id => (await call<{ removed: boolean }>('presets/remove', { id })).removed,
     preflightTimeline: async (timelineId, options) => callBackground<TimelinePreflightView>(
       'timelines/preflight',
-      { timelineId, ...options?.qc === true ? { qc: true } : {} },
+      { timelineId, ...options },
     ),
     detectBeats: async input => callBackground<{
       bpm: number; offsetMs: number; confidence: number
@@ -2328,6 +2458,23 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await callBackground<{ duplicates: AssetDuplicatesReport }>('assets/duplicates', maxHashFiles === undefined ? {} : { maxHashFiles })).duplicates,
     assetProjectStats: async () => (await callBackground<{ stats: AssetProjectStats }>('assets/project-stats')).stats,
     listOutputs: async limit => (await call<{ outputs: OutputFile[] }>('outputs/list', { limit })).outputs,
+    listPublishRecords: async input => (await call<{ records: PublishRecord[] }>('publish/records', input ?? {})).records,
+    savePublishRecord: async record => (await call<{ record: PublishRecord }>('publish/record-save', { record })).record,
+    removePublishRecord: async recordId => (await call<{ removed: boolean }>('publish/record-remove', { recordId })).removed,
+    buildPublishPackage: async input => await call<PublishPackageView>('publish/package', input),
+    openPublishStudio: async platform => await call<OpenStudioView>('publish/open-studio', { platform }),
+    browserAssistStatus: async () => await call<BrowserAssistStatusView>('publish/browser-assist-status', {}),
+    publishCdpStatus: async endpoint => await call<PublishCdpStatusView>('publish/cdp-status',
+      endpoint === undefined ? {} : { endpoint }),
+    oneClickPublish: async input => await call<OneClickPublishView>('publish/one-click', input),
+    oneClickStatus: async jobId => (await call<{ progress?: OneClickProgressView }>('publish/one-click-status',
+      jobId === undefined ? {} : { jobId })).progress,
+    oneClickCancel: async jobId => await call<{ stopped: boolean }>('publish/one-click-cancel',
+      jobId === undefined ? {} : { jobId }),
+    coverCandidates: async (timelineId, atMs) => await call<CoverCandidatesView>('timelines/cover-candidates', {
+      timelineId,
+      ...atMs === undefined ? {} : { atMs },
+    }),
     getDiagnostics: () => call<WorkbenchDiagnostics>('diagnostics'),
     checkIntegrity: async () => (await callBackground<{ integrity: IntegrityReport }>('maintenance/integrity', {})).integrity,
   }

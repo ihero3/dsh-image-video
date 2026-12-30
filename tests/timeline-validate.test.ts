@@ -66,4 +66,15 @@ describe('validateTimeline (A34)', () => {
     expect(issues[0]).toMatchObject({ code: 'missing-asset', clipId: 'placeholder' })
     expect(issues[0]?.message).toContain('补齐素材后再导出')
   })
+
+  it('locale=en renders English validation messages with the same codes', () => {
+    const doc = timeline([video([
+      { id: 'placeholder', startMs: 0, durationMs: 1000, missingAsset: true },
+    ])])
+    const zh = validateTimeline(doc)
+    const en = validateTimeline(doc, { locale: 'en' })
+    expect(en.map(issue => issue.code)).toEqual(zh.map(issue => issue.code))
+    expect(en[0]?.message).toContain('add the asset before exporting')
+    expect(/[\u4e00-\u9fff]/.test(en[0]?.message ?? '')).toBe(false)
+  })
 })

@@ -142,4 +142,17 @@ describe('checkRhythm 付费卡点', () => {
     expect(checkRhythm([]).limits).toBe(RHYTHM_LIMITS)
     expect(checkRhythm([]).checkedEpisodes).toBe(0)
   })
+
+  it('locale=en 输出全英文提示，默认仍为中文', () => {
+    const episode = makeEpisode(0, [[{ sec: 5 }]])
+    const zh = checkRhythm([episode], { singleEpisode: true })
+    const en = checkRhythm([episode], { singleEpisode: true, locale: 'en' })
+    expect(zh.findings.length).toBeGreaterThan(0)
+    expect(en.findings.length).toBe(zh.findings.length)
+    expect(en.findings.every(finding => /[\u4e00-\u9fff]/.test(finding.message) === false)).toBe(true)
+    expect(en.findings.some(finding => finding.message.startsWith('Episode 1'))).toBe(true)
+    expect(en.skipped.every(note => /[\u4e00-\u9fff]/.test(note) === false)).toBe(true)
+    expect(checkRhythm([healthyEpisode(1), healthyEpisode(2)], { locale: 'en' }).findings)
+      .toContainEqual(expect.objectContaining({ ruleId: 'rhythm-paywall-missing', message: 'No paywall episode marked for this series' }))
+  })
 })

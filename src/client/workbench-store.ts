@@ -31,7 +31,7 @@ export interface GenerateJobState {
 }
 
 /** 工作台的四种模式。 */
-export type WorkbenchModeName = 'quick' | 'script' | 'workflow' | 'timeline'
+export type WorkbenchModeName = 'quick' | 'script' | 'workflow' | 'timeline' | 'publish'
 
 /** 主区标签页：内容生产 / 提取提示词。 */
 export type WorkbenchQuickTab = 'produce' | 'prompt'

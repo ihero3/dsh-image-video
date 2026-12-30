@@ -119,6 +119,13 @@ import { probeMediaSpec } from '../media/render.ts'
 import { planRetention } from '../media/retention.ts'
 import { EXPORT_PRESETS } from '../workbench/presets.ts'
 import { DEFAULT_CLIP_DURATION_MS, positiveDurationMs } from '../workbench/clip-duration.ts'
+import { buildPublishPackage, extractCoverCandidates, isInsideOutputs, openStudioUrl, type PublishPackageDeskMeta } from './publish-desk.ts'
+import {
+  DEFAULT_PUBLISH_CDP_ENDPOINT, listPublishCdpTargets, runOneClickPublish,
+  type PublishCdpPhase, type PublishCdpProgressEvent, type OneClickStep,
+} from './publish-cdp.ts'
+import type { PublishAssistMode, PublishCopy } from '../workbench/publish-desk.ts'
+import { readPublishRecords, removePublishRecord, savePublishRecord } from '../workbench/publish-ledger.ts'
 import { checkInlineTimelineBounds, findClipOverruns, validateTimeline } from '../workbench/validate.ts'
 import type { TimelineRecord } from '../workbench/timeline.ts'
 import type { RenderJob } from '../media/render-registry.ts'
@@ -284,6 +291,14 @@ export interface WorkbenchRpcDeps {
   revealFile?: (file: string) => Promise<RevealResult>
   /** 在系统文件管理器里打开技能目录（缺省时界面只显示路径）。 */
   revealPath?: (directory: string) => Promise<RevealResult>
+  /** 唤起系统默认浏览器打开平台创作页（可注入替身，生产缺省用白名单实现）。 */
+  readonly openStudio?: typeof openStudioUrl
+  /**
+   * `P2-5.4`：只读探测宿主 `browserUse` 服务是否有已注册 provider。
+   * 注册时惰性包一层 `ctx.get('browserUse')`（失败返回 undefined），**绝不写进插件顶层必需 inject**，
+   * 否则宿主未装 browser-use 时整个工作台都加载不了。
+   */
+  readonly browserUse?: () => { readonly providerName?: string } | undefined
   /** 双技能库（缺省时按工作台数据目录惰性创建）。 */
   skills?: SkillLibrary
   /** 现场探测服务商模型目录（`GET /models`）；缺省时能力卡只能标「无法校验」。 */
@@ -505,6 +520,11 @@ async function composePipeline(
 
 function exportHistoryFor(deps: WorkbenchRpcDeps): ExportHistory {
   return new ExportHistory({ directory: dirname(deps.outputsDir) })
+}
+
+/** 发布记录账本目录：优先 workbench 数据目录，老布局退回 outputs 父目录。 */
+function publishLedgerDir(deps: WorkbenchRpcDeps): string {
+  return deps.store?.directory ?? dirname(deps.outputsDir)
 }
 
 /**
@@ -1158,6 +1178,35 @@ const WORKER_CONCURRENCY = 2
  * 导致同一集被并发跑两次。worker 结束（跑完 / 取消 / 异常）时移除。
  */
 const runningGenerationWorkers = new Map<string, AbortController>()
+
+/** 方案 C 一键发布实时进度：面板按 jobId 轮询阶段百分比，并可请求在安全点中止。 */
+interface OneClickJobState {
+  readonly jobId: string
+  readonly platform: string
+  phase: PublishCdpPhase | string
+  status: 'running' | 'ok' | 'skipped' | 'blocked'
+  percent: number
+  steps: OneClickStep[]
+  detail?: string
+  aborted: boolean
+  finished: boolean
+  updatedAt: number
+}
+const oneClickJobs = new Map<string, OneClickJobState>()
+
+function oneClickJobView(job: OneClickJobState): Record<string, unknown> {
+  return {
+    jobId: job.jobId,
+    platform: job.platform,
+    phase: job.phase,
+    status: job.status,
+    percent: job.percent,
+    steps: job.steps,
+    ...job.detail === undefined ? {} : { detail: job.detail },
+    aborted: job.aborted,
+    finished: job.finished,
+  }
+}
 
 /**
  * 组装生成请求：三级数量缺省用产品默认值。
@@ -2038,11 +2087,12 @@ async function outlineEpisodes(
 async function rhythmCheck(deps: WorkbenchRpcDeps, payload: unknown): Promise<RhythmReport> {
   const projectId = text(payload, 'projectId')
   const episodeId = optionalText(payload, 'episodeId')
+  const locale = requestLocale(payload)
   const episodes = [...await deps.store.listEpisodes(projectId)].sort((left, right) => left.no - right.no)
-  if (episodeId === undefined) return checkRhythm(episodes)
+  if (episodeId === undefined) return checkRhythm(episodes, { locale })
   const target = episodes.filter(episode => episode.id === episodeId)
-  if (target.length === 0) throw new Error('未知的集')
-  return checkRhythm(target, { singleEpisode: true })
+  if (target.length === 0) throw new Error(locale === 'en' ? 'Unknown episode' : '未知的集')
+  return checkRhythm(target, { singleEpisode: true, locale })
 }
 
 /**
@@ -4596,6 +4646,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'timelines/validate': {
       const inline = field(payload, 'document')
       const timelineId = optionalText(payload, 'timelineId')
+      const locale = requestLocale(payload)
       let document: TimelineRecord | undefined
       if (inline !== undefined && typeof inline === 'object') {
         // 未保存文档不受存储层规模校验保护 → 这里补边界，超限直接给出可操作错误
@@ -4609,7 +4660,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         throw new Error('timelines/validate 需要 timelineId 或 document')
       }
       const known = new Set(await deps.store.referencedAssetPaths())
-      const issues = [...validateTimeline(document, { knownAssetPaths: known })]
+      const issues = [...validateTimeline(document, { knownAssetPaths: known, locale })]
       // `A45`：探测真实素材时长，找出"片段比素材还长"（导出后半段没画面，用户很难自查）
       try {
         const probe = await probeFfmpeg()
@@ -4626,7 +4677,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
               : await deps.probeCache.get(absolute)
             if (spec?.durationMs !== undefined) durations.set(relative, spec.durationMs)
           }
-          issues.push(...findClipOverruns(document, durations))
+          issues.push(...findClipOverruns(document, durations, 120, locale))
         }
       } catch {
         // 探测失败不影响校验结果（只是少了这一项检查）
@@ -5313,6 +5364,270 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
       return { reveal: await deps.revealFile(target) }
     }
+    // ---- `P2-5.1a` 发布工作台：独立账本 + 就绪包 + 创作页 + 封面候选 ---------------
+    case 'publish/records': {
+      const projectId = optionalText(payload, 'projectId')
+      const timelineId = optionalText(payload, 'timelineId')
+      const all = await readPublishRecords(publishLedgerDir(deps), projectId)
+      return { records: timelineId === undefined || timelineId === ''
+        ? all
+        : all.filter(entry => entry.timelineId === timelineId) }
+    }
+    case 'publish/record-save': {
+      const raw = field(payload, 'record')
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('publish/record-save 需要 record 对象')
+      }
+      const record = raw as Parameters<typeof savePublishRecord>[1]
+      if (typeof record.id !== 'string' || record.id === '' || typeof record.projectId !== 'string') {
+        throw new Error('publish/record-save 的 record 缺少 id / projectId')
+      }
+      return { record: await savePublishRecord(publishLedgerDir(deps), record) }
+    }
+    case 'publish/record-remove': {
+      const recordId = text(payload, 'recordId')
+      return { removed: await removePublishRecord(publishLedgerDir(deps), recordId) }
+    }
+    case 'publish/open-studio': {
+      return await (deps.openStudio ?? openStudioUrl)(text(payload, 'platform'))
+    }
+    case 'publish/browser-assist-status': {
+      // 实时只读：宿主 browser-use 服务只暴露 providerName；不代装、不改宿主配置。
+      const service = deps.browserUse?.()
+      if (service === undefined) return { servicePresent: false, recommendation: 'no-service' }
+      const providerName = typeof service.providerName === 'string' && service.providerName.trim() !== ''
+        ? service.providerName.trim() : undefined
+      return {
+        servicePresent: true,
+        ...providerName === undefined ? {} : { providerName },
+        recommendation: providerName === undefined ? 'no-provider' : 'ready',
+      }
+    }
+    case 'publish/cdp-status': {
+      // 一键发布（方案 C）：只读探测专用浏览器 CDP 与已打开的平台页面。
+      const endpoint = optionalText(payload, 'endpoint') ?? DEFAULT_PUBLISH_CDP_ENDPOINT
+      try {
+        const targets = await listPublishCdpTargets({ endpoint })
+        return {
+          reachable: true, endpoint,
+          targets: targets.filter(entry => entry.type === 'page')
+            .map(entry => ({ id: entry.id, title: entry.title ?? '', url: entry.url })),
+        }
+      } catch (error) {
+        return {
+          reachable: false, endpoint, targets: [],
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      }
+    }
+    case 'publish/one-click': {
+      const platform = text(payload, 'platform')
+      const videoPath = text(payload, 'videoPath')
+      const copyRaw = field(payload, 'copy')
+      const copy: PublishCopy = copyRaw !== null && typeof copyRaw === 'object' && !Array.isArray(copyRaw)
+        ? {
+          title: typeof (copyRaw as Record<string, unknown>).title === 'string' ? String((copyRaw as Record<string, unknown>).title) : '',
+          description: typeof (copyRaw as Record<string, unknown>).description === 'string' ? String((copyRaw as Record<string, unknown>).description) : '',
+          tags: Array.isArray((copyRaw as Record<string, unknown>).tags)
+            ? ((copyRaw as Record<string, unknown>).tags as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+            : [],
+        }
+        : { title: '', description: '', tags: [] }
+      const allowPublish = field(payload, 'allowPublish') === true
+      const authorizedAt = optionalText(payload, 'authorizedAt')
+      const endpoint = optionalText(payload, 'endpoint')
+      const rawCoverAtMs = field(payload, 'coverAtMs')
+      const jobId = optionalText(payload, 'jobId')
+        ?? `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const job: OneClickJobState = {
+        jobId, platform, phase: 'prepare', status: 'running', percent: 0,
+        steps: [], aborted: false, finished: false, updatedAt: Date.now(),
+      }
+      oneClickJobs.set(jobId, job)
+      const onProgress = (event: PublishCdpProgressEvent): void => {
+        job.phase = event.key
+        job.status = event.status
+        job.percent = event.percent
+        job.steps = [...job.steps]
+        job.detail = event.detail
+        job.updatedAt = Date.now()
+      }
+      let result
+      try {
+        result = await runOneClickPublish(
+          {
+            platform, videoPath, copy, allowPublish,
+            ...authorizedAt === undefined ? {} : { authorizedAt },
+            coverAtMs: typeof rawCoverAtMs === 'number' ? rawCoverAtMs : undefined,
+            plannedAt: optionalText(payload, 'plannedAt'),
+          },
+          {
+            ...endpoint === undefined || endpoint === '' ? {} : { endpoint },
+            onProgress,
+            shouldAbort: () => job.aborted,
+          },
+        )
+      } finally {
+        job.finished = true
+        job.updatedAt = Date.now()
+        // 仅保留最近 20 个任务快照，避免长时间运行积累内存
+        if (oneClickJobs.size > 20) {
+          const oldest = [...oneClickJobs.values()].sort((a, b) => a.updatedAt - b.updatedAt)[0]
+          if (oldest !== undefined && oldest.finished && oldest.jobId !== jobId) oneClickJobs.delete(oldest.jobId)
+        }
+      }
+      const recordId = optionalText(payload, 'recordId')
+      if (result.status === 'published' && recordId !== undefined && recordId !== '') {
+        const ledgerDir = publishLedgerDir(deps)
+        const existing = await readPublishRecords(ledgerDir)
+        const record = existing.find(entry => entry.id === recordId)
+        if (record !== undefined) {
+          const now = new Date().toISOString()
+          const postUrl = result.postUrl
+          const prevPost = record.platformPosts?.[platform]
+          await savePublishRecord(ledgerDir, {
+            ...record,
+            updatedAt: now,
+            artifacts: { ...record.artifacts, ...postUrl === undefined ? {} : { postUrl } },
+            platformPosts: {
+              ...record.platformPosts,
+              [platform]: { ...prevPost, ...postUrl === undefined ? {} : { postUrl }, postedAt: now },
+            },
+            browserAssist: {
+              mode: allowPublish ? 'auto-publish' : 'prefill-only',
+              ...authorizedAt === undefined ? {} : { authorizedAt },
+              status: 'published',
+              ...postUrl === undefined ? {} : { postUrl },
+            },
+          })
+        }
+      }
+      return { ...result, jobId }
+    }
+    case 'publish/one-click-status': {
+      const jobId = optionalText(payload, 'jobId')
+      const job = jobId === undefined
+        ? [...oneClickJobs.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        : oneClickJobs.get(jobId)
+      return { progress: job === undefined ? undefined : oneClickJobView(job) }
+    }
+    case 'publish/one-click-cancel': {
+      const jobId = optionalText(payload, 'jobId')
+      let stopped = 0
+      for (const job of oneClickJobs.values()) {
+        if (job.finished) continue
+        if (jobId !== undefined && job.jobId !== jobId) continue
+        job.aborted = true
+        job.updatedAt = Date.now()
+        stopped += 1
+      }
+      return { stopped: stopped > 0 }
+    }
+    case 'publish/package': {
+      const recordId = text(payload, 'recordId')
+      const copyRaw = field(payload, 'copy')
+      let copy: PublishCopy | undefined
+      if (copyRaw !== null && copyRaw !== undefined && typeof copyRaw === 'object') {
+        const value = copyRaw as Record<string, unknown>
+        copy = {
+          title: typeof value.title === 'string' ? value.title : '',
+          description: typeof value.description === 'string' ? value.description : '',
+          tags: Array.isArray(value.tags)
+            ? value.tags.filter((entry): entry is string => typeof entry === 'string')
+            : typeof value.tags === 'string' ? [value.tags] : [],
+        }
+      }
+      const filesRaw = field(payload, 'files')
+      let files: { readonly kind: string, readonly path: string }[] | undefined
+      if (Array.isArray(filesRaw)) {
+        files = filesRaw
+          .filter((entry): entry is { kind: string, path: string } =>
+            typeof entry === 'object' && entry !== null
+            && typeof (entry as { kind?: unknown }).kind === 'string'
+            && typeof (entry as { path?: unknown }).path === 'string')
+          .map(entry => ({ kind: entry.kind, path: entry.path }))
+      } else {
+        // 缺省从该时间轴最近一次成功导出 + 发布记录引用推导，界面不必手拼绝对路径
+        const timelineId = optionalText(payload, 'timelineId')
+        const derived: { kind: string, path: string }[] = []
+        if (timelineId !== undefined && timelineId !== '') {
+          const latest = (await exportHistoryFor(deps).list())
+            .find(entry => entry.timelineId === timelineId && entry.status === 'succeeded' && entry.outputPath !== undefined
+              && isInsideOutputs(entry.outputPath, deps.outputsDir))
+          if (latest?.outputPath !== undefined) derived.push({ kind: 'video', path: latest.outputPath })
+          const saved = (await readPublishRecords(publishLedgerDir(deps))).find(entry => entry.id === recordId)
+          for (const [kind, path] of [
+            ['cover', saved?.artifacts.coverPath],
+            ['manifest', saved?.artifacts.manifestPath],
+          ] as const) {
+            if (path !== undefined && isInsideOutputs(path, deps.outputsDir)) derived.push({ kind, path })
+          }
+        }
+        files = derived
+      }
+      const destDir = optionalText(payload, 'destDir')
+      const deskRaw = field(payload, 'publishDesk')
+      let publishDesk: PublishPackageDeskMeta | undefined
+      if (deskRaw !== null && deskRaw !== undefined && typeof deskRaw === 'object') {
+        const desk = deskRaw as Record<string, unknown>
+        const readinessRaw = desk.readiness
+        const readiness = readinessRaw !== null && readinessRaw !== undefined && typeof readinessRaw === 'object'
+          ? {
+            required: Array.isArray((readinessRaw as Record<string, unknown>).required)
+              ? ((readinessRaw as Record<string, unknown>).required as unknown[]).filter((v): v is string => typeof v === 'string')
+              : [],
+            recommended: Array.isArray((readinessRaw as Record<string, unknown>).recommended)
+              ? ((readinessRaw as Record<string, unknown>).recommended as unknown[]).filter((v): v is string => typeof v === 'string')
+              : [],
+          }
+          : undefined
+        const assistRaw = desk.assist
+        const assist = assistRaw !== null && assistRaw !== undefined && typeof assistRaw === 'object'
+          ? (() => {
+            const value = assistRaw as Record<string, unknown>
+            const mode: PublishAssistMode | undefined =
+              value.mode === 'prefill-only' || value.mode === 'auto-publish' ? value.mode : undefined
+            return {
+              ...mode === undefined ? {} : { mode },
+              ...typeof value.authorizedAt === 'string' ? { authorizedAt: value.authorizedAt } : {},
+              ...typeof value.status === 'string' ? { status: value.status } : {},
+            }
+          })()
+          : undefined
+        publishDesk = {
+          ...typeof desk.coverAtMs === 'number' && Number.isFinite(desk.coverAtMs) ? { coverAtMs: desk.coverAtMs } : {},
+          ...Array.isArray(desk.slices)
+            ? { slices: desk.slices.filter((v): v is string => typeof v === 'string') }
+            : {},
+          ...typeof desk.plannedAt === 'string' ? { plannedAt: desk.plannedAt } : {},
+          ...readiness === undefined ? {} : { readiness },
+          ...assist === undefined ? {} : { assist },
+        }
+      }
+      return await buildPublishPackage({
+        outputsDir: deps.outputsDir,
+        recordId,
+        ...optionalText(payload, 'platform') === undefined ? {} : { platform: optionalText(payload, 'platform') as string },
+        ...copy === undefined ? {} : { copy },
+        files,
+        ...destDir === undefined || destDir === '' ? {} : { destDir },
+        ...publishDesk === undefined ? {} : { publishDesk },
+      })
+    }
+    case 'timelines/cover-candidates': {
+      const timelineId = text(payload, 'timelineId')
+      const timeline = await deps.store.findTimeline(timelineId)
+      if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
+      const atMsRaw = field(payload, 'atMs')
+      const atMs = Array.isArray(atMsRaw)
+        ? atMsRaw.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry) && entry >= 0)
+        : undefined
+      return await extractCoverCandidates({
+        outputsDir: deps.outputsDir, timeline,
+        exportsFile: join(dirname(deps.outputsDir), 'exports.json'),
+        ...atMs === undefined ? {} : { atMs },
+      })
+    }
     // `A-5`：提示词库（独立 JSON 文件，不动项目 schema）
     case 'prompts/list': {
       const projectId = optionalText(payload, 'projectId')
@@ -5479,10 +5794,11 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // `A84`：导出前体检 —— 一次拿到"能不能导 / 会有多大 / 有没有素材浪费"
     case 'timelines/preflight': {
       const timelineId = text(payload, 'timelineId')
+      const locale = requestLocale(payload)
       const timeline = await deps.store.findTimeline(timelineId)
       if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
       const known = new Set(await deps.store.referencedAssetPaths())
-      const issues = [...validateTimeline(timeline, { knownAssetPaths: known })]
+      const issues = [...validateTimeline(timeline, { knownAssetPaths: known, locale })]
       // 与 timelines/validate 相同的"片段比素材长"检查（有上限、可失败）
       try {
         const probe = await probeFfmpeg()
@@ -5498,7 +5814,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
               : await deps.probeCache.get(absolute)
             if (spec?.durationMs !== undefined) durations.set(relative, spec.durationMs)
           }
-          issues.push(...findClipOverruns(timeline, durations))
+          issues.push(...findClipOverruns(timeline, durations, 120, locale))
         }
       } catch {
         // 探测失败只影响这一项检查，不影响体检结果
@@ -5526,32 +5842,39 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         const notes: string[] = []
         const ffmpeg = await probeFfmpeg()
         if (!ffmpeg.available || ffmpeg.path === undefined) {
-          notes.push(ffmpeg.message ?? 'ffmpeg 不可用，跳过画面/声音质检')
+          notes.push(locale === 'en' ? 'ffmpeg unavailable; skipped visual/audio QC'
+            : (ffmpeg.message ?? 'ffmpeg 不可用，跳过画面/声音质检'))
         } else {
           const paths = [...new Set(timeline.tracks.flatMap(track => track.clips)
             .map(clip => clip.assetPath)
             .filter((path): path is string => typeof path === 'string' && path !== ''))]
           for (const relative of paths.slice(0, QC_MAX_ASSETS)) {
-            const scanned = await inspectExportQc(ffmpeg.path, resolve(deps.outputsDir, relative))
+            const scanned = await inspectExportQc(ffmpeg.path, resolve(deps.outputsDir, relative), { locale })
             if (scanned === undefined) {
-              notes.push(`${relative}：ffmpeg 没读出来（文件缺失或解码失败），这条没质检`)
+              notes.push(locale === 'en'
+                ? `${relative}: could not read (missing file or decode error); skipped`
+                : `${relative}：ffmpeg 没读出来（文件缺失或解码失败），这条没质检`)
               continue
             }
             if (scanned.dropped > 0) {
-              notes.push(`${relative}：问题太多，只列了前 ${scanned.issues.length} 条（还有 ${scanned.dropped} 条）`)
+              notes.push(locale === 'en'
+                ? `${relative}: too many issues; showing first ${scanned.issues.length} (${scanned.dropped} more)`
+                : `${relative}：问题太多，只列了前 ${scanned.issues.length} 条（还有 ${scanned.dropped} 条）`)
             }
             for (const issue of scanned.issues) {
               const anchor = anchorQcIssue(timeline.tracks, relative, issue)
               qcIssues.push({
                 kind: issue.kind,
-                message: `${relative}：${issue.message}`,
+                message: locale === 'en' ? `${relative}: ${issue.message}` : `${relative}：${issue.message}`,
                 assetPath: relative,
                 ...anchor === undefined ? {} : { trackId: anchor.trackId, clipId: anchor.clipId, startMs: anchor.startMs },
               })
             }
           }
           if (paths.length > QC_MAX_ASSETS) {
-            notes.push(`素材太多：只质检了前 ${QC_MAX_ASSETS} 个（共 ${paths.length} 个）`)
+            notes.push(locale === 'en'
+              ? `Too many assets: checked first ${QC_MAX_ASSETS} of ${paths.length}`
+              : `素材太多：只质检了前 ${QC_MAX_ASSETS} 个（共 ${paths.length} 个）`)
           }
         }
         qc = qcIssues
@@ -5560,10 +5883,16 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const summaryLine = summarizePreflight({
         blockingIssues: blocking.length,
         humanBytes: formatBytes(estimate.estimatedBytes),
-        humanPredicted: formatDuration(predictRenderMs({ durationMs: estimate.durationMs, width: estimate.width, height: estimate.height, frameRate: estimate.frameRate }, deps.renders.exportSamples())),
-        durationAndAspect: `${Math.round(estimate.durationMs / 1000)} 秒 / ${estimate.aspect}`,
+        humanPredicted: formatDuration(
+          predictRenderMs({ durationMs: estimate.durationMs, width: estimate.width, height: estimate.height, frameRate: estimate.frameRate }, deps.renders.exportSamples()),
+          locale,
+        ),
+        durationAndAspect: locale === 'en'
+          ? `${Math.round(estimate.durationMs / 1000)}s / ${estimate.aspect}`
+          : `${Math.round(estimate.durationMs / 1000)} 秒 / ${estimate.aspect}`,
         unusedAssets: usage.summary.unused,
         ...usage.summary.unused > 0 ? { unusedBytes: formatBytes(usage.summary.unusedBytes) } : {},
+        locale,
       })
       return {
         ok: issues.length === 0,
@@ -5973,6 +6302,11 @@ function optionalText(payload: unknown, key: string): string | undefined {
   return value
 }
 
+/** 界面提示语言：客户端按当前 locale 透传，未传时保持中文以兼容老调用方。 */
+function requestLocale(payload: unknown): 'zh' | 'en' {
+  return optionalText(payload, 'locale') === 'en' ? 'en' : 'zh'
+}
+
 /** Read one optional number field. */
 function optionalNumber(payload: unknown, key: string): number | undefined {
   const value = field(payload, key)
@@ -5993,7 +6327,20 @@ function exportSelectionFrom(payload: unknown): ExportSelection {
   const resolution = optionalText(payload, 'resolution')
   const fps = optionalNumber(payload, 'fps')
   const aspect = optionalText(payload, 'aspect')
+  const formatPayload = field(payload, 'format')
+  let format: ExportSelection['format']
+  if (formatPayload !== undefined) {
+    const width = optionalNumber(formatPayload, 'width')
+    const height = optionalNumber(formatPayload, 'height')
+    const formatFps = optionalNumber(formatPayload, 'frameRate')
+    const bitrateKbps = optionalNumber(formatPayload, 'bitrateKbps')
+    format = {
+      width: width ?? 0, height: height ?? 0, frameRate: formatFps ?? 0,
+      ...bitrateKbps === undefined ? {} : { bitrateKbps },
+    }
+  }
   return {
+    ...format === undefined ? {} : { format },
     ...resolution === undefined ? {} : { resolution },
     ...fps === undefined ? {} : { fps },
     ...aspect === undefined ? {} : { aspect },
@@ -6247,6 +6594,14 @@ export function registerWorkbenchRpc(ctx: Context, deps: WorkbenchRpcDeps): void
       const workbench = createWorkbenchHandler({
         ...deps,
         llm: deps.llm ?? ctx.get('llm'),
+        browserUse: deps.browserUse ?? (() => {
+          try {
+            return ctx.get('browserUse') as { readonly providerName?: string } | undefined
+          } catch {
+            // 宿主未装 browser-use 或未注入该服务：如实报 no-service，不影响其它端点
+            return undefined
+          }
+        }),
         // 审片建包复用「登录 www」的 token：这里把读凭证的能力借给工作台端点，
         // 免得为一个 token 再走一遍登录闭环（token 明文仍只在宿主内流转）。
         reviewAuth: deps.reviewAuth ?? (() => readThreevideoAccessToken(ctx)),

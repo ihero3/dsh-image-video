@@ -49,6 +49,17 @@ function displayCloudCategory(label: string): string {
   return label === CLOUD_SOURCE_LABEL ? CLOUD_SOURCE_DISPLAY : label
 }
 
+/** 技能包可见性：服务端给的是 official / team / private 枚举，界面不直接露英文。 */
+const VISIBILITY_LABEL: Readonly<Record<string, WorkbenchLocaleKey>> = {
+  official: 'skillVisibilityOfficial',
+  team: 'skillVisibilityTeam',
+  private: 'skillVisibilityPrivate',
+}
+function displayVisibility(value: string, t: (key: WorkbenchLocaleKey) => string): string {
+  const key = VISIBILITY_LABEL[value]
+  return key === undefined ? value : t(key)
+}
+
 export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const { api, t, onNotice, onSkillsChanged, projectId } = props
   const [kind, setKind] = useState<SkillKind>('director')
@@ -652,7 +663,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                       <span className="iv-ellipsis" title={item.description === '' ? item.name : `${item.name}：${item.description}`}>
                         {item.name} v{item.version}
                       </span>
-                      <span className="iv-chip">{item.visibility}</span>
+                      <span className="iv-chip">{displayVisibility(item.visibility, t)}</span>
                       {subscription === undefined || !subscription.available
                         ? null
                         : (
@@ -1021,7 +1032,10 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
                                           ))}
                                           {detail.workflows.map((entry, index) => (
                                             <span className="iv-meta" key={`workflow:${index}:${entry.name}`}>
-                                              {entry.name}：{entry.nodes} 节点 / {entry.edges} 连线
+                                              {t('skillCloudWorkflowSummary')
+                                                .replace('{name}', entry.name)
+                                                .replace('{nodes}', String(entry.nodes))
+                                                .replace('{edges}', String(entry.edges))}
                                             </span>
                                           ))}
                                         </>

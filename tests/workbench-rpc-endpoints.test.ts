@@ -742,6 +742,21 @@ describe('export strip presets reach the renderer (B2)', () => {
     expect(seen[0]?.exportFormat).toEqual({ width: 1280, height: 720, frameRate: 30 })
   })
 
+  it('accepts an exact platform format for multi-platform batches (P2-5.2)', async () => {
+    const { ok, saved, seen } = await capture()
+    await ok('timelines/render', {
+      timelineId: saved.timeline.id,
+      format: { width: 1080, height: 1920, frameRate: 30 },
+      resolution: '768', aspect: 'landscape',
+    })
+    await vi.waitFor(() => { expect(seen).toHaveLength(1) })
+    expect(seen[0]?.exportFormat).toEqual({ width: 1080, height: 1920, frameRate: 30 })
+    await expect(ok('timelines/render', {
+      timelineId: saved.timeline.id, format: { width: 1081, height: 1920, frameRate: 30 },
+    })).rejects.toThrow(/even number/)
+    expect(seen).toHaveLength(1)
+  })
+
   it('refuses an unknown preset instead of silently exporting at the default size', async () => {
     const { ok, saved, seen } = await capture()
     await expect(ok('timelines/render', { timelineId: saved.timeline.id, resolution: '8k' })).rejects.toThrow(/分辨率档位/)

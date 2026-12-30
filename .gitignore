@@ -19,3 +19,8 @@ docs/ui-baseline/diff/
 # rea-video CLI 本地 venv/模型/缓存（不随仓库分发）
 .tools/
 .cache/
+
+# 构建/构建器临时产物与外部画板导出（每次跑都会重新生成，不入库）
+.tmp-run/
+.slidep/
+*.miora

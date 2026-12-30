@@ -230,10 +230,10 @@ const REFERENCE_VIDEO_COMPRESS_THRESHOLD = 2_000_000
 const REFERENCE_VIDEO_MAX_BYTES = 6_000_000
 /** 参考视频长边上限：产出最高 1080P，参考段压到 720p 档足够表达动作与构图。 */
 const REFERENCE_VIDEO_LONG_EDGE = 1280
-/** 参考视频时长上限（秒）：wan3.0-video 的 reference_video 要求单段不超过 15 秒。 */
+/** 参考视频时长上限（秒）：wan3-video 的 reference_video 要求单段不超过 15 秒。 */
 const REFERENCE_VIDEO_MAX_SECONDS = 15
 
-/** 从扩展名推断视频 MIME；未知扩展名回退 video/mp4（wan3.0-video 只接受 mp4 参考段）。 */
+/** 从扩展名推断视频 MIME；未知扩展名回退 video/mp4（wan3-video 只接受 mp4 参考段）。 */
 export function videoMimeFromPath(path: string): string {
   switch (extname(path).toLowerCase()) {
     case '.webm': return 'video/webm'
@@ -355,7 +355,7 @@ export interface VideoMediaInput {
 /**
  * 视频参考素材解析：把工具参数数组解析为适配器可直接消费的 `{url, type}` 形态。
  * 图片先压缩再编码为 data URL（已有 data URL 跳过压缩），视频经
- * {@link resolveReferenceVideo} 处理；参考视频用于 wan3.0-video 的视频编辑
+ * {@link resolveReferenceVideo} 处理；参考视频用于 wan3-video 的视频编辑
  * （原片动作 + 自然语言指令替换主体/元素）。
  * @param ms - 原始媒体数组。
  * @returns 适配器可直接消费的媒体数组。

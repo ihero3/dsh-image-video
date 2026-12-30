@@ -12,7 +12,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ApiKeyResolver, NormalizedConfig, Provider, WatermarkConfig } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
+import { BUILT_IN_DEFAULTS, resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
 import { builtinVideoModel } from '../media/builtin-models.ts'
 import { isRetiredModel } from '../media/model-catalog.ts'
 import { canTryNextModel, fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
@@ -85,8 +85,8 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
       + 'aspectRatio（宽高比，可选，留空使用运行时默认比例/16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
-      + '传 video 即「视频编辑」——把参考视频交给 wan3.0-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
-      + '此时 model 缺省为支持参考视频的能力默认模型、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3.0-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P；留空使用运行时默认分辨率/模型默认）、'
+      + '传 video 即「视频编辑」——把参考视频交给 wan3-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
+      + '此时 model 缺省为支持参考视频的能力默认模型、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P；留空使用运行时默认分辨率/模型默认）、'
       + 'compare（是否额外产出「原片 / 复刻」对比片，可选，存在参考视频时缺省 true；拼接方向按原片画幅自动选择——竖屏（3:4、9:16）左右并排，横屏（4:3、16:9）上下堆叠）。',
 
     parameters: {
@@ -114,7 +114,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       media: {
         type: 'array',
-        description: '参考素材序列（HappyWan / MiniMax-H3 / wan3.0-video）：每项为 {image|video, type?, position?}，适配器转换为服务端的 type/url。'
+        description: '参考素材序列（HappyWan / MiniMax-H3 / wan3-video）：每项为 {image|video, type?, position?}，适配器转换为服务端的 type/url。'
           + '传 video 即视频编辑：保留参考视频的构图与动作，按提示词替换/增删元素（缺省 type=reference_video）。存在时 image 字段忽略。',
         items: {
           type: 'object',
@@ -129,7 +129,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       resolution: {
         type: 'string',
-        description: '分辨率档位：wan3.0-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 可选 768P/2K（默认 768P）；MiniMax-H3-Highspeed 可选 480P/768P（默认 768P）。留空使用运行时默认分辨率/模型默认。',
+        description: '分辨率档位：wan3-video / happywan 可选 480P/720P/1080P（默认 720P）；minimax-h3 / MiniMax-H3 可选 768P/2K（默认 768P）；MiniMax-H3-Highspeed 可选 480P/768P（默认 768P）。留空使用运行时默认分辨率/模型默认。',
       },
       compare: {
         type: 'boolean',
@@ -314,16 +314,20 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       // - 首帧：起始画面锚点；尾帧：结束画面锚点；
       // - 续写：参考视频尾帧作为动作/构图延续锚点（同时有用户首帧时作为身份/场景覆盖锚点）；
       // - 非续写：参考视频作为复刻模板（运镜/动作/人物替换）；
-      // - 视频比例/时长/分辨率/模型进入 Generation Settings。
+      // - 视频比例/时长/分辨率/模型进入 Generation Settings；比例写实际发送值，
+      //   有素材（media）时服务端不接收 ratio，提示词里也不写死比例。
       const hasFirstFrame = hasMedia
         ? (mediaRef?.some((entry) => entry.type === 'first_frame') ?? false)
         : imageRef !== undefined
       const hasLastFrame = mediaRef?.some((entry) => entry.type === 'last_frame') ?? false
       const videoReferenceImageCount = mediaRef?.filter((entry) => entry.type === 'reference_image').length ?? 0
       const referenceVideoMode = hasRefVideo ? (continuation ? 'continuation' : 'replicate') : undefined
-      const generationAspectRatio = hasRefVideo
+      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio；
+      // 参考视频用 adaptive 保持原片宽高比；纯文本优先显式值，否则用运行时覆盖，
+      // 都没设时用与「当前生效参数」一致的内置默认（9:16），不再写死 16:9。
+      const videoAspectRatio = hasRefVideo
         ? (typedArgs.aspectRatio || 'adaptive')
-        : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
+        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || BUILT_IN_DEFAULTS.videoAspectRatio)
       const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
       let promptParameters: MediaPromptParameters | undefined
       let effectivePrompt = typedArgs.prompt
@@ -332,7 +336,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         promptParameters = {
           provider: preferred ?? config.provider,
           ...(model === undefined || model === '' ? {} : { model }),
-          ...(generationAspectRatio === undefined || generationAspectRatio === '' ? {} : { aspectRatio: generationAspectRatio }),
+          ...(videoAspectRatio === undefined || videoAspectRatio === '' ? {} : { aspectRatio: videoAspectRatio }),
           duration,
           ...(resolution === undefined ? {} : { resolution }),
           ...(hasFirstFrame ? { firstFrame: true } : {}),
@@ -365,10 +369,6 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       const finalPrompt = settings === undefined || /(^|\n)Generation Settings\s*(\n|$)/u.test(composedPrompt)
         ? composedPrompt
         : `${composedPrompt.trim()}\n\n${settings}`
-      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio。
-      const videoAspectRatio = hasRefVideo
-        ? (typedArgs.aspectRatio || 'adaptive')
-        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || '16:9')
       /** 换模型重试时，Generation Settings 里的 Model 同步改成实际要用的模型。 */
       const promptForModel = (attemptModel: string | undefined): string => {
         if (attemptModel === model) return finalPrompt

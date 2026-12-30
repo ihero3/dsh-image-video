@@ -84,7 +84,10 @@ export function AssetHealthPanel({ api, formatBytes, t }: AssetHealthPanelProps)
                 <div className="iv-size-summary iv-meta">
                   {t('healthSizeSummary')}: {formatBytes(sizeData.totalBytes)}
                   {' · '}{t('healthMedian')}: {formatBytes(sizeData.medianBytes)}
-                  {' · '}{sizeData.top.length}/{sizeData.count} · {Math.round(sizeData.topShare * 100)}%
+                  {' · '}{t('healthTopShare')
+                    .replace('{top}', String(sizeData.top.length))
+                    .replace('{total}', String(sizeData.count))
+                    .replace('{percent}', String(Math.round(sizeData.topShare * 100)))}
                 </div>
                 {sizeData.top.map(entry => (
                   <div key={entry.path} className="iv-size-row" data-size-path={entry.path}>
@@ -108,7 +111,9 @@ export function AssetHealthPanel({ api, formatBytes, t }: AssetHealthPanelProps)
                 <div className="iv-dupes-list">
                   <div className="iv-size-summary iv-meta">
                     {t('healthReclaimable')}: {formatBytes(dupesData.reclaimableBytes)}
-                    {' · '}{dupesData.hashedFiles + dupesData.skippedFiles} files
+                    {' · '}{t('healthScannedFiles')
+                      .replace('{hashed}', String(dupesData.hashedFiles))
+                      .replace('{skipped}', String(dupesData.skippedFiles))}
                   </div>
                   {dupesData.groups.map(group => (
                     <div key={group.keep} className="iv-dupes-group">

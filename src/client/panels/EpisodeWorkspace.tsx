@@ -129,6 +129,14 @@ function outputUrl(path: string): string {
   return `/outputs/${encodeURIComponent(fileName(path))}`
 }
 
+/** 素材类型展示名：记录里的 kind 是 image/video/audio 枚举，界面不直接露英文。 */
+function assetKindLabel(kind: string, t: (key: WorkbenchLocaleKey) => string): string {
+  if (kind === 'image') return t('assetKindImage')
+  if (kind === 'video') return t('assetKindVideo')
+  if (kind === 'audio') return t('assetKindAudio')
+  return kind
+}
+
 /**
  * 引用选择器里的资源分组（`F13`）：只列会出现在画面提示词里的三类，
  * 配音/运镜/风格资源有自己的面板，混进来只会稀释列表。
@@ -485,7 +493,7 @@ function RefPicker(props: RefPickerProps) {
                         >
                           <RefThumb asset={asset} />
                           <span className="iv-ellipsis" title={fileName(asset.path)}>{fileName(asset.path)}</span>
-                          <span className="iv-ref-picker-meta">{asset.kind}</span>
+                          <span className="iv-ref-picker-meta">{assetKindLabel(asset.kind, t)}</span>
                         </button>
                         <button
                           type="button"
@@ -975,7 +983,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
     setRhythmBusy(true)
     void (async () => {
       try {
-        setRhythmReport(await api.rhythmCheck({ projectId }))
+        setRhythmReport(await api.rhythmCheck({ projectId, locale: t('workbenchLocaleCode') === 'en' ? 'en' : 'zh' }))
       } catch (error) {
         onNotice(`${t('rhythmFailed')}：${error instanceof Error ? error.message : String(error)}`, 'error')
       } finally {

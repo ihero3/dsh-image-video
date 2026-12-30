@@ -86,6 +86,31 @@ describe('xfade rendering (A13b)', () => {
     expect(Math.abs(result.durationMs - 2000)).toBeLessThanOrEqual(120)
   }, 60_000)
 
+  it('normalizes timebase across mixed concat/xfade chains (2026-12-29 timebase mismatch)', () => {
+    const record = timeline(['/tmp/a.mp4', '/tmp/b.mp4', '/tmp/c.mp4', '/tmp/d.mp4'])
+    // 第 2→3 段不放转场：链条变成 xfade → concat → xfade
+    const clips = record.tracks[0]!.clips
+    delete clips[2]!.transition
+    const args = buildRenderArgs(freezeTimeline(record), { outputPath: '/tmp/out.mp4' })
+    const filter = args[args.indexOf('-filter_complex') + 1] ?? ''
+    expect(filter).toContain('settb=expr=1/30')
+    expect(filter).toContain('setpts=N/(30*TB)')
+    expect(filter).toContain('xfade=transition=fade:duration=0.400')
+  }, 15_000)
+
+  it('renders mixed concat/xfade chains without timebase mismatch (真机)', async () => {
+    const work = await temp('dsh-mixed-work-')
+    const outputs = await temp('dsh-mixed-out-')
+    const videos = await Promise.all(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4'].map(name => makeVideo(work, name, 1)))
+    const record = timeline(videos)
+    // 0→1 转场、1→2 直连 concat、2→3 再转场：concat 输出的 1/1000000 timebase 必须归一
+    delete record.tracks[0]!.clips[2]!.transition
+    const service = new RenderService({ outputsDir: outputs })
+    const result = await service.render(record)
+    expect(result.bytes).toBeGreaterThan(1000)
+    expect(Math.abs(result.durationMs - 4000)).toBeLessThanOrEqual(150)
+  }, 90_000)
+
   it('pads a clip whose asset is shorter than its slot instead of failing the export (真机)', async () => {
     const work = await temp('dsh-short-work-')
     const outputs = await temp('dsh-short-out-')

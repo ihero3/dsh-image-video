@@ -383,7 +383,7 @@ describe('ModelCardsPanel (B-6)', () => {
     expect(table.textContent).toContain(en.modelCardPriceNoVideo)
     expect(table.textContent).toContain(en.modelCardPriceWithVideo)
     expect(table.textContent).toContain('¥3.36')
-    expect(table.textContent).toContain('¥0.67/秒')
+    expect(table.textContent).toContain(en.modelCardPerSec.replace('{price}', '0.67'))
     expect(table.textContent).toContain('¥3.63～14.12')
     expect(table.querySelectorAll('.iv-model-card-image-group-note')).toHaveLength(2)
     expect(table.textContent).toContain('以下价格均按 16:9、输出视频时长 5 秒估算。')

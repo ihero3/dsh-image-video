@@ -1503,6 +1503,194 @@ export type WorkbenchLocaleKey =
   | 'storyboardImagePromptLabel'
   | 'storyboardEmptyPrompt'
   | 'paneExports'
+  | 'panePublish'
+  | 'deskHeroReady'
+  | 'deskHeroBlocked'
+  | 'deskHeroAttention'
+  | 'deskGroupPlatform'
+  | 'deskGroupCopy'
+  | 'deskGroupCover'
+  | 'deskGroupOutputs'
+  | 'deskGroupTargets'
+  | 'deskGroupDeliverables'
+  | 'deskConfig'
+  | 'deskChecks'
+  | 'deskExecute'
+  | 'deskRecords'
+  | 'deskCoverAt'
+  | 'deskUsePlayhead'
+  | 'deskCoverCandidates'
+  | 'deskCoverApproximate'
+  | 'deskCoverUnavailable'
+  | 'deskCoverCrop'
+  | 'deskExits'
+  | 'deskExitLocal'
+  | 'deskExitPackage'
+  | 'deskExitCloud'
+  | 'deskExitReview'
+  | 'deskPlannedAt'
+  | 'deskTimingHint'
+  | 'deskReadiness'
+  | 'deskReadinessNote'
+  | 'deskCopy'
+  | 'deskCopyDone'
+  | 'deskCopyFailed'
+  | 'deskOpenStudio'
+  | 'deskOpenStudioFailed'
+  | 'deskRun'
+  | 'deskRunFailed'
+  | 'deskRunDone'
+  | 'deskRunPartial'
+  | 'deskRenderFailed'
+  | 'deskRecordSaveFailed'
+  | 'deskPackageMissing'
+  | 'deskPackageFailed'
+  | 'deskOpenFolder'
+  | 'deskRemoveRecord'
+  | 'deskCheckBlocked'
+  | 'deskCheckLimit'
+  | 'deskCheckSuggestion'
+  | 'deskCheckReviewGate'
+  | 'deskChecksOk'
+  | 'deskStale'
+  | 'deskEmptyRecords'
+  | 'deskRefresh'
+  | 'deskCopySuggestion'
+  | 'deskSteps'
+  | 'deskStepPending'
+  | 'deskStepRunning'
+  | 'deskStepBlocked'
+  | 'deskStepSucceeded'
+  | 'deskStepFailed'
+  | 'deskStepSkipped'
+  | 'deskFieldFilled'
+  | 'deskFieldMissing'
+  | 'deskRunRemote'
+  | 'deskRunDoneRemote'
+  | 'deskReuseExisting'
+  | 'deskReuseCloud'
+  | 'deskReuseReview'
+  | 'deskDedupeHit'
+  | 'deskDismiss'
+  | 'deskCancel'
+  | 'deskCancelDone'
+  | 'deskCancelUploadNote'
+  | 'deskRerun'
+  | 'deskRerunOverwrite'
+  | 'deskStepElapsed'
+  | 'deskStepRunningElapsed'
+  | 'deskStepNameRender'
+  | 'deskStepNamePackage'
+  | 'deskStepNameReview'
+  | 'deskStepNameCloud'
+  | 'deskStepNameSlices'
+  | 'deskFailureRender'
+  | 'deskFailureFile'
+  | 'deskFailureNetwork'
+  | 'deskFailureAuth'
+  | 'deskFailureCloudConflict'
+  | 'deskFailureReview'
+  | 'deskFailureUnknown'
+  | 'deskRecordSteps'
+  | 'deskOpenCloud'
+  | 'deskCopyCloud'
+  | 'deskOpenReview'
+  | 'deskCopyReview'
+  | 'deskPlannedDue'
+  | 'deskComplianceIgnore'
+  | 'deskComplianceNote'
+  | 'deskComplianceLexicon'
+  | 'deskComplianceLexiconEdit'
+  | 'deskApproval'
+  | 'deskApprovalNote'
+  | 'deskApprovalSummary'
+  | 'deskApprovalAnonymous'
+  | 'deskApprovalReviewerPlaceholder'
+  | 'deskApprovalNotePlaceholder'
+  | 'deskApprovalSave'
+  | 'deskApprovalNeedRecord'
+  | 'deskApprovalSaved'
+  | 'deskExportCsv'
+  | 'deskExportJson'
+  | 'deskPostCard'
+  | 'deskPostUrlPlaceholder'
+  | 'deskPostAliasPlaceholder'
+  | 'deskMetricViews'
+  | 'deskMetricLikes'
+  | 'deskMetricComments'
+  | 'deskPostNotePlaceholder'
+  | 'deskPostSave'
+  | 'deskPostSaved'
+  | 'deskOpenPost'
+  | 'deskAssistNoService'
+  | 'deskAssistNoProvider'
+  | 'deskAssistReady'
+  | 'deskAssistRecheck'
+  | 'deskAssistGuide'
+  | 'deskAssistCopyGuide'
+  | 'deskAssistUsage'
+  | 'deskAssistModePrefill'
+  | 'deskAssistModeAuto'
+  | 'deskAssistAutoBlocked'
+  | 'deskAssistConfirmLabel'
+  | 'deskOneClick'
+  | 'deskOneClickRunning'
+  | 'deskOneClickDone'
+  | 'deskOneClickAwait'
+  | 'deskOneClickFail'
+  | 'deskOneClickNeedAuth'
+  | 'deskOneClickNeedPackage'
+  | 'deskOneClickCdpOff'
+  | 'deskOneClickPostUrl'
+  | 'deskOneClickStop'
+  | 'deskOneClickStopping'
+  | 'deskOneClickStopped'
+  | 'deskOneClickProgressLabel'
+  | 'deskOneClickStage'
+  | 'deskOneClickPhasePrepare'
+  | 'deskOneClickPhaseAttach'
+  | 'deskOneClickPhasePage'
+  | 'deskOneClickPhaseOpenUpload'
+  | 'deskOneClickPhaseUpload'
+  | 'deskOneClickPhaseUploadVerify'
+  | 'deskOneClickPhaseTitle'
+  | 'deskOneClickPhaseDescription'
+  | 'deskOneClickPhaseTags'
+  | 'deskOneClickPhasePublish'
+  | 'deskOneClickPhaseVerify'
+  | 'deskOneClickPhaseCancel'
+  | 'deskOneClickLoginTip'
+  | 'deskClose'
+  | 'deskTabHint'
+  | 'deskBatchTargets'
+  | 'deskBatchEditTarget'
+  | 'deskBatchRemoveTarget'
+  | 'deskBatchAddTarget'
+  | 'deskBatchUseMaster'
+  | 'deskBatchOverrideTitle'
+  | 'deskBatchOverrideDescription'
+  | 'deskBatchOverrideTags'
+  | 'deskBatchResetMaster'
+  | 'deskBatchRun'
+  | 'deskBatchCancel'
+  | 'deskBatchStatusPending'
+  | 'deskBatchStatusRunning'
+  | 'deskBatchStatusSucceeded'
+  | 'deskBatchStatusFailed'
+  | 'deskBatchStatusSkipped'
+  | 'deskBatchNoTargets'
+  | 'deskBatchBlocked'
+  | 'deskBatchAllSkipped'
+  | 'deskBatchDone'
+  | 'deskBatchCancelled'
+  | 'deskAutoRetryLabel'
+  | 'deskAutoRetryNotice'
+  | 'deskWorksRun'
+  | 'deskWorksEmpty'
+  | 'deskWorksNoPlatform'
+  | 'deskWorksNone'
+  | 'deskWorksDone'
+  | 'deskWorksFailed'
   | 'exportsHint'
   | 'exportsEmpty'
   | 'exportsFilterAll'
@@ -1754,6 +1942,31 @@ export type WorkbenchLocaleKey =
   | 'shotCopyDone'
   | 'shotCopyFailed'
   | 'shotTableActions'
+  // ---- 2026-12-30 全局面板文案一致性复查（去内部术语 / 补本地化 / 计数带单位） ----
+  | 'diagOutputFiles'
+  | 'diagOutputReferenced'
+  | 'diagRendersState'
+  | 'ffmpegUnavailable'
+  | 'healthScannedFiles'
+  | 'healthTopShare'
+  | 'canvasIssueCount'
+  | 'canvasPlannedCount'
+  | 'canvasIssuesMore'
+  | 'canvasIssuesCollapse'
+  | 'canvasImportMapped'
+  | 'skillVisibilityOfficial'
+  | 'skillVisibilityTeam'
+  | 'skillVisibilityPrivate'
+  | 'skillCloudWorkflowSummary'
+  | 'assetKindImage'
+  | 'assetKindVideo'
+  | 'assetKindAudio'
+  | 'modelCardPerSec'
+  | 'removeImpactUnits'
+  | 'reviewShareMeta'
+  | 'reviewNotesRejectedMore'
+  // ---- 2026-12-29 遗留口径收口：去「宿主」措辞 / 领域提示双语 ----
+  | 'workbenchLocaleCode'
 
 /** Dictionary namespace owned by this plugin's browser half. */
 export { NS } from './locale-ns.ts'
@@ -2103,7 +2316,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   scriptSplitHint: 'Split the script into segments with rules or the selected text model',
   episodeScriptJump: 'Jump to segment',
   episodeScriptAll: 'All segments',
-  scriptSplitNeedsModel: 'The host provides no text model, so model splitting cannot be used.',
+  scriptSplitNeedsModel: 'No text model is available, so model-based splitting cannot be used.',
   scriptSplitNeedsScript: 'Write a script before auto-splitting.',
   scriptSplitDone: 'Created {n} segments',
   scriptSplitFailed: 'Auto-split failed',
@@ -2141,7 +2354,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   importNoProject: 'Select a series before importing files.',
   importSkippedDetail: 'Skipped {count}: {detail}',
 
-  generateReferenceNone: 'None (text-to-image / text-to-video)',
+  generateReferenceNone: 'Can be empty',
   generateUseSelected: 'Use selected asset',
   generateClearReference: 'Clear reference',
   referenceAsset: 'Reference in prompt',
@@ -2159,7 +2372,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   generateCancel: 'Cancel',
   generateCancelling: 'Cancelling…',
   generateCancelled: 'Generation cancelled',
-  generateCannotCancel: 'The host has no cancellable task for this generation',
+  generateCannotCancel: 'This generation can no longer be cancelled — wait for the current request to finish',
   generateDone: 'Result retrieved and filed as an asset',
   generateFailed: 'Generation failed',
   generateRetrievalFailed: 'Could not retrieve the result',
@@ -2176,8 +2389,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   backgroundActive: 'Background ({n})',
   backgroundActiveHint: 'Click to open the task pane',
   paneHealth: 'Library health',
-  healthChecking: 'Connecting to host…',
-  healthFailed: 'Host unavailable',
+  healthChecking: 'Connecting to app…',
+  healthFailed: 'App unavailable',
   panePlanned: 'Not runnable yet — planned for a later phase',
   newProject: 'New series',
   createNeedsName: 'Enter a series name first.',
@@ -2196,7 +2409,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   refPreview: 'View in preview',
   busy: 'Working…',
   failed: 'Operation failed',
-  hostRpcNotReady: 'Host plugin is not loaded. Quit DSH completely and reopen it (closing the window is not enough).',
+  hostRpcNotReady: 'Plugin not loaded. Quit DSH completely and reopen it (closing the window is not enough).',
   noTasks: 'No tasks recorded yet',
   registerAsAsset: 'Register as asset',
   statusQueued: 'Queued',
@@ -2247,7 +2460,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   resourceMotionTrack: 'Motion track',
   paramTrack: 'Track resource',
   forceRemove: 'Delete anyway',
-  hostHintRemote: 'Preview needs a local host: /outputs is only served on loopback. Open this app via http://127.0.0.1:… instead.',
+  hostHintRemote: 'Preview requires local access: /outputs is served on loopback only. Open this app via http://127.0.0.1:… instead.',
   none: 'not set',
   defaultMediaMode: 'Composer mode',
   defaultVideoDuration: 'Video duration',
@@ -2363,8 +2576,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   nodeLipSync: 'Lip sync',
   nodeFaceSwap: 'Face swap',
   nodeVoiceSynthesize: 'Voice synthesize',
-  plannedLipSync: 'Host does not expose lip-sync yet',
-  plannedFaceSwap: 'Host does not expose face swap yet',
+  plannedLipSync: 'Lip-sync is not available yet',
+  plannedFaceSwap: 'Face swap is not available yet',
   plannedVoice: 'Voice metadata (synthesis is available from the audio tools)',
   nodeExternal: 'External node',
   paramExternalClass: 'Original type',
@@ -2582,7 +2795,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   outputDirWarnStay: 'Go set it',
   outputDirWarnEnter: 'Enter anyway',
   outputDirDialogTitle: 'Output folder',
-  outputDirDialogHint: 'The output folder comes from the host plugin setting outputsDir (default ./outputs). To change it, edit that plugin setting and restart the host — it cannot be changed at runtime from here.',
+  outputDirDialogHint: 'The output folder comes from the plugin setting outputsDir (default ./outputs). To change it, edit that plugin setting and restart the app — it cannot be changed at runtime from here.',
   // 导演2：连续性检查
   continuityNoRef: 'Character "{name}" has no reference image - cross-shot looks may drift.',
   continuityMultiRole: 'Multiple roles ({names}) share this shot - competing references may break continuity.',
@@ -2792,10 +3005,10 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   quickRefsEmptyHint: 'Reference images — multiple allowed; drag thumbnails to reorder.',
   quickAdvanced: 'Advanced settings',
   quickAdvancedDefaults: 'Current: {model} · {size}',
-  quickAdvancedHint: 'Follows host defaults',
+  quickAdvancedHint: 'Uses the default settings',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: 'Skill',
-  quickSkillNone: 'Select (optional)',
+  quickSkillNone: 'Skill selection (optional)',
   promptSkillExpand: 'Prompt expansion',
   promptSkillOptimize: 'Prompt optimization',
   promptSkillVisualize: 'Visual description',
@@ -2840,7 +3053,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   studioReaVideo: 'Deep reverse (rea-video)',
   studioReaVideoHint: 'rea-video deep reverse for videos: forensics + per-shot prompts (Markdown). Ignores the selected reverse skill. Uses the local CLI when available, otherwise the text model. First run may download models.',
   studioModelLabel: 'Text model',
-  studioModelEmpty: 'Default (host vision model)',
+  studioModelEmpty: 'Default (app vision model)',
   studioExtractAction: 'Extract prompts',
   studioExtracting: 'Extracting…',
   studioExtracted: 'Merged {n} prompt segment(s)',
@@ -3138,7 +3351,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   beatDetectNoClip: 'This track has no audio clip yet — add a BGM clip first',
   beatGridClear: 'Clear beats',
   beatGridCleared: 'Cleared the beat grid',
-  beatGridHint: 'Analyse this track\'s audio for BPM and first-beat phase (ffmpeg decode, no network). Beat lines snap clip edges; hand-placed cut points are kept.',
+  beatGridHint: 'Analyse this track\'s audio for BPM and the first-beat position (runs on this machine, no network). Beat lines snap clip handles; manual cuts stay untouched.',
   preflightRun: 'Pre-export check',
   preflightRunning: 'Checking…',
   preflightHint: 'First checks whether the timeline can export, then scans the media for black frames, long silences and clipping. The scan decodes media, so it only runs when you click.',
@@ -3211,7 +3424,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   videoLastFrame: 'Last frame image',
   videoReferenceVideo: 'Reference video',
   videoRealPerson: 'The reference video shows a real person',
-  videoEditPending: 'Last frame / reference video ride along in the request (media field) — they take effect once the host forwards them on media/generate.',
+  videoEditPending: 'Last frame / reference video will be sent with this request.',
 
   resourceLibraries: 'Libraries',
   resourceTabOther: 'More types',
@@ -3298,6 +3511,194 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   storyboardImagePromptLabel: 'Shot prompt',
   storyboardEmptyPrompt: 'This shot has no shot prompt yet — write one first.',
   paneExports: 'Export history',
+  panePublish: 'Publish',
+  deskHeroReady: 'Ready to publish',
+  deskHeroBlocked: '{n} blocker(s)',
+  deskHeroAttention: '{n} item(s) to review',
+  deskGroupPlatform: 'Platform & export spec',
+  deskGroupCopy: 'Title, description & tags',
+  deskGroupCover: 'Cover frame',
+  deskGroupOutputs: 'Outputs & schedule',
+  deskGroupTargets: 'Multi-platform targets',
+  deskGroupDeliverables: 'Deliverables & platform readiness',
+  deskConfig: 'Publish setup',
+  deskChecks: 'Pre-publish checks',
+  deskExecute: 'Execution',
+  deskRecords: 'Publish history',
+  deskCoverAt: 'Cover frame (ms)',
+  deskUsePlayhead: 'Use playhead',
+  deskCoverCandidates: 'Candidate frames',
+  deskCoverApproximate: 'Candidate frames are estimated from source media; the final cover is extracted from the rendered video.',
+  deskCoverUnavailable: 'Candidate frames unavailable — enter a timestamp manually.',
+  deskCoverCrop: 'Cover {ratio}; edges outside the safe area will be cropped.',
+  deskExits: 'Outputs',
+  deskExitLocal: 'Local video',
+  deskExitPackage: 'Ready package',
+  deskExitCloud: 'Cloud library',
+  deskExitReview: 'Review link',
+  deskPlannedAt: 'Planned time (local reminder)',
+  deskTimingHint: 'Official timing window: {hint}',
+  deskReadiness: 'Platform readiness card',
+  deskReadinessNote: 'No personal publishing API. Use one-click publish to upload and fill in the form, or open the studio and copy the text. Clicking publish requires "Allow assistant to click publish" plus the confirmation box (never auto-publishes on Xiaohongshu).',
+  deskCopy: 'Copy copy',
+  deskCopyDone: 'Copy text written to clipboard',
+  deskCopyFailed: 'Clipboard unavailable — copy the text from the ready package manually',
+  deskOpenStudio: 'Open studio & copy copy',
+  deskOpenStudioFailed: 'Could not open studio: {reason}',
+  deskRun: 'Generate ready package',
+  deskRunRemote: 'Start publishing',
+  deskRunFailed: 'Publish run failed',
+  deskRunDone: 'Ready package generated; review it in the studio before publishing',
+  deskRunDoneRemote: 'Publish steps finished; open the links or studio to finish publishing',
+  deskRunPartial: 'Finished with failed steps — see details below',
+  deskRenderFailed: 'Render failed',
+  deskRecordSaveFailed: 'Could not save publish record; rendering continues',
+  deskPackageMissing: 'Ready package written, but {n} referenced file(s) are missing',
+  deskPackageFailed: 'Ready package creation failed',
+  deskOpenFolder: 'Open folder',
+  deskRemoveRecord: 'Delete record',
+  deskCheckBlocked: 'Blocker',
+  deskCheckLimit: 'Platform spec',
+  deskCheckSuggestion: 'Suggestion',
+  deskCheckReviewGate: 'Review note',
+  deskChecksOk: 'All checks passed',
+  deskStale: 'Timeline changed since this snapshot; rerunning uses the current version',
+  deskEmptyRecords: 'No publish records yet',
+  deskRefresh: 'Refresh',
+  deskCopySuggestion: 'Use suggestion',
+  deskSteps: 'Steps',
+  deskStepPending: 'Pending',
+  deskStepRunning: 'Running',
+  deskStepBlocked: 'Blocked',
+  deskStepSucceeded: 'Done',
+  deskStepFailed: 'Failed',
+  deskStepSkipped: 'Skipped',
+  deskFieldFilled: 'Ready',
+  deskFieldMissing: 'Missing',
+  deskReuseExisting: 'Ready package already exists — reusing it; rerun to rebuild',
+  deskReuseCloud: 'Already in the cloud library — reusing the existing entry',
+  deskReuseReview: 'Review link already exists — reusing it',
+  deskDedupeHit: 'This exact version was already published to this platform at {time}. Publish again anyway?',
+  deskDismiss: 'Dismiss',
+  deskCancel: 'Cancel',
+  deskCancelDone: 'Render cancellation requested',
+  deskCancelUploadNote: 'Submitted uploads cannot be interrupted; they will finish and be recorded',
+  deskRerun: 'Rerun step',
+  deskRerunOverwrite: 'Confirm overwrite & rerun',
+  deskStepElapsed: '{n}s',
+  deskStepRunningElapsed: 'Elapsed {n}s',
+  deskStepNameRender: 'Render master',
+  deskStepNamePackage: 'Ready package',
+  deskStepNameReview: 'Review link',
+  deskStepNameCloud: 'Cloud library',
+  deskStepNameSlices: 'Ratio slices',
+  deskFailureRender: 'Render',
+  deskFailureFile: 'File',
+  deskFailureNetwork: 'Network',
+  deskFailureAuth: 'Sign-in',
+  deskFailureCloudConflict: 'Cloud conflict',
+  deskFailureReview: 'Review',
+  deskFailureUnknown: 'Error',
+  deskRecordSteps: 'Steps / rerun',
+  deskOpenCloud: 'Open cloud library',
+  deskCopyCloud: 'Copy cloud link',
+  deskOpenReview: 'Open review',
+  deskCopyReview: 'Copy review link',
+  deskPlannedDue: 'Planned time reached (local reminder only, nothing is published automatically) — use one-click publish or publish manually in the studio',
+  deskComplianceIgnore: 'Mark as false positive',
+  deskComplianceNote: 'Local keyword check v{version}: hits are reminders only and can be marked as false positives; they never block publishing. Final review is up to the platform.',
+  deskComplianceLexicon: 'View built-in word list & how to edit',
+  deskComplianceLexiconEdit: 'Edit DEFAULT_COMPLIANCE_LEXICON in src/workbench/publish-desk.ts, bump COMPLIANCE_LEXICON_VERSION, then rebuild the plugin.',
+  deskApproval: 'Pre-publish sign-off',
+  deskApprovalNote: 'Local sign-off only: records reviewer, time and unresolved review comments on the publish record. It never blocks publishing or calls a server approval flow.',
+  deskApprovalSummary: 'Signed off by {reviewer} at {time}; {pending} unresolved review comment(s)',
+  deskApprovalAnonymous: 'Unnamed',
+  deskApprovalReviewerPlaceholder: 'Reviewer name (optional)',
+  deskApprovalNotePlaceholder: 'Sign-off note (optional)',
+  deskApprovalSave: 'Record sign-off',
+  deskApprovalNeedRecord: 'Generate a publish record first, then attach a sign-off',
+  deskApprovalSaved: 'Sign-off recorded on the publish record',
+  deskExportCsv: 'Export CSV',
+  deskExportJson: 'Export JSON',
+  deskPostCard: 'Post link, account & manual metrics',
+  deskPostUrlPlaceholder: 'Platform post URL',
+  deskPostAliasPlaceholder: 'Account alias (local label only)',
+  deskMetricViews: 'Views',
+  deskMetricLikes: 'Likes',
+  deskMetricComments: 'Comments',
+  deskPostNotePlaceholder: 'Post note (optional)',
+  deskPostSave: 'Save ledger',
+  deskPostSaved: 'Post link and metrics saved to the publish record',
+  deskOpenPost: 'Open post',
+  deskAssistNoService: 'No browser assistant service in this app (only affects chat-based Agent prefill; one-click publish uses the dedicated browser and is unaffected).',
+  deskAssistNoProvider: 'No browser tool plugin detected (only affects chat-based Agent prefill; one-click publish uses the dedicated browser on port 9223 and is unaffected).',
+  deskAssistReady: 'Browser tool provider detected: {provider} (for chat-based Agent prefill); one-click publish uses the dedicated browser on port 9223.',
+  deskAssistRecheck: 'Recheck',
+  deskAssistGuide: 'Install guide',
+  deskAssistCopyGuide: 'Copy guide',
+  deskAssistUsage: 'These options control one-click publishing: "Prefill only" stops before the publish button; clicking publish requires "Allow assistant to click publish" plus the confirmation box. Log in to each platform in the debugging browser first.',
+  deskAssistModePrefill: 'Prefill only (default)',
+  deskAssistModeAuto: 'Allow assistant to click publish',
+  deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
+  deskOneClick: 'One-click publish',
+  deskOneClickRunning: 'Publishing via dedicated browser...',
+  deskOneClickDone: 'Published successfully',
+  deskOneClickAwait: 'Stopped before publishing — check the page in the dedicated browser',
+  deskOneClickFail: 'One-click publish failed',
+  deskOneClickNeedAuth: 'To click publish for you, select "Allow assistant to click publish" and tick the confirmation box under Publish execution; "Prefill only" stops before the button',
+  deskOneClickNeedPackage: 'Generate the ready package first, then click one-click publish',
+  deskOneClickCdpOff: 'Dedicated browser CDP is offline — start Edge with --remote-debugging-port=9223 and log in',
+  deskOneClickPostUrl: 'Post URL',
+  deskOneClickStop: 'Stop publishing',
+  deskOneClickStopping: 'Stopping — the publish button will not be clicked',
+  deskOneClickStopped: 'One-click publish stopped before publishing',
+  deskOneClickProgressLabel: 'One-click publish progress',
+  deskOneClickStage: 'Stage: {stage}',
+  deskOneClickPhasePrepare: 'Preparing upload copy',
+  deskOneClickPhaseAttach: 'Connecting dedicated browser',
+  deskOneClickPhasePage: 'Opening studio page',
+  deskOneClickPhaseOpenUpload: 'Opening upload dialog',
+  deskOneClickPhaseUpload: 'Uploading video',
+  deskOneClickPhaseUploadVerify: 'Waiting for upload to finish',
+  deskOneClickPhaseTitle: 'Filling title',
+  deskOneClickPhaseDescription: 'Filling description',
+  deskOneClickPhaseTags: 'Adding tags',
+  deskOneClickPhasePublish: 'Clicking publish',
+  deskOneClickPhaseVerify: 'Verifying publish result',
+  deskOneClickPhaseCancel: 'Stopping',
+  deskOneClickLoginTip: 'Sign in to all target platforms in the browser before one-click publishing',
+  deskClose: 'Close',
+  deskAssistConfirmLabel: 'I understand: with this checked, one-click publish will click the publish button directly; I can stop it before submission',
+  deskTabHint: 'Shares platform, export preset and draft with Timeline',
+  deskBatchTargets: 'Multi-platform targets (master + overrides)',
+  deskBatchEditTarget: 'Edit this platform override / master fallback',
+  deskBatchRemoveTarget: 'Remove {name} from batch',
+  deskBatchAddTarget: '+ Add target platform',
+  deskBatchUseMaster: 'Use master copy & cover',
+  deskBatchOverrideTitle: 'Platform-specific title',
+  deskBatchOverrideDescription: 'Platform-specific description',
+  deskBatchOverrideTags: 'Platform-specific hashtags',
+  deskBatchResetMaster: 'Reset to master',
+  deskBatchRun: 'Generate for {n} platforms',
+  deskBatchCancel: 'Cancel remaining',
+  deskBatchStatusPending: 'Queued',
+  deskBatchStatusRunning: 'Running',
+  deskBatchStatusSucceeded: 'Done',
+  deskBatchStatusFailed: 'Failed',
+  deskBatchStatusSkipped: 'Skipped',
+  deskBatchNoTargets: 'No valid target platform selected',
+  deskBatchBlocked: 'Blocked by publish checks',
+  deskBatchAllSkipped: 'Every target platform is blocked; nothing was submitted',
+  deskBatchDone: 'Multi-platform batch finished; check each platform row for details',
+  deskBatchCancelled: 'Batch cancelled; submitted uploads may still finish',
+  deskAutoRetryLabel: 'Auto-retry cloud upload and ready package creation on network errors (max 2 attempts)',
+  deskAutoRetryNotice: 'Network hiccup, auto-retry {n}/2…',
+  deskWorksRun: 'Batch ready packages for this project',
+  deskWorksEmpty: 'No video clips — skipped',
+  deskWorksNoPlatform: 'No publish platform selected in its draft — skipped',
+  deskWorksNone: 'Nothing to batch: every timeline is empty or has no platform',
+  deskWorksDone: 'Batch ready packages finished; check each timeline row for details',
+  deskWorksFailed: 'Batch ready packages failed',
   exportsHint: 'Every export attempt, newest first. Failed ones keep their reason and can be retried. Click an output file name to locate it in your file manager.',
   exportsEmpty: 'No exports yet — render a timeline and it will show up here.',
   exportsFilterAll: 'All series',
@@ -3328,7 +3729,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   helpContactOrg: 'Beijing Peiji Qizhi Technology Co., Ltd.',
   helpContactWechat: 'WeChat: i-hero — add me and I will invite you to the group',
   helpVersionTitle: 'Version',
-  helpVersionUnknown: 'Host not connected',
+  helpVersionUnknown: 'App not connected',
   helpUpdateCheck: 'Check for updates',
   helpUpdateChecking: 'Checking…',
   helpUpdateAvailable: 'New version available',
@@ -3370,7 +3771,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-4 视频续写显式模式 ----
   videoContinuation: 'Continuation (extend)',
-  videoContinuationHint: 'Keep shooting right after the reference video. A reference video is required; missing it is rejected, not silently downgraded.',
+  videoContinuationHint: 'Keep shooting right after the reference video. A reference video is required; without one you get an error instead of a silent fallback.',
   videoContinuationNeedsRefVideo: 'Continuation needs a reference video — pick one first.',
 
   // ---- B-5 成片多比例切片 ----
@@ -3417,7 +3818,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelLiveUnknown: 'cannot verify',
   modelLiveProbeOk: 'Checked provider model catalog',
   modelLiveProbeFailed: 'Model catalog check failed',
-  defaultsOptionsMissing: 'This host did not send the option list — update or restart the plugin, then reopen.',
+  defaultsOptionsMissing: 'The option list did not load — update or restart the plugin, then reopen.',
   defaultsOptionsLoading: 'Loading options…',
 
   modelCardUnverified: 'Unverified',
@@ -3450,7 +3851,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: 'Script model',
   pipelineTextModelHint: 'Turns a one-line idea into a script and suggests the three counts; falls back to rules when the model fails.',
-  pipelineTextModelMissing: 'No text model available in this host — rules only.',
+  pipelineTextModelMissing: 'No text model is available — this run uses built-in rules.',
   pipelineImportScript: 'Import local file',
   pipelineScriptChars: 'Full script: {chars} characters.',
   pipelineImportScriptHint: 'Pick one or more txt / md / docx / pdf scripts',
@@ -3526,6 +3927,29 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: 'Copied to clipboard',
   shotCopyFailed: 'Clipboard unavailable',
   shotTableActions: 'Actions',
+  diagOutputFiles: '{n} files',
+  diagOutputReferenced: '{n} referenced',
+  diagRendersState: '{running} running · {queued} queued',
+  ffmpegUnavailable: 'ffmpeg unavailable',
+  healthScannedFiles: 'scanned {hashed} · skipped {skipped}',
+  healthTopShare: 'top {top} of {total} · {percent}%',
+  canvasIssueCount: '{n} issue(s)',
+  canvasPlannedCount: '{n} note(s)',
+  canvasIssuesMore: '{n} more — expand all',
+  canvasIssuesCollapse: 'Collapse',
+  canvasImportMapped: 'mapped {n} node type(s)',
+  skillVisibilityOfficial: 'Public',
+  skillVisibilityTeam: 'Team',
+  skillVisibilityPrivate: 'Private',
+  skillCloudWorkflowSummary: '{name}: {nodes} nodes / {edges} edges',
+  assetKindImage: 'Image',
+  assetKindVideo: 'Video',
+  assetKindAudio: 'Audio',
+  modelCardPerSec: ' (¥{price}/s)',
+  removeImpactUnits: '{episodes} episodes / {shots} shots',
+  reviewShareMeta: '{shots} shots · {notes} notes',
+  reviewNotesRejectedMore: '… ({n} total)',
+  workbenchLocaleCode: 'en',
 }
 
 /** Simplified Chinese copy. */
@@ -3561,7 +3985,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
 
   // ---- B-4 视频续写显式模式 ----
   videoContinuation: '续写（延续视频）',
-  videoContinuationHint: '紧接参考视频往后拍。必须有参考视频，缺参考视频直接拒绝，不静默降级。',
+  videoContinuationHint: '紧接参考视频往后拍。需要先选参考视频；没选时会直接提示，不会自动改成普通生成。',
   videoContinuationNeedsRefVideo: '续写需要参考视频——先选一条。',
 
   // ---- B-5 成片多比例切片 ----
@@ -3608,7 +4032,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelLiveUnknown: '无法校验',
   modelLiveProbeOk: '已核对服务商模型目录',
   modelLiveProbeFailed: '模型目录校验失败',
-  defaultsOptionsMissing: '宿主没有下发可选项——请更新或重启插件后重新打开。',
+  defaultsOptionsMissing: '没有拿到可选参数——请更新或重启插件后重新打开。',
   defaultsOptionsLoading: '正在读取可选项…',
 
   modelCardUnverified: '未校验',
@@ -3980,7 +4404,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   scriptSplitHint: '用默认规则或所选文本模型把剧本拆成分段',
   episodeScriptJump: '跳到分段',
   episodeScriptAll: '全部内容',
-  scriptSplitNeedsModel: '宿主没有提供文本模型，无法用大模型分段。',
+  scriptSplitNeedsModel: '当前没有可用的文本模型，无法用模型分段。',
   scriptSplitNeedsScript: '先写一段剧本再自动拆段。',
   scriptSplitDone: '已生成 {n} 个分段',
   scriptSplitFailed: '自动拆段失败',
@@ -4018,7 +4442,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   importNoProject: '请先选择一个剧集，再导入文件。',
   importSkippedDetail: '跳过 {count} 个：{detail}',
 
-  generateReferenceNone: '未指定（纯文生图 / 文生视频）',
+  generateReferenceNone: '可以为空',
   generateUseSelected: '用选中素材',
   generateClearReference: '清除参考',
   referenceAsset: '引用到提示词',
@@ -4036,7 +4460,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   generateCancel: '取消生成',
   generateCancelling: '取消中…',
   generateCancelled: '已取消生成',
-  generateCannotCancel: '宿主没有可取消的任务（这条生成已不可中断）',
+  generateCannotCancel: '这次生成已无法取消（需要等当前请求结束）',
   generateDone: '已获取生成结果，并登记为剧集素材',
   generateFailed: '生成失败',
   generateRetrievalFailed: '获取结果失败',
@@ -4053,8 +4477,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   backgroundActive: '后台任务（{n}）',
   backgroundActiveHint: '点击展开任务区',
   paneHealth: '素材库体检',
-  healthChecking: '正在连接宿主…',
-  healthFailed: '宿主未就绪',
+  healthChecking: '正在连接应用…',
+  healthFailed: '应用未就绪',
   panePlanned: '暂不可运行——排在后续阶段',
   newProject: '新建剧集',
   createNeedsName: '先填一个剧集名称，才能创建。',
@@ -4073,7 +4497,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   refPreview: '在预览区查看',
   busy: '处理中…',
   failed: '操作失败',
-  hostRpcNotReady: '宿主插件还没加载。请完全退出 DSH 后重新打开（只关窗口不够）。',
+  hostRpcNotReady: '插件还没加载。请完全退出 DSH 后重新打开（只关窗口不够）。',
   noTasks: '还没有任务记录',
   registerAsAsset: '登记为素材',
   statusQueued: '排队中',
@@ -4124,7 +4548,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   resourceMotionTrack: '轨迹',
   paramTrack: '轨迹资源',
   forceRemove: '仍要删除',
-  hostHintRemote: '预览需要本机访问宿主：/outputs 只在回环地址注册。请改用 http://127.0.0.1:… 打开本应用。',
+  hostHintRemote: '预览需要本机访问：/outputs 只在回环地址提供。请改用 http://127.0.0.1:… 打开本应用。',
   none: '未设置',
   defaultMediaMode: '输入模式',
   defaultVideoDuration: '视频时长',
@@ -4240,8 +4664,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   nodeLipSync: '口型同步',
   nodeFaceSwap: '换脸',
   nodeVoiceSynthesize: '语音合成',
-  plannedLipSync: '宿主尚未提供口型/唇形能力',
-  plannedFaceSwap: '宿主尚未提供换脸能力',
+  plannedLipSync: '口型/唇形能力暂未开放',
+  plannedFaceSwap: '换脸能力暂未开放',
   plannedVoice: '音色元数据（合成请用语音工具）',
   nodeExternal: '外部节点',
   paramExternalClass: '原始类型',
@@ -4459,12 +4883,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   outputDirWarnStay: '去设置',
   outputDirWarnEnter: '仍然进入',
   outputDirDialogTitle: '输出目录',
-  outputDirDialogHint: '输出目录来自宿主插件配置 outputsDir（默认 ./outputs）。要更换请修改该插件配置并重启宿主，工作台运行时无法即时修改。',
+  outputDirDialogHint: '输出目录来自插件配置 outputsDir（默认 ./outputs）。要更换请修改该插件配置并重启应用，工作台运行时无法即时修改。',
   // 导演2：连续性检查
   continuityNoRef: '角色「{name}」没有参考图——跨镜头长相容易漂。',
   continuityMultiRole: '本镜有多个角色（{names}）——多张参考图互相竞争，容易穿帮。',
   continuityRemind: '生成前请核对：首尾帧是否为同一角色、服装道具是否连贯、场景光线是否接续。',
-  continuityHint: '连续性检查（仅提示，绝不阻断生成）',
+  continuityHint: '连续性检查（只做提醒，不会拦截生成）',
   // 导演3：节奏标记
   beatTagLabel: '节奏标记',
   beatTagNone: '无',
@@ -4668,10 +5092,10 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   quickRefsEmptyHint: '参考图，可以多张；拖拽缩略图可调整顺序',
   quickAdvanced: '高级参数',
   quickAdvancedDefaults: '当前：{model} · {size}',
-  quickAdvancedHint: '跟随宿主默认',
+  quickAdvancedHint: '跟随默认设置',
   quickGenShortcut: 'Ctrl/⌘ + Enter',
   quickSkillLabel: '技能选择',
-  quickSkillNone: '选择（可以不选）',
+  quickSkillNone: '技能选择（可选）',
   promptSkillExpand: '提示词扩写',
   promptSkillOptimize: '提示词优化',
   promptSkillVisualize: '画面化描述',
@@ -4716,7 +5140,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   studioReaVideo: '深度逆向（rea-video）',
   studioReaVideoHint: '对视频按 rea-video 口径逐镜取证并输出逐镜提示词（Markdown）；不使用所选逆向 Skill。优先用本地 CLI，未安装时用当前文本模型同口径分析。首次运行可能下载模型。',
   studioModelLabel: '文本模型',
-  studioModelEmpty: '默认（宿主视觉模型）',
+  studioModelEmpty: '默认（应用视觉模型）',
   studioExtractAction: '提取提示词',
   studioExtracting: '提取中…',
   studioExtracted: '已合并 {n} 段结果',
@@ -5014,7 +5438,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   beatDetectNoClip: '这条轨还没有音频片段，先放一段 BGM 再检测',
   beatGridClear: '清除节拍',
   beatGridCleared: '已清除节拍网格',
-  beatGridHint: '分析这条轨的音频得出 BPM 与第一拍相位（本机 ffmpeg 解码，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
+  beatGridHint: '分析这条轨的音频，得到 BPM 与第一拍位置（在本机分析，不联网）；拍点参与手柄吸附，手打的情绪切点不受影响',
   preflightRun: '导出前检查',
   preflightRunning: '检查中…',
   preflightHint: '先看结构能不能导，再扫一遍素材：黑屏、长时间静音、音频削波。质检要解码素材，只在点按钮时跑。',
@@ -5087,7 +5511,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   videoLastFrame: '尾帧图',
   videoReferenceVideo: '参考视频',
   videoRealPerson: '参考视频含真人出镜',
-  videoEditPending: '尾帧/参考视频已随请求透传（media 字段），待宿主 media/generate 转发后生效。',
+  videoEditPending: '尾帧/参考视频会随本次请求一起发送。',
 
   resourceLibraries: '物料分栏',
   resourceTabOther: '更多类型',
@@ -5174,6 +5598,194 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   storyboardImagePromptLabel: '分镜提示词',
   storyboardEmptyPrompt: '这一镜还没有分镜提示词——先写一个。',
   paneExports: '导出历史',
+  panePublish: '发布',
+  deskHeroReady: '可发布',
+  deskHeroBlocked: '{n} 项阻断',
+  deskHeroAttention: '{n} 项待确认',
+  deskGroupPlatform: '平台与规格',
+  deskGroupCopy: '标题、描述与话题',
+  deskGroupCover: '封面取帧',
+  deskGroupOutputs: '出口与定时',
+  deskGroupTargets: '多平台目标',
+  deskGroupDeliverables: '交付物料与就绪卡',
+  deskConfig: '发布配置',
+  deskChecks: '发布前检查',
+  deskExecute: '发布执行',
+  deskRecords: '发布记录',
+  deskCoverAt: '封面取帧（毫秒）',
+  deskUsePlayhead: '用播放头',
+  deskCoverCandidates: '候选帧',
+  deskCoverApproximate: '候选帧按素材推算，最终封面以导出成片为准。',
+  deskCoverUnavailable: '候选帧暂不可用，请手动输入时间码。',
+  deskCoverCrop: '封面 {ratio}，安全区之外的边缘会被裁掉。',
+  deskExits: '发布出口',
+  deskExitLocal: '本地成片',
+  deskExitPackage: '平台就绪包',
+  deskExitCloud: '云端成片库',
+  deskExitReview: '审片链接',
+  deskPlannedAt: '计划发布时间（仅本地提醒）',
+  deskTimingHint: '平台官方定时窗口：{hint}',
+  deskReadiness: '平台就绪卡',
+  deskReadinessNote: '平台没有个人发布 API。可用「一键发布」自动上传回填；也可打开创作页并复制文案，或在对话里交给助手预填。代点发表需选「允许助手代点发布」并勾选确认（小红书永不代点）。',
+  deskCopy: '复制文案',
+  deskCopyDone: '文案已复制到剪贴板',
+  deskCopyFailed: '剪贴板不可用，请手动复制就绪包里的「文案.txt」',
+  deskOpenStudio: '打开创作页并复制文案',
+  deskOpenStudioFailed: '创作页唤起失败：{reason}',
+  deskRun: '生成就绪包',
+  deskRunRemote: '开始发布',
+  deskRunFailed: '发布执行失败',
+  deskRunDone: '就绪包已生成，请在创作页核对后发布',
+  deskRunDoneRemote: '发布步骤已跑完，请打开链接或创作页完成发布',
+  deskRunPartial: '已完成但有步骤失败，详见下方',
+  deskRenderFailed: '渲染失败',
+  deskRecordSaveFailed: '发布记录写入失败，渲染照常继续',
+  deskPackageMissing: '就绪包已写，但有 {n} 个引用文件缺失',
+  deskPackageFailed: '就绪包整理失败',
+  deskOpenFolder: '打开文件夹',
+  deskRemoveRecord: '删除记录',
+  deskCheckBlocked: '阻断',
+  deskCheckLimit: '平台规格',
+  deskCheckSuggestion: '建议',
+  deskCheckReviewGate: '审片提醒',
+  deskChecksOk: '检查全部通过',
+  deskStale: '当前时间轴已改动，本条是旧版本快照；重跑会按新版本出片',
+  deskEmptyRecords: '还没有发布记录',
+  deskRefresh: '刷新',
+  deskCopySuggestion: '采纳建议',
+  deskSteps: '步骤',
+  deskStepPending: '待执行',
+  deskStepRunning: '执行中',
+  deskStepBlocked: '已阻止',
+  deskStepSucceeded: '成功',
+  deskStepFailed: '失败',
+  deskStepSkipped: '已跳过',
+  deskFieldFilled: '已填',
+  deskFieldMissing: '待填',
+  deskReuseExisting: '已有就绪包，直接复用；重跑才会重新整理',
+  deskReuseCloud: '云端已有该成片，直接复用既有条目',
+  deskReuseReview: '已有审片链接，直接复用',
+  deskDedupeHit: '上次已把同一版发布到该平台（{time}），仍要再发吗？',
+  deskDismiss: '知道了',
+  deskCancel: '取消',
+  deskCancelDone: '已请求取消渲染',
+  deskCancelUploadNote: '已提交的上传不会中断，会跑完后落账',
+  deskRerun: '单步重跑',
+  deskRerunOverwrite: '确认覆盖并重跑',
+  deskStepElapsed: '{n}秒',
+  deskStepRunningElapsed: '已用 {n}秒',
+  deskStepNameRender: '渲染主成片',
+  deskStepNamePackage: '就绪包整理',
+  deskStepNameReview: '审片链接',
+  deskStepNameCloud: '云端成片库',
+  deskStepNameSlices: '多比例切片',
+  deskFailureRender: '渲染',
+  deskFailureFile: '文件',
+  deskFailureNetwork: '网络',
+  deskFailureAuth: '登录',
+  deskFailureCloudConflict: '云端冲突',
+  deskFailureReview: '审片',
+  deskFailureUnknown: '其他',
+  deskRecordSteps: '查看步骤 / 重跑',
+  deskOpenCloud: '打开云端成片库',
+  deskCopyCloud: '复制云端链接',
+  deskOpenReview: '打开审片',
+  deskCopyReview: '复制审片链接',
+  deskPlannedDue: '计划时间已到（仅本地提醒，不会自动发布）；可用「一键发布」或到创作页手动发布',
+  deskComplianceIgnore: '判为误报忽略',
+  deskComplianceNote: '本地敏感词提示 v{version}：命中只提醒、可判为误报忽略，不阻断发布；是否违规以平台审核为准。',
+  deskComplianceLexicon: '查看内置词表与修改方式',
+  deskComplianceLexiconEdit: '在插件源码 src/workbench/publish-desk.ts 的 DEFAULT_COMPLIANCE_LEXICON 中增删词条，bump COMPLIANCE_LEXICON_VERSION 后重新构建插件即可生效。',
+  deskApproval: '发布前确认单',
+  deskApprovalNote: '仅本地确认单：把确认人、时间与未解决审片评论数如实写进发布记录；不阻断发布，也不调用服务端审批。',
+  deskApprovalSummary: '{reviewer} 于 {time} 确认；未解决审片评论 {pending} 条',
+  deskApprovalAnonymous: '未署名',
+  deskApprovalReviewerPlaceholder: '确认人（选填）',
+  deskApprovalNotePlaceholder: '确认备注（选填）',
+  deskApprovalSave: '记录确认单',
+  deskApprovalNeedRecord: '先生成一次发布记录，再记录确认单',
+  deskApprovalSaved: '确认单已写入发布记录',
+  deskExportCsv: '导出 CSV',
+  deskExportJson: '导出 JSON',
+  deskPostCard: '作品链接 / 账号别名 / 手动数据',
+  deskPostUrlPlaceholder: '平台作品链接',
+  deskPostAliasPlaceholder: '账号别名（仅本地标签）',
+  deskMetricViews: '播放量',
+  deskMetricLikes: '点赞',
+  deskMetricComments: '评论',
+  deskPostNotePlaceholder: '作品备注（选填）',
+  deskPostSave: '保存台账',
+  deskPostSaved: '作品链接与数据已写入发布记录',
+  deskOpenPost: '打开作品',
+  deskAssistNoService: '当前应用未提供浏览器辅助服务（仅影响对话里交给助手预填；一键发布走专用浏览器，不受影响）。',
+  deskAssistNoProvider: '未检测到浏览器工具插件（仅影响对话里交给助手预填；一键发布走 9223 端口的专用浏览器，不受影响）。',
+  deskAssistReady: '已检测到浏览器工具：{provider}（供对话里交给助手预填）；一键发布走 9223 端口的专用浏览器。',
+  deskAssistRecheck: '重新检测',
+  deskAssistGuide: '查看安装指引',
+  deskAssistCopyGuide: '复制指引',
+  deskAssistUsage: '这里控制一键发布的行为：选「仅预填」会填好文案并停在发表按钮前；要代点发表须选「允许助手代点发布」并勾选下方确认。请先在调试浏览器里登录目标平台。',
+  deskAssistModePrefill: '仅预填到发布前（默认）',
+  deskAssistModeAuto: '允许助手代点发布',
+  deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
+  deskOneClick: '一键发布',
+  deskOneClickRunning: '正在通过专用浏览器发布…',
+  deskOneClickDone: '已发布成功',
+  deskOneClickAwait: '已停在发布前，请在专用浏览器窗口核对',
+  deskOneClickFail: '一键发布失败',
+  deskOneClickNeedAuth: '要代点发表，请先在「发布执行」选「允许助手代点发布」并勾选确认；选「仅预填」则会停在发表按钮前',
+  deskOneClickNeedPackage: '请先点击「生成就绪包」，再点一键发布',
+  deskOneClickCdpOff: '专用浏览器 CDP 未连接：请以 --remote-debugging-port=9223 启动 Edge 并登录平台',
+  deskOneClickPostUrl: '作品链接',
+  deskOneClickStop: '停止发布',
+  deskOneClickStopping: '正在停止，不会点击「发表」按钮',
+  deskOneClickStopped: '已停止一键发布，已停在发布前',
+  deskOneClickProgressLabel: '一键发布进度',
+  deskOneClickStage: '当前阶段：{stage}',
+  deskOneClickPhasePrepare: '准备上传副本',
+  deskOneClickPhaseAttach: '连接专用浏览器',
+  deskOneClickPhasePage: '打开创作页',
+  deskOneClickPhaseOpenUpload: '打开上传窗口',
+  deskOneClickPhaseUpload: '上传视频',
+  deskOneClickPhaseUploadVerify: '等待上传完成与表单就绪',
+  deskOneClickPhaseTitle: '回填标题并读回校验',
+  deskOneClickPhaseDescription: '回填简介并读回校验',
+  deskOneClickPhaseTags: '添加话题',
+  deskOneClickPhasePublish: '点击发布',
+  deskOneClickPhaseVerify: '核对发布结果与作品链接',
+  deskOneClickPhaseCancel: '正在停止',
+  deskOneClickLoginTip: '发布前请先在浏览器登录所有要发布的平台',
+  deskClose: '关闭',
+  deskAssistConfirmLabel: '我了解：勾选后「一键发布」会直接点击发表按钮；发表前可随时点「停止发布」中止',
+  deskTabHint: '与时间轴精剪共享发布平台、导出预设与草稿',
+  deskBatchTargets: '多平台目标（母版 + 逐平台覆盖）',
+  deskBatchEditTarget: '编辑该平台覆盖 / 回退母版',
+  deskBatchRemoveTarget: '从批次移除 {name}',
+  deskBatchAddTarget: '+ 添加目标平台',
+  deskBatchUseMaster: '沿用母版文案与封面',
+  deskBatchOverrideTitle: '该平台专属标题',
+  deskBatchOverrideDescription: '该平台专属描述',
+  deskBatchOverrideTags: '该平台专属话题',
+  deskBatchResetMaster: '回退母版',
+  deskBatchRun: '按 {n} 个平台分别生成',
+  deskBatchCancel: '取消剩余',
+  deskBatchStatusPending: '排队中',
+  deskBatchStatusRunning: '生成中',
+  deskBatchStatusSucceeded: '已完成',
+  deskBatchStatusFailed: '失败',
+  deskBatchStatusSkipped: '已跳过',
+  deskBatchNoTargets: '没有可用的目标平台',
+  deskBatchBlocked: '被发布前检查阻断',
+  deskBatchAllSkipped: '所有目标平台均被阻断，未提交任何任务',
+  deskBatchDone: '多平台批次已结束，逐平台查看结果',
+  deskBatchCancelled: '已取消批次；已提交的上传可能仍会跑完',
+  deskAutoRetryLabel: '网络波动时自动重试云端上传与就绪包（最多 2 次）',
+  deskAutoRetryNotice: '网络波动，自动重试第 {n}/2 次…',
+  deskWorksRun: '为本项目的多条时间轴批量生成就绪包',
+  deskWorksEmpty: '没有视频片段，已跳过',
+  deskWorksNoPlatform: '草稿未选发布平台，已跳过',
+  deskWorksNone: '没有可批量生成的时间轴：全为空或未选平台',
+  deskWorksDone: '多作品就绪包已结束，逐条查看结果',
+  deskWorksFailed: '多作品批量就绪包失败',
   exportsHint: '每一次导出尝试都在这里，新的在前；失败的保留原因，可直接重试。点产物文件名可在文件管理器中定位它，点「播放」就地看片。',
   exportsEmpty: '还没有导出记录——渲染一条时间轴后就会出现在这里。',
   exportsFilterAll: '全部剧集',
@@ -5204,7 +5816,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   helpContactOrg: '北京培基启智科技有限公司',
   helpContactWechat: '微信：i-hero，加好友然后拉你入群',
   helpVersionTitle: '版本',
-  helpVersionUnknown: '未连接宿主',
+  helpVersionUnknown: '未连接应用',
   helpUpdateCheck: '检查更新',
   helpUpdateChecking: '正在检查…',
   helpUpdateAvailable: '发现新版本',
@@ -5219,8 +5831,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   exampleProjectDone: '示例剧集已建好——去画布试试「快速图片」模板。',
   // ---- B-20 分镜合并：文本模型拆解 / 文件导入 / 局部重拆 / 导出落库 ----
   pipelineTextModel: '剧本模型',
-  pipelineTextModelHint: '一句话创意由模型扩写成剧本，并推荐三级数量；模型失败时回落到内置规则。',
-  pipelineTextModelMissing: '当前宿主没有可用的文本模型——只能走规则拆解。',
+  pipelineTextModelHint: '一句话创意由模型扩写成剧本，并推荐三级数量；模型调用失败时改用内置规则。',
+  pipelineTextModelMissing: '当前没有可用的文本模型——本次按内置规则拆分镜。',
   pipelineImportScript: '导入本地文件',
   pipelineScriptChars: '全文 {chars} 字',
   pipelineImportScriptHint: '可一次选多个 txt / md / docx / pdf 剧本',
@@ -5296,6 +5908,29 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotCopyDone: '已复制到剪贴板',
   shotCopyFailed: '剪贴板不可用',
   shotTableActions: '操作',
+  diagOutputFiles: '{n} 个文件',
+  diagOutputReferenced: '{n} 个已被使用',
+  diagRendersState: '{running} 运行中 · {queued} 排队中',
+  ffmpegUnavailable: 'ffmpeg 不可用',
+  healthScannedFiles: '已扫描 {hashed} 个 · 跳过 {skipped} 个',
+  healthTopShare: '前 {top} 项 / 共 {total} 项 · 占 {percent}%',
+  canvasIssueCount: '{n} 项问题',
+  canvasPlannedCount: '{n} 项提醒',
+  canvasIssuesMore: '还有 {n} 条，展开全部',
+  canvasIssuesCollapse: '收起',
+  canvasImportMapped: '映射 {n} 类节点',
+  skillVisibilityOfficial: '公开',
+  skillVisibilityTeam: '团队可见',
+  skillVisibilityPrivate: '仅自己可见',
+  skillCloudWorkflowSummary: '{name}：{nodes} 节点 / {edges} 连线',
+  assetKindImage: '图片',
+  assetKindVideo: '视频',
+  assetKindAudio: '音频',
+  modelCardPerSec: '（¥{price}/秒）',
+  removeImpactUnits: '{episodes} 集 / {shots} 镜',
+  reviewShareMeta: '{shots} 镜 · {notes} 条评论',
+  reviewNotesRejectedMore: '…（共 {n} 条）',
+  workbenchLocaleCode: 'zh',
 }
 
 /**
