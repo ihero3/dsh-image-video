@@ -189,6 +189,30 @@ describe('generate_image 参数与编排', () => {
     expect(tool.output.presentationMeta!({}, value)).toMatchObject({ localPath: '/out/img.png' })
   })
 
+  it('图片尺寸优先级：显式选择 > 全局当前生效值（运行时覆盖/settings）> 内置默认', async () => {
+    reset()
+    const global = harness({ runtime: { imageSize: '1280*720' } })
+    await global.tool.execute({ prompt: '一只猫' }, global.execWithAgent)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].size).toBe('1280*720')
+
+    reset()
+    const explicit = harness({ runtime: { imageSize: '1280*720' } })
+    await explicit.tool.execute({ prompt: '一只猫', size: '1152*1536' }, explicit.execWithAgent)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].size).toBe('1152*1536')
+
+    // settings 里的比例写法（3:4）要归一成协议尺寸串，不能因为只认宽*高而被忽略
+    reset()
+    const settings = harness({ runtime: { imageSize: undefined } })
+    await settings.tool.execute({ prompt: '一只猫' }, settings.execWithAgent)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].size).toBe('1152*1536')
+
+    // settings 里是非法尺寸时，最终回落内置默认 1:1（1024*1024）
+    reset()
+    const fallback = harness({ config: { defaultImageSize: '999*999' }, runtime: { imageSize: undefined } })
+    await fallback.tool.execute({ prompt: '一只猫' }, fallback.execWithAgent)
+    expect(adapters.threevideo.submitImage.mock.calls[0]![0].size).toBe('1024*1024')
+  })
+
   it('未显式指定模型时使用运行时默认图片模型，显式值优先', async () => {
     reset()
     const { tool, execWithAgent } = harness({ runtime: { imageModel: 'minimax-image-01', imageProvider: 'threevideo' } })

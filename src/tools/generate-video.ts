@@ -12,7 +12,10 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ApiKeyResolver, NormalizedConfig, Provider, WatermarkConfig } from '../config.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { BUILT_IN_DEFAULTS, resolveModelCandidates, MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS } from '../runtime-defaults.ts'
+import {
+  BUILT_IN_DEFAULTS, extractPersistedDefaults, resolveDefaultsView, resolveModelCandidates,
+  MULTI_FRAME_CAPABLE_MODELS, REFERENCE_VIDEO_CAPABLE_MODELS,
+} from '../runtime-defaults.ts'
 import { builtinVideoModel } from '../media/builtin-models.ts'
 import { isRetiredModel } from '../media/model-catalog.ts'
 import { canTryNextModel, fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
@@ -67,6 +70,8 @@ export interface GenerateVideoDeps {
 export function createGenerateVideoTool(deps: GenerateVideoDeps) {
   const { config, taskManager, runtimeDefaults, resolveApiKey, watermarkConfig } = deps
   const outputsDir = deps.outputsDir ?? config.outputsDir
+  // settings 持久默认只读一次；运行时覆盖每次执行实时取，合并口径与工作台「当前生效参数」同源。
+  const persistedDefaults = extractPersistedDefaults(config)
 
   return defineTool({
     name: 'generate_video',
@@ -83,10 +88,10 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '提示词辅助 skill：只有显式传 promptSkill 时才加载该 skill，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
       + '不传则不加载技能，原始提示词直接进入生成（仍会附带 Generation Settings 参数段）。'
       + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
-      + 'aspectRatio（宽高比，可选，留空使用运行时默认比例/16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
+      + 'aspectRatio（宽高比，可选；优先级：调用参数 > 全局当前生效比例 > 内置默认 9:16。文生视频、图生视频、多关键帧、参考视频都按这个最终比例提交给上游，未显式指定时跟随全局配置）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
       + '传 video 即「视频编辑」——把参考视频交给 wan3-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'
-      + '此时 model 缺省为支持参考视频的能力默认模型、ratio 缺省 adaptive、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P；留空使用运行时默认分辨率/模型默认）、'
+      + '此时 model 缺省为支持参考视频的能力默认模型、ratio 缺省跟随全局默认比例（内置 9:16）、duration 缺省 -1；适用于 HappyWan / MiniMax-H3 / wan3-video，此时 image 字段忽略）、continuation（续写模式：把参考视频往后接）、resolution（分辨率档位，可选：wan3/HappyWan 480P/720P/1080P 默认 720P；MiniMax H3 768P/2K 默认 768P；MiniMax-H3-Highspeed 480P/768P 默认 768P；留空使用运行时默认分辨率/模型默认）、'
       + 'compare（是否额外产出「原片 / 复刻」对比片，可选，存在参考视频时缺省 true；拼接方向按原片画幅自动选择——竖屏（3:4、9:16）左右并排，横屏（4:3、16:9）上下堆叠）。',
 
     parameters: {
@@ -106,7 +111,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       },
       aspectRatio: {
         type: 'string',
-        description: '视频宽高比，如 16:9、9:16、1:1。留空使用运行时默认比例/16:9（参考视频使用 adaptive）；图生视频时构图由首帧图片决定，此参数被忽略。',
+        description: '视频宽高比，如 16:9、9:16、1:1。优先级：调用参数 > 全局当前生效比例 > 内置默认 9:16；留空跟随全局配置（无覆盖时 9:16）。无论文生视频、图生视频、多关键帧还是参考视频，最终都会把这个比例提交给上游。',
       },
       image: {
         type: 'string',
@@ -238,6 +243,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       // 参考视频/续写缺省 duration=-1：由服务端保持原片时长（官方视频编辑建议值）。
       // 运行时双重校验时长上限（schema 已约束，此处防御性检查）；-1 是「保持原片时长」哨兵值。
       const runtime = runtimeDefaults.get()
+      const effectiveDefaults = resolveDefaultsView(runtimeDefaults, persistedDefaults)
       const duration = resolveVideoDuration({
         continuation,
         ...typedArgs.duration === undefined ? {} : { explicit: typedArgs.duration },
@@ -314,20 +320,18 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       // - 首帧：起始画面锚点；尾帧：结束画面锚点；
       // - 续写：参考视频尾帧作为动作/构图延续锚点（同时有用户首帧时作为身份/场景覆盖锚点）；
       // - 非续写：参考视频作为复刻模板（运镜/动作/人物替换）；
-      // - 视频比例/时长/分辨率/模型进入 Generation Settings；比例写实际发送值，
-      //   有素材（media）时服务端不接收 ratio，提示词里也不写死比例。
+      // - 视频比例/时长/分辨率/模型进入 Generation Settings；比例写实际发送值。
       const hasFirstFrame = hasMedia
         ? (mediaRef?.some((entry) => entry.type === 'first_frame') ?? false)
         : imageRef !== undefined
       const hasLastFrame = mediaRef?.some((entry) => entry.type === 'last_frame') ?? false
       const videoReferenceImageCount = mediaRef?.filter((entry) => entry.type === 'reference_image').length ?? 0
       const referenceVideoMode = hasRefVideo ? (continuation ? 'continuation' : 'replicate') : undefined
-      // 视频实际发给上游的比例：media 存在时由素材决定构图，不传 ratio；
-      // 参考视频用 adaptive 保持原片宽高比；纯文本优先显式值，否则用运行时覆盖，
-      // 都没设时用与「当前生效参数」一致的内置默认（9:16），不再写死 16:9。
-      const videoAspectRatio = hasRefVideo
-        ? (typedArgs.aspectRatio || 'adaptive')
-        : hasMedia ? undefined : (typedArgs.aspectRatio || runtime.videoAspectRatio || BUILT_IN_DEFAULTS.videoAspectRatio)
+      // 比例优先级（2026-12-30 用户明确）：显式选择 > 全局生效值（运行时覆盖 > settings > 内置默认）> 9:16。
+      // 不再按「有没有素材」分叉：无论文生视频、参考图、首帧还是参考视频，都把最终比例交给上游。
+      const videoAspectRatio = typedArgs.aspectRatio?.trim()
+        || effectiveDefaults.videoAspectRatio
+        || BUILT_IN_DEFAULTS.videoAspectRatio
       const requestedPromptSkill = typedArgs.promptSkill?.trim() ?? ''
       let promptParameters: MediaPromptParameters | undefined
       let effectivePrompt = typedArgs.prompt
@@ -336,7 +340,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
         promptParameters = {
           provider: preferred ?? config.provider,
           ...(model === undefined || model === '' ? {} : { model }),
-          ...(videoAspectRatio === undefined || videoAspectRatio === '' ? {} : { aspectRatio: videoAspectRatio }),
+          aspectRatio: videoAspectRatio,
           duration,
           ...(resolution === undefined ? {} : { resolution }),
           ...(hasFirstFrame ? { firstFrame: true } : {}),

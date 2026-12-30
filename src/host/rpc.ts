@@ -1562,8 +1562,13 @@ async function draftEpisodePlan(
           if (stillMissing.length > 0) {
             warnings?.push(`第 ${slice.no} 集仍有 ${stillMissing.length} 处剧情无镜头：${stillMissing.map(g => g.slice(0, 24)).join('；')}`)
           }
-          // 正文由代码填原文，不让模型写——从根上杜绝改写丢段 / 结尾截断。
-          const withOriginal = { ...episode, script: slice.script }
+          // 标题沿用原文分集标记（逐集队列的 lockedTitle 也走这里），正文由代码填原文，
+          // 不让模型改标题/改写正文——从根上杜绝标题漂移与丢段 / 结尾截断。
+          const withOriginal = {
+            ...episode,
+            ...(slice.title === '' ? {} : { title: slice.title }),
+            script: slice.script,
+          }
           const missing = missingParagraphs(slice.script, episode.script)
           if (missing.length > 0) {
             warnings?.push(`第 ${slice.no} 集模型正文漏了 ${missing.length} 段，已用原文覆盖补齐`)
@@ -1634,7 +1639,9 @@ async function generateEpisodesWithAssets(
   // 从源头保证 sceneHeading.location 与场景资源名同源，不再靠事后字符串猜对齐。
   // 富化是附加动作：失败不阻断剧本落库，只如实提示。
   if (choice !== undefined && deps.llm !== undefined) {
-    const script = text(payload, 'script').trim()
+    // 只给 idea/brief 让模型写剧本时载荷里没有 script，前置富化必须当空跳过；
+    // 否则 text() 会先抛「script must be a non-empty string」，模型根本没机会写剧本。
+    const script = (optionalText(payload, 'script') ?? '').trim()
     if (script !== '') {
       try {
         const enriched = await createEpisodeAssetsFromScript(deps, {

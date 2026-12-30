@@ -32,7 +32,10 @@ import { randomUUID } from 'node:crypto'
 import { applyImageWatermark } from '../watermark.ts'
 import { hasConfiguredCredentials, resolveProviderCredentials } from '../config.ts'
 import type { RuntimeDefaultsStore } from '../runtime-defaults.ts'
-import { applyImageStyle, BUILT_IN_DEFAULTS, IMAGE_STYLE_OPTIONS, resolveModelCandidates } from '../runtime-defaults.ts'
+import {
+  applyImageStyle, BUILT_IN_DEFAULTS, extractPersistedDefaults, IMAGE_STYLE_OPTIONS,
+  resolveDefaultsView, resolveModelCandidates,
+} from '../runtime-defaults.ts'
 import { builtinImageModel } from '../media/builtin-models.ts'
 import { fallbackErrorSummary, fallbackModelCandidates, fallbackReasonLabel } from '../model-fallback.ts'
 import {
@@ -165,6 +168,8 @@ async function resolveConversationImages(exec: ToolExecution, attachments: Attac
  */
 export function createGenerateImageTool(deps: GenerateImageDeps) {
   const { config, taskManager, attachments, ctx, runtimeDefaults, outputsDir, resolveApiKey, watermarkConfig } = deps
+  // settings 持久默认只读一次；运行时覆盖每次执行实时取，合并口径与工作台「当前生效参数」同源。
+  const persistedDefaults = extractPersistedDefaults(config)
   /**
    * 异步传输能力探测缓存（按服务商）：某个服务商的异步端点被判为不可用后，
    * 在 TTL（10 分钟）内直接走同步，省掉每次调用一次的 404 往返；TTL 过后自动
@@ -330,7 +335,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       + '生成结果按用户配置可选加品牌水印（默认关闭，需在设置里启用并填写水印名称）后保存到客户端统一 outputs 目录（对话内附最终图片附件）。'
       + '不要自行编写脚本、不要直接调用服务商 API、不要把结果写到 outputs 之外。'
       + '参数：prompt（提示词，必填；仅找回模式可省略）、image（单张参考图本地路径/URL，可选）; images（多参考图数组，直接粘贴到对话的图片会自动作为参考图，首图为底图，其余为脸部/风格参考）、'
-      + 'size（尺寸或比例，可选，默认 3:4；qwen/wan 系自动换算为宽*高）、'
+      + 'size（尺寸或比例，可选；优先级：调用参数 > 全局当前生效图片尺寸 > 内置默认 1:1 / 1024*1024；qwen/wan 系自动换算为宽*高）、'
       + 'model（模型名，可选，留空用运行时默认图片模型、配置 defaultImageModel 或服务商内置默认模型）、'
       + 'promptSkill（可选：提示词辅助 skill 名称，如 prompt-expand / prompt-optimize / prompt-visualize，或云端/技能库技能名；'
       + '不传就不使用任何技能，原样提交提示词）、'
@@ -352,7 +357,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       },
       size: {
         type: 'string',
-        description: '图片尺寸，如 1024*1024、1280*720。留空使用配置默认值。',
+        description: '图片尺寸或比例，如 1024*1024、1280*720、9:16。优先级：调用参数 > 全局当前生效图片尺寸 > 内置默认 1:1（1024*1024）；留空跟随全局配置。',
       },
       model: {
         type: 'string',
@@ -520,6 +525,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
       }
 
       const runtime = runtimeDefaults.get()
+      const effectiveDefaults = resolveDefaultsView(runtimeDefaults, persistedDefaults)
 
       // 参考图解析：本地路径 → data URL，URL/data URL 原样透传（图生图入参）；
       // 超过阈值的本地大图先压缩，避免 data URL 体积触发网关/上游上限或超时。
@@ -535,11 +541,16 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
          ? await compressImageReference(await resolveImageReference(typedArgs.image))
          : undefined
 
-      // 参数兜底优先级：工具显式参数 > composer 运行时覆盖值 > settings 持久值。
+      // 参数兜底优先级：工具显式参数 > 全局当前生效值（运行时覆盖 > settings > 内置默认）。
       // 模型取值链：调用参数 model > 运行时默认图片模型 > 配置 defaultImageModel > adapter 内置默认
       const imageReferences = imageReference !== undefined ? [imageReference] : resolvedReferences
       const model = typedArgs.model || runtime.imageModel || config.defaultImageModel || undefined
-      const size = typedArgs.size ?? runtime.imageSize ?? config.defaultImageSize
+      // 图片比例（size）：显式选择 > 全局当前生效图片尺寸（默认 1:1 / 1024*1024 兜底）；
+      // 与工作台「当前生效参数」共用 resolveDefaultsView，不再直接读未合并的 runtime 或 config 默认。
+      const explicitSize = typedArgs.size?.trim() ?? ''
+      const size = explicitSize !== ''
+        ? explicitSize
+        : effectiveDefaults.imageSize || BUILT_IN_DEFAULTS.imageSize
       const preferred: Provider | undefined = runtime.imageProvider
         ?? (config.defaultImageProvider === '' ? undefined : config.defaultImageProvider)
 

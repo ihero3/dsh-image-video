@@ -258,10 +258,11 @@ async function findByRequestImageTask(requestId: string, opts: HttpOpts): Promis
 
 /**
  * 提交视频任务（media_kind=video）。存在 image 时为首帧驱动的图生视频，
- * 请求携带 image 字段（服务端按此字段路由到图生视频通道），此时构图由首帧决定，不再传 ratio；
- * 纯文生时保持 ratio。resolution 为可选分辨率档位，MiniMax 系要求显式携带（缺失时上游 400），
- * 未指定时注入模型默认档位；命中能力表时丢弃 duration（不支持自定义时长）
- * （SubmitResult.droppedDuration 标记，结果层在 notes 注明）。
+ * 请求携带 image 字段（服务端按此字段路由到图生视频通道）；media 为素材序列。
+ * aspectRatio 只要指定就始终作为 ratio 提交（带素材时也提交，由上游决定是否采用），
+ * 使「用户/全局最终比例」能够传达给服务端；resolution 为可选分辨率档位，MiniMax 系要求
+ * 显式携带（缺失时上游 400），未指定时注入模型默认档位；命中能力表时丢弃 duration
+ * （不支持自定义时长）（SubmitResult.droppedDuration 标记，结果层在 notes 注明）。
  */
 async function submitVideo(params: VideoGenParams, opts: HttpOpts): Promise<SubmitResult> {
   const url = `${opts.baseURL}/media/generations`
@@ -285,7 +286,8 @@ async function submitVideo(params: VideoGenParams, opts: HttpOpts): Promise<Subm
     }))
   } else if (params.image) {
     body.image = params.image
-  } else if (params.aspectRatio) {
+  }
+  if (params.aspectRatio) {
     body.ratio = params.aspectRatio
   }
   const resolution = params.resolution ?? VIDEO_MODEL_DEFAULT_RESOLUTION[effectiveModel]

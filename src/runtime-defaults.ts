@@ -396,7 +396,8 @@ export type PersistedDefaultsView = Partial<RuntimeDefaults>
 /**
  * 从插件持久 config 提取 settings 默认值，作为 defaults 路由合并视图的回落层。
  * 白名单/范围守卫：服务商须命中 PROVIDERS 白名单（空串 = 跟随激活服务商，不
- * 提取）、imageSize 须命中 IMAGE_SIZE_OPTIONS 白名单、videoDuration 须 1-30 整数；
+ * 提取）、imageSize 须命中 IMAGE_SIZE_OPTIONS 的 size/id/label 白名单（统一归一成
+ * 协议 `宽*高` 串）、videoDuration 须 1-30 整数；
  * settings 手填的遗留越界值一律忽略（composer 显示「自动」，工具用内置默认），
  * 避免把非法持久值经合并视图当作生效值回显。
  * @param config - 已由 Schemastery 填充默认值的插件配置。
@@ -415,8 +416,11 @@ export function extractPersistedDefaults(config: Config): PersistedDefaultsView 
   if (isProvider(config.defaultImageProvider)) {
     persisted.imageProvider = config.defaultImageProvider
   }
-  if (IMAGE_SIZE_OPTIONS.some((option) => option.size === config.defaultImageSize)) {
-    persisted.imageSize = config.defaultImageSize
+  const configuredImageSize = typeof config.defaultImageSize === 'string' ? config.defaultImageSize.trim() : ''
+  if (configuredImageSize !== '') {
+    const sizeOption = IMAGE_SIZE_OPTIONS.find(option =>
+      option.size === configuredImageSize || option.id === configuredImageSize || option.label === configuredImageSize)
+    if (sizeOption !== undefined) persisted.imageSize = sizeOption.size
   }
   if (typeof config.defaultImageModel === 'string' && config.defaultImageModel.trim() !== '') {
     persisted.imageModel = config.defaultImageModel.trim()

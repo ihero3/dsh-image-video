@@ -533,7 +533,7 @@ describe('threevideo 适配器', () => {
     }
   })
 
-  it('submitVideo 图生视频：body 携带 image + resolution，不再传 ratio', async () => {
+  it('submitVideo 图生视频：未指定 aspectRatio 时不传 ratio；body 携带 image + resolution', async () => {
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({ id: 'mt-vid-2', status: 'processing' }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -553,7 +553,31 @@ describe('threevideo 适配器', () => {
     expect(body.media_kind).toBe('video')
   })
 
-  it('submitVideo wan3-video 多关键帧：body.media 数组透传，image / ratio 忽略', async () => {
+  it('submitVideo 带 image 或 media 时仍提交 aspectRatio 作为 ratio', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ id: 'mt-vid-ratio', status: 'processing' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ))
+    vi.stubGlobal('fetch', fetchMock)
+    await threevideoAdapter.submitVideo({
+      prompt: '让画面动起来', duration: 5, aspectRatio: '9:16',
+      image: 'data:image/png;base64,QUJD',
+    }, threevideoOpts())
+    let body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)
+    expect(body.image).toBe('data:image/png;base64,QUJD')
+    expect(body.ratio).toBe('9:16')
+
+    fetchMock.mockClear()
+    await threevideoAdapter.submitVideo({
+      prompt: '多关键帧', duration: 5, aspectRatio: '9:16',
+      media: [{ url: 'data:image/png;base64,QUJD', position: '0s' }],
+    }, threevideoOpts())
+    body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)
+    expect(body.media).toHaveLength(1)
+    expect(body.ratio).toBe('9:16')
+  })
+
+  it('submitVideo wan3-video 多关键帧：body.media 数组透传；未指定 aspectRatio 时不传 ratio', async () => {
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({ id: 'mt-vid-multi', status: 'processing' }),
       { status: 200, headers: { 'content-type': 'application/json' } },

@@ -1,3 +1,12 @@
+## 视频/图片比例优先级 + 带素材仍提交比例（2026-12-30）
+
+- 用户口径：「选择什么比例就做什么比例的视频或者图片，默认按照全局配置，最后在默认是9:16；如果用户选择了比例按照用户选择的，如果用户没选择默认自动，就是先看全局的……如果用户把全局换了尺寸，那就按照全局配置的，最后兜底是9:16」。
+- 视频：`generate-video.ts` 不再按 `media`/首帧/参考视频分叉成「不传 ratio / 提示词写 auto / adaptive」；统一按 显式 `aspectRatio` > 全局当前生效值（运行时覆盖 > settings > 内置默认 `9:16`）> 兜底 `9:16` 解析，并把同一结果写进提示词 Generation Settings 与 `VideoGenParams.aspectRatio`。`src/providers/threevideo.ts` 只要拿到 `aspectRatio` 就提交 `ratio`（带 image/media 也提交；是否严格按比例输出仍由上游/模型决定）。参考视频不再默认 `adaptive`；显式传 `adaptive` 仍可用。
+- 图片：`generate-image.ts` 的 `size` 改为 显式 > `resolveDefaultsView` 全局当前生效值 > 内置默认 `1024*1024`；`extractPersistedDefaults` 把 `config.defaultImageSize` 的比例/标签写法（如 `3:4`）归一为协议尺寸 `1152*1536`。这样全局「图片尺寸」的配置默认 3:4 才真正进入生效视图（此前被只认 `宽*高` 的校验忽略，界面误显示 1:1）。
+- 工具描述、README、SKILL/MEMORY 同步；未改 workflow 节点的显式默认、分辨率/时长默认与生成适配器行为（本项只保证比例随请求提交）。
+- 顺带修复合流 `e99539d` 后全量红用例（2 文件 8 例）：只给 brief 让模型写剧本时，`episodes/generate` 前置富化里的 `text(payload,'script')` 改为 `optionalText`（否则先报「script must be a non-empty string」，模型没机会写剧本）；逐集/锁定分集标题沿用原文标记；`rpc-generation-jobs` 的 6 个机制用例改用合法两镜草案（新契约下不可解析模型输出 + 规则兜底会如实 failed，不再伪装成功）。
+- 验证：`pnpm run typecheck` 0 错；定向 `tools-generate-video` 31/31、`tools-generate-image` 17/17、`providers` 50/50、`runtime-defaults` 60/60、`rpc-generation-jobs` 19/19、`rpc-new-endpoints` 33/33；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2930 通过 / 14 跳过（2944），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,728,247 / gzip 631,409）。`check:emphasis` 未跑（本机无 playwright）；未跑付费真机，线上模型是否严格按带素材的 ratio 输出仍待实测。
+
 ## [1.1.12] - 2026-12-29
 
 本版汇总 1.1.11 之后的改动：新增顶部「发布」tab 与版面重排、一键发布（方案 C：插件直连专用浏览器 CDP，含上传/回填/读回校验/风控即停、阶段进度条与可停止、视频号回填与终态点击根因修复）、五平台真机预填与代点配方验证、发布面板文案与双语口径收口；修复渲染时 Windows 字幕字体、混合链时基与 Fontconfig 误判，视频自动比例与提示词参数对齐；全量 359 文件 / 2852 用例通过。逐条明细见下方各条（按日期倒序排列）。
