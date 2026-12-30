@@ -883,4 +883,21 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     fireEvent.click(status)
     expect(view.container.querySelector('[data-publish-hero-attention-list="true"]')).toBeTruthy()
   })
+
+  it('各模式下面板内不出现重复标题（任务/发布折叠头与内容区去重）', async () => {
+    const { view } = await renderTimeline()
+    for (const label of [en.modeQuick, en.modeScript, en.modeWorkflow, en.modeTimeline, en.panePublish]) {
+      const btn = screen.getByRole('button', { name: label })
+      fireEvent.click(btn)
+      await waitFor(() => { expect(btn.getAttribute('aria-pressed')).toBe('true') })
+      for (const pane of view.container.querySelectorAll('[data-workbench-pane]')) {
+        const texts = [...pane.querySelectorAll('h1,h2,h3,h4,h5,p,span.iv-chip')]
+          .filter(el => el.closest('[data-workbench-pane]') === pane)
+          .map(el => (el.textContent ?? '').trim())
+          .filter(text => text.length > 1 && text.length < 60)
+        expect(new Set(texts).size,
+          `${label}/${pane.getAttribute('data-workbench-pane')}: ${texts.join(' | ')}`).toBe(texts.length)
+      }
+    }
+  })
 })

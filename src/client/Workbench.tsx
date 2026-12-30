@@ -6200,10 +6200,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       <div className="iv-desk-hero" data-publish-section="hero"
         data-publish-hero-expanded={heroExpanded ? 'true' : undefined}>
         <div className="iv-desk-hero-head">
-          <div className="iv-desk-hero-title">
-            <h4>{publishPlatform === undefined ? t('panePublish') : `${t('panePublish')} · ${publishPlatform.name}`}</h4>
-            <p>{t('deskTabHint')}</p>
-          </div>
           <button type="button" className="iv-desk-status iv-desk-status--action"
             data-publish-hero-status={heroStatus} data-publish-hero-status-toggle="true"
             aria-expanded={publishAttentionOpen}
