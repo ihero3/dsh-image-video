@@ -28,8 +28,8 @@ function assetNames(
     .map(resource => resource.name)
 }
 
-/** 逐秒帧规则拆分时带上的资产名（与宿主落库口径一致）。 */
-function frameAssets(refs: readonly SegmentRef[], resources: readonly ResourceRecord[]) {
+/** 逐秒帧拆分/补帧时带上的资产名（与宿主落库口径一致）。 */
+export function frameAssets(refs: readonly SegmentRef[], resources: readonly ResourceRecord[]) {
   return {
     roles: assetNames(refs, resources, ['role']),
     scenes: assetNames(refs, resources, ['scene']),

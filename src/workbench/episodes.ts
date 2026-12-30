@@ -196,6 +196,13 @@ export interface StageLayout {
 /** 分镜的节奏角色：结构化的短剧节奏标记，与提示词文本解耦。 */
 export type BeatTag = 'hook' | 'suspense' | 'twist' | 'close'
 
+/** 一镜认领的节拍：动作或台词，以及它占用的秒数（逐秒帧的单一真源）。 */
+export interface ShotBeat {
+  readonly kind: 'action' | 'dialogue'
+  readonly text: string
+  readonly sec: number
+}
+
 /** 一个分镜镜头。 */
 export interface ShotRecord {
   readonly id: string
@@ -232,6 +239,8 @@ export interface ShotRecord {
   /** 逐秒关键帧（1..durationSec）：自动生成但手改永久保留。 */
   readonly frames?: readonly ShotFrame[]
   readonly framesSource?: 'llm' | 'rule' | 'manual'
+  /** 分镜规划阶段按秒认领的节拍（含对白）；逐秒帧由它确定性展开，避免二次派生。 */
+  readonly beats?: readonly ShotBeat[]
   /** 结构化拼接后的可微调补充，取代随意的长文本输入。 */
   readonly promptMicroEdit?: string
   /** 重拍产物（旧镜头没有，按「无」处理）；最新一条在末尾。 */
@@ -266,6 +275,8 @@ export interface SegmentRecord {
   readonly sceneHeading?: SceneHeading
   /** 本场出场角色名；旧数据没有该字段。 */
   readonly charactersPresent?: readonly string[]
+  /** 本场引用到的已登记场景标准名（规划阶段从场景清单封闭选择）；旧数据没有该字段。 */
+  readonly scenesPresent?: readonly string[]
   readonly imageModel?: string
   readonly videoModel?: string
   /** 段级视频分辨率；镜头未单独设置时用它。 */
@@ -315,6 +326,8 @@ export interface SegmentInput {
   readonly sceneHeading?: unknown
   /** 本场出场角色名数组；缺省表示未标。 */
   readonly charactersPresent?: unknown
+  /** 本场引用到的场景标准名数组；缺省表示未标。 */
+  readonly scenesPresent?: unknown
   readonly durationSec?: unknown
   readonly order?: unknown
   readonly imageModel?: unknown
@@ -609,6 +622,33 @@ export function normalizeCharactersPresent(value: unknown): readonly string[] | 
 }
 
 /**
+ * 校验本场引用的已登记场景标准名数组；口径与 `normalizeCharactersPresent` 一致（去空白、去重、非法抛错）。
+ * @param value - 原始输入（字符串数组）。
+ * @returns 去空白、去重后的场景名；空数组返回 undefined（未标）。
+ * @throws {Error} 非数组、单项非字符串 / 超长、超过 {@link MAX_SCENE_CHARACTERS} 个时。
+ */
+export function normalizeScenesPresent(value: unknown): readonly string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new Error('场景引用必须是数组')
+  const names: string[] = []
+  for (const item of value) {
+    if (item === undefined || item === null || item === '') continue
+    if (typeof item !== 'string') throw new Error('场景名必须是字符串')
+    const name = item.trim()
+    if (name === '' || names.includes(name)) continue
+    if (name.length > MAX_SCENE_CHARACTER_LENGTH) {
+      throw new Error(`场景名最多 ${MAX_SCENE_CHARACTER_LENGTH} 个字符（收到 ${name.length}）`)
+    }
+    names.push(name)
+  }
+  if (names.length === 0) return undefined
+  if (names.length > MAX_SCENE_CHARACTERS) {
+    throw new Error(`一场戏最多 ${MAX_SCENE_CHARACTERS} 个场景引用（收到 ${names.length}）`)
+  }
+  return names
+}
+
+/**
  * 校验分镜结构化元数据（景别 / 光照 / 对白 / 音效 / 运镜）。
  *
  * 缺省返回空串，超长或非字符串一律拒绝——和分镜其它字段一样不做静默截断。
@@ -712,6 +752,25 @@ export const MAX_SHOT_FRAMES = 30
 export const MAX_FRAME_PROMPT_LENGTH = 800
 
 /**
+ * 校验分镜节拍：kind / text / sec 都合法才收，任何一条坏掉就整镜忽略（回落 beats 缺省）。
+ * 只做结构校验，不强行要求 sec 之和等于 durationSec——展开时按秒裁剪 / 兜底即可，
+ * 这样老数据或模型偶发偏差不会让整镜落库失败。
+ */
+export function normalizeShotBeats(value: unknown): ShotBeat[] {
+  if (!Array.isArray(value) || value.length === 0) return []
+  const beats: ShotBeat[] = []
+  for (const raw of value) {
+    if (typeof raw !== 'object' || raw === null) return []
+    const entry = raw as Record<string, unknown>
+    if (entry.kind !== 'action' && entry.kind !== 'dialogue') return []
+    if (typeof entry.text !== 'string' || entry.text.trim() === '') return []
+    if (typeof entry.sec !== 'number' || !Number.isInteger(entry.sec) || entry.sec < 1 || entry.sec > 30) return []
+    beats.push({ kind: entry.kind, text: entry.text.trim(), sec: entry.sec })
+  }
+  return beats
+}
+
+/**
  * 校验逐秒关键帧：秒数必须在 1..durationSec 内且不重复。
  * 老镜头没有 frames 时返回空数组，由界面按需生成；不在这里凭空补提示词。
  */
@@ -776,6 +835,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
     const finalPrompt = normalizePromptText(entry.finalPrompt)
     const durationSec = normalizeSegmentDuration(entry.durationSec)
     const frames = normalizeShotFrames(entry.frames, durationSec)
+    const beats = normalizeShotBeats(entry.beats)
     const framesSource: ShotRecord['framesSource'] =
       entry.framesSource === 'llm' || entry.framesSource === 'rule' || entry.framesSource === 'manual'
         ? entry.framesSource : undefined
@@ -805,6 +865,7 @@ export function normalizeShots(value: unknown): ShotRecord[] {
       ...finalPrompt === '' ? {} : { finalPrompt },
       ...frames.length === 0 ? {} : { frames },
       ...framesSource === undefined ? {} : { framesSource },
+      ...beats.length === 0 ? {} : { beats },
       ...promptMicroEdit === '' ? {} : { promptMicroEdit },
       ...takes.length === 0 ? {} : { takes },
       // 指向不存在的 take 时宁可当「无选择」（界面走最新一条），不把脏 id 落库

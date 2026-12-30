@@ -63,6 +63,16 @@ function fakeLlm(plan?: (requested: number) => string): { llm: unknown; prompts:
             const requested = Number(/共 (\d+) 集/.exec(prompt)?.[1] ?? '1')
             reply = plan === undefined ? planOf(requested) : plan(requested)
           }
+          else if (prompt.startsWith('{"seconds":')) {
+            // 落库前逐镜补帧：按 seconds 逐秒回真实画面
+            const requested = JSON.parse(prompt) as { seconds: number }
+            reply = JSON.stringify({
+              frames: Array.from({ length: requested.seconds }, (_, index) => ({
+                second: index + 1, frame_prompt: `第 ${index + 1} 秒画面`,
+              })),
+              final_prompt: '逐秒补齐后的核心 prompt',
+            })
+          }
           else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
           else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
           yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -134,10 +144,14 @@ describe('episodes/generate · 先富化再落分镜', () => {
       episodes: 1, segments: 1, shots: 1,
     })
 
-    // 请求顺序：结构草案 → 四类提取 → 每条实体写提示词；富化全在落分镜之前
-    expect(fake.prompts[0]).toContain('编剧兼分镜师')
+    // 富化前置：四类提取 → 每条实体写提示词 → 结构草案，让分镜规划读到场景清单
     expect(fake.prompts.some(prompt => prompt.includes('会说话或行动的角色'))).toBe(true)
     expect(fake.prompts.some(prompt => prompt.includes('主体：林夏'))).toBe(true)
+    const planPrompt = fake.prompts.find(prompt => prompt.includes('编剧兼分镜师'))
+    expect(planPrompt).toBeDefined()
+    // 场景清单单一真源已喂给规划提示词
+    expect(planPrompt).toContain('已登记场景清单')
+    expect(planPrompt).toContain('天台')
 
     // 资源已建好，提示词写进 note
     const resources = await store.listResources(project.id)

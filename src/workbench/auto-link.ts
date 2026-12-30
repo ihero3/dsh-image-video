@@ -165,8 +165,10 @@ export function suggestResourceLinks(
 export interface SegmentEntityHints {
   /** 本段出场角色名（SegmentRecord.charactersPresent）。 */
   readonly characters?: readonly string[]
-  /** 本段地点名（SegmentRecord.sceneHeading.location）。 */
+  /** 本段地点名（SegmentRecord.sceneHeading.location，单个）。 */
   readonly location?: string
+  /** 本段归一到场景清单后的标准地点名列表；一段列举多个场景时逐个挂引用。 */
+  readonly locations?: readonly string[]
 }
 
 /**
@@ -213,8 +215,10 @@ export function autoLinkResourceRefs(
   if (hints !== undefined) {
     // 显式角色（整段所有镜头都挂）+ 显式地点
     ids.push(...matchEntityIds(resources, hints.characters ?? [], ['role']))
-    if (hints.location !== undefined && hints.location.trim() !== '') {
-      ids.push(...matchEntityIds(resources, [hints.location], ['scene']))
+    const locations = [...(hints.locations ?? []), ...(hints.location === undefined ? [] : [hints.location])]
+      .map(name => name.trim()).filter(name => name !== '')
+    if (locations.length > 0) {
+      ids.push(...matchEntityIds(resources, locations, ['scene']))
     }
   }
 

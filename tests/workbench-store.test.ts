@@ -177,4 +177,37 @@ describe('workbench store', () => {
     expect(resolveWorkbenchDirectory(outputsDir))
       .toBe(join(dirname(outputsDir), 'image-video-workbench'))
   })
+
+  it('persists role appearance baseline per project and never overwrites it', async () => {
+    const { store, directory } = await makeStore()
+    const roles = [{ name: '展昭', appearance: '剑眉星目，黑发束顶髻，三十岁上下' }]
+    expect(await store.getRoleAppearance('prj-1')).toEqual([])
+    expect(await store.ensureRoleAppearance('prj-1', roles)).toEqual(roles)
+    // 后续集重做时调用 ensure 不会用新推断覆盖首集基线
+    expect(await store.ensureRoleAppearance('prj-1', [{ name: '展昭', appearance: '浓眉大眼' }]))
+      .toEqual(roles)
+    // 换一个 store 实例（模拟进程重启）仍能读到同一份基线
+    const reopened = new WorkbenchStore({ directory, now: () => new Date('2026-10-14T00:00:00.000Z') })
+    expect(await reopened.getRoleAppearance('prj-1')).toEqual(roles)
+    expect(await reopened.getRoleAppearance('prj-2')).toEqual([])
+  })
+
+  it('老项目存的脏基线读时清洗、并可被新推断覆盖自愈', async () => {
+    const { store, directory } = await makeStore()
+    // 先触发一次落盘，再改写为旧口径的脏基线（模拟老项目 workbench.json）
+    await store.ensureRoleAppearance('prj-seed', [{ name: '展昭', appearance: '三十岁上下' }])
+    const file = join(directory, 'workbench.json')
+    const doc = JSON.parse(await readFile(file, 'utf8'))
+    doc.roleAppearanceByProject = {
+      'prj-old': [{ name: '悟空', appearance: '的身影在画面下方仰望，只占画面极小部分' }],
+    }
+    await writeFile(file, JSON.stringify(doc), 'utf8')
+    const reopened = new WorkbenchStore({ directory, now: () => new Date('2026-10-14T00:00:00.000Z') })
+    // 读时清洗掉纯脏基线 → 空
+    expect(await reopened.getRoleAppearance('prj-old')).toEqual([])
+    // 重新生成首集时可用干净基线覆盖
+    const clean = [{ name: '悟空', appearance: '三十出头，瘦削脸，浅金棕短毛' }]
+    expect(await reopened.ensureRoleAppearance('prj-old', clean)).toEqual(clean)
+    expect(await reopened.getRoleAppearance('prj-old')).toEqual(clean)
+  })
 })

@@ -53,6 +53,16 @@ function fakeLlm(): { llm: unknown; prompts: string[]; systems: string[] } {
           else if (system.includes('第二步') || system.includes('第三步')) reply = '[]'
           else if (system.includes('第四步')) reply = JSON.stringify([{ shot: '撑伞', roles: ['林夏'], props: [], scene: '', action: '撑伞', shotSize: '中景', lighting: '冷蓝', dialogue: '', sound: '雨声', camera: '缓慢推近' }])
           else if (prompt.includes('编剧兼分镜师')) reply = PLAN
+          else if (system.includes('关键帧提示词编写器') && prompt.includes('"seconds"')) {
+            // 落库前逐镜补帧：按 seconds 逐秒回真实画面
+            const requested = JSON.parse(prompt) as { seconds: number }
+            reply = JSON.stringify({
+              frames: Array.from({ length: requested.seconds }, (_, index) => ({
+                second: index + 1, frame_prompt: `第 ${index + 1} 秒画面`,
+              })),
+              final_prompt: '逐秒补齐后的核心 prompt',
+            })
+          }
           else if (/主体：(.+)/.test(prompt)) reply = `${/主体：(.+)/.exec(prompt)![1]!.trim()} 的定妆提示词`
           else reply = JSON.stringify(categories.find(entry => prompt.includes(entry.marker))?.items ?? [])
           yield { type: 'block-start', index: 0, blockType: 'text' }

@@ -200,7 +200,8 @@ export function PipelineCard(props: PipelineCardProps) {
       // 否则按钮的禁用条件里 generatingScript 永远为真，队列跑完也点不了下一次。
       setGeneratingScript(false)
     }
-    await runBatchScript(undefined, undefined, outlines)
+    // 未识别到分集标记时由 AI 分集，如实告知用户分了几集，不静默拆集。
+    await runBatchScript(undefined, undefined, outlines, outlines === undefined ? undefined : outlines.length)
   }
 
   /**
@@ -251,6 +252,7 @@ export function PipelineCard(props: PipelineCardProps) {
     resumeJobId?: string,
     retryNo?: number,
     outlines?: readonly { readonly title: string }[],
+    autoSplitCount?: number,
   ): Promise<void> => {
     if (projectId === undefined || projectId === '') { setError(t('pipelineNeedsProject')); return }
     if (script.trim() === '' && resumeJobId === undefined) { setError(t('pipelineGenerateNeedsSource')); return }
@@ -258,6 +260,7 @@ export function PipelineCard(props: PipelineCardProps) {
     generateAbort.current = controller
     batchOwnerProject.current = projectId
     setBatchRunning(true); setError(undefined); setNotice(undefined); setBatchReview([])
+    const stillOwner = batchOwnerProject.current === projectId
     try {
       const job = resumeJobId === undefined
         ? await api.startGenerationJob({
@@ -303,13 +306,26 @@ export function PipelineCard(props: PipelineCardProps) {
         )
       } else {
         // 单集重放：只跑一集，短请求，保留原 step 路径（worker 的死信语义由用户显式触发）。
+        // 重试结果单独提示，绝不复用整批的「批量完成」汇总——否则重试一集会让界面
+        // 误报成「批量完成：成功 5 集，失败 0 集」这类与真实进度不符的旧文案。
         const fresh = await api.getGenerationJob(job.id)
         if (fresh === undefined) return
         const todo = fresh.items.find(item => item.no === retryNo && item.status === 'failed')
-        if (todo !== undefined) {
-          await api.runGenerationJobStep({ jobId: fresh.id, retryNo, ...modelHint }, controller.signal)
+        if (todo === undefined) return
+        const retried = await api.runGenerationJobStep({ jobId: fresh.id, retryNo, ...modelHint }, controller.signal)
+        const after = await api.getGenerationJob(job.id)
+        if (after !== undefined && stillOwner) setBatchJob(after)
+        if (stillOwner) {
+          setNotice(retried.status === 'succeeded'
+            ? t('pipelineRetrySucceeded').replace('{no}', String(retried.no))
+            : t('pipelineRetryFailed').replace('{no}', String(retried.no)).replace('{error}', retried.error ?? ''))
         }
-        settled = await api.getGenerationJob(job.id)
+        if (retried.status === 'succeeded' && stillOwner) {
+          void api.listEpisodes(projectId).then(episodes =>
+            props.onEpisodesGenerated?.(episodes, { selectFirst: false, jump: false }),
+          ).catch(() => undefined)
+        }
+        return
       }
       // 用户中途取消：别再汇总成「批量完成」，否则取消提示被覆盖。
       if (controller.signal.aborted) {
@@ -318,7 +334,6 @@ export function PipelineCard(props: PipelineCardProps) {
       }
       if (settled === undefined) return
       // 切项目后仍要把富化/落库跑完（数据完整），但界面更新只给发起时的项目。
-      const stillOwner = batchOwnerProject.current === projectId
       if (stillOwner) setBatchJob(settled)
       const failed = settled.items.filter(item => item.status === 'failed').length
       const done = settled.items.filter(item => item.status === 'succeeded').length
@@ -371,12 +386,17 @@ export function PipelineCard(props: PipelineCardProps) {
           }
         }
       }
-      const summary = `批量完成：成功 ${done} 集，失败 ${failed} 集`
+      // 只有整批全部终态（无 pending / running）才称「批量完成」，避免半途旧汇总误导用户
+      const unfinished = settled.items.filter(item => item.status === 'pending' || item.status === 'running').length
+      const summary = unfinished > 0
+        ? `已生成 ${done} 集，失败 ${failed} 集，尚有 ${unfinished} 集进行中`
+        : `批量完成：成功 ${done} 集，失败 ${failed} 集`
       // 如实报数：引用补了几镜一眼可见；富化失败不假装完成。
       const refsNote = enrichFailed
         ? '引用未自动补（可手动选）'
         : linkedShots > 0 ? `引用已补 ${linkedShots} 镜` : '引用无需补'
-      if (stillOwner) setNotice([summary, refsNote, ...enrichWarnings].join('；'))
+      const autoSplitNote = autoSplitCount === undefined ? undefined : t('pipelineAutoSplit').replace('{count}', String(autoSplitCount))
+      if (stillOwner) setNotice([...autoSplitNote === undefined ? [] : [autoSplitNote], summary, refsNote, ...enrichWarnings].join('；'))
     } catch (cause) {
       if (controller.signal.aborted && batchOwnerProject.current === projectId) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))

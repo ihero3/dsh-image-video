@@ -10,7 +10,7 @@ import {
   MAX_SEGMENT_DURATION_SEC, MAX_SEGMENT_PROMPT_LENGTH, applyReorder, distributeDurationToShots, nextOrder,
   normalizeEpisodeNo, normalizeEpisodeRefCategory, normalizeEpisodeTitle, normalizeOptionalId, normalizePromptText,
   episodeDurationSec, normalizeRemark, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
-  normalizeShots, shotsDurationSec,
+  normalizeShots, normalizeShotBeats, shotsDurationSec,
 } from '../src/workbench/episodes.ts'
 import type { SegmentRecord } from '../src/workbench/episodes.ts'
 
@@ -143,5 +143,28 @@ describe('episode field validation', () => {
     expect(episodeDurationSec(segments, new Set(['a', 'b', 'c']))).toBe(30)
     expect(episodeDurationSec(segments, new Set(['a']))).toBe(10)
     expect(episodeDurationSec(segments, new Set())).toBe(0)
+  })
+
+  it('normalizeShotBeats 只收合法节拍，任何一条坏掉就整镜忽略；normalizeShots 透传 beats', () => {
+    expect(normalizeShotBeats([
+      { kind: 'action', text: '推门', sec: 2 },
+      { kind: 'dialogue', text: '你来了', sec: 3 },
+    ])).toEqual([
+      { kind: 'action', text: '推门', sec: 2 },
+      { kind: 'dialogue', text: '你来了', sec: 3 },
+    ])
+    expect(normalizeShotBeats([{ kind: 'action', text: '推门', sec: 2 }, { kind: 'other', text: '坏', sec: 1 }])).toEqual([])
+    expect(normalizeShotBeats([{ kind: 'action', text: '', sec: 2 }])).toEqual([])
+    expect(normalizeShotBeats([{ kind: 'action', text: '推门', sec: 0 }])).toEqual([])
+    expect(normalizeShotBeats(undefined)).toEqual([])
+
+    const shots = normalizeShots([{
+      id: 's1', order: 1, durationSec: 5, imagePrompt: '画面', videoPrompt: '', refs: [],
+      beats: [{ kind: 'action', text: '推门', sec: 2 }, { kind: 'dialogue', text: '你来了', sec: 3 }],
+    }])
+    expect(shots[0]!.beats).toEqual([
+      { kind: 'action', text: '推门', sec: 2 },
+      { kind: 'dialogue', text: '你来了', sec: 3 },
+    ])
   })
 })

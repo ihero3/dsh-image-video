@@ -179,4 +179,25 @@ describe('标记强判定与说明块剔除（分流不报错）', () => {
     const script = ['第 2 集', '甲', '第 4 集', '乙', '第 6 集', '丙', '第 5 集', '丁'].join('\n')
     expect(sliceScriptByEpisodes(script)!.map(s => s.no)).toEqual([2, 4, 6])
   })
+
+  it('识别「1. **第 1 集：标题**」带列表编号与加粗的集标记，不误判为 AI 分集', () => {
+    const script = [
+      '1. **第 1 集：天崩开局**',
+      '七皇子被贬辽东。',
+      '2. **第 2 集：首战立威**',
+      '山林设伏全歼匪众。',
+      '3. **第 3 集：破城求生**',
+      '抵达荒城开荒。',
+    ].join('\n')
+    expect(hasValidEpisodeMarkers(script)).toBe(true)
+    const slices = sliceScriptByEpisodes(script)!
+    expect(slices.map(s => s.no)).toEqual([1, 2, 3])
+    expect(slices.map(s => s.title)).toEqual(['天崩开局', '首战立威', '破城求生'])
+    expect(slices[0]!.script).toContain('七皇子被贬辽东')
+  })
+
+  it('正文行里的「这与第 1 集不同」不误当成集标记', () => {
+    const script = '这与第 1 集不同。\n他想起第 3 集的事。'
+    expect(hasValidEpisodeMarkers(script)).toBe(false)
+  })
 })

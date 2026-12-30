@@ -22,11 +22,12 @@ export interface EpisodeSlice {
 }
 
 /**
- * 匹配独立成行的分集标记：第1集 / 第 1 集 / 1 集（漏写"第"也要认）/ EP 1 / # EP 1。
- * 用户实际写稿时首集常漏"第"字（"** 1 集对应：…**"），所以"第"设为可选。
+ * 匹配独立成行的分集标记：第1集 / 第 1 集 / 1 集（漏写"第"也要认）/ 1. **第 1 集：…** / # EP 1。
+ * 用户实际写稿时首集常漏"第"字，或用「1. **第 1 集：标题**」这类带列表编号 + 加粗的格式，
+ * 故行首允许可选列表编号（「1. 」「1、」「1) 」）与加粗符，且"第"设为可选。
  * 只有行首的标记才算，正文里的"这与第 1 集不同"不会命中（前面有别的字）。
  */
-const EPISODE_HEADING = /^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?(\d+)\s*集\s*[：: 　\-—]?[^\n]*$/u
+const EPISODE_HEADING = /^\s*(?:#+\s*)?(?:\*\*)?\s*(?:\d+\s*[.、)]\s*)?(?:\*\*)?\s*(?:第\s*)?(\d+)\s*集\s*[：: 　\-—]?[^\n]*$/u
 
 /** 提取一段原文里的引号内容（中文引号、直角引号、英文引号），长度上限防噪声。 */
 function extractHighlights(script: string): readonly string[] {
@@ -75,7 +76,7 @@ function collectEpisodeHeads(lines: readonly string[]): { kept: EpisodeHead[]; d
     const no = Number.parseInt(match[1] ?? '', 10)
     if (!Number.isFinite(no) || no < 1) return
     const title = line
-      .replace(/^\s*(?:#+\s*)?(?:\*\*)?\s*(?:第\s*)?\d+\s*集\s*(?:对应)?\s*[：: 　\-—]?\s*/u, '')
+      .replace(/^\s*(?:#+\s*)?(?:\*\*)?\s*(?:\d+\s*[.、)]\s*)?(?:\*\*)?\s*第\s*\d+\s*集\s*(?:对应)?\s*[：: 　\-—]?\s*/u, '')
       .replace(/\*\*$/u, '').replace(/\*\*/gu, '').trim()
     found.push({ no, title, line: index })
   })
@@ -170,6 +171,18 @@ export function hasValidEpisodeMarkers(script: string): boolean {
  *   判定复用 {@link inspectEpisodeMarkers}，与客户端分流同一口径，避免"客户端以为有标记、
  *   宿主却切不动"的错位。
  */
+/**
+ * 剔除剧本末尾的制作注记段（如「附：拍摄与表演提要」「【拍摄提要】」及其后的编号条目）。
+ * 这类内容是给制作方看的元说明，不是剧情，误切进分镜会撑长切片并导致模型解析失败。
+ * 仅识别独立成行的附注标题，不误伤正文里的「附」字。
+ */
+export function stripProductionNotes(text: string): string {
+  const lines = text.split(/\r?\n/u)
+  const noteAt = lines.findIndex(line => /^\s*(?:附[：:]|【?附?录?[：:]?拍摄|拍摄与表演提要|拍摄提要|制作说明[：:]?)/u.test(line)
+    && /拍摄|表演|制作|提要|说明/u.test(line))
+  return (noteAt === -1 ? lines : lines.slice(0, noteAt)).join('\n').trim()
+}
+
 export function sliceScriptByEpisodes(
   script: string,
   /** 可选：收集因正文为空而被跳过的集，供调用方给用户提示（不传则行为不变）。 */
@@ -182,7 +195,7 @@ export function sliceScriptByEpisodes(
   const sliced = heads.map((head, index) => {
     const nextStart = index + 1 < heads.length ? heads[index + 1]!.line : -1
     const end = nextStart < 0 ? lines.length : nextStart
-    const text = lines.slice(head.line + 1, end).join('\n').trim()
+    const text = stripProductionNotes(lines.slice(head.line + 1, end).join('\n'))
     return { no: head.no, title: head.title, script: text, highlights: extractHighlights(text) }
   })
   const skipped = sliced.filter(slice => slice.script === '')
@@ -328,26 +341,247 @@ export function missingShotCoverage(
 }
 
 /**
- * 漏镜硬补：把模型重试后仍未覆盖的关键句，规则构造成一个兜底分段 + 镜头。
- *
- * 只靠提示词要求模型补镜不可靠（实测第 1、2 集重试后仍漏「留诗」「三宝字条」）。
- * 本函数不依赖模型：直接把漏掉的关键句写进新镜头的 dialogue 与画面描述，作为最后一道
- * 确定性保障，保证剧本结尾关键事件一定落到分镜里，而不是留在正文里没有画面。
- * @returns 追加在末尾的兜底分段（含 1 个镜头）；无漏句时返回 undefined。
+ * 跨题材通用的叙事虚词 / 时间词 / 泛称：这些词在几乎任何剧本里都反复出现，
+ * 不能作为「某句是否被覆盖」的判据。不含任何具体人名、地名、身份或道具专名。
  */
-export function buildMissingShotPatch(
-  missing: readonly string[],
-): { readonly promptText: string, readonly shots: readonly { readonly shot: string, readonly imagePrompt: string, readonly videoPrompt: string, readonly dialogue: string, readonly durationSec: number }[] } | undefined {
-  if (missing.length === 0) return undefined
-  const text = missing.join('；')
-  return {
-    promptText: text,
-    shots: [{
-      shot: text,
-      imagePrompt: `画面呈现剧本关键情节：${text}`,
-      videoPrompt: `镜头交代：${text}`,
-      dialogue: text,
-      durationSec: 5,
-    }],
+/** 判重场景传入的空去噪词集合（keepNames=true 时不过滤任何词）。 */
+const EMPTY_STOP_WORDS: ReadonlySet<string> = new Set<string>()
+
+const GENERIC_STOP_WORDS: readonly string[] = [
+  '次日', '当夜', '此时', '说罢', '又见', '只见', '却说', '且说', '闻报', '得知',
+  '亲自', '随后', '众人', '只身', '此时', '这时', '忽然', '随即', '当下', '于是',
+  '一人', '二人', '三人', '几人', '各自', '一面', '一边', '之后', '之前', '后来',
+]
+
+/** 高频专名出现次数下限：在剧本里出现 ≥ 该次数的 2-4 字片段视为反复实体（多为角色 / 地点名）。 */
+const DYNAMIC_STOP_MIN_COUNT = 3
+
+/**
+ * 从当前剧本自动统计高频专名，作为去噪词，替代写死的人名 / 地名表。
+ *
+ * 剧本千变万化，任何角色名、地名、组织名都不该硬编码。反复出现的专名会让
+ * 「人名一命中就算这句被覆盖」而虚高命中率，因此需要剔除；本函数在每次校验时
+ * 现场从 `script` 统计出现 ≥ {@link DYNAMIC_STOP_MIN_COUNT} 次的 2-4 字连续汉字片段，
+ * 只保留真正的高频项。只对长片段（3-4 字）与 2 字片段分别统计，且只剔除完整片段，
+ * 不影响其它剧情实词。
+ * @param script - 本集正文。
+ * @returns 本次剧本的高频去噪词集合。
+ */
+function dynamicStopWords(script: string): ReadonlySet<string> {
+  const clean = script.replace(/[“”「」‘’"':：,，.。!！?？、；;()（）\s]/gu, '')
+  const counts = new Map<string, number>()
+  for (let size = 2; size <= 4; size += 1) {
+    for (let i = 0; i + size <= clean.length; i += 1) {
+      const piece = clean.slice(i, i + size)
+      if (!/^[\u4e00-\u9fa5]+$/u.test(piece)) continue
+      counts.set(piece, (counts.get(piece) ?? 0) + 1)
+    }
   }
+  const stops = new Set<string>(GENERIC_STOP_WORDS)
+  for (const [piece, count] of counts) {
+    if (count >= DYNAMIC_STOP_MIN_COUNT) stops.add(piece)
+  }
+  return stops
+}
+
+/** 按句号切分正文为叙事句，作为「这段剧情是否有镜头」的最小粒度。 */
+function splitStoryUnits(script: string): readonly string[] {
+  return script
+    .split(/(?<=[。！？；])\s*/u)
+    .map(part => part.trim())
+    .filter(part => part !== '')
+}
+
+/**
+ * 从一句里抽实词片段，用于命中率统计。
+ * @param stopWords - 本次剧本的去噪词（通用虚词 + 现场统计的高频专名）。
+ * @param keepNames - 去重判重时保留专名：短句如「林夏撑伞」去掉专名后无实词，
+ *   会导致两个分段都命中不到任何句子、去重失效；判重场景需要保留专名。
+ */
+function storyKeysOf(sentence: string, stopWords: ReadonlySet<string>, keepNames = false): readonly string[] {
+  let filtered = sentence.replace(/[“”「」‘’"':：,，.。!！?？、；;()（）\s]/gu, '')
+  if (!keepNames) {
+    for (const word of stopWords) filtered = filtered.split(word).join('')
+  }
+  const keys: string[] = []
+  for (let size = 2; size <= 4; size += 1) {
+    for (let i = 0; i + size <= filtered.length; i += 1) {
+      const piece = filtered.slice(i, i + size)
+      if (!/[\u4e00-\u9fa5]{2}/u.test(piece)) continue
+      keys.push(piece)
+    }
+  }
+  return [...new Set(keys)]
+}
+
+/** 镜头文本集合（分段描述 + 每镜画面 / 运动 / 台词）。 */
+function shotTextOf(
+  episode: { readonly segments: readonly { readonly promptText?: string, readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[] }[] },
+): string {
+  return episode.segments
+    .flatMap(segment => [
+      segment.promptText ?? '',
+      ...(segment.shots ?? []).flatMap(shot => [
+        typeof shot.imagePrompt === 'string' ? shot.imagePrompt : '',
+        typeof shot.videoPrompt === 'string' ? shot.videoPrompt : '',
+        typeof shot.dialogue === 'string' ? shot.dialogue : '',
+      ]),
+    ])
+    .join('\n')
+}
+
+/** 连续这么多句叙事单元都无镜头，才判为「整段剧情被省略」（单句措辞差异不误报）。 */
+const MISSING_STORY_RUN_MIN = 2
+/** 一句的实词命中率低于此值，视为「这一句没有对应镜头」。 */
+const STORY_UNIT_HIT_THRESHOLD = 0.12
+/** 极简短句体（电影分镜式）：放宽命中率、提高连续缺失句数，避免零碎短句误报成漏镜。 */
+const TERSE_HIT_THRESHOLD = 0.06
+const TERSE_RUN_MIN = 3
+
+/**
+ * 判定是否为极简短句体剧本（如「他试着站。」「笑得挺高兴。」这类大量留白短句）。
+ * 这类剧本每句实词少、换说法复述多，逐句命中率天然偏低，固定阈值会误报成漏镜。
+ * 判据取「平均句长 ≤ 14 字且 ≤8 字短句占比 ≥ 35%」，对常规叙事剧本不生效。
+ */
+export function isTerseScript(script: string): boolean {
+  const units = splitStoryUnits(script).filter(unit => !/^[（(【]/.test(unit))
+  if (units.length < 4) return false
+  const avg = units.reduce((sum, unit) => sum + unit.length, 0) / units.length
+  const shortRatio = units.filter(unit => unit.length <= 8).length / units.length
+  return avg <= 14 && shortRatio >= 0.35
+}
+
+/**
+ * 剧情级覆盖校验：同时抓「引号金句没镜头」与「无引号叙事整段没镜头」。
+ *
+ * 只查金句会漏掉无引号的连续叙事段（如某段救人、结义、受封整段被省略）；
+ * 逐句苛求又会把换说法复述误报成漏段。本函数用「连续 ≥ 2 句实词命中率过低」
+ * 才判整段缺失，并合并未认领的金句，返回按正文出现顺序排列的漏镜剧情原文，
+ * 供上层定向补镜。去噪词从本次剧本现场统计，不写死任何角色 / 地名。
+ * @returns 漏镜剧情原文（金句 + 叙事整段），全部覆盖时返回空数组。
+ */
+export function missingStoryCoverage(
+  originalScript: string,
+  episode: { readonly segments: readonly { readonly promptText?: string, readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[] }[] },
+): readonly string[] {
+  const shotText = shotTextOf(episode)
+  const missing: string[] = []
+  // 1) 引号金句：任一片段都没命中即判漏
+  for (const highlight of extractScriptHighlights(originalScript)) {
+    const parts = highlight.split(/[，。！？、；：\s,!?;:]+/u).filter(part => part.length >= 2)
+    if (parts.length > 0 && !parts.some(part => shotText.includes(part))) missing.push(highlight)
+  }
+  // 2) 无引号叙事：按剧本类型自适应选档，连续 ≥ 阈值句命中率过低判为整段省略
+  const terse = isTerseScript(originalScript)
+  const hitThreshold = terse ? TERSE_HIT_THRESHOLD : STORY_UNIT_HIT_THRESHOLD
+  const runMin = terse ? TERSE_RUN_MIN : MISSING_STORY_RUN_MIN
+  const units = splitStoryUnits(originalScript)
+  const stops = dynamicStopWords(originalScript)
+  const uncovered = (sentence: string): boolean => {
+    const keys = storyKeysOf(sentence, stops)
+    if (keys.length === 0) return false
+    const hit = keys.filter(key => shotText.includes(key)).length
+    return hit / keys.length < hitThreshold
+  }
+  let run: string[] = []
+  const flushRun = (): void => {
+    if (run.length >= runMin) missing.push(...run)
+    run = []
+  }
+  for (const unit of units) {
+    if (uncovered(unit)) run.push(unit)
+    else flushRun()
+  }
+  flushRun()
+  // 按正文出现顺序去重
+  return [...new Set(missing)].sort((a, b) => originalScript.indexOf(a) - originalScript.indexOf(b))
+}
+
+/** 单个分段的可检索文本（分段描述 + 每镜画面 / 运动 / 台词）。 */
+function segmentTextOf(
+  segment: { readonly promptText?: string, readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[] },
+): string {
+  return [
+    segment.promptText ?? '',
+    ...(segment.shots ?? []).flatMap(shot => [
+      typeof shot.imagePrompt === 'string' ? shot.imagePrompt : '',
+      typeof shot.videoPrompt === 'string' ? shot.videoPrompt : '',
+      typeof shot.dialogue === 'string' ? shot.dialogue : '',
+    ]),
+  ].join('\n')
+}
+
+/** 一个分段命中了正文的哪些叙事句（索引集合，判重场景保留专名）。 */
+function coveredUnitIndices(
+  units: readonly string[],
+  segmentText: string,
+): ReadonlySet<number> {
+  const hits = new Set<number>()
+  for (const [index, unit] of units.entries()) {
+    const keys = storyKeysOf(unit, EMPTY_STOP_WORDS, true)
+    if (keys.length === 0) continue
+    const hit = keys.filter(key => segmentText.includes(key)).length
+    if (hit / keys.length >= STORY_UNIT_HIT_THRESHOLD) hits.add(index)
+  }
+  return hits
+}
+
+/**
+ * 按「分段覆盖了正文的哪些句子」消除重复分段。
+ *
+ * 补镜被追加到末尾、或模型自身反复拆同一段剧情时，会出现「同一剧情两套镜头」
+ * （如第 2 集段 1-3 与段 4-6 都是巡查→见白影→巷口对峙），并连带顺序错乱、
+ * 人物服装自相矛盾。本函数判断每个分段命中的正文句集合，若某段命中的句子
+ * 有一半以上已被前面保留的分段覆盖，即判为重复段丢弃；命中不到正文句的纯氛围
+ * 镜头一律保留，不误删。返回去重后的分段，顺序不变（靠前的原始分镜优先）。
+ */
+export function dedupeSegmentsByCoverage<T extends {
+  readonly promptText?: string
+  readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[]
+}>(segments: readonly T[], script: string, threshold = 0.5): readonly T[] {
+  const units = splitStoryUnits(script)
+  if (units.length === 0) return segments
+  const covered = new Set<number>()
+  const kept: T[] = []
+  for (const segment of segments) {
+    const hits = coveredUnitIndices(units, segmentTextOf(segment))
+    if (hits.size > 0) {
+      const overlap = [...hits].filter(index => covered.has(index)).length
+      // 只有「几乎所有命中句都已被覆盖」才判完全冗余段；含独有剧情的段（哪怕半数是重复）
+      // 必须保留，否则会误删结尾关键剧情（如第 2 集的三宝被盗 / 字条）。
+      if (overlap / hits.size >= threshold) continue
+      for (const index of hits) covered.add(index)
+    }
+    kept.push(segment)
+  }
+  return kept
+}
+
+/**
+ * 从补镜分段里挑出「已有分镜尚未覆盖」的真新增段，避免补镜把已覆盖剧情再添一遍。
+ * @param existing - 已有分镜分段。
+ * @param patch - 补镜返回的分段。
+ * @param script - 本集正文。
+ * @param threshold - 命中句子与已覆盖集合的重合达到该比例即视为重复段。
+ *   默认 0.85：补镜段常把整集剧情复述一遍以衔接上下文，阈值过低会误杀含大量新剧情的补镜段；
+ *   只有「几乎全部命中句都已被覆盖」才判为完全重复段丢弃。
+ */
+export function freshPatchSegments<T extends {
+  readonly promptText?: string
+  readonly shots?: readonly { readonly imagePrompt?: unknown, readonly videoPrompt?: unknown, readonly dialogue?: unknown }[]
+}>(existing: readonly T[], patch: readonly T[], script: string, threshold = 0.85): readonly T[] {
+  const units = splitStoryUnits(script)
+  if (units.length === 0) return patch
+  const covered = new Set<number>()
+  for (const segment of existing) {
+    for (const index of coveredUnitIndices(units, segmentTextOf(segment))) covered.add(index)
+  }
+  return patch.filter(segment => {
+    const hits = coveredUnitIndices(units, segmentTextOf(segment))
+    if (hits.size === 0) return true
+    const overlap = [...hits].filter(index => covered.has(index)).length
+    if (overlap / hits.size >= threshold) return false
+    for (const index of hits) covered.add(index)
+    return true
+  })
 }

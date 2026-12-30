@@ -312,9 +312,10 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     fireEvent.click(view.container.querySelector('[data-segment-plan="seg-1"]') as HTMLElement)
     await waitFor(() => { expect(view.container.querySelectorAll('[data-shot]').length).toBeGreaterThan(0) })
     const shots = host.episodes[0]?.storyboards[0]?.shots ?? []
-    // 段上的资源引用带到每一镜；逐秒帧按每镜时长补齐（6 秒 / 2 镜 → 每镜 3 帧）
+    // 段上的资源引用带到每一镜；逐秒帧只按真实画面句出帧、不填占位（本镜 3 句画面 → 3 帧）
     expect(shots[0]?.refs.map(ref => ref.id)).toContain('res-1')
     expect(shots[0]?.frames).toHaveLength(3)
+    expect(shots[0]?.frames.every(frame => frame.framePrompt !== '延续上一秒画面')).toBe(true)
     expect(shots[0]?.framesSource).toBe('rule')
   })
 
@@ -328,8 +329,8 @@ describe('本集工作区（剧本 → 分段 → 分镜）', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-shot-frames-empty="shot-1"]')).toBeNull()
     })
-    // 4 秒 4 帧：逐秒一行
-    expect(view.container.querySelectorAll('[data-shot-frame-prompt^="shot-1:"]').length).toBe(4)
+    // 一句画面只出 1 条真实帧，不填「延续上一秒」占位；不足秒数由 AI 按秒补齐
+    expect(view.container.querySelectorAll('[data-shot-frame-prompt^="shot-1:"]').length).toBe(1)
   })
 
   it('splits storyboard shots so their durations sum exactly to the segment duration', async () => {

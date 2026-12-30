@@ -15,7 +15,7 @@
  */
 import {
   MAX_EPISODE_CARD_FIELD, MAX_EPISODE_TITLE_LENGTH, MAX_SCRIPT_LENGTH, MAX_SEGMENT_PROMPT_LENGTH, withGeneratedFinalPrompt,
-  normalizeCharactersPresent, normalizeSceneHeading,
+  normalizeCharactersPresent, normalizeSceneHeading, normalizeScenesPresent,
   type EpisodePlanCard, type SceneHeading, type StageLayout,
 } from './episodes.ts'
 import { planStoryboard, type PlanResource } from './storyboard.ts'
@@ -151,6 +151,8 @@ export interface EpisodePlanSegment {
   readonly sceneHeading?: SceneHeading
   /** 本场出场角色名。 */
   readonly charactersPresent?: readonly string[]
+  /** 本场引用到的已登记场景标准名（从富化场景清单封闭选择）。 */
+  readonly scenesPresent?: readonly string[]
   readonly shots: readonly EpisodePlanShot[]
 }
 
@@ -321,6 +323,16 @@ function durationRuleOf(
  * @param request - 剧本 / 创意与三级数量。
  * @returns 系统提示词。
  */
+/**
+ * 角色外貌口径（提示词层）：只锁「脸型五官 + 年龄感 + 毛色/发色」三项，其余放开。
+ * 生成模型没有跨镜记忆，同一角色在每个出现的镜头里必须逐字重复这三项；
+ * 服饰、配色、瞳色、额纹、神态、体型、妆容、发型随剧情与身份自由变化，不锁。
+ */
+const ROLE_LOCK_RULE = '角色描述要求（关键）：imagePrompt 只写可见画面与动作，严禁自行描写任何外貌——不许写五官、脸型、年龄、毛色 / 发色、体型、神态，也不许用「一名三十岁男子」「英武青年」这类不带角色名的代称。凡出场角色一律直接写出剧本里的角色名（如「展昭」「白玉堂」），方便系统统一注入外貌；角色外貌与跨集一致性由系统在落库时统一注入，不需要、也不允许你在画面里复述。严禁出现「角色名锁定：……」「角色名：方脸剑眉……」这类元标签，或把外貌 / 年龄 / 毛色逐条罗列成独立清单、独立分句；服饰、配色、装扮可按剧情自由描写，但不要写进外貌清单。'
+
+/** 剧情覆盖与道具口径（提示词层）：逐段落到可见画面，不造念白镜头，道具按剧情阶段出现。 */
+const STORY_COVERAGE_RULE = '剧情覆盖要求（关键）：原文每一段都要拆成具体可见的镜头——写清场景、人物动作、出场角色与光线，严禁把剧本原文或金句直接贴进 imagePrompt（不许出现「画面呈现剧本关键情节：……」「镜头交代：……」这类念白式假镜头）；结尾诗句、留字、劝降、结局同样要落到真实画面。关键道具与装扮按剧情阶段首次出现，不许提前套用（例如剧本后文才戴上的箍 / 冠 / 兵器，前文镜头不得出现）。'
+
 export function buildEpisodePlanPrompt(
   request: EpisodePlanRequest,
   skillPrompt?: string,
@@ -348,7 +360,8 @@ export function buildEpisodePlanPrompt(
     '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
     '可选：每集再给一张分集表 card（logline 一句话梗概、goal 本集目标、conflict 核心矛盾、payoff 爽点兑现、hook 集尾钩子、paywall 是否付费卡点集）。给了 card 就必须有非空 logline（不超过 40 字），paywall 是布尔值；没有就不给 card，不要编造。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
-    '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（五官、发色、发型、体型、年龄感等生理特征），一字不改，不许省略或用代词代替；服饰（衣物、配色、装扮）可随剧情更换，不锁进外貌词，也不许把同一角色的年龄 / 发色跨集改掉（如把壮年写成白发老者）。若上文给了角色外貌锁定表，一律逐字沿用表里的描述。',
+    ROLE_LOCK_RULE,
+    STORY_COVERAGE_RULE,
     durationRule,
     '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
     '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
@@ -357,8 +370,47 @@ export function buildEpisodePlanPrompt(
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
+  ].join('\n')
+}
+
+/**
+ * 补镜提示词：只针对「已生成分镜漏掉的剧情原文」补出真正的分镜，而不是把原文当画面。
+ *
+ * 上一版分镜只覆盖了剧本前半，或漏掉了结尾的关键事件（留诗、字条、劝降、结局等）。
+ * 本提示词把漏掉的剧情原文单独交给模型，要求按同一套字段规格输出这些剧情的镜头，
+ * 上层再把返回的 segments 合并进原分镜。输出仍走 `{"episodes":[{"segments":[...]}]}`，
+ * 复用 `parseEpisodePlan` 的字段解析与最终提示词拼装，避免两套口径分叉。
+ * @param gaps - 漏掉而未落镜的剧情原文（按正文顺序）。
+ * @param fullScript - 本集完整剧本原文，供模型理解上下文与出场人物。
+ * @param skillPrompt - 制作技能合成正文（可选）。
+ * @param roleCardsText - 角色卡与外貌锁定表（可选）。
+ * @returns 系统提示词。
+ */
+export function buildGapPatchPrompt(
+  gaps: readonly string[],
+  fullScript: string,
+  skillPrompt?: string,
+  roleCardsText?: string,
+): string {
+  const listed = gaps.map((gap, index) => `${index + 1}. ${gap}`).join('\n')
+  return [
+    '你是短剧的分镜师。此前生成的分镜漏掉了下面列出的剧情，请你**只针对这些漏掉的剧情**补出对应镜头。',
+    ...skillPrompt === undefined || skillPrompt.trim() === '' ? [] : [`制作技能规则（优先遵守）：\n${skillPrompt.trim()}`],
+    ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
+    '要求：',
+    '- 每条漏掉的剧情都要落到具体可见的画面里：写清场景、人物动作、出场角色、光线与镜头；凡出场角色一律直接写角色名，严禁自行描写任何外貌 / 年龄 / 毛色，角色外貌由系统统一注入。',
+    '- 严禁把剧情原文直接当成画面提示词或台词念白；要把它拆成可以真正生图 / 生视频的镜头描述。',
+    '- 对白驱动拆镜：台词一句话一个镜头，只写这一句台词，不带「名字：」前缀。',
+    '- 每个分镜必须逐镜给出 imagePrompt、videoPrompt、durationSec、shotSize、lighting、speaker、dialogue、sound、camera、transition、setting、time、finalPrompt；字段无内容给空数组或空字符串，但键必须出现。',
+    '- 只输出 JSON，不要 Markdown 代码块与任何前后缀文字；字符串里的台词只用中文引号「」或‘’，不要用英文双引号。',
+    '每个漏掉剧情对应一个分段，格式：',
+    '{"episodes":[{"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"具体地点","timeOfDay":"day|night"},"charactersPresent":["角色名"],"scenesPresent":["已登记场景名"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"dialogue":"","shotSize":"中景","lighting":"","speaker":"","sound":"","camera":"","transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '本集完整剧本（供理解上下文与出场人物，不要重复已覆盖的部分）：',
+    fullScript.trim(),
+    '漏掉而未落镜的剧情（本次只为这些剧情补镜头）：',
+    listed,
   ].join('\n')
 }
 
@@ -435,9 +487,10 @@ export function buildEpisodeExpandPrompt(
     '正文必须完成「本集目标」、撞上「核心矛盾」、在结尾兑现「爽点兑现」，并以「集尾钩子」收尾（钩子写成卡在哪个动作或哪句话上）。',
     countRule,
     '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
-    '每个分段先给场次标头 sceneHeading：{"intExt":"int|ext|int-ext","location":"具体地点","timeOfDay":"day|night|dawn|dusk"}，以及 charactersPresent（本场出场角色名数组）；日夜与内外景属于场次，同一场的镜头不要逐镜重复写（镜头级 setting / time 可留空）。',
+    '每个分段先给场次标头 sceneHeading：{"intExt":"int|ext|int-ext","location":"具体地点","timeOfDay":"day|night|dawn|dusk"}，以及 charactersPresent（本场出场角色名数组）和 scenesPresent（本场用到的已登记场景标准名数组，从上方场景清单里选、一字不差，清单里没有的不要编造；location 按剧情写具体地点即可，不用迁就清单名）；日夜与内外景属于场次，同一场的镜头不要逐镜重复写（镜头级 setting / time 可留空）。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
-    '角色描述要求（关键）：生成模型没有跨镜记忆。同一角色在每一个出现的镜头里，imagePrompt 都必须完整重复同一串外貌锁定词（五官、发色、发型、体型、年龄感等生理特征），一字不改，不许省略或用代词代替；服饰（衣物、配色、装扮）可随剧情更换，不锁进外貌词，也不许把同一角色的年龄 / 发色跨集改掉（如把壮年写成白发老者）。若上文给了角色外貌锁定表，一律逐字沿用表里的描述。',
+    ROLE_LOCK_RULE,
+    STORY_COVERAGE_RULE,
     durationRule,
     '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
     '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
@@ -446,7 +499,7 @@ export function buildEpisodeExpandPrompt(
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '输出一个 episodes 数组，里面只有一个对象；该对象同时给顶层 hook / conflict / payoff 与 card，两者值保持一致，card.logline 沿用分集表的一句话梗概。集标题取剧情要点（不要写「第几集」前缀），集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -706,12 +759,13 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
         .slice(0, maxSegments)
         .map((segment): EpisodePlanSegment | undefined => {
           const entry = segment as {
-            promptText?: unknown, shots?: unknown, sceneHeading?: unknown, charactersPresent?: unknown,
+            promptText?: unknown, shots?: unknown, sceneHeading?: unknown, charactersPresent?: unknown, scenesPresent?: unknown,
           }
           const promptText = readText(entry.promptText)
           if (promptText === '') return undefined
           const sceneHeading = readPlanSceneHeading(entry.sceneHeading)
           const charactersPresent = readPlanCharacters(entry.charactersPresent)
+          const scenesPresent = readPlanScenes(entry.scenesPresent)
           const shots = readArray(entry.shots)
             .slice(0, maxShots)
             .map((shot): EpisodePlanShot | undefined => {
@@ -769,6 +823,7 @@ export function parseEpisodePlan(raw: string, request: EpisodePlanRequest): Epis
             durationSec: Math.min(60, Math.max(1, finalShots.reduce((sum, shot) => sum + shot.durationSec, 0))),
             ...sceneHeading === undefined ? {} : { sceneHeading },
             ...charactersPresent === undefined ? {} : { charactersPresent },
+            ...scenesPresent === undefined ? {} : { scenesPresent },
             shots: finalShots,
           }
         })
@@ -832,6 +887,15 @@ function readPlanSceneHeading(value: unknown): SceneHeading | undefined {
 function readPlanCharacters(value: unknown): readonly string[] | undefined {
   try {
     return normalizeCharactersPresent(value)
+  } catch {
+    return undefined
+  }
+}
+
+/** 读分段的场景引用：宽松解析，非法只丢字段，由落库按清单精确匹配。 */
+function readPlanScenes(value: unknown): readonly string[] | undefined {
+  try {
+    return normalizeScenesPresent(value)
   } catch {
     return undefined
   }

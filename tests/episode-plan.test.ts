@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodeExpandPrompt, buildEpisodePlanPrompt,
+  MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodeExpandPrompt, buildEpisodePlanPrompt, buildGapPatchPrompt,
   composeStageText, normalizeEpisodeTargetSec, parseEpisodePlan, planEpisodesByRules, shotsForEpisodeTarget,
   splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
@@ -540,5 +540,27 @@ describe('episode plan', () => {
     const [draft] = splitScriptIntoSegments(text, 4)
     // 每镜 250 字的估算口径下这是 4 镜 × 4 秒 = 16 秒，而不是 60 秒（随后被摊成 15 秒/镜）
     expect(draft!.durationSec).toBe(16)
+  })
+
+  it('补镜提示词只针对漏掉剧情、禁止把原文当画面，并给出可解析的 JSON 格式', () => {
+    const prompt = buildGapPatchPrompt(
+      ['白玉堂夜入开封府，在墙上留诗一首'],
+      '展昭封御猫。白玉堂夜入开封府留诗。',
+    )
+    expect(prompt).toContain('白玉堂夜入开封府，在墙上留诗一首')
+    expect(prompt).toContain('严禁把剧情原文直接当成画面提示词')
+    expect(prompt).toContain('"segments"')
+  })
+
+  it('主生成提示词要求模型只写角色名与画面、外貌由系统注入，并固化剧情覆盖 / 道具阶段要求', () => {
+    const prompt = buildEpisodePlanPrompt(request)
+    // 禁止模型自行写外貌，出场角色必须写角色名，外貌由系统统一注入
+    expect(prompt).toContain('严禁自行描写任何外貌')
+    expect(prompt).toContain('一律直接写出剧本里的角色名')
+    expect(prompt).toContain('由系统在落库时统一注入')
+    expect(prompt).toContain('角色名：方脸剑眉')
+    // 剧情可见画面、不造念白、道具按阶段出现
+    expect(prompt).toContain('严禁把剧本原文或金句直接贴进 imagePrompt')
+    expect(prompt).toContain('关键道具与装扮按剧情阶段首次出现')
   })
 })

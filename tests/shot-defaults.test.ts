@@ -86,14 +86,20 @@ describe('shotDefaultText', () => {
 })
 
 describe('prepareShotDefaults', () => {
-  it('命中无歧义资源时预填 refs，并按规则拆出逐秒帧', () => {
+  it('命中无歧义资源时预填 refs，并按真实画面句拆出逐秒帧（不填占位）', () => {
     const resources = [resource('res-role', '林夏', 'role'), resource('res-scene', '天台', 'scene')]
     const result = prepareShotDefaults('林夏在天台撑伞', resources, 3)
     expect(result.refs.map(ref => ref.id)).toEqual(['res-role', 'res-scene'])
     expect(result.refs.map(ref => ref.order)).toEqual([1, 2])
-    expect(result.frames).toHaveLength(3)
-    // 资产名进帧提示词：规则帧把角色/场景带到每一秒，下游出图才对得上
+    // 一句画面只出一条真实帧，不填「延续上一秒」占位；不足秒数由落库阶段 AI 按秒补齐
+    expect(result.frames).toHaveLength(1)
     expect(result.frames[0]?.framePrompt).toContain('林夏')
+  })
+
+  it('多句画面按句拆帧、不超镜头秒数', () => {
+    const result = prepareShotDefaults('林夏在天台撑伞。雨点打湿肩头。远处霓虹亮起。', [], 2)
+    expect(result.frames).toHaveLength(2)
+    expect(result.frames.map(frame => frame.framePrompt).join(' ')).toContain('远处霓虹亮起')
   })
 
   it('同名冲突不自动挑，refs 留空但帧照拆', () => {
@@ -101,7 +107,7 @@ describe('prepareShotDefaults', () => {
     const resources = [resource('res-a', '林夏', 'role'), resource('res-b', '林夏', 'role')]
     const result = prepareShotDefaults('林夏走来', resources, 2)
     expect(result.refs).toEqual([])
-    expect(result.frames).toHaveLength(2)
+    expect(result.frames).toHaveLength(1)
   })
 
   it('没有画面提示词时不硬编帧', () => {
@@ -117,7 +123,7 @@ describe('fillShotDefaults', () => {
     expect(before.refs).toEqual([])
     expect(before.frames).toBeUndefined()
     expect(after.refs.map(ref => ref.id)).toEqual(['res-role'])
-    expect(after.frames).toHaveLength(3)
+    expect(after.frames).toHaveLength(1)
     expect(after.framesSource).toBe('rule')
   })
 
@@ -188,7 +194,7 @@ describe('fillStoryboardFrames', () => {
     const resources = [resource('res-role', '林夏', 'role')]
     const filled = fillStoryboardFrames([storyboard([shot()])], resources)
     expect(filled.changed).toBe(true)
-    expect(filled.storyboards[0]?.shots[0]?.frames).toHaveLength(3)
+    expect(filled.storyboards[0]?.shots[0]?.frames).toHaveLength(1)
     expect(filled.storyboards[0]?.shots[0]?.refs).toEqual([])
   })
 
@@ -205,7 +211,7 @@ describe('fillStoryboardFrames', () => {
     const filled = fillStoryboardFrames([untouched, pending], [])
     expect(filled.storyboards[0]).toBe(untouched)
     expect(filled.storyboards[1]).not.toBe(pending)
-    expect(filled.storyboards[1]?.shots[0]?.frames).toHaveLength(3)
+    expect(filled.storyboards[1]?.shots[0]?.frames).toHaveLength(1)
   })
 
   it('空分镜表不报错也不声称有变化', () => {
@@ -219,7 +225,7 @@ describe('fillStoryboardFrames', () => {
     // 补帧不碰 finalPrompt，所以「补帧只在内存里」不会让下游拿到半截提示词。
     const original = shot({ finalPrompt: '用户手改过的最终提示词' })
     const filled = fillStoryboardFrames([storyboard([original])], [])
-    expect(filled.storyboards[0]?.shots[0]?.frames).toHaveLength(3)
+    expect(filled.storyboards[0]?.shots[0]?.frames).toHaveLength(1)
     expect(filled.storyboards[0]?.shots[0]?.finalPrompt).toBe('用户手改过的最终提示词')
   })
 })

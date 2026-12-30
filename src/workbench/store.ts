@@ -28,6 +28,7 @@ import { appendReviewShare } from './review-package.ts'
 import type { ReviewNote, ReviewNotesRecord, ReviewShare, ReviewSharesRecord } from './review-package.ts'
 import { planArchive } from './archive.ts'
 import { inspectIntegrity } from './integrity.ts'
+import { sanitizeRoleAppearances, type RoleAppearance } from './role-appearance.ts'
 import { duplicateTimeline, DEFAULT_FRAME_RATE, normalizeExportFormat, normalizeTimelineTracks, type TimelineRecord, type TimelineTrack } from './timeline.ts'
 import { buildEpisodeWorkflow, episodeWorkflowId } from './storyboard-workflow.ts'
 import { applyShotFieldPatches, collectShotFieldPatches } from './shot-fields-sync.ts'
@@ -36,7 +37,7 @@ import { describeReferences, findAssetReferences, findResourceReferences } from 
 import {
   applyReorder, DEFAULT_EPISODE_REF_CATEGORY, emptySegment, EPISODE_REF_CATEGORIES, FIRST_EPISODE_NO, FIRST_ORDER, newEpisode, nextOrder,
   normalizeEpisodeNo, normalizeEpisodeRefCategory, normalizeEpisodeCard, normalizeEpisodeTitle, normalizeOptionalId,
-  normalizeCharactersPresent, normalizePromptText, normalizeRemark, normalizeSceneHeading, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
+  normalizeCharactersPresent, normalizePromptText, normalizeRemark, normalizeSceneHeading, normalizeScenesPresent, normalizeScriptText, normalizeSegmentDuration, normalizeSegmentRefs,
   normalizeShots, type EpisodeAssetRef, type EpisodeInput, type EpisodePatch, type EpisodeRecord,
   type EpisodeRefAction, type EpisodeRefInput, type EpisodeRefCategory, type EpisodeResourceRef,
   type SegmentInput, type SegmentPatch, type SegmentRecord, type StoryboardInput, type StoryboardRecord,
@@ -113,6 +114,8 @@ interface WorkbenchDocument {
   generationJobs: GenerationJob[]
   /** 通用后台任务（文本 / 媒体 / 文件云同步），按创建顺序存放。 */
   backgroundJobs: BackgroundJobRecord[]
+  /** 项目级角色外貌基线（首集确定后持久化，逐集重做共享，避免跨集漂移）。 */
+  roleAppearanceByProject?: Record<string, readonly RoleAppearance[]>
 }
 
 /** Facts the store is constructed with. */
@@ -218,7 +221,7 @@ function emptyDocument(): WorkbenchDocument {
   return {
     schemaVersion: WORKBENCH_SCHEMA_VERSION, projects: [], assets: [], tasks: [], resources: [], workflows: [],
     runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
-    reviewShares: [], generationJobs: [], backgroundJobs: [],
+    reviewShares: [], generationJobs: [], backgroundJobs: [], roleAppearanceByProject: {},
   }
 }
 
@@ -987,6 +990,38 @@ export class WorkbenchStore {
       ...document.nodeCache.filter(existing => existing.key !== entry.key),
     ].slice(0, MAX_NODE_CACHE)
     await this.save(document)
+  }
+
+  /**
+   * 读项目的角色外貌基线（首集生成后持久化；逐集重做共享同一份，避免跨集漂移）。
+   * @param projectId - 项目 id。
+   * @returns 角色外貌表；项目还没有基线时返回空数组。
+   */
+  async getRoleAppearance(projectId: string): Promise<readonly RoleAppearance[]> {
+    const document = await this.load()
+    // 旧项目可能存着旧口径的脏基线，读时按「脸型五官 + 年龄 + 毛色」清洗，自动自愈
+    return sanitizeRoleAppearances(document.roleAppearanceByProject?.[projectId] ?? [])
+  }
+
+  /**
+   * 写项目的角色外貌基线；只在项目还没有有效基线时写入（首集定稿），避免后续集覆盖。
+   * 若旧基线全为脏词（清洗后为空），允许用新推断的干净基线覆盖，实现老项目自愈。
+   * @param projectId - 项目 id。
+   * @param roles - 角色外貌表。
+   * @returns 实际生效的基线（已有有效基线则返回旧值，不覆盖）。
+   */
+  async ensureRoleAppearance(projectId: string, roles: readonly RoleAppearance[]): Promise<readonly RoleAppearance[]> {
+    const document = await this.load()
+    const existing = sanitizeRoleAppearances(document.roleAppearanceByProject?.[projectId] ?? [])
+    if (existing.length > 0) return existing
+    const clean = sanitizeRoleAppearances(roles)
+    if (clean.length === 0) return []
+    document.roleAppearanceByProject = {
+      ...document.roleAppearanceByProject,
+      [projectId]: clean,
+    }
+    await this.save(document)
+    return clean
   }
 
   /**
@@ -1838,6 +1873,7 @@ export class WorkbenchStore {
     const skill = skillStackFields(input, 'director 技能')
     const sceneHeading = normalizeSceneHeading(input.sceneHeading)
     const charactersPresent = normalizeCharactersPresent(input.charactersPresent)
+    const scenesPresent = normalizeScenesPresent(input.scenesPresent)
     const segment: SegmentRecord = {
       ...emptySegment(episodeId),
       order: resolveOrder(input.order, nextOrder(current.segments)),
@@ -1845,6 +1881,7 @@ export class WorkbenchStore {
       promptText: normalizePromptText(input.promptText),
       ...sceneHeading === undefined ? {} : { sceneHeading },
       ...charactersPresent === undefined ? {} : { charactersPresent },
+      ...scenesPresent === undefined ? {} : { scenesPresent },
       ...imageModel === undefined ? {} : { imageModel },
       ...videoModel === undefined ? {} : { videoModel },
       ...videoResolution === undefined ? {} : { videoResolution },
@@ -1878,12 +1915,14 @@ export class WorkbenchStore {
     const skill = skillStackFields(patch, 'director 技能')
     const sceneHeading = patch.sceneHeading === undefined ? undefined : normalizeSceneHeading(patch.sceneHeading)
     const charactersPresent = patch.charactersPresent === undefined ? undefined : normalizeCharactersPresent(patch.charactersPresent)
+    const scenesPresent = patch.scenesPresent === undefined ? undefined : normalizeScenesPresent(patch.scenesPresent)
     const next: SegmentRecord = {
       ...segment,
       ...patch.promptText === undefined ? {} : { promptText: normalizePromptText(patch.promptText) },
       ...patch.durationSec === undefined ? {} : { durationSec: normalizeSegmentDuration(patch.durationSec) },
       ...patch.sceneHeading === undefined ? {} : sceneHeading === undefined ? { sceneHeading: undefined } : { sceneHeading },
       ...patch.charactersPresent === undefined ? {} : charactersPresent === undefined ? { charactersPresent: undefined } : { charactersPresent },
+      ...patch.scenesPresent === undefined ? {} : scenesPresent === undefined ? { scenesPresent: undefined } : { scenesPresent },
       ...patch.imageModel === undefined ? {} : { imageModel },
       ...patch.videoModel === undefined ? {} : { videoModel },
       ...patch.videoResolution === undefined ? {} : { videoResolution },
@@ -2141,6 +2180,8 @@ export class WorkbenchStore {
       // 通用后台任务：旧工作台没有这个字段，形状不对的条目不进内存（免得执行时读空端点）
       backgroundJobs: (raw.backgroundJobs ?? []).filter(record => typeof record?.id === 'string'
         && typeof record?.endpoint === 'string'),
+      // 项目级角色外貌基线：旧工作台没有这个字段，缺就当空
+      roleAppearanceByProject: raw.roleAppearanceByProject ?? {},
     }
   }
 

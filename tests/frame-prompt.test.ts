@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  FRAME_PROMPT_SYSTEM, buildFramePromptUserMessage, fallbackFramePrompts, mergeFramePrompts, parseFramePromptOutput,
-  type FramePromptInput,
+  FRAME_PROMPT_SYSTEM, buildFramePromptUserMessage,
+  fallbackFramePrompts, framePromptParts, mergeFramePrompts,
+  parseFramePromptOutput, type FramePromptInput,
 } from '../src/workbench/frame-prompt.ts'
 
 const input: FramePromptInput = {
@@ -64,26 +65,31 @@ describe('逐秒关键帧提示词模板', () => {
     expect(result.finalPrompt).toContain('1s 仰拍崖边')
   })
 
-  it('短文本（1 句 / 6 秒）每秒用不同结构化字段开头，主体真正不同', () => {
+  it('短文本（1 句 / 6 秒）只出 1 条真实画面、不填占位，如实告警说明句数不足', () => {
     const result = fallbackFramePrompts({
       ...input,
       durationSec: 6,
-      // 真实镜头通常带齐五个结构化字段，六秒才有六种视角
       dialogue: '黎叔：这孩子，又来了',
       sound: '轻踏水泥地面',
       imagePrompt: '清晨薄雾笼罩村口，男孩奔跑，镜头缓缓下降，柔和晨光',
       videoPrompt: '',
     }, '规则拆分')
-    expect(result.frames).toHaveLength(6)
-    const texts = result.frames.map(frame => frame.framePrompt)
-    expect(new Set(texts).size).toBe(6)
-    // 第 1 秒基础画面，之后各秒轮流以景别/光线/运镜/对白/音效开头
-    expect(texts[0]).toContain('清晨薄雾')
-    expect(texts[1]).toContain('景别：中景')
-    expect(texts[2]).toContain('光线：冷蓝晨光')
-    expect(texts[3]).toContain('运镜：缓慢推近')
-    // 句子不足时如实告警：规则只按视角区分，真正差异化需走 AI
-    expect(result.warnings.some(warning => warning.includes('请点「生成逐秒提示词」走 AI'))).toBe(true)
+    expect(result.frames).toHaveLength(1)
+    expect(result.frames[0]!.framePrompt).toContain('清晨薄雾')
+    expect(result.frames[0]!.framePrompt).not.toContain('景别：')
+    expect(result.frames[0]!.framePrompt).not.toContain('起始｜')
+    expect(result.frames.every(frame => frame.framePrompt !== '延续上一秒画面')).toBe(true)
+    // 不足秒数如实告警：只出真实句数、不填占位，引导走 AI 按秒补齐
+    expect(result.warnings.some(warning => warning.includes('不填占位'))).toBe(true)
+    expect(result.warnings.some(warning => warning.includes('生成逐秒提示词'))).toBe(true)
+  })
+
+  it('framePromptParts 剔除元标签、纯外貌与纯标点，口径与规则拆帧一致', () => {
+    const parts = framePromptParts({
+      imagePrompt: '林夏推门而入。林夏锁定：国字脸，浓眉；三十岁上下。「」',
+      videoPrompt: '',
+    })
+    expect(parts).toEqual(['林夏推门而入'])
   })
 
   it('长文本（10 句 / 6 秒）不丢内容，全部句子都出现在逐秒帧里', () => {
@@ -103,9 +109,9 @@ describe('逐秒关键帧提示词模板', () => {
   })
 
   it('规则拆分超长画面时把每帧截到 800 字并如实告警（不拖垮整镜保存）', () => {
-    const long = '画面描述'.repeat(300) // 1200 字、无句末标点，会整句落到每一秒
+    const long = '画面描述'.repeat(300) // 1200 字、无句末标点，整句落到第 1 秒，只出 1 条真实帧
     const result = fallbackFramePrompts({ ...input, durationSec: 2, imagePrompt: long, videoPrompt: '' }, '规则拆分')
-    expect(result.frames).toHaveLength(2)
+    expect(result.frames).toHaveLength(1)
     for (const frame of result.frames) expect(frame.framePrompt.length).toBeLessThanOrEqual(800)
     expect(result.warnings.some(warning => warning.includes('已按上限截断'))).toBe(true)
   })
@@ -129,5 +135,34 @@ describe('逐秒关键帧提示词模板', () => {
     ], generated)
     expect(merged.map(frame => frame.framePrompt)).toEqual(['我改的', '自动 2', '自动 3'])
     expect(merged.every(frame => frame.imageUrl === undefined)).toBe(true)
+  })
+})
+
+describe('规划节拍作为 AI 补帧输入', () => {
+  it('user message 带上 beats 与对白/音效/运镜，system 要求按节拍落秒且禁占位', () => {
+    const message = buildFramePromptUserMessage({
+      ...input,
+      durationSec: 5,
+      dialogue: '你来了', sound: '雨声', camera: '缓慢推近',
+      beats: [
+        { kind: 'action', text: '推门而入', sec: 2 },
+        { kind: 'dialogue', text: '你来了', sec: 3 },
+      ],
+    })
+    const parsed = JSON.parse(message) as {
+      shot: { beats: Array<{ kind: string; text: string; sec: number }>; dialogue: string }
+    }
+    expect(parsed.shot.beats).toEqual([
+      { kind: 'action', text: '推门而入', sec: 2 },
+      { kind: 'dialogue', text: '你来了', sec: 3 },
+    ])
+    expect(parsed.shot.dialogue).toBe('你来了')
+    expect(FRAME_PROMPT_SYSTEM).toContain('beats')
+    expect(FRAME_PROMPT_SYSTEM).toContain('延续上一秒画面')
+  })
+
+  it('无 beats 时 user message 给空数组，不影响现有单镜契约', () => {
+    const parsed = JSON.parse(buildFramePromptUserMessage(input)) as { shot: { beats: unknown[] } }
+    expect(parsed.shot.beats).toEqual([])
   })
 })

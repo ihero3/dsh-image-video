@@ -37,8 +37,9 @@ import { AsrNotReadyError, extractAudioForAsr, type AsrService } from '../media/
 import { ExportHistory } from '../workbench/exports.ts'
 import { PromptLibrary } from '../workbench/prompts.ts'
 import {
-  FRAME_PROMPT_MAX_TOKENS, FRAME_PROMPT_SYSTEM, buildFramePromptUserMessage,
-  fallbackFramePrompts, parseFramePromptOutput, type FramePromptAssets,
+  FRAME_PROMPT_MAX_TOKENS, FRAME_PROMPT_SYSTEM,
+  buildFramePromptUserMessage, fallbackFramePrompts, framePromptParts,
+  parseFramePromptOutput, type FramePromptAssets,
   type FramePromptInput, type FramePromptResult,
 } from '../workbench/frame-prompt.ts'
 import { SkillLibrary, type SkillKind } from '../workbench/skills.ts'
@@ -139,12 +140,12 @@ import {
   type GenerationJobItem, type GenerationJobReview, type GenerationJobSlice, describeRoleCards,
   type MotionKeyframe, type ResourceKind, type ResourceRecord,
 } from '../workbench/records.ts'
-import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord } from '../workbench/episodes.ts'
-import { distributeDurationToShots, normalizeEpisodeCard, withShotFieldFallback } from '../workbench/episodes.ts'
+import type { EpisodeRecord, EpisodeRefAction, EpisodeRefInput, SegmentInput, SegmentRecord, SegmentRef, ShotBeat, ShotFrame } from '../workbench/episodes.ts'
+import { distributeDurationToShots, normalizeEpisodeCard, normalizeShotBeats, withShotFieldFallback } from '../workbench/episodes.ts'
 import { checkRhythm, type RhythmReport } from '../workbench/rhythm-check.ts'
 import { splitDialogue } from '../workbench/dub-lines.ts'
 import { autoLinkResourceRefs } from '../workbench/auto-link.ts'
-import { prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults.ts'
+import { frameAssets, prepareShotDefaults, shotDefaultText } from '../workbench/shot-defaults.ts'
 import { buildSplitInput, parseSplitProposals, SCRIPT_SPLIT_SYSTEM, SCRIPT_SPLIT_SYSTEM_EXACT } from '../workbench/script-split.ts'
 import {
   DEFAULT_PLAN_EPISODES, DEFAULT_PLAN_SEGMENTS, DEFAULT_PLAN_SHOTS,
@@ -152,12 +153,13 @@ import {
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion,
   parseEpisodePlan, planEpisodesByRules, type EpisodePlanEpisode,
   type EpisodePlanRequest, type EpisodePlanShot, MAX_PLAN_EPISODES,
-  autoCountsForScript, buildOutlinePrompt,
+  autoCountsForScript, buildOutlinePrompt, buildGapPatchPrompt,
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
   sliceScriptByOutline, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
-import { buildMissingShotPatch, highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, missingShotCoverage, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
+import { dedupeSegmentsByCoverage, freshPatchSegments, highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, missingStoryCoverage, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import { enforceRoleAppearance, inferRoleAppearanceFromPlan } from '../workbench/role-appearance.ts'
+import { buildSceneAnchors, enforceSceneAnchors, resolveSceneNames, sceneAnchorRule, sceneManifestRule } from '../workbench/scene-anchor.ts'
 import {
   buildExtractPrompt, parseExtractItems, type ExtractCategory,
   type ExtractItem,
@@ -1285,8 +1287,13 @@ function claimHighlights(
         .some(part => text.includes(part)))
       if (target === undefined) return shot
       applied.add(target)
-      const dialogue = shot.dialogue === undefined || shot.dialogue === ''
-        ? target : `${shot.dialogue}\n${target}`
+      // 该镜头台词里已含这句金句的主要片段就不再追加，避免同一句重复出现多次
+      const existingDialogue = shot.dialogue ?? ''
+      const targetParts = target.split(/[，。！？、；：\s,!?;:]+/u).filter(part => part.length >= 2)
+      const alreadyThere = targetParts.length > 0
+        && targetParts.filter(part => existingDialogue.includes(part)).length / targetParts.length >= 0.6
+      if (alreadyThere) return shot
+      const dialogue = existingDialogue === '' ? target : `${existingDialogue}\n${target}`
       return { ...shot, dialogue }
     }),
   }))
@@ -1309,7 +1316,18 @@ async function draftEpisodePlan(
   }
   const projectId = optionalText(payload, 'projectId') ?? ''
   const resources = projectId === '' ? [] : await deps.store.listResources(projectId)
-  const roleCardsText = describeRoleCards(resources)
+  // 外貌基线不再作为「让模型复述」的文本注入生成提示词——实测模型照着锁定表
+  // 会在 imagePrompt 里自造「角色名：外貌」「角色名锁定：外貌」等开放写法，反复产生
+  // 脏外貌 / 年龄碎片，正则永远追不完。改为模型只写角色名与画面，外貌由落库前
+  // enforceRoleAppearance 唯一一次确定性注入（savedRoles 在 finalizePlan 里读）。
+  const sceneAnchors = buildSceneAnchors(resources)
+  // 场景清单单一真源：把已登记的标准场景名喂给规划提示词，要求 location 逐字照抄、一段一场景。
+  const sceneNames = resources.filter(resource => resource.kind === 'scene').map(resource => resource.name)
+  const roleCardsText = [
+    describeRoleCards(resources),
+    sceneAnchorRule(sceneAnchors),
+    sceneManifestRule(sceneNames),
+  ].filter(text => text !== '').join('\n')
   const rules = (): readonly EpisodePlanEpisode[] => planEpisodesByRules(
     request,
     resources.map(resource => ({
@@ -1334,26 +1352,33 @@ async function draftEpisodePlan(
   const planSkillPrompt = base.prompt ?? ''
   const callPlanModel = async (prompt: string): Promise<string> =>
     callTextOnce(deps, choice, prompt, { maxTokens: EPISODE_PLAN_MAX_TOKENS }, signal)
-  // 统一收尾：先用规则硬补重试仍漏的关键句镜头，再以第一集分镜里的角色外貌为基线，
-  // 强制统一到全部集的所有 imagePrompt（外貌逐字一致、服饰可换）。
+  // 统一收尾：以项目级角色外貌基线强制统一到全部集的所有 imagePrompt
+  // （外貌逐字一致、服饰可换、引号内台词与署名不动）。
+  // 基线优先读项目已存的那份（首集生成时落库），逐集重做时共享同一份，不各推断各的；
+  // 项目还没有基线时（首集首次生成）才从本集推断并持久化。
   // 不依赖额外模型调用抽外貌表——实测网关 403/429 会让那一步静默失效、跨集外貌照样漂移。
-  const finalizePlan = (plan: readonly EpisodePlanEpisode[]): readonly EpisodePlanEpisode[] => {
-    const patched = plan.map(episode => {
-      const missing = missingShotCoverage(episode.script, episode)
-      if (missing.length === 0) return episode
-      const patch = buildMissingShotPatch(missing)
-      if (patch === undefined) return episode
-      warnings?.push(`有 ${missing.length} 条关键句无镜头，已按规则补兜底镜头`)
-      return {
-        ...episode,
-        segments: [
-          ...episode.segments,
-          { promptText: patch.promptText, durationSec: 5, shots: patch.shots },
-        ],
+  // 剧情漏镜不再用「把原文贴进画面」的假兜底：由单集生成里的定向补镜调用真正补镜头，
+  // 补不出只如实告警，绝不制造念白式假镜头。
+  const finalizePlan = async (plan: readonly EpisodePlanEpisode[]): Promise<readonly EpisodePlanEpisode[]> => {
+    const deduped = plan.map(episode => {
+      const kept = dedupeSegmentsByCoverage(episode.segments, episode.script, 0.8)
+      if (kept.length < episode.segments.length) {
+        warnings?.push(`有 ${episode.segments.length - kept.length} 个分段与前文剧情重复，已去重`)
       }
+      return { ...episode, segments: kept }
     })
-    const roles = plan.length > 0 ? inferRoleAppearanceFromPlan(plan[0]!) : []
-    return enforceRoleAppearance(patched, roles)
+    let roles = await deps.store.getRoleAppearance(projectId)
+    if (roles.length === 0 && deduped.length > 0) {
+      roles = await deps.store.ensureRoleAppearance(projectId, inferRoleAppearanceFromPlan(deduped[0]!))
+    }
+    const lockedAppearance = enforceRoleAppearance(deduped, roles)
+    // 场景外观锚点：只认地点名 / 括号别名精确相等，归属不到或有歧义就不注入、如实告警，
+    // 绝不把粗粒度场景描述套到细粒度地点上帮倒忙。
+    const anchored = enforceSceneAnchors(lockedAppearance, sceneAnchors)
+    if (anchored.unmatched.length > 0) {
+      warnings?.push(`有 ${anchored.unmatched.length} 处地点未唯一匹配场景库，未注入场景外观锚点：${anchored.unmatched.slice(0, 6).join('、')}`)
+    }
+    return anchored.plan
   }
   try {
     // 逐集队列的单集锁：payload 带了 lockedEpisode 时，本集边界已由建任务阶段定死，
@@ -1381,7 +1406,7 @@ async function draftEpisodePlan(
         }
         // 该集失败时的兜底：只用这一集的切片做规则拆分，不影响其他集。
         const fallbackForSlice = (errorText: string): EpisodePlanEpisode => {
-          warnings?.push(`第 ${slice.no} 集生成失败（${errorText}），该集已用规则拆分补齐`)
+          warnings?.push(`[规则兜底] 第 ${slice.no} 集生成失败（${errorText}），该集已用规则拆分补齐`)
           const rulePlan = planEpisodesByRules(sliceRequest, resources.map(resource => ({
             id: resource.id, kind: resource.kind, name: resource.name,
             ...resource.note === undefined ? {} : { note: resource.note },
@@ -1430,34 +1455,63 @@ async function draftEpisodePlan(
               sliceRequest, planSkillPrompt, coverage, roleCardsText,
             ))
           }
-          // 结尾金句漏镜校验：正文由代码用原文覆盖后 missingParagraphs 永远为空，
-          // 但分段 / 分镜是否覆盖到结尾金句（留诗、字条、劝降等）此前无人校验。
-          // 检出未认领金句时，把它们列为强制补镜清单重试一次，仍漏则如实告警。
-          const uncoveredQuotes = (text: string): readonly string[] => {
-            try {
-              const first = parseEpisodePlan(text, sliceRequest)[0]
-              return first === undefined ? [] : missingShotCoverage(slice.script, first)
-            } catch { return [] }
+          // 剧情级覆盖校验：正文由代码用原文覆盖后 missingParagraphs 永远为空，
+          // 真正决定画面的是 segments 与 shots。missingStoryCoverage 同时抓「引号金句没镜头」
+          // 与「无引号叙事整段没镜头」（如杭州结义、东京受封）。检出漏镜时，先用清单重试一次；
+          // 仍漏则针对漏掉的剧情原文单独发一次定向补镜调用，让模型真正补出带画面的分镜。
+          // 补不出只如实告警，绝不把原文贴进 imagePrompt 制造念白式假镜头。
+          const uncoveredGaps = (episode: EpisodePlanEpisode): readonly string[] =>
+            missingStoryCoverage(slice.script, episode)
+          const parsedEpisode = (text: string): EpisodePlanEpisode | undefined => {
+            try { return parseEpisodePlan(text, sliceRequest)[0] } catch { return undefined }
           }
-          let misses = uncoveredQuotes(raw)
-          if (misses.length > 0) {
-            warnings?.push(`第 ${slice.no} 集分镜漏了 ${misses.length} 条结尾关键句，已重试补镜`)
+          let gaps = parsedEpisode(raw) === undefined ? [] : uncoveredGaps(parsedEpisode(raw)!)
+          if (gaps.length > 0) {
+            warnings?.push(`第 ${slice.no} 集分镜漏了 ${gaps.length} 处剧情，已重试补镜`)
             const patchRule = [
-              '上一版分镜漏掉了剧本结尾的以下关键句，本次必须为每个关键句补上对应镜头（台词 / 画面 / 动作）：',
-              ...misses.map((quote, index) => `${index + 1}. ${quote}`),
+              '上一版分镜漏掉了剧本的以下剧情，本次必须为每处剧情补上具体可见的镜头（场景 / 动作 / 出场人物），不许把原文直接当画面：',
+              ...gaps.map((gap, index) => `${index + 1}. ${gap}`),
             ].join('\n')
             raw = await callPlanModel(buildEpisodePlanPrompt(
               sliceRequest, planSkillPrompt, [coverage, patchRule].filter(t => t !== '').join('\n'),
               roleCardsText,
             ))
-            misses = uncoveredQuotes(raw)
+            gaps = parsedEpisode(raw) === undefined ? [] : uncoveredGaps(parsedEpisode(raw)!)
           }
           const planned = parseEpisodePlan(raw, sliceRequest)
-          const episode = planned[0]
+          let episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
           if (tooThin(raw)) return fallbackForSlice('模型分镜过薄（镜头数或时长明显不足）')
-          if (misses.length > 0) {
-            warnings?.push(`第 ${slice.no} 集重试后仍有 ${misses.length} 条关键句无镜头：${misses.map(q => q.slice(0, 24)).join('；')}`)
+          // 重试后仍漏：针对漏掉的剧情原文发一次定向补镜，模型输出 segments 后合并进本集。
+          gaps = uncoveredGaps(episode)
+          if (gaps.length > 0) {
+            try {
+              const patchRaw = await callPlanModel(buildGapPatchPrompt(
+                gaps, slice.script, planSkillPrompt, roleCardsText,
+              ))
+              // 补镜可能针对多处剧情输出多个分段 / 多镜，解析时放宽段数与镜数上限，
+              // 避免被默认 3 段 / 4 镜截断丢掉后半补镜；parseEpisodePlan 内部仍会夹到合法上限。
+              const patchRequest: EpisodePlanRequest = {
+                ...sliceRequest,
+                segments: 20, shots: 20, manualOverride: true,
+              }
+              const patchSegments = parseEpisodePlan(patchRaw, patchRequest)[0]?.segments ?? []
+              // 补镜只保留「已有分镜尚未覆盖」的段，避免把已覆盖剧情再添一遍造成重复与顺序错乱
+              const fresh = freshPatchSegments(episode.segments, patchSegments, slice.script, 0.85)
+              if (fresh.length > 0) {
+                episode = { ...episode, segments: [...episode.segments, ...fresh] }
+                warnings?.push(`第 ${slice.no} 集针对漏掉的 ${gaps.length} 处剧情补了 ${fresh.length} 个分段`)
+              } else {
+                warnings?.push(`第 ${slice.no} 集定向补镜没有带来新镜头，漏掉的 ${gaps.length} 处剧情未落镜`)
+              }
+            } catch (error) {
+              warnings?.push(`第 ${slice.no} 集定向补镜失败：${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
+          // 补镜后仍缺：如实告警，不制造假镜头
+          const stillMissing = uncoveredGaps(episode)
+          if (stillMissing.length > 0) {
+            warnings?.push(`第 ${slice.no} 集仍有 ${stillMissing.length} 处剧情无镜头：${stillMissing.map(g => g.slice(0, 24)).join('；')}`)
           }
           // 正文由代码填原文，不让模型写——从根上杜绝改写丢段 / 结尾截断。
           const withOriginal = { ...episode, script: slice.script }
@@ -1482,7 +1536,7 @@ async function draftEpisodePlan(
           script: slices[perEpisode.indexOf(entry)]!.script,
           segments: [],
         })
-      return finalizePlan(episodes)
+      return await finalizePlan(episodes)
     }
     // 没有分集标记：走原路径，导演技能给约束，模型按剧情划分
     const raw = await callPlanModel(buildEpisodePlanPrompt(request, planSkillPrompt, undefined, roleCardsText))
@@ -1490,10 +1544,13 @@ async function draftEpisodePlan(
     episodes.forEach((episode, index) => {
       warnTargetDeviation(episode, targetSec, warnings, `第 ${index + 1} 集`)
     })
-    return finalizePlan(episodes)
+    return await finalizePlan(episodes)
   } catch (error) {
     // 有剧本就还能按规则拆；只有创意时只能如实报错，不编造内容
-    if (request.script.trim() !== '') return rules()
+    if (request.script.trim() !== '') {
+      warnings?.push(`[规则兜底] 分镜生成失败：${error instanceof Error ? error.message : String(error)}`)
+      return rules()
+    }
     throw error
   }
 }
@@ -1524,10 +1581,11 @@ async function generateEpisodesWithAssets(
   const warnings: string[] = []
   // 一次解析，供草案 / 富化 / 落库共用；跳过的技能只在这里记一次 warning。
   const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
-  // 先出结构草案：逐集失败的原因由 draftEpisodePlan 写进 warnings，如实显示给用户。
-  const plan = await draftEpisodePlan(deps, payload, signal, warnings, skillStack)
+  // 富化前置：先用原始剧本建场景 / 角色等资源，让分镜规划能读到场景清单与外观锚点，
+  // 从源头保证 sceneHeading.location 与场景资源名同源，不再靠事后字符串猜对齐。
+  // 富化是附加动作：失败不阻断剧本落库，只如实提示。
   if (choice !== undefined && deps.llm !== undefined) {
-    const script = plan.map(entry => entry.script).join('\n').trim()
+    const script = text(payload, 'script').trim()
     if (script !== '') {
       try {
         const enriched = await createEpisodeAssetsFromScript(deps, {
@@ -1539,12 +1597,13 @@ async function generateEpisodesWithAssets(
         })
         warnings.push(...enriched.warnings)
       } catch (error) {
-        // 富化是附加动作：失败不阻断剧本落库，只如实提示
         warnings.push(`资产自动富化失败：${messageOf(error)}`)
       }
     }
   }
-  const episodes = await materializeEpisodePlan(deps, payload, plan, skillStack)
+  // 再出结构草案：逐集失败的原因由 draftEpisodePlan 写进 warnings，如实显示给用户。
+  const plan = await draftEpisodePlan(deps, payload, signal, warnings, skillStack)
+  const episodes = await materializeEpisodePlan(deps, payload, plan, skillStack, warnings, signal)
   return {
     episodes,
     warnings,
@@ -1700,7 +1759,11 @@ async function runGenerationJobStep(
     const warnings: string[] = []
     const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
     if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
-    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!])
+    const fallbackWarning = warnings.find(warning => warning.startsWith('[规则兜底]'))
+    if (fallbackWarning !== undefined) {
+      return mark({ status: 'failed', error: `第 ${slice.no} 集分镜生成失败，已阻止用原文冒充画面，请重试（${fallbackWarning.slice(0, 120)}）` })
+    }
+    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!], undefined, warnings, signal)
     const episodeId = records[0]?.id
     if (episodeId === undefined) throw new Error('本集落库失败')
     return mark({ status: 'succeeded', episodeId, error: undefined })
@@ -1743,11 +1806,20 @@ async function generateClaimedEpisode(
     const warnings: string[] = []
     const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
     if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    // 规则兜底意味着模型分镜生成失败、只能把原文贴成画面。绝不静默冒充成功落库，
+    // 而是把该集标记为 failed 并给出可操作的重试提示，让用户能在任务卡片看到。
+    const fallbackWarning = warnings.find(warning => warning.startsWith('[规则兜底]'))
+    if (fallbackWarning !== undefined) {
+      await deps.store.patchGenerationJobItem(job.id, item.no, {
+        status: 'failed', error: `第 ${slice.no} 集分镜生成失败，已阻止用原文冒充画面，请重试（${fallbackWarning.slice(0, 120)}）`,
+      }, 'running')
+      return
+    }
     // 模型返回后、落库前再查一次：取消可能发生在模型调用期间（signal 只中断请求，
     // 已经返回的这一步不能再写库，否则用户取消后仍冒出新集）。
     const latest = await deps.store.getGenerationJob(job.id)
     if (latest === undefined || latest.status !== 'running' || signal?.aborted === true) return
-    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!])
+    const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!], undefined, warnings, signal)
     const episodeId = records[0]?.id
     if (episodeId === undefined) throw new Error('本集落库失败')
     await deps.store.patchGenerationJobItem(job.id, item.no, {
@@ -2000,6 +2072,112 @@ async function suggestEpisodeCounts(
   return parseCountSuggestion(raw)
 }
 
+interface PlannedShotDefaults {
+  readonly refs: readonly SegmentRef[]
+  readonly frames: readonly ShotFrame[]
+  readonly framesSource: 'llm' | 'rule'
+  readonly beats?: readonly ShotBeat[]
+}
+
+/** 落库前逐镜补帧的并发上限：并发受控，单镜独立、失败隔离，避免打爆文本模型与网关限流。 */
+const FRAME_FILL_CONCURRENCY = 2
+
+/**
+ * 用文本模型为一镜生成满秒数的逐秒帧；输出不合 JSON 契约或调用失败时返回 null，由调用方回落。
+ * 与手点「生成逐秒提示词」共用同一套单镜契约，不另起分叉。
+ */
+async function callFramePromptOnce(
+  deps: WorkbenchRpcDeps,
+  choice: { provider: string; model: string },
+  input: FramePromptInput,
+  signal?: AbortSignal,
+): Promise<FramePromptResult | null> {
+  try {
+    const text = await callTextOnce(
+      deps, choice, buildFramePromptUserMessage(input),
+      { maxTokens: FRAME_PROMPT_MAX_TOKENS, system: FRAME_PROMPT_SYSTEM }, signal,
+    )
+    return parseFramePromptOutput(text, input.durationSec)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 落库前一次性准备所有镜头的资源引用与逐秒帧。
+ *
+ * 规则先从 imagePrompt 拆出真实画面句（不填占位）；仅对「画面句数 < 镜头秒数」的镜头，
+ * 用受控并发逐镜调一次文本模型按秒补齐（带剧情节拍 / 对白 / 音效 / 运镜，画质对齐整镜画面）。
+ * 单镜调用失败或输出不合法时保留规则真实帧并如实告警，不连累其他镜头、不填占位、不造假。
+ * 场景引用仍按场景清单归一到标准名、逐个精确挂接。
+ */
+async function prepareShotFrames(
+  deps: WorkbenchRpcDeps,
+  choice: { provider: string; model: string } | undefined,
+  plan: readonly EpisodePlanEpisode[],
+  resources: readonly ResourceRecord[],
+  warnings: string[],
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, PlannedShotDefaults>> {
+  const prepared = new Map<string, PlannedShotDefaults>()
+  const sparse: Array<{ key: string; input: FramePromptInput }> = []
+  const sceneNames = resources.filter(resource => resource.kind === 'scene').map(resource => resource.name)
+  for (const [episodeIndex, episode] of plan.entries()) {
+    for (const [segmentIndex, segment] of episode.segments.entries()) {
+      const locations = resolveSceneNames(segment.sceneHeading?.location, segment.scenesPresent, sceneNames)
+      const hints = {
+        ...segment.charactersPresent === undefined ? {} : { characters: segment.charactersPresent },
+        ...locations.length === 0 ? {} : { locations },
+      }
+      for (const [shotIndex, shot] of segment.shots.entries()) {
+        const key = `${episodeIndex}:${segmentIndex}:${shotIndex}`
+        const defaults = prepareShotDefaults(
+          `${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot, hints,
+        )
+        prepared.set(key, {
+          refs: defaults.refs,
+          frames: defaults.frames,
+          framesSource: 'rule',
+          ...shot.beats === undefined ? {} : { beats: shot.beats },
+        })
+        const input: FramePromptInput = {
+          durationSec: shot.durationSec,
+          imagePrompt: shot.imagePrompt,
+          videoPrompt: shot.videoPrompt,
+          shotSize: shot.shotSize,
+          lighting: shot.lighting,
+          camera: shot.camera,
+          dialogue: shot.dialogue,
+          sound: shot.sound,
+          assets: frameAssets(defaults.refs, resources),
+          ...shot.beats === undefined ? {} : { beats: shot.beats },
+        }
+        // 只对画面句数不足秒数的镜头补帧；句数够的镜头规则分桶已能出满真实画面，不额外调模型
+        if (framePromptParts(input).length < shot.durationSec) sparse.push({ key, input })
+      }
+    }
+  }
+  if (sparse.length === 0) return prepared
+  if (choice === undefined || deps.llm === undefined) {
+    warnings.push(`有 ${sparse.length} 个镜头画面句数少于秒数，未配置文本模型，已按真实画面出帧、未填占位；可点「生成逐秒提示词」按秒补齐`)
+    return prepared
+  }
+  let failed = 0
+  await mapWithConcurrency(sparse, FRAME_FILL_CONCURRENCY, async ({ key, input }) => {
+    const result = await callFramePromptOnce(deps, choice, input, signal)
+    if (result === null) {
+      failed += 1
+      return
+    }
+    const prev = prepared.get(key)
+    if (prev !== undefined) prepared.set(key, { ...prev, frames: [...result.frames], framesSource: 'llm' })
+  })
+  if (failed > 0) {
+    warnings.push(`有 ${failed} 个镜头逐秒帧按秒补齐未成功，已保留规则拆出的真实画面帧（未填占位）；可点「生成逐秒提示词」单独补齐`)
+  }
+  return prepared
+}
+
 /**
  * 把结构草案落库：目标集先更新剧本，其余按需新建；分段与分镜逐段落库。
  *
@@ -2015,6 +2193,8 @@ async function materializeEpisodePlan(
   payload: unknown,
   plan: readonly EpisodePlanEpisode[],
   skillStack?: SkillStackResolution,
+  warnings?: string[],
+  signal?: AbortSignal,
 ): Promise<EpisodeRecord[]> {
   const projectId = text(payload, 'projectId')
   let targetId = optionalText(payload, 'episodeId')
@@ -2036,6 +2216,10 @@ async function materializeEpisodePlan(
     // 旧 payload 只给 `skillId`：新字段一个不写，但旧字段照旧落到新记录上（与旧行为一致）。
     : legacySkillId === undefined ? {} : { skillId: legacySkillId }
   const resources = await deps.store.listResources(projectId)
+  // 逐秒帧补帧在写事务之前完成：句数不足的镜头受控并发逐镜补，失败隔离、如实告警。
+  const prepared = await prepareShotFrames(
+    deps, optionalModelChoice(payload), plan, resources, warnings ?? [], signal,
+  )
   const created: EpisodeRecord[] = []
   // 整份草案在一个写事务里落库：几百次 create/update 只落盘一次，避免生成后被全量写盘风暴打爆堆。
   await deps.store.batch(async () => {
@@ -2095,12 +2279,13 @@ async function materializeEpisodePlan(
           ...card === undefined ? {} : { card },
         })
         if (entry.script !== '') episode = await deps.store.updateEpisode(episode.id, { script: entry.script })
-        for (const segment of entry.segments) {
+        for (const [segmentIndex, segment] of entry.segments.entries()) {
           const saved = await deps.store.createSegment(episode.id, {
             promptText: segment.promptText,
             durationSec: segment.durationSec,
             ...segment.sceneHeading === undefined ? {} : { sceneHeading: segment.sceneHeading },
             ...segment.charactersPresent === undefined ? {} : { charactersPresent: segment.charactersPresent },
+            ...segment.scenesPresent === undefined ? {} : { scenesPresent: segment.scenesPresent },
             ...imageModel === undefined || imageModel === '' ? {} : { imageModel },
             ...videoModel === undefined || videoModel === '' ? {} : { videoModel },
             ...skillFields,
@@ -2110,28 +2295,20 @@ async function materializeEpisodePlan(
             episodeId: episode.id,
             segmentId: saved.id,
             ...skillFields,
-            shots: segment.shots.map((shot, index) => {
-              // 段落显式实体名（出场角色 / 地点）按名称精确挂引用：这些名字和富化资源同源，
-              // 比在提示词文本里找字符串可靠，场景/服装这类描述词才不会漏。
-              const hints = {
-                ...segment.charactersPresent === undefined ? {} : { characters: segment.charactersPresent },
-                ...segment.sceneHeading?.location === undefined || segment.sceneHeading.location.trim() === ''
-                  ? {} : { location: segment.sceneHeading.location },
-              }
-              const defaults = prepareShotDefaults(
-                `${shot.imagePrompt} ${shot.videoPrompt}`, resources, shot.durationSec, shot, hints,
-              )
+            shots: segment.shots.map((shot, shotIndex) => {
+              const planned = prepared.get(`${index}:${segmentIndex}:${shotIndex}`)
               const speech = splitGeneratedDialogue(shot.speaker, shot.dialogue)
               // 生成落库即补齐兜底字段与最终提示词：否则客户端收尾补全会对每张分镜表各发一次
               // storyboards/save，几百张并发回写把宿主堆吃满（见 store.save 注释）。
               return withShotFieldFallback({
-                order: index + 1,
+                order: shotIndex + 1,
                 durationSec: shot.durationSec,
                 imagePrompt: shot.imagePrompt,
                 videoPrompt: shot.videoPrompt,
-                refs: defaults.refs,
-                frames: defaults.frames,
-                framesSource: 'rule' as const,
+                refs: planned?.refs ?? [],
+                frames: planned?.frames ?? [],
+                framesSource: planned?.framesSource ?? 'rule',
+                ...planned?.beats === undefined ? {} : { beats: planned.beats },
                 ...shot.shotSize === undefined ? {} : { shotSize: shot.shotSize },
                 ...shot.lighting === undefined ? {} : { lighting: shot.lighting },
                 ...speech.speaker === undefined ? {} : { speaker: speech.speaker },
@@ -2364,6 +2541,7 @@ async function enrichEpisodeAssets(
   warnings.push(...enriched.warnings)
   let linkedShots = 0
   const all = await deps.store.listResources(projectId)
+  const sceneNames = all.filter(resource => resource.kind === 'scene').map(resource => resource.name)
   // 多集所有分镜表的引用回填合并为一次落盘。
   await deps.store.batch(async () => {
     for (const episode of episodes) {
@@ -2371,10 +2549,10 @@ async function enrichEpisodeAssets(
         // 从分镜表所属段落取显式实体名，和首次落库同一口径：出场角色/地点按名称挂，
         // 服装按穿着者带出。队列完成后才富化的资源照样能靠这条通道补上引用。
         const segment = episode.segments.find(item => item.id === storyboard.segmentId)
+        const locations = resolveSceneNames(segment?.sceneHeading?.location, segment?.scenesPresent, sceneNames)
         const hints = segment === undefined ? undefined : {
           ...segment.charactersPresent === undefined ? {} : { characters: segment.charactersPresent },
-          ...segment.sceneHeading?.location === undefined || segment.sceneHeading.location.trim() === ''
-            ? {} : { location: segment.sceneHeading.location },
+          ...locations.length === 0 ? {} : { locations },
         }
         let changed = false
         const shots = storyboard.shots.map(shot => {
@@ -2620,6 +2798,7 @@ async function generateFramePrompts(
   if (durationSec === undefined) throw new Error('逐秒关键帧需要 1..30 秒的整数时长')
   const imagePrompt = optionalText(payload, 'imagePrompt')?.trim() ?? ''
   if (imagePrompt === '') throw new Error('先写分镜提示词，再生成逐秒关键帧')
+  const beats = normalizeShotBeats((payload as Record<string, unknown>).beats)
   const input: FramePromptInput = {
     durationSec,
     imagePrompt,
@@ -2630,6 +2809,7 @@ async function generateFramePrompts(
     dialogue: optionalText(payload, 'dialogue')?.trim() ?? '',
     sound: optionalText(payload, 'sound')?.trim() ?? '',
     assets: framePromptAssets(payload),
+    ...beats.length === 0 ? {} : { beats },
   }
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
@@ -5860,7 +6040,7 @@ function refInput(payload: unknown): EpisodeRefInput {
 
 /** Read the optional fields shared by segment create and update. */
 function segmentInput(payload: unknown): SegmentInput {
-  const keys = ['promptText', 'sceneHeading', 'charactersPresent', 'durationSec', 'order', 'imageModel', 'videoModel', 'videoResolution', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
+  const keys = ['promptText', 'sceneHeading', 'charactersPresent', 'scenesPresent', 'durationSec', 'order', 'imageModel', 'videoModel', 'videoResolution', 'textModel', 'skillId', 'skillIds', 'skillDigest', 'refs'] as const
   const input: Record<string, unknown> = {}
   for (const key of keys) {
     const value = field(payload, key)

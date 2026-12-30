@@ -1402,6 +1402,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         camera: shot.camera,
         dialogue: shot.dialogue,
         sound: shot.sound,
+        ...shot.beats === undefined ? {} : { beats: shot.beats },
         roles: shotAssetNames(shot, ['role']),
         scenes: shotAssetNames(shot, ['scene']),
         props: shotAssetNames(shot, ['costume', 'prop', 'brand', 'style']),

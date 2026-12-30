@@ -1414,6 +1414,9 @@ export type WorkbenchLocaleKey =
   | 'pipelineBatchProgress'
   | 'pipelineBatchFailure'
   | 'pipelineBatchReview'
+  | 'pipelineRetrySucceeded'
+  | 'pipelineRetryFailed'
+  | 'pipelineAutoSplit'
   | 'pipelineGeneratingScript'
   | 'pipelineGenerateNeedsSource'
   | 'pipelineNeedsProject'
@@ -1777,6 +1780,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineBatchProgress: 'Episode {done}/{total} (failed {failed})',
   pipelineBatchFailure: 'Episode {no} failed: {error}',
   pipelineBatchReview: 'Review: {failed} episodes need attention',
+  pipelineRetrySucceeded: 'Episode {no} regenerated successfully',
+  pipelineRetryFailed: 'Episode {no} regeneration failed: {error}',
+  pipelineAutoSplit: 'No episode markers found; auto-split into {count} episodes',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
   pipelineNeedsProject: 'Create or pick a series first',
@@ -3651,6 +3657,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineBatchProgress: '第 {done}/{total} 集（失败 {failed}）',
   pipelineBatchFailure: '第 {no} 集失败：{error}',
   pipelineBatchReview: '校验：{failed} 集需人工复核',
+  pipelineRetrySucceeded: '第 {no} 集已重新生成成功',
+  pipelineRetryFailed: '第 {no} 集重新生成失败：{error}',
+  pipelineAutoSplit: '未识别到「第 N 集」分集标记，已按 AI 自动分成 {count} 集',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',
   pipelineNeedsProject: '先创建或选择一个剧集',
@@ -5279,7 +5288,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   shotFramesLabel: '逐秒关键帧',
   shotFramesTextModel: '逐秒提示词文本模型',
   shotGenerateFrames: '生成逐秒提示词',
-  shotFramesHint: '只生成提示词：拆镜时默认按规则均匀拆分（文字不重复、内容不丢失）；想要更贴合的逐秒描述可点「生成逐秒提示词」走 AI 重算（需选文本模型、会消耗 token）。图片留空由你或下游工作流决定；手改过的秒数会保留。',
+  shotFramesHint: '只生成提示词：拆镜时先按真实画面句出帧，不填「延续上一秒」占位；画面句数少于镜头秒数的镜头，生成时会自动走文本模型按秒补齐（结合节拍、对白、音效、运镜，会消耗 token），单镜失败则保留真实画面帧、不填占位，也可点「生成逐秒提示词」单独重算。上面的「条数/秒数」如实反映当前帧数，镜头秒数以分镜为准；图片留空由你或下游工作流决定；手改过的秒数会保留。',
   shotFramesEmpty: '还没有逐秒关键帧',
   shotFramesGenerated: '逐秒提示词已生成',
   shotFramesFailed: '逐秒提示词生成失败',
