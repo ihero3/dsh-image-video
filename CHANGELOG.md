@@ -1,9 +1,20 @@
+## [1.1.13] - 2026-12-30
+
+本版汇总 1.1.12 之后的改动：一键发布收口（空视频轨阻断直达时间轴精剪添加片段行、未选平台提示指向发布配置、假就绪字段与直达引导收口、阶段进度与停止按钮、非精剪模式右侧栏发布模块只显示发布记录、发布分组文案与术语统一、右侧发布模块移至最后并按功能族着语义色）；素材库按实际文件时间最新优先排序；视频比例按显式/全局/9:16 优先级提交并覆盖带素材场景；剧本生成质量与场景/逐秒帧单一真源；右侧栏模块背景统一浅灰底、任务与发布模块标题去重、hero 重复标题移除与各模式标题去重契约；补右侧栏浅灰底统一契约与变更说明。
+
 ## 右侧栏模块背景统一为浅灰底（2026-12-30）
 
 - 用户反馈右侧折叠卡片背景灰白交替。真机 DOM 核对：9 个面板中 6 个带 `iv-pane--quiet`（`--iv-surface` 浅灰底），`paneResources` / `panePreview` / `panePublish` 3 个不带（白底），分布无规律；而 `0f69ea3` 已给图标按功能族着语义色，背景再交替属于双重编码、互相干扰。
 - 按用户选择全部统一为浅灰底：`panePublish`、`panePreview`、`paneResources`、`paneHealth` 补 `iv-pane--quiet`，右侧栏全部面板统一使用 `--iv-surface` 与 quiet 边界色；未改 CSS 令牌与 `WORKBENCH_STYLE_VERSION`（仅类名调整，样式表未变）。
 - `tests/client-design-system.test.tsx` 新增契约：右侧栏 `.iv-dock > .iv-pane` 全部带 `iv-pane--quiet`，防止后续新增面板再出现灰白交替。
 - 验证：`pnpm run typecheck` 0 错；定向 4 文件 93/93 通过（按验证口径未跑全量）。
+
+## 发布工作台 hero 标题去重（2026-12-30）
+
+- 承接上一轮标题去重，对五个模式做了 DOM 级扫描，发现发布工作台 hero 卡仍重复面板头标题：`<h4>发布 · 平台名</h4>` 与 `<p>{deskTabHint}</p>`，在发布 tab 下与面板头「发布」+ `deskTabHint` chip 完全撞车，在时间轴精剪右侧栏也与折叠头「发布」重复。
+- 删除 hero 的重复标题与说明行，状态徽章独占头部并右对齐（`.iv-desk-hero-head>:only-child{margin-left:auto}`），平台/规格信息与一键发布按钮保留在 hero 操作区；`WORKBENCH_STYLE_VERSION` → `2026-12-30.3`。
+- `tests/client-publish-desk.test.tsx` 新增「各模式下面板内不出现重复标题」门禁，覆盖 Quick/Script/Workflow/Timeline/Publish 五个模式。
+- 验证：`typecheck` 0 错；定向 6 文件 137/137（按验证口径未跑全量）。
 
 ## 右侧「任务」「发布」模块标题去重（2026-12-30）
 
