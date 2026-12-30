@@ -32,7 +32,7 @@ describe('workbench skeleton', () => {
     for (const mode of [en.modeQuick, en.modeScript, en.modeWorkflow, en.modeTimeline]) {
       expect(screen.getByRole('button', { name: mode })).toBeTruthy()
     }
-    for (const pane of [en.paneAssets, en.paneResources, en.panePreview, en.paneTasks]) {
+    for (const pane of [en.paneAssets, en.paneResources, en.panePreview, en.backgroundJobsSection]) {
       expect(screen.getByRole('heading', { name: pane })).toBeTruthy()
     }
     // 阶段 2 起：素材与预览面可交互，只剩创作资源与任务仍是占位
@@ -73,7 +73,7 @@ describe('workbench skeleton', () => {
     await screen.findByText(en.healthFailed)
     expect(root.getAttribute('data-workbench-health')).toBe('failed')
     expect(screen.getByTitle('boom')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: en.paneTasks })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: en.backgroundJobsSection })).toBeTruthy()
   })
 })
 

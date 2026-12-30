@@ -6848,7 +6848,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
       <div className="iv-desk-section" data-publish-section="records">
         <h4 className="iv-desk-title">
-          <span>{t('deskRecords')}</span>
+          {onlyRecords ? null : <span>{t('deskRecords')}</span>}
           <div className="iv-desk-title-actions">
             <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
               onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
@@ -11058,7 +11058,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {/* `P2-5.1a` 右侧发布模块：精剪模式为完整发布工作台，其它模式只展示「发布记录」台账（D2）；
                 `P2-5.8` 按用户动线移到右侧最后，先看内容、再导出、最后交付发布 */}
             <section
-              className={`iv-pane${dockFolded.publish ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.publish ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePublish"
               data-dock-order="11"
               data-workbench-planned="false"
@@ -11070,12 +11070,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       type="button"
                       className="iv-pane-toggle"
                       data-pane-toggle="publish"
-                      aria-label={`${t('panePublish')} · ${t('dockTitle')}`}
+                      aria-label={`${mode === 'timeline' ? t('panePublish') : t('deskRecords')} · ${t('dockTitle')}`}
                       aria-expanded={!dockFolded.publish}
                       onClick={() => { toggleDockFold('publish') }}
                     >
                       <span className="iv-pane-tile"><Icon name="upload" size={13} /></span>
-                      {t('panePublish')}
+                      {mode === 'timeline' ? t('panePublish') : t('deskRecords')}
                     </button>
                   </h3>
                   <div className="iv-pane-actions">
@@ -11098,7 +11098,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}
             {showMaintenancePanes
               ? (
-              <section className="iv-pane" data-workbench-pane="paneHealth" data-dock-order="9" data-workbench-planned="false">
+              <section className="iv-pane iv-pane--quiet" data-workbench-pane="paneHealth" data-dock-order="9" data-workbench-planned="false">
               <PaneBoundary label={t('paneHealth')} t={t}>
                 <div className="iv-pane-head">
                   <span className="iv-pane-tile"><Icon name="sliders" size={13} /></span>
@@ -11716,7 +11716,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </section>
 
             <section
-              className={`iv-pane${dockFolded.preview ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.preview ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePreview"
               data-dock-order="3"
               data-workbench-planned="false"
@@ -11887,7 +11887,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </section>
 
             <section
-              className={`iv-pane${dockFolded.resources ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.resources ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="paneResources"
               data-dock-order="2"
               data-workbench-planned="false"
@@ -12244,11 +12244,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     type="button"
                     className="iv-pane-toggle"
                     data-pane-toggle="tasks"
+                    aria-label={`${t('backgroundJobsSection')} · ${t('dockTitle')}`}
                     aria-expanded={!dockFolded.tasks}
                     onClick={() => { toggleDockFold('tasks') }}
                   >
                     <span className="iv-pane-tile"><Icon name="clock" size={13} /></span>
-                    {t('paneTasks')}
+                    {t('backgroundJobsSection')}
                   </button>
                 </h3>
                 <div className="iv-pane-actions">
@@ -12271,9 +12272,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {backgroundJobs.length > 0
                   ? (
                     <div className="iv-bg-jobs" data-background-jobs="true">
-                      <div className="iv-pane-head">
-                        <h4 className="iv-pane-title">{t('backgroundJobsSection')}</h4>
-                      </div>
                       <ul className="iv-list" data-background-job-list="true">
                         {visibleBackgroundJobs.map(job => (
                           <li

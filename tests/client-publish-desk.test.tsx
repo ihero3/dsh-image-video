@@ -578,6 +578,11 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     const { view } = await renderTimeline({ publishRenderImmediate: true })
     const tab = screen.getByRole('button', { name: en.panePublish })
     expect(tab.getAttribute('aria-pressed')).toBe('false')
+    // 精剪模式右侧栏是完整发布工作台：折叠头「发布」+ 台账小节「发布记录」
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.panePublish)
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"] .iv-desk-title')?.textContent)
+      .toContain(en.deskRecords)
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'bilibili' } })
     fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '母版标题' } })
 
@@ -592,12 +597,19 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).not.toContain('iv-pane--folded')
     expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"]')).toBeTruthy()
     expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="hero"]')).toBeNull()
+    // 发布 tab 下右侧栏折叠头直接叫「发布记录」，内部不再重复标题
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.deskRecords)
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"] .iv-desk-title')?.textContent)
+      .not.toContain(en.deskRecords)
 
     // 在发布 tab 改标题与平台，切回精剪后共享草稿仍一致
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
     fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '发布页标题' } })
     fireEvent.click(screen.getByRole('button', { name: en.modeTimeline }))
     await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.panePublish)
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('douyin')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('发布页标题')
   })
@@ -609,6 +621,9 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     const dock = view.container.querySelector('[data-workbench-pane="panePublish"]')
     expect(dock?.className).not.toContain('iv-pane--folded')
     expect(dock?.querySelector('[data-publish-section="records"]')).toBeTruthy()
+    // 折叠头承担唯一「发布记录」标题，台账内不再重复
+    expect(dock?.querySelector('[data-pane-toggle="publish"]')?.textContent).toContain(en.deskRecords)
+    expect(dock?.querySelector('[data-publish-section="records"] .iv-desk-title')?.textContent).not.toContain(en.deskRecords)
     for (const section of ['hero', 'config', 'checks', 'execute']) {
       expect(dock?.querySelector(`[data-publish-section="${section}"]`)).toBeNull()
     }

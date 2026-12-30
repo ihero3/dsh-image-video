@@ -1,3 +1,10 @@
+## 右侧「任务」「发布」模块标题去重（2026-12-30）
+
+- 用户反馈两处 title 重复：任务面板折叠头「任务」与内容区「后台任务」并列；非精剪模式右侧发布模块折叠头「发布」与台账「发布记录」并列。
+- 折叠头改为唯一保留的标题，内容区不再重复：`paneTasks` 折叠头显示「后台任务 / Background jobs」并移除 `iv-bg-jobs` 内的小标题；`panePublish` 在非时间轴模式（含顶部「发布」tab）显示「发布记录 / Publish history」并隐藏台账内同名 `<span>`（导出 CSV/JSON/刷新按钮保留、右对齐），时间轴精剪模式仍显示「发布 / Publish」且台账内保留「发布记录」小节标题。折叠态仍有语义文字，aria-label 同步。
+- `WORKBENCH_STYLE_VERSION` → `2026-12-30.2`；同步 `tests/workbench.client.test.tsx`、`tests/client-error-boundary.test.tsx` 的标题断言，并在 `client-background-survives-switch` / `client-publish-desk` 新增「标题仅出现一次」防回归。
+- 验证：`typecheck` 0 错；定向 6 文件 135/135（按验证口径未跑全量）。
+
 ## 右侧模块图标按功能族着语义色（2026-12-30）
 
 - 用户反馈右侧各模块图标一片灰、不好看。根因是 `modern-theme.ts` 的 `.iv .iv-pane-tile` 把图标色覆盖为 `--iv-tx2`、底色设为中性灰 `--iv-acc-soft`，所有模块用同一套灰。
