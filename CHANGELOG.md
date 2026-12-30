@@ -7,10 +7,10 @@
 - 测试：`workbench-store` 新增真实 mtime 排序与旧记录回填用例；`client-asset-search` 新增 `modifiedAt` 与 `createdAt` 冲突时排序用例。
 - 验证：`pnpm run typecheck` 0 错；定向 `workbench-store` 15/15、`client-asset-search` 7/7、`store-scale`、`workbench-tools` 19/19、`package-roundtrip-lossless` 2/2；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2936 通过 / 14 跳过（2950），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,730,659 / gzip 632,382）。`check:emphasis` 未跑（本机无 playwright）。
 
-## 右侧栏发布框全模式可见（2026-12-30）
+## 右侧栏发布模块按模式分流（2026-12-30）
 
-- 用户反馈：顶部切到「发布」tab 后右侧栏「发布」框为空、点标题没反应。原因是 `panePublish` 原只在 `mode === 'timeline'` 渲染 `renderPublishDeskBody()`，其余模式输出 `null` 并强制 `iv-pane--folded`，标题按钮只切折叠态。
-- 按用户选择调整 D2：右侧栏在所有模式都渲染发布工作台，不再因切 tab 变空；`dockFolded.publish` 仍控制手动折叠/展开。顶部「发布」tab 与右侧栏可同时挂载同一份工作台（共享平台/预设/草稿与执行逻辑）。同步 `docs/P2-5-发布功能详细设计.md` D2、`docs/需求功能台账.md` F-97，并更新 `tests/client-publish-desk.test.tsx` 原「全页只挂一份」断言为双份共享状态 + 新增非精剪模式非空/折叠用例。
+- 用户反馈：顶部切到「发布」tab 后右侧栏「发布」框为空、点标题没反应，且右侧发布模块只需要显示「发布记录」。原 `panePublish` 只在 `mode === 'timeline'` 渲染完整工作台，其余模式输出 `null` 并强制 `iv-pane--folded`，标题按钮只切折叠态。
+- 按用户口径调整 D2：右侧栏不再因切 tab 变空或强制折叠；`renderPublishDeskBody(onlyRecords)` 支持只渲染 `data-publish-section="records"` 台账（带 `data-publish-records-only`）。**时间轴精剪模式**右侧栏保留完整发布工作台（P2-5.1a 直接发布入口不变），**其它模式（含顶部「发布」tab）**右侧栏只显示发布记录台账，避免与主区重复挂载同一张长表单。同步 `docs/P2-5-发布功能详细设计.md` D2、`docs/需求功能台账.md` F-97，更新 `tests/client-publish-desk.test.tsx` 并新增非精剪模式仅发布记录/折叠用例。
 - 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 27/27、`client-publish-panel` 9/9、`client-i18n` 4/4 共 40/40 通过（按验证口径未跑全量）。
 
 ## 发布工作台「假就绪 / 引导不全」收口（2026-12-30）

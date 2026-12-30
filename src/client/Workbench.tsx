@@ -6130,8 +6130,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     .filter(issue => issue.code === 'no-reference')
     .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
-  /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
-  const renderPublishDeskBody = (): ReactNode => {
+  /**
+   * 发布工作台内容：顶部「发布」tab 与时间轴精剪右侧栏渲染完整工作台；
+   * 非精剪模式的右侧栏 `panePublish` 只渲染发布记录台账（`onlyRecords`），避免与主区重复挂整张长表单。
+   */
+  const renderPublishDeskBody = (onlyRecords = false): ReactNode => {
     const checkTierLabel = (check: { readonly tier: string }): string =>
       t(check.tier === 'blocked' ? 'deskCheckBlocked' : check.tier === 'limit' ? 'deskCheckLimit'
         : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')
@@ -6191,7 +6194,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const heroExpanded = oneClickRunning || oneClickProgress?.finished === false
       || oneClickResult !== undefined || publishAttentionOpen
     return (
-    <div className="iv-desk" data-publish-desk="true">
+    <div className="iv-desk" data-publish-desk="true" data-publish-records-only={onlyRecords ? 'true' : undefined}>
+      {onlyRecords ? null : (<>
       {/* ① 置顶主操作卡：把发布状态、主按钮与常用捷径放在首屏，不必滚完整张表单 */}
       <div className="iv-desk-hero" data-publish-section="hero"
         data-publish-hero-expanded={heroExpanded ? 'true' : undefined}>
@@ -6840,6 +6844,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       </div>
         </div>
       </div>
+      </>)}
       {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
       <div className="iv-desk-section" data-publish-section="records">
         <h4 className="iv-desk-title">
@@ -11050,7 +11055,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           </button>
           {/* 用户面板：顺序见 data-dock-order / 样式表 */}
           <div className="iv-dock">
-            {/* `P2-5.1a` 发布工作台：与精剪导出条共享发布平台/导出预设状态（D1），右侧独立面板（D2） */}
+            {/* `P2-5.1a` 右侧发布模块：精剪模式为完整发布工作台，其它模式只展示「发布记录」台账（D2） */}
             <section
               className={`iv-pane${dockFolded.publish ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePublish"
@@ -11086,7 +11091,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </button>
                   </div>
                 </div>
-              {renderPublishDeskBody()}
+              {renderPublishDeskBody(mode !== 'timeline')}
               </PaneBoundary>
             </section>
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}

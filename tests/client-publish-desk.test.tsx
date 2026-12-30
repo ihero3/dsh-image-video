@@ -584,13 +584,14 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     fireEvent.click(tab)
     await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
     expect(tab.getAttribute('aria-pressed')).toBe('true')
-    // 右侧栏在所有模式都展示发布工作台：主区 tab 与右侧栏各一份，共享同一份草稿状态
+    // 右侧栏「发布」模块只显示发布记录台账；完整发布工作台仅在主区 tab 一份
     expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(2)
-    expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(1)
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('bilibili')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('母版标题')
     expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).not.toContain('iv-pane--folded')
-    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-desk="true"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="hero"]')).toBeNull()
 
     // 在发布 tab 改标题与平台，切回精剪后共享草稿仍一致
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
@@ -601,13 +602,16 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('发布页标题')
   })
 
-  it('非时间轴模式下右侧栏发布框也不为空，点击标题可折叠/展开', async () => {
+  it('非时间轴模式下右侧栏发布模块只显示发布记录，点击标题可折叠/展开', async () => {
     const { view } = await renderTimeline()
     fireEvent.click(screen.getByRole('button', { name: en.modeScript }))
     await waitFor(() => { expect(screen.getByRole('button', { name: en.modeScript }).getAttribute('aria-pressed')).toBe('true') })
     const dock = view.container.querySelector('[data-workbench-pane="panePublish"]')
     expect(dock?.className).not.toContain('iv-pane--folded')
-    expect(dock?.querySelector('[data-publish-section="hero"]')).toBeTruthy()
+    expect(dock?.querySelector('[data-publish-section="records"]')).toBeTruthy()
+    for (const section of ['hero', 'config', 'checks', 'execute']) {
+      expect(dock?.querySelector(`[data-publish-section="${section}"]`)).toBeNull()
+    }
     fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
     expect(dock?.className).toContain('iv-pane--folded')
     fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
