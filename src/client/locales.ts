@@ -1513,6 +1513,7 @@ export type WorkbenchLocaleKey =
   | 'deskGroupOutputs'
   | 'deskGroupTargets'
   | 'deskGroupDeliverables'
+  | 'deskGotoVideoTrack'
   | 'deskConfig'
   | 'deskChecks'
   | 'deskExecute'
@@ -3521,6 +3522,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskGroupOutputs: 'Outputs & schedule',
   deskGroupTargets: 'Multi-platform targets',
   deskGroupDeliverables: 'Expected deliverables & platform fields',
+  deskGotoVideoTrack: 'Go to video track',
   deskConfig: 'Publish setup',
   deskChecks: 'Pre-publish checks',
   deskExecute: 'Execution',
@@ -5608,6 +5610,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskGroupOutputs: '出口与定时',
   deskGroupTargets: '多平台目标',
   deskGroupDeliverables: '预计交付文件与平台字段',
+  deskGotoVideoTrack: '去视频轨添加片段',
   deskConfig: '发布配置',
   deskChecks: '发布前检查',
   deskExecute: '发布执行',

@@ -611,6 +611,42 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     expect(host.publishRecords[0]?.copy.title).toBe('从发布 tab 生成')
     expect(host.calls).toContain('timelines/render')
   })
+
+  it('视频轨空时给出直达跳转，落到时间轴精剪的添加片段行且不擅自补素材', async () => {
+    const emptyTimeline: TimelineRecord = {
+      schemaVersion: 1, id: 'tl-empty', projectId: 'prj-1', name: '霓虹雨夜 成片', frameRate: 30,
+      tracks: [
+        { id: 'track-video', kind: 'video', clips: [] },
+        { id: 'track-subtitle', kind: 'subtitle', clips: [
+          { id: 'sub-1', startMs: 0, durationMs: 3000, text: '字幕在，画面还没加' },
+        ] },
+      ],
+      burnSubtitles: false,
+      createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z',
+    }
+    const host = fakeApi({ timelines: [emptyTimeline] })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    const blocked = view.container.querySelector('[data-publish-check-code="no-video-clips"]')
+    expect(blocked?.textContent).toContain('时间轴没有画面片段')
+    const goto = blocked?.querySelector('[data-publish-goto-video-track="true"]') as HTMLButtonElement
+    expect(goto?.textContent).toBe(en.deskGotoVideoTrack)
+
+    fireEvent.click(goto)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: en.modeTimeline }).getAttribute('aria-pressed')).toBe('true')
+      expect(view.container.querySelector('[data-timeline-track="video"]')?.className).toContain('iv-pane--flash')
+    })
+    const lane = view.container.querySelector('[data-timeline-track="video"]')
+    expect(lane?.querySelector('select')).toBeTruthy()
+    expect(lane?.querySelector('button[aria-label^="Add to track"]')).toBeTruthy()
+    expect(lane?.querySelectorAll('[data-timeline-clip]')).toHaveLength(0)
+  })
 })
 
 describe('一键发布进度条与停止（P2-5.7）', () => {

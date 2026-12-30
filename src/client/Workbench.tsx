@@ -323,11 +323,23 @@ const BAR_GROUPS: ReadonlyArray<{ key: WorkbenchLocaleKey; fields: readonly stri
 ]
 
 /**
- * 滚动到某个面板（左栏快捷入口用）。
+ * 给跳转目标一次性脉冲高亮（描边 + 底色渐隐）。
  *
- * 停靠区四个面板在宽屏下本来就一直可见，`scrollIntoView` 对已在视口内的元素
- * 是"无事发生"——用户点按钮会觉得没反应。所以除了尽可能滚动，还回一手**视觉确认**：
- * 给目标面板加 `iv-pane--flash` 一次性高亮（2 秒渐隐的描边 + 底色）。
+ * 停靠区面板在宽屏下本来就一直可见，`scrollIntoView` 对已在视口内的元素
+ * 是"无事发生"——用户点跳转会觉得没反应，所以除滚动外再给视觉确认。
+ * 重启动画：先摘掉类，强制一次重排，再挂回去。
+ *
+ * @param target - 要闪烁的目标元素。
+ */
+function flashJumpTarget(target: HTMLElement): void {
+  target.classList.remove('iv-pane--flash')
+  void target.offsetWidth
+  target.classList.add('iv-pane--flash')
+  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+}
+
+/**
+ * 滚动到某个面板（左栏快捷入口用）。
  *
  * @param pane - 目标面板的 `data-workbench-pane` 值。
  */
@@ -336,11 +348,7 @@ function scrollToPane(pane: string): void {
   if (target === null) return
   // jsdom / 旧 WebView 没有 scrollIntoView：定位失败不该把流程打断（`T9` 同款防御）
   if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  // 重启动画：先摘掉类，强制一次重排，再挂回去
-  target.classList.remove('iv-pane--flash')
-  void target.offsetWidth
-  target.classList.add('iv-pane--flash')
-  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+  flashJumpTarget(target)
 }
 
 /**
@@ -355,10 +363,7 @@ function jumpToScriptStep(anchor: string): void {
   const target = document.getElementById(anchor)
   if (target === null) return
   if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  target.classList.remove('iv-pane--flash')
-  void target.offsetWidth
-  target.classList.add('iv-pane--flash')
-  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+  flashJumpTarget(target)
 }
 
 /** Save four-state → chip tone. */
@@ -1508,6 +1513,21 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   } | undefined>(undefined)
   const publishWorksCancelRef = useRef(false)
   const publishWorksRenderRef = useRef<string | undefined>(undefined)
+  /**
+   * 发布检查「时间轴没有画面片段」的直达入口：切到「时间轴精剪」，
+   * 滚动并高亮视频轨的「选择素材 / 添加片段」行，不替用户自动塞素材。
+   */
+  const jumpToVideoTrack = (): void => {
+    setMode('timeline')
+    // 切模式后 paneTimeline 才挂载，等一帧再定位，避免落到还没渲染的节点
+    window.setTimeout(() => {
+      scrollToPane('paneTimeline')
+      const lane = document.querySelector<HTMLElement>('[data-timeline-track="video"]')
+      if (lane === null) return
+      if (typeof lane.scrollIntoView === 'function') lane.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      flashJumpTarget(lane)
+    }, 0)
+  }
   /** 发布计划快照（纯函数，按草稿/规格实时重算；真正生成记录时再换新 id）。 */
   const publishPlan = timeline === undefined
     ? undefined
@@ -6592,6 +6612,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     : check.tier === 'limit' ? 'deskCheckLimit'
                       : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
                   <span>{check.message}</span>
+                  {check.code === 'no-video-clips' ? (
+                    <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-video-track="true"
+                      onClick={jumpToVideoTrack}>
+                      {t('deskGotoVideoTrack')}
+                    </button>
+                  ) : null}
                   {check.suggestion === undefined ? null : check.code.startsWith('copy-')
                     ? (
                       <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}

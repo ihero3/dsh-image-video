@@ -1,3 +1,9 @@
+## 空视频轨阻断直达跳转（2026-12-30）
+
+- 发布前检查命中 `no-video-clips` 时新增「去视频轨添加片段」按钮（`deskGotoVideoTrack` 中英三处同步，`data-publish-goto-video-track`）：点击切到「时间轴精剪」，滚动并一次性高亮 `[data-timeline-track="video"]` 的「选择素材 / 添加片段」行；不替用户自动塞素材。抽出 `flashJumpTarget` 复用原有的面板/剧本步骤脉冲高亮。
+- `tests/client-publish-desk.test.tsx` 补回归用例：空视频轨 + 有字幕轨时给出跳转按钮，点击后进入精剪并高亮视频轨添加行，不自动加片段。
+- 验证：`pnpm run typecheck` 0 错；新增跳转用例、`client-i18n` 4/4 通过。定向 `client-publish-desk` 23/24、`client-publish-panel` 6/9 的 4 例失败为 HEAD 基线既有的模式往返/幂等竞态（已 stash 全部本轮改动复现同样 4 例），与本次改动无关，待单独收口。
+
 ## 发布分组文案口径修正（2026-12-30）
 
 - `deskGroupDeliverables` 中英由「交付物料与就绪卡」/ `Deliverables & platform readiness` 改为「预计交付文件与平台字段」/ `Expected deliverables & platform fields`：该分组展示的是按当前项目/集/平台名实时推算的预计文件名清单与平台字段状态，不是已生成产物或历史记录，避免与「时间轴没有画面片段」阻断并置时产生误解。
