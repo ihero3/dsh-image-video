@@ -942,6 +942,65 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.coverClicks ?? 0).toBe(0)
   })
 
+  it('B 站未显式选 Cover frame 时仍按默认 0ms 抽帧上传首页封面', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://member.bilibili.com/video/BV1xx411c7mD',
+      bilibiliNeedCover: true,
+      coverEditorSuccess: true,
+    }
+    const ffmpegCalls: string[][] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        ffmpegCalls.push([...args])
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(ffmpegCalls.some(args => args.includes('-ss') && args[args.indexOf('-ss') + 1] === '0.000')).toBe(true)
+    expect(state.coverEditorChanges).toBe(1)
+    expect(state.clicks).toContain('完成封面')
+    expect(state.coverClicks ?? 0).toBe(0)
+  })
+
+  it('B 站点击投稿后弹「请上传首页图片」时立即停下并指向封面取帧', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishFormError: 'Σ( ° △ °|||) 请上传首页图片',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('请上传首页图片')
+    expect(result.fallbackText).toContain('封面取帧')
+    expect(result.stopReason).not.toContain('超时')
+  })
+
+  it('英文界面 B 站「请上传首页图片」输出英文且不混中文', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishFormError: 'Σ( ° △ °|||) 请上传首页图片',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'bilibili', locale: 'en' }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toMatch(/a cover must be added first/i)
+    expect(result.stopReason).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(result.fallbackText).toMatch(/Cover frame/i)
+    expect(result.fallbackText).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
   it('B 站封面抽帧失败时回退系统推荐封面，仍可完成投稿', async () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {

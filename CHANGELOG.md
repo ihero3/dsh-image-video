@@ -1,3 +1,10 @@
+## B 站首页封面兜底与「请上传首页图片」即时识别（2026-12-31）
+
+- 用户反馈：B 站发布必须选 Cover frame（封面取帧），否则网页端提示上传首页图片导致投稿不成功。
+- `src/host/publish-cdp.ts`：对带封面编辑器的平台（B 站），发布配置未显式选 `coverAtMs` 时仍默认按 0ms 从成片抽帧并经封面编辑器上传，不再只赌系统推荐封面；verify 表单校验与 `fallbackFor` 增补「请上传首页图片 / 首页图片 / 封面图片」及英文变体，命中即时停下并按界面语言输出，兜底文案指向发布配置的「封面取帧」。
+- `src/host/publish-cdp-i18n.ts`：中英 `coverFallback` / `coverNoCandidate` 补「封面取帧（Cover frame）」指引。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 39/39（新增默认 0ms 抽帧、首页图片中英即时停下 3 条用例）、`rpc-new-endpoints` 33/33、`client-i18n` 5/5、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
 ## 一键发布宿主文案双语化与 YouTube「正在处理视频」成功判据（2026-12-31）
 
 - 用户反馈：英文界面下一键发布出现中英混排（进度条「Stage: Clicking publish」下面却是「等待「发布」按钮解除禁用」，结果卡/停止原因也是中文）；且 YouTube 发布后弹「正在处理视频 / 你的视频才会在 YouTube 上线」对话框却被判「点击发布后未读到成功提示或作品链接」。

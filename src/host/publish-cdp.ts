@@ -795,7 +795,7 @@ export async function runOneClickPublish(
     if (reason !== undefined && /登录|验证|风控|短信|滑块|sign-in|verification|rate limit/i.test(reason)) {
       return recipe.assistPolicy === 'prefill-only' ? m.xhsLoginHint : m.loginHint
     }
-    if (reason !== undefined && /请先上传封面|请上传封面|选择封面|cover/i.test(reason)) {
+    if (reason !== undefined && /请先上传封面|请上传封面|上传首页图片|首页图片|封面图片|选择封面|cover/i.test(reason)) {
       return m.coverFallback
     }
     if (reason !== undefined && /请添加创作声明|创作声明|creation statement/i.test(reason)) {
@@ -858,13 +858,18 @@ export async function runOneClickPublish(
     return { ...base, stopReason: m.videoUnreadable(input.videoPath, message) }
   }
 
-  // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台推荐封面兜底
+  // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台推荐封面兜底。
+  // B 站强制要求首页封面，发布配置未显式选 Cover frame 时仍默认抽 0ms 帧上传，
+  // 避免只依赖系统推荐封面（异步未加载或黑帧）导致投稿被「请上传首页图片」拦截。
   let coverPath: string | undefined
-  if (tempDir !== undefined && typeof input.coverAtMs === 'number'
+  const coverAtMs = typeof input.coverAtMs === 'number'
     && Number.isFinite(input.coverAtMs) && input.coverAtMs >= 0
+    ? input.coverAtMs
+    : recipe.coverEditorFileSelector !== undefined ? 0 : undefined
+  if (tempDir !== undefined && coverAtMs !== undefined
     && recipe.coverEditorFileSelector !== undefined) {
     const candidate = join(tempDir, 'cover.jpg')
-    coverPath = await extractCoverFrame(uploadPath, input.coverAtMs, candidate, {
+    coverPath = await extractCoverFrame(uploadPath, coverAtMs, candidate, {
       ffmpegPath: options.ffmpegPath,
       run: options.runFfmpeg,
     })
@@ -1282,11 +1287,11 @@ export async function runOneClickPublish(
           if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
             && !text.includes('你还没有发表过视频')) return true
         }
-        // 投稿页表单校验（如 B 站「请先上传封面」「请添加创作声明」）会阻止真正投稿，立即按真实原因停下，不空等超时
-        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明|Please (?:add|select|upload) (?:a )?(?:cover|creation statement)/)
+        // 投稿页表单校验（如 B 站「请先上传封面」「请上传首页图片」「请添加创作声明」）会阻止真正投稿，立即按真实原因停下，不空等超时
+        const formError = text.match(/请先上传封面|请上传封面|请上传首页图片|上传首页图片|首页图片|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明|Please (?:add|select|upload) (?:a )?(?:cover|cover image|homepage image|creation statement)/)
         if (formError !== null) {
           const detail = input.locale === 'en'
-            ? (/封面|cover/i.test(formError[0]) ? m.formErrorCover : m.formErrorStatement)
+            ? (/封面|首页图片|cover|image/i.test(formError[0]) ? m.formErrorCover : m.formErrorStatement)
             : formError[0]
           throw new PublishCdpError('STOP_SIGNAL', m.formError(detail))
         }
