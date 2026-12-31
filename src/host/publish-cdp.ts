@@ -36,6 +36,8 @@ export interface PublishCdpOptions {
   readonly waitTimeoutMs?: number
   /** 点击发布后核对结果的等待超时，默认 60s。 */
   readonly verifyTimeoutMs?: number
+  /** 点击终态按钮后判定「页面无响应」的窗口，默认 15s；便于测试覆写。 */
+  readonly publishNoEffectMs?: number
   /** 注入时钟以便测试（毫秒）。 */
   readonly sleep?: (ms: number) => Promise<void>
   /** 阶段进度回调：面板进度条实时显示当前阶段与百分比。 */
@@ -729,6 +731,33 @@ async function closedShadowButton(
 }
 
 /** 统一读取终态按钮状态与点击入口（普通 DOM 与 closed shadow DOM 共用等待/点击流程）。 */
+/**
+ * 用 CDP 真实鼠标事件点击终态按钮。抖音等站点的 document capture 监听器会过滤
+ * `el.click()` 合成事件（按钮 enabled、quick check 通过却毫无反应），
+ * 所以优先派发受信任的 Input.dispatchMouseEvent；取不到几何信息时再由调用方回退合成点击。
+ */
+async function clickButtonByMouse(
+  session: CdpSession,
+  label: string,
+): Promise<'ok' | 'disabled'> {
+  const expr = `(() => { ${PAGE_HELPERS};`
+    + ` const b = findButton(${JSON.stringify(label)});`
+    + ` if (!b || buttonState(${JSON.stringify(label)}) !== 'ready') return null;`
+    + ` b.scrollIntoView?.({ block: 'center', inline: 'center' });`
+    + ` const r = b.getBoundingClientRect();`
+    + ` if (!(r.width > 0 && r.height > 0)) return null;`
+    + ` return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
+  const rect = await session.evaluate<{ x: number, y: number } | null>(expr)
+  if (rect === null || rect === undefined || typeof rect.x !== 'number' || typeof rect.y !== 'number') {
+    return 'disabled'
+  }
+  const { x, y } = rect
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
+  return 'ok'
+}
+
 async function inspectPublishButton(
   session: CdpSession,
   recipe: PlatformRecipe,
@@ -743,6 +772,8 @@ async function inspectPublishButton(
   return {
     state,
     click: async () => {
+      const mouse = await clickButtonByMouse(session, recipe.publishText ?? '')
+      if (mouse === 'ok') return 'ok'
       const outcome = await session.evaluate<string>(
         `if (buttonState(${label}) !== 'ready') return 'disabled';`
         + ` const b = findButton(${label}); b.click(); return 'ok';`,
@@ -898,6 +929,7 @@ export async function runOneClickPublish(
   if (recipe === undefined) return { ...base, stopReason: m.unsupportedPlatform(input.platform) }
   /** 按实际失败原因给提示，不把上传超时猜成风控/短信验证或预填校验失败。 */
   const fallbackFor = (reason: string | undefined): string => {
+    if (reason !== undefined && /无上传或成功迹象|no upload or success indication/i.test(reason)) return m.publishNoEffectFallback
     if (reason !== undefined && /仍在上传中|still uploading/i.test(reason)) return m.verifyUploadingFallback
     if (reason !== undefined && /超时|timed out|timeout/i.test(reason)) {
       const hint = /点击发布后|作品链接|after clicking publish|post link/i.test(reason)
@@ -1375,6 +1407,7 @@ export async function runOneClickPublish(
       emitStep('publish', 'blocked', reason)
       return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(reason) })
     }
+    const beforePublishUrl = await session.evaluate<string>('return location.href')
     const clicked = await (await inspectPublishButton(session!, recipe)).click()
     if (clicked !== 'ok') {
       const detail = m.publishBtnChanged(publishLabel, clicked === 'disabled')
@@ -1383,6 +1416,51 @@ export async function runOneClickPublish(
     }
     emitStep('publish', 'ok', m.publishClicked(publishLabel))
     publishClicked = true
+
+    // 抖音真机实测：合成 click 可能完全不触发投稿（按钮仍 ready、页面无任何上传迹象），
+    // 若直接空等 300s 会既浪费时间又给不出真实原因。先用短窗口确认点击是否生效，
+    // 无响应则改用 DOM 合成点击兜底重试一次，仍无变化立即按「未确认发布」停下。
+    const noEffectMs = options.publishNoEffectMs ?? 15_000
+    const effectPattern = /作品上传中|请勿关闭页面|上传完成后将自动发布|上传速度|取消发布|发布中|上传中|发布成功|作品发布成功|发布完成|投稿成功|发表成功|已发布|已发表|审核中|Published|Uploading|Processing|successfully/i
+    const waitPublishEffect = async (): Promise<boolean> => {
+      for (let i = 0; i < Math.ceil(noEffectMs / 400); i += 1) {
+        await checkStop()
+        const [text, href] = await Promise.all([
+          session!.evaluate<string>('return visibleText()'),
+          session!.evaluate<string>('return location.href'),
+        ])
+        if (href !== beforePublishUrl) return true
+        if (recipe.verifyPendingText?.some(word => text.includes(word)) === true
+          || recipe.verifySuccessText?.some(word => text.includes(word)) === true
+          || effectPattern.test(text)) return true
+        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明|请上传首页图片|请添加首页图片|发布失败|提交失败|Please (?:add|select|upload) (?:a )?(?:cover|creation statement)/)
+        if (formError !== null) {
+          const detail = input.locale === 'en'
+            ? (/封面|首页|cover|image/i.test(formError[0]) ? m.formErrorCover : m.formErrorStatement)
+            : formError[0]
+          throw new PublishCdpError('STOP_SIGNAL', m.formError(detail))
+        }
+        if ((await inspectPublishButton(session!, recipe)).state !== 'ready') return true
+        await sleep(400)
+      }
+      return false
+    }
+    if (!await waitPublishEffect()) {
+      emit('publish', 'running', m.publishRetry(publishLabel))
+      const retry = recipe.shadowPublishButton === undefined
+        ? await session.evaluate<string>(
+          `if (buttonState(${JSON.stringify(recipe.publishText!)}) !== 'ready') return 'disabled';`
+          + ` const b = findButton(${JSON.stringify(recipe.publishText!)}); b.click(); return 'ok';`,
+        )
+        : await (await inspectPublishButton(session!, recipe)).click()
+      if (retry === 'ok' && await waitPublishEffect()) {
+        // 兜底点击生效，继续核对发布结果
+      } else {
+        const reason = m.publishNoEffect(publishLabel)
+        emitStep('publish', 'blocked', reason)
+        return stopAt({ pageUrl, fields, stopReason: reason })
+      }
+    }
 
     // 等待发布结果或作品链接；命中风控立即停
     emit('verify', 'running', m.verifyRunning)

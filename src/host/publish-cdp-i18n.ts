@@ -78,6 +78,9 @@ export interface PublishCdpMessages {
   readonly publishCheckPage: (reason: string) => string
   readonly publishBtnChanged: (label: string, disabled: boolean) => string
   readonly publishClicked: (label: string) => string
+  readonly publishRetry: (label: string) => string
+  readonly publishNoEffect: (label: string) => string
+  readonly publishNoEffectFallback: string
   readonly verifyRunning: string
   readonly formError: (detail: string) => string
   readonly formErrorCover: string
@@ -168,6 +171,9 @@ const ZH: PublishCdpMessages = {
   publishCheckPage: reason => `${reason}，请等待平台处理完成或到创作页核对`,
   publishBtnChanged: (label, disabled) => `「${label}」按钮在点击前变为${disabled ? '禁用' : '不可用'}`,
   publishClicked: label => `已点击「${label}」`,
+  publishRetry: label => `点击「${label}」后页面无响应，尝试真实鼠标点击`,
+  publishNoEffect: label => `已点击「${label}」但页面无上传或成功迹象，未确认发布；请检查封面/声明等必填项，或到创作页手动点击「${label}」`,
+  publishNoEffectFallback: '一键发布未确认成功，请先到创作页核对是否已有投稿，避免重复投稿；如仍为草稿，请检查必填项后手动点击发布或重试。',
   verifyRunning: '核对发布结果与作品链接',
   formError: detail => `投稿页表单校验未通过：${detail}`,
   formErrorCover: '请先上传封面',
@@ -264,6 +270,9 @@ const EN: PublishCdpMessages = {
   publishCheckPage: reason => `${reason}; wait for platform processing or check the studio page`,
   publishBtnChanged: (label, disabled) => `"${label}" became ${disabled ? 'disabled' : 'unavailable'} before clicking`,
   publishClicked: label => `Clicked "${label}"`,
+  publishRetry: label => `No page response after clicking "${label}"; retrying with a real mouse click`,
+  publishNoEffect: label => `Clicked "${label}" but no upload or success indication appeared; publishing is not confirmed. Check required fields such as cover/statement or click "${label}" manually in the studio`,
+  publishNoEffectFallback: 'Publishing was not confirmed. Check the studio first to avoid duplicate submissions; if it is still a draft, review required fields and click Publish manually or retry.',
   verifyRunning: 'Verifying publish result and post link',
   formError: detail => `Studio form validation failed: ${detail}`,
   formErrorCover: 'a cover must be added first',

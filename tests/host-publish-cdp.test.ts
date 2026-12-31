@@ -74,6 +74,10 @@ interface FakePageState {
   shadowPublish?: 'ready' | 'disabled' | 'missing'
   /** 模拟抖音点击「发布」后前 N 次 visibleText 仍停在「作品上传中」弹层（即便同屏有成功词/链接）。 */
   douyinUploadingProbes?: number
+  /** 模拟终态按钮几何信息（有值则走 CDP 真实鼠标点击）。 */
+  publishButtonRect?: { x: number, y: number, width: number, height: number }
+  /** 记录 CDP Input.dispatchMouseEvent 派发的真实鼠标事件。 */
+  mouseClicks?: { type: string, x: number, y: number }[]
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -182,6 +186,16 @@ class FakeCdpSocket implements CdpWebSocketLike {
         }
         result = { result: { value: 'ok' } }
       }
+    } else if (request.method === 'Input.dispatchMouseEvent') {
+      (this.state.mouseClicks ??= []).push({
+        type: String(request.params.type), x: Number(request.params.x), y: Number(request.params.y),
+      })
+      if (request.params.type === 'mouseReleased' && this.state.publishButtonRect !== undefined
+        && this.state.publishedUrl !== undefined) {
+        this.publishClicked = true
+        this.state.url = this.state.publishedUrl
+        this.state.text += '\n发布成功'
+      }
     } else if (request.method === 'Page.navigate') {
       this.state.url = String(request.params.url)
       // 重置导航前文本，但保留向导/终态要素（YouTube 回到 Studio 首页后弹窗仍承载向导 DOM）
@@ -201,6 +215,7 @@ class FakeCdpSocket implements CdpWebSocketLike {
     const state = this.state
     if (expression.includes('return stopSignal()')) return state.stop
     if (expression.includes('document.readyState')) return 'complete'
+    if (expression.includes('scrollIntoView')) return state.publishButtonRect ?? null
     // 超时诊断表达式同时含 location.href 与 visibleText()，先按上传中状态拼诊断
     if (expression.includes('visibleText().replace(')) {
       const uploading = this.publishClicked && state.douyinUploadingProbes !== undefined
@@ -448,6 +463,38 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.stopReason).toMatch(/still uploading/i)
     expect(result.stopReason).not.toMatch(/[\u4e00-\u9fff]/)
     expect(result.fallbackText).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('抖音终态按钮优先走 CDP 真实鼠标点击，不再依赖合成 click', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/9876543210',
+      publishButtonRect: { x: 377, y: 690, width: 120, height: 32 },
+      mouseClicks: [],
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.mouseClicks?.map(e => e.type)).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased'])
+    expect(state.mouseClicks?.[0]).toEqual({ type: 'mouseMoved', x: 377, y: 690 })
+    expect(state.clicks).not.toContain('发布')
+  })
+
+  it('抖音点击「发布」后页面无上传/成功迹象时短窗口早停，说明未确认发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/post/video',
+      text: '抖音创作者中心\n作品未见异常', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), {
+      ...fakeOptions(state), publishNoEffectMs: 200,
+    })
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('未确认发布')
+    expect(result.fallbackText).toContain('避免重复投稿')
+    expect(result.fallbackText).not.toContain('风控')
+    expect(state.clicks.filter(label => label === '发布')).toHaveLength(2)
   })
 
   it('未授权时停在发布按钮前，不点终态', async () => {

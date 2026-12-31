@@ -1,3 +1,12 @@
+## 抖音终态改用真实鼠标点击并早停「点击无响应」（2026-12-31）
+
+- 用户反馈：抖音上传成功后右侧已显示「作品未见异常」，但一键发布停在 90%「核对发布结果与作品链接」「等待平台上传与处理完成」，没有真正点「发布」。
+- 真机确认：`findButton('发布')` 命中正确按钮（`button.button-dhlUZE.primary-cECiOJ`，状态 ready），React onClick 合成事件在页面其他控件可用，但原实现用 `b.click()` 派发不可信事件，抖音终态提交未响应，verify 空等 300s。
+- `src/host/publish-cdp.ts`：新增 `clickButtonByMouse`，终态按钮优先用 CDP `Input.dispatchMouseEvent`（真实鼠标移动/按下/抬起，坐标取按钮中心并先滚动到可视区），取不到几何信息才回退合成点击；点击后先以 15s 短窗口确认页面是否出现上传/成功迹象或按钮状态变化，无响应则合成点击兜底重试一次，仍无变化立即按「未确认发布」停下，不再空等 300s。
+- `src/host/publish-cdp-i18n.ts`：新增中英 `publishRetry` / `publishNoEffect` / `publishNoEffectFallback`，明确先到创作页核对避免重复投稿、检查必填项或手动点发布。
+- `tests/host-publish-cdp.test.ts`：新增真实鼠标点击路径与点击无响应早停两条用例；`host-publish-cdp` 46/46。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 46/46、`rpc-new-endpoints` 33/33、`client-publish-desk` 34/34、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过；9223 真机只读验证鼠标中心坐标 `{x:436.83,y:705.89}`。
+
 ## 抖音「作品上传中」不误报发布成功（2026-12-31）
 
 - 用户反馈：抖音一键发布提示发布成功，但网页端仍显示「作品上传中，请勿关闭页面 / 上传速度 0.0MB/s 剩余 100 秒」，也没有成功内容。
