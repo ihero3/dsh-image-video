@@ -56,6 +56,7 @@ export interface PublishCdpMessages {
   readonly uploadCoverFrame: string
   readonly coverFrameSet: string
   readonly coverFrameFallback: string
+  readonly coverFrameDefault: string
   readonly choosingRecommendedCover: string
   readonly coverNoCandidate: string
   readonly recommendedCoverSet: string
@@ -149,6 +150,7 @@ const ZH: PublishCdpMessages = {
   uploadCoverFrame: '按发布配置上传封面帧',
   coverFrameSet: '已按发布配置设置封面',
   coverFrameFallback: '配置封面未生效，尝试系统推荐封面',
+  coverFrameDefault: '配置封面未生效，沿用平台默认封面',
   choosingRecommendedCover: '正在选择系统推荐封面',
   coverNoCandidate: '请先上传封面：未找到可用的系统推荐封面或选择未生效，请在发布配置的「封面取帧」选一个时间点后再试',
   recommendedCoverSet: '已选择系统推荐封面',
@@ -248,6 +250,7 @@ const EN: PublishCdpMessages = {
   uploadCoverFrame: 'Uploading cover frame from publish settings',
   coverFrameSet: 'Cover set from publish settings',
   coverFrameFallback: 'Configured cover did not apply; trying a recommended cover',
+  coverFrameDefault: 'Configured cover did not apply; keeping the platform default cover',
   choosingRecommendedCover: 'Selecting a recommended cover',
   coverNoCandidate: 'Please upload a cover: no recommended cover available or selection did not apply; pick a timestamp under "Cover frame" in Publish setup and try again',
   recommendedCoverSet: 'Recommended cover selected',

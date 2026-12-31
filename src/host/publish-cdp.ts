@@ -176,6 +176,16 @@ interface PlatformRecipe {
   readonly coverEditorOpenSelector?: string
   readonly coverEditorFileSelector?: string
   readonly coverEditorSubmitSelector?: string
+  /** 弹窗式封面编辑器（抖音）：点封面槽 → 上传图片 → 完成 → 跳过横封面引导。 */
+  readonly coverDialog?: {
+    readonly openSelector: string
+    readonly fileSelector: string
+    readonly previewSelector: string
+    readonly submitText: string
+    readonly dismissText: string
+    readonly slotSelector: string
+    readonly slotIdleText: string
+  }
   /** 向导每步点击「继续」前需自动勾选的必填单选（仅当存在且未选中时点击）。 */
   readonly wizardRequiredRadios?: readonly string[]
   /** 点击终态发布前需选中的可见性单选（YouTube 未选时按钮显示「保存」而非「发布」）。 */
@@ -222,6 +232,18 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     verifyPendingText: ['作品上传中', '请勿关闭页面', '上传完成后将自动发布', '上传速度', '取消发布'],
     verifySuccessText: ['发布成功', '作品发布成功', '发布完成', '已发布', '审核中', 'Published successfully'],
     verifyTimeoutMs: 300_000,
+    // 2026-12-31 真机实测：发布配置的「封面取帧」此前未接入抖音；点竖封面槽打开
+    // 「设置封面」弹窗，在 `.semi-upload.upload-BvM5FF` 上传图片并 dispatch change，
+    // 点「完成」上传回填，再点「暂不设置」跳过横封面引导（横封面为可选建议）。
+    coverDialog: {
+      openSelector: '.coverControl-CjlzqC .cover-Jg3T4p',
+      fileSelector: '[role=dialog] .semi-upload.upload-BvM5FF input.semi-upload-hidden-input',
+      previewSelector: '[role=dialog] .outer-img-wrap-ItpQQ9 img[src^="data:image/"]',
+      submitText: '完成',
+      dismissText: '暂不设置',
+      slotSelector: '.coverControl-CjlzqC',
+      slotIdleText: '选择封面',
+    },
   },
   channels: {
     id: 'channels',
@@ -855,6 +877,120 @@ async function uploadCoverViaEditor(
   }
 }
 
+/** 用 CDP 真实鼠标点击指定可见元素（抖音封面槽不接受合成 click）。 */
+async function clickSelectorByMouse(session: CdpSession, selector: string): Promise<boolean> {
+  const rect = await session.evaluate<{ x: number, y: number } | null>(`(() => { ${PAGE_HELPERS};`
+    + ` const el = findEl(${JSON.stringify(selector)}, document, true);`
+    + ` if (!el) return null;`
+    + ` el.scrollIntoView?.({ block: 'center', inline: 'center' });`
+    + ` const r = el.getBoundingClientRect();`
+    + ` if (!(r.width > 0 && r.height > 0)) return null;`
+    + ` return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`)
+  if (rect === null || rect === undefined || typeof rect.x !== 'number' || typeof rect.y !== 'number') return false
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x, y: rect.y })
+  await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', buttons: 1, clickCount: 1 })
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', buttons: 0, clickCount: 1 })
+  return true
+}
+
+/** 用 CDP 真实鼠标点击弹窗内指定文案的按钮（requireReady=true 时要求未禁用）。 */
+async function clickTextByMouse(session: CdpSession, label: string, requireReady: boolean): Promise<boolean> {
+  const rect = await session.evaluate<{ x: number, y: number } | null>(`(() => { ${PAGE_HELPERS};`
+    + ` const b = findButton(${JSON.stringify(label)});`
+    + ` if (!b) return null;`
+    + ` if (${requireReady ? `buttonState(${JSON.stringify(label)}) !== 'ready'` : 'false'}) return null;`
+    + ` b.scrollIntoView?.({ block: 'center', inline: 'center' });`
+    + ` const r = b.getBoundingClientRect();`
+    + ` if (!(r.width > 0 && r.height > 0)) return null;`
+    + ` return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`)
+  if (rect === null || rect === undefined || typeof rect.x !== 'number' || typeof rect.y !== 'number') return false
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x, y: rect.y })
+  await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', buttons: 1, clickCount: 1 })
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', buttons: 0, clickCount: 1 })
+  return true
+}
+
+/**
+ * 通过抖音「设置封面」弹窗上传发布配置指定的封面帧。
+ *
+ * 2026-12-31 真机事件链：真实鼠标点击 `.coverControl-CjlzqC .cover-Jg3T4p` 打开弹窗 →
+ * `DOM.setFileInputFiles` 写入 `[role=dialog] .semi-upload.upload-BvM5FF input.semi-upload-hidden-input`
+ * 并手动 dispatch change → 等待 `.outer-img-wrap-ItpQQ9 img[src^="data:image/"]` 本地预览 →
+ * 真实鼠标点「完成」上传回填 → 点「暂不设置」跳过可选横封面引导 → 封面槽不再显示「选择封面」。
+ */
+async function uploadCoverViaDialog(
+  session: CdpSession,
+  spec: NonNullable<PlatformRecipe['coverDialog']>,
+  coverPath: string,
+  sleep: (ms: number) => Promise<void>,
+  checkStop: () => Promise<void>,
+): Promise<boolean> {
+  const slotReadyExpr = `(() => { ${PAGE_HELPERS};`
+    + ` const slots = collectMatches(${JSON.stringify(spec.slotSelector)}, document, []);`
+    + ` return slots.length > 0 && slots.some((el) => !(el.innerText || el.textContent || '').includes(${JSON.stringify(spec.slotIdleText)}) && Boolean(el.querySelector('img'))); })()`
+  try {
+    if (!await waitForField(session, spec.openSelector, 25, sleep)) return false
+    await checkStop()
+    if (!await clickSelectorByMouse(session, spec.openSelector)) return false
+    if (!await waitForField(session, spec.fileSelector, 25, sleep)) return false
+    await checkStop()
+    const objectId = await fileInputObjectId(session, spec.fileSelector)
+    if (objectId === undefined) return false
+    await session.send('DOM.setFileInputFiles', { files: [coverPath], objectId })
+    await session.evaluate<boolean>(`
+      const el = findEl(${JSON.stringify(spec.fileSelector)}, document, true);
+      if (!el) return false;
+      const E = el.ownerDocument?.defaultView?.Event || Event;
+      el.dispatchEvent(new E('change', { bubbles: true }));
+      return true;
+    `)
+    await waitUntil(
+      async () => {
+        await checkStop()
+        return await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(spec.previewSelector)}, document, true));`)
+      },
+      15_000, sleep, '等待封面预览超时',
+    )
+    await sleep(600)
+    await checkStop()
+    if (!await clickTextByMouse(session, spec.submitText, true)) return false
+    // 完成后抖音弹「设置两张封面将获得更多曝光和推荐」，点「暂不设置」关引导；
+    // 横封面为可选建议，封面槽此时已完成回填。
+    for (let i = 0; i < 30; i += 1) {
+      await checkStop()
+      if (await session.evaluate<boolean>(`return ${slotReadyExpr};`)) {
+        await clickTextByMouse(session, spec.dismissText, false)
+        break
+      }
+      if (await clickTextByMouse(session, spec.dismissText, false)) break
+      await sleep(400)
+    }
+    await waitUntil(
+      async () => {
+        await checkStop()
+        return await session.evaluate<boolean>(`return ${slotReadyExpr};`)
+      },
+      20_000, sleep, '等待封面回填超时',
+    )
+    // 真机实测：封面回填后封面编辑器与「设置横封面获更多流量」引导的残留遮罩仍可能
+    // pointer-events:auto 覆盖「发布」按钮，导致后续真实鼠标点击打不到终态；确认封面
+    // 已写入后清理这类封面弹窗遮罩，避免误停或误判无响应。
+    await session.evaluate(`
+      for (const el of document.querySelectorAll('.modal-ExKlcK, .dy-creator-content-modal-confirm')) {
+        const text = (el.innerText || el.textContent || '');
+        if (text.includes('设置横封面') || text.includes('竖封面预览') || (el.className || '').includes('animate-hide')) {
+          el.style.display = 'none';
+          el.style.pointerEvents = 'none';
+        }
+      }
+      return true;
+    `)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 选择必填下拉项（B 站创作声明）：先读当前值，已吻合则跳过；否则必要时展开下拉，再点可见选项并读回确认。 */
 async function selectRequiredOption(
   session: CdpSession,
@@ -1003,16 +1139,16 @@ export async function runOneClickPublish(
     return { ...base, stopReason: m.videoUnreadable(input.videoPath, message) }
   }
 
-  // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台推荐封面兜底。
-  // B 站强制要求首页封面，发布配置未显式选 Cover frame 时仍默认抽 0ms 帧上传，
-  // 避免只依赖系统推荐封面（异步未加载或黑帧）导致投稿被「请上传首页图片」拦截。
+  // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台默认/推荐封面兜底。
+  // B 站强制要求首页封面、抖音也需按发布配置设置封面，未显式选 Cover frame 时默认抽 0ms 帧上传，
+  // 避免只依赖系统推荐封面（异步未加载或黑帧）导致投稿被「请上传首页图片」拦截或封面与配置不符。
+  const hasCoverUpload = recipe.coverEditorFileSelector !== undefined || recipe.coverDialog !== undefined
   let coverPath: string | undefined
   const coverAtMs = typeof input.coverAtMs === 'number'
     && Number.isFinite(input.coverAtMs) && input.coverAtMs >= 0
     ? input.coverAtMs
-    : recipe.coverEditorFileSelector !== undefined ? 0 : undefined
-  if (tempDir !== undefined && coverAtMs !== undefined
-    && recipe.coverEditorFileSelector !== undefined) {
+    : hasCoverUpload ? 0 : undefined
+  if (tempDir !== undefined && coverAtMs !== undefined && hasCoverUpload) {
     const candidate = join(tempDir, 'cover.jpg')
     coverPath = await extractCoverFrame(uploadPath, coverAtMs, candidate, {
       ffmpegPath: options.ffmpegPath,
@@ -1197,6 +1333,13 @@ export async function runOneClickPublish(
       }
       fields[recipe.requiredSelect.fieldLabel] = recipe.requiredSelect.optionText
       emitStep('declaration', 'ok', optionText)
+    }
+
+    // 抖音：按发布配置 coverAtMs 抽帧，经「设置封面」弹窗上传；失败则沿用平台默认首帧，不阻断投稿。
+    if (recipe.coverDialog !== undefined && coverPath !== undefined) {
+      emit('publish', 'running', m.uploadCoverFrame)
+      const uploaded = await uploadCoverViaDialog(session, recipe.coverDialog, coverPath, sleep, checkStop)
+      emit('publish', 'running', uploaded ? m.coverFrameSet : m.coverFrameDefault)
     }
 
     // B 站封面为必填项：未设置时点「立即投稿」只会弹「请先上传封面」。

@@ -78,6 +78,12 @@ interface FakePageState {
   publishButtonRect?: { x: number, y: number, width: number, height: number }
   /** 记录 CDP Input.dispatchMouseEvent 派发的真实鼠标事件。 */
   mouseClicks?: { type: string, x: number, y: number }[]
+  /** 模拟抖音「设置封面」弹窗可用并成功回填封面槽。 */
+  douyinCoverDialog?: boolean
+  /** 模拟抖音封面弹窗上传后未回填封面槽。 */
+  douyinCoverDialogFail?: boolean
+  /** 抖音封面上传控件派发 change 的次数。 */
+  douyinCoverChanges?: number
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -215,7 +221,33 @@ class FakeCdpSocket implements CdpWebSocketLike {
     const state = this.state
     if (expression.includes('return stopSignal()')) return state.stop
     if (expression.includes('document.readyState')) return 'complete'
-    if (expression.includes('scrollIntoView')) return state.publishButtonRect ?? null
+    if (expression.includes('scrollIntoView')) {
+      // 抖音封面弹窗的真实鼠标点击：按表达式区分目标并记录，避免与终态按钮坐标混淆
+      if (expression.includes('.coverControl-CjlzqC')) {
+        if (state.douyinCoverDialog !== true) return null
+        state.clicks.push('打开封面槽')
+        return { x: 10, y: 20 }
+      }
+      if (expression.includes('buttonState("完成")')) {
+        if (state.douyinCoverDialog === true && state.douyinCoverDialogFail !== true) {
+          state.clicks.push('完成')
+          return { x: 30, y: 40 }
+        }
+        return null
+      }
+      if (expression.includes('findButton("暂不设置")')) {
+        if (state.douyinCoverDialog === true) {
+          state.clicks.push('暂不设置')
+          return { x: 50, y: 60 }
+        }
+        return null
+      }
+      return state.publishButtonRect ?? null
+    }
+    if (expression.includes('return slots.length > 0 && slots.some(')) {
+      return state.douyinCoverDialog === true && state.douyinCoverDialogFail !== true
+        && (state.douyinCoverChanges ?? 0) > 0 && state.clicks.includes('完成')
+    }
     // 超时诊断表达式同时含 location.href 与 visibleText()，先按上传中状态拼诊断
     if (expression.includes('visibleText().replace(')) {
       const uploading = this.publishClicked && state.douyinUploadingProbes !== undefined
@@ -245,6 +277,10 @@ class FakeCdpSocket implements CdpWebSocketLike {
       return state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0
     }
     if (expression.includes("dispatchEvent(new E('change'")) {
+      if (expression.includes('semi-upload.upload-BvM5FF')) {
+        state.douyinCoverChanges = (state.douyinCoverChanges ?? 0) + 1
+        return true
+      }
       state.coverEditorChanges = (state.coverEditorChanges ?? 0) + 1
       return true
     }
@@ -272,6 +308,12 @@ class FakeCdpSocket implements CdpWebSocketLike {
     if (expression.includes('return Boolean(findEl(')) {
       const selector = selectorAfter(expression, 'return Boolean(findEl(')
       // 上传控件始终可用；fieldReadyAfter 仅用于模拟上传后表单字段异步挂载
+      if (selector.includes('semi-upload.upload-BvM5FF input.semi-upload-hidden-input')) {
+        return state.douyinCoverDialog === true
+      }
+      if (selector.includes('outer-img-wrap-ItpQQ9 img[src^="data:image/"]')) {
+        return state.douyinCoverDialog === true && (state.douyinCoverChanges ?? 0) > 0
+      }
       if (selector.includes('input[type=file]')) return true
       if (selector.includes('.cover-main .cover-img')) {
         return (state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0)
@@ -1209,6 +1251,86 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.coverFile).toBeUndefined()
     expect(state.coverClicks).toBe(1)
     expect(state.clicks).toContain('立即投稿')
+  })
+
+  it('抖音按发布配置 coverAtMs 抽帧并经「设置封面」弹窗上传后再发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      douyinCoverDialog: true,
+    }
+    const ffmpegCalls: string[][] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        ffmpegCalls.push([...args])
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'douyin', coverAtMs: 3300 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(ffmpegCalls.some(args => args.includes('-ss') && args[args.indexOf('-ss') + 1] === '3.300')).toBe(true)
+    expect(state.coverFile).toMatch(/cover\.jpg$/)
+    expect(state.douyinCoverChanges).toBe(1)
+    expect(state.clicks).toEqual(expect.arrayContaining(['打开封面槽', '完成', '暂不设置', '发布']))
+    expect(state.clicks.indexOf('打开封面槽')).toBeLessThan(state.clicks.indexOf('完成'))
+    expect(state.clicks.indexOf('完成')).toBeLessThan(state.clicks.indexOf('暂不设置'))
+    expect(state.clicks.indexOf('暂不设置')).toBeLessThan(state.clicks.indexOf('发布'))
+  })
+
+  it('抖音未显式选 Cover frame 时仍按默认 0ms 抽帧设置封面', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      douyinCoverDialog: true,
+    }
+    const ffmpegCalls: string[][] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        ffmpegCalls.push([...args])
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'douyin' }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(ffmpegCalls.some(args => args.includes('-ss') && args[args.indexOf('-ss') + 1] === '0.000')).toBe(true)
+    expect(state.douyinCoverChanges).toBe(1)
+    expect(state.clicks).toContain('完成')
+  })
+
+  it('抖音封面弹窗未回填时沿用平台默认封面，不阻断发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      douyinCoverDialog: true,
+      douyinCoverDialogFail: true,
+    }
+    const details: string[] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      onProgress: event => { if (event.detail !== undefined) details.push(event.detail) },
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'douyin', coverAtMs: 2500 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks).toContain('打开封面槽')
+    expect(state.clicks).not.toContain('完成')
+    expect(details.some(detail => detail.includes('沿用平台默认封面'))).toBe(true)
   })
 
   it('extractCoverFrame 按 coverAtMs 抽帧并校验输出非空', async () => {

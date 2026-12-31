@@ -1,3 +1,12 @@
+## 抖音接入发布配置「封面取帧」（2026-12-31）
+
+- 用户反馈：发布设置中已经选择了封面取帧，但抖音发布没有添加封面。此前 `coverAtMs` 抽帧只接入了 B 站（`coverEditorFileSelector`），抖音配方没有封面上传链，所以一键发布的抖音封面一直沿用平台默认首帧。
+- 9223 真机实测抖音封面事件链：真实鼠标点 `.coverControl-CjlzqC .cover-Jg3T4p`（竖封面 3:4）→ 弹窗 `[role=dialog]` 内 `.semi-upload.upload-BvM5FF input.semi-upload-hidden-input` 需 `DOM.setFileInputFiles` + 手动 dispatch `change` → 出现 `.outer-img-wrap-ItpQQ9 img[src^="data:image/"]` 预览 → 真实鼠标点「完成」上传回填 → 封面槽文本由「选择封面」变为「竖封面3:4」，图片 URL 变为新上传封面；横封面 4:3 为可选建议。弹窗/引导遮罩在关闭动画后仍 `pointer-events:auto` 覆盖「发布」按钮，需要在回填后清理。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `coverDialog`，抖音配置该配方；新增 `clickSelectorByMouse`、`clickTextByMouse`、`uploadCoverViaDialog` 并在发布前执行；封面抽帧门槛放开到所有带封面上传能力的平台，抖音未显式选 `coverAtMs` 时默认 0ms 抽帧；封面上传失败时沿用平台默认封面不阻断发布，成功后清理残留封面弹窗遮罩避免挡住终态「发布」。
+- `src/host/publish-cdp-i18n.ts`：新增中英 `coverFrameDefault`（配置封面未生效，沿用平台默认封面）。
+- `tests/host-publish-cdp.test.ts`：新增 3 条抖音封面用例（按 `coverAtMs` 抽帧→弹窗上传→回填→终态顺序、默认 0ms、失败沿用默认不阻断），49/49。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 49/49；`tsdown` + `check:bundle` 通过；9223 真机用本地测试帧走通上传与回填并确认遮罩清理后「发布」按钮可命中（未点发布，避免产生真实作品）。需重启宿主加载新 `lib/index.js` 生效。
+
 ## 抖音终态改用真实鼠标点击并早停「点击无响应」（2026-12-31）
 
 - 用户反馈：抖音上传成功后右侧已显示「作品未见异常」，但一键发布停在 90%「核对发布结果与作品链接」「等待平台上传与处理完成」，没有真正点「发布」。
