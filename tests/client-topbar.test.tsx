@@ -42,6 +42,9 @@ describe('顶栏', () => {
     // 新建集 ↔ 模式切换 的竖线还在
     const modes = view.container.querySelector('.iv-modes') as HTMLElement
     expect(modes.previousElementSibling?.classList.contains('iv-top-sep')).toBe(true)
+    // 五个顶层模式页签带功能色锚点（顺序即产品主动脉）
+    expect([...modes.querySelectorAll<HTMLButtonElement>('.iv-modes-btn')].map(btn => btn.dataset.mode))
+      .toEqual(['quick', 'script', 'workflow', 'timeline', 'publish'])
   })
 
   it('signed in: the same button shows the user name', async () => {

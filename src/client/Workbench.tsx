@@ -7395,6 +7395,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               key={candidate}
               type="button"
               className={`iv-modes-btn${candidate === mode ? ' on' : ''}`}
+              data-mode={candidate}
               aria-label={t(MODE_KEYS[candidate])}
               aria-pressed={candidate === mode}
               title={t(MODE_KEYS[candidate])}

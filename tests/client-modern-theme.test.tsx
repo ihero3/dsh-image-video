@@ -123,6 +123,34 @@ describe('modern theme coverage', () => {
     }
   })
 
+  it('五个顶层模式页签：独立托盘 + 功能色图标徽章 + 选中态彩底与底线（2026-12-31）', () => {
+    const rules = MODERN_THEME_STYLE.split('\n')
+    const tray = rules.find(line => line.startsWith('.iv .iv-modes{'))
+    expect(tray).toContain('border-radius:11px')
+    expect(tray).toContain('background:color-mix(in srgb,var(--iv-tx) 4%,var(--iv-panel))')
+    const badge = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn .iv-ico{'))
+    expect(badge).toContain('width:22px;height:22px;padding:3px;border-radius:6px')
+    expect(badge).toContain('background:color-mix(in srgb,var(--iv-mode-color) 11%,transparent)')
+    const modeColors: Record<string, string> = {
+      quick: '--iv-acc',
+      script: '--iv-ok',
+      workflow: '--iv-tx2',
+      timeline: '--iv-warn',
+      publish: '--iv-danger',
+    }
+    for (const [mode, color] of Object.entries(modeColors)) {
+      const rule = rules.find(line => line.includes(`.iv-modes-btn[data-mode="${mode}"]{`))
+      expect(rule, `缺少 ${mode} 模式配色`).toContain(`--iv-mode-color:var(${color})`)
+    }
+    const active = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn.on{'))
+    expect(active).toContain('background:color-mix(in srgb,var(--iv-mode-color) 10%,var(--iv-panel))')
+    expect(active).toContain('border-color:color-mix(in srgb,var(--iv-mode-color) 32%,var(--iv-line))')
+    const bar = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn.on::after{'))
+    expect(bar).toContain('background:var(--iv-mode-color)')
+    // 窄档容器查询必须提到新选择器层级，否则弯窄时左右内边距压不回去
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-modes .iv-modes-btn{padding:0 10px}')
+  })
+
   it('分镜提示词区：模型行紧贴输入框，下一组提示词留间隔，字段不被 flex-basis 撑高', () => {
     // 纵向 flex 下 .iv-sb-field 的 flex:1 1 150px 会落在高度轴上，把提示词 label 拉高，
     // textarea 下方的空白会一路把模型行顶远；必须局部复位为内容高度。

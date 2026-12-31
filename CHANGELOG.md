@@ -86,6 +86,12 @@
 - 工具描述、README、SKILL/MEMORY 同步；未改 workflow 节点的显式默认、分辨率/时长默认与生成适配器行为（本项只保证比例随请求提交）。
 - 顺带修复合流 `e99539d` 后全量红用例（2 文件 8 例）：只给 brief 让模型写剧本时，`episodes/generate` 前置富化里的 `text(payload,'script')` 改为 `optionalText`（否则先报「script must be a non-empty string」，模型没机会写剧本）；逐集/锁定分集标题沿用原文标记；`rpc-generation-jobs` 的 6 个机制用例改用合法两镜草案（新契约下不可解析模型输出 + 规则兜底会如实 failed，不再伪装成功）。
 - 验证：`pnpm run typecheck` 0 错；定向 `tools-generate-video` 31/31、`tools-generate-image` 17/17、`providers` 50/50、`runtime-defaults` 60/60、`rpc-generation-jobs` 19/19、`rpc-new-endpoints` 33/33；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2930 通过 / 14 跳过（2944），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,728,247 / gzip 631,409）。`check:emphasis` 未跑（本机无 playwright）；未跑付费真机，线上模型是否严格按带素材的 ratio 输出仍待实测。
+## 五个顶层模式页签视觉突出（2026-12-31）
+
+- 用户反馈「快速创作 / 剧本生成 / 专业工作流 / 时间轴精剪 / 发布」五个 tab 不够醒目，要求加背景色突出。改用浅灰托盘承载五枚独立圆角页签，每枚带 22px 功能色图标徽章与选中态彩底/描边/2px 底线：蓝（快速创作）、绿（剧本生成）、中性石板（专业工作流）、琥珀（时间轴精剪）、珊瑚（发布，与 12-30 右侧模块图标的「发布唯一暖色锚点」一致）。所有颜色走现有 `--iv-*` 语义令牌，深浅主题自适应；补齐 hover、键盘焦点与减少动效偏好。
+- `Workbench.tsx` 的 `.iv-modes-btn` 补 `data-mode` 锚点；`MODERN_THEME_VERSION` → `2026-12-31.1`；`client-modern-theme` / `client-topbar` 补配色与顺序契约。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-modern-theme` 21/21、`client-topbar` 4/4、`client-design-system` 54/54、`client-style-injection` 7/7（4 文件 86/86）。
+
 ## 发布检查文案口径修正（2026-12-30）
 
 - `publish-desk.ts` 的 `unknown-platform` 阻断提示由「发布平台未选或未知，先在上方选一个平台」改为「发布平台未选或未知，先在发布配置中选一个发布平台」，与发布 tab 的「发布配置」分组名对应；`tests/workbench-publish-desk.test.ts` 补文案断言。
