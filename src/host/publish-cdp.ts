@@ -7,11 +7,13 @@
  * 立即停在发布前交用户本人处理；小红书恒 `prefill-only`，请在小红书后台点击发布。
  *
  * 配方选择器来源于 `docs/P2-5-平台DOM配方.md` 的五平台真机验证记录。
- * 无新增第三方依赖：只用 Node 内置 `fetch` / `WebSocket` / `fs/promises`。
+ * 无新增第三方依赖：只用 Node 内置 `fetch` / `WebSocket` / `fs/promises` / `child_process`。
  */
+import { spawn } from 'node:child_process'
 import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, extname } from 'node:path'
+import { probeFfmpeg } from '../media/ffmpeg.ts'
 
 /** 默认 CDP attach 端点（与 dev home cordis.patch.yml 的 endpoint 一致）。 */
 export const DEFAULT_PUBLISH_CDP_ENDPOINT = 'http://127.0.0.1:9223'
@@ -37,6 +39,10 @@ export interface PublishCdpOptions {
   readonly onProgress?: (event: PublishCdpProgressEvent) => void
   /** 取消检测：返回 true 时在下一个安全点中止，且绝不点击发布终态按钮。 */
   readonly shouldAbort?: () => boolean
+  /** ffmpeg 执行器（测试注入；默认用 Node child_process.spawn）。 */
+  readonly runFfmpeg?: (command: string, args: readonly string[]) => Promise<void>
+  /** 指定 ffmpeg 路径（默认 probeFfmpeg）。 */
+  readonly ffmpegPath?: string
 }
 
 export type PublishCdpPhase =
@@ -150,6 +156,10 @@ interface PlatformRecipe {
   readonly autoCoverSelector?: string
   /** 封面已设置的判据选择器，用于跳过已选封面并确认自动选择生效。 */
   readonly coverReadySelector?: string
+  /** 封面编辑器入口 / 上传控件 / 完成按钮：用于上传发布配置 coverAtMs 抽出的封面帧。 */
+  readonly coverEditorOpenSelector?: string
+  readonly coverEditorFileSelector?: string
+  readonly coverEditorSubmitSelector?: string
   /** 向导每步点击「继续」前需自动勾选的必填单选（仅当存在且未选中时点击）。 */
   readonly wizardRequiredRadios?: readonly string[]
   /** 点击终态发布前需选中的可见性单选（YouTube 未选时按钮显示「保存」而非「发布」）。 */
@@ -220,9 +230,12 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     descriptionMax: 2000,
     publishText: '立即投稿',
     // 2026-12-31 实测：封面为必填项，未设置时点「立即投稿」只弹「请先上传封面」；
-    // 页面自带系统推荐封面，点击候选即可设为封面（.cover-empty → .cover-img）。
+    // 优先按发布配置 coverAtMs 抽帧经「封面制作」编辑器上传，失败再退回系统推荐封面。
     autoCoverSelector: '.cover-ai .img-item-cover:not(.img-item-cover-selected)',
     coverReadySelector: '.cover-main .cover-img',
+    coverEditorOpenSelector: '.cover-empty-pill',
+    coverEditorFileSelector: '.cover-editor-panel-select .cover-upload input[type=file]',
+    coverEditorSubmitSelector: '.cover-editor-button .submit',
   },
   xiaohongshu: {
     id: 'xiaohongshu',
@@ -552,6 +565,117 @@ async function describeVisibleFields(session: CdpSession): Promise<string> {
   } catch { return '' }
 }
 
+const defaultFfmpegRun: NonNullable<PublishCdpOptions['runFfmpeg']> = (command, args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, [...args], { stdio: 'ignore' })
+    child.on('error', reject)
+    child.on('close', code => {
+      if (code === 0) resolve()
+      else reject(new Error(`${command} exit code ${String(code)}`))
+    })
+  })
+
+/** 按发布配置的 coverAtMs 从成片抽一帧 JPEG；失败返回 undefined，由调用方回退系统推荐封面。 */
+export async function extractCoverFrame(
+  videoPath: string,
+  atMs: number,
+  destPath: string,
+  options: { ffmpegPath?: string, run?: NonNullable<PublishCdpOptions['runFfmpeg']> } = {},
+): Promise<string | undefined> {
+  const ffmpegPath = options.ffmpegPath ?? (await probeFfmpeg()).path
+  if (ffmpegPath === undefined) return undefined
+  const run = options.run ?? defaultFfmpegRun
+  try {
+    await run(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error', '-ss', (Math.max(0, atMs) / 1000).toFixed(3),
+      '-i', videoPath, '-frames:v', '1', '-q:v', '2', '-y', destPath,
+    ])
+    return (await stat(destPath)).size > 0 ? destPath : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 取隐藏 file input 的 CDP objectId，供 DOM.setFileInputFiles 使用。 */
+async function fileInputObjectId(session: CdpSession, selector: string): Promise<string | undefined> {
+  const raw = await session.send('Runtime.evaluate', {
+    expression: `(() => { ${PAGE_HELPERS}; return findEl(${JSON.stringify(selector)}); })()`,
+    returnByValue: false,
+  })
+  return (raw.result as { objectId?: string } | undefined)?.objectId
+}
+
+/**
+ * 通过 B 站「封面制作」编辑器上传发布配置指定的封面帧。
+ *
+ * 2026-12-31 真机事件链：`DOM.setFileInputFiles` 写入 `.cover-editor-panel-select
+ * .cover-upload input[type=file]` **不会**派发 change，必须手动 dispatch；随后
+ * `bcc-upload.onFileSelected → verifyAndLoadCoverFile → handleUploadChange` 把 blobUrl
+ * 写入编辑器（此时 DOM 无 blob 字符串，画布由 canvas 绘制），点「完成」才真正
+ * `POST /x/vu/web/cover/up` 并回填 `.cover-main .cover-img`。
+ */
+async function uploadCoverViaEditor(
+  session: CdpSession,
+  recipe: PlatformRecipe,
+  coverPath: string,
+  sleep: (ms: number) => Promise<void>,
+  checkStop: () => Promise<void>,
+): Promise<boolean> {
+  const openSel = recipe.coverEditorOpenSelector
+  const fileSel = recipe.coverEditorFileSelector
+  const submitSel = recipe.coverEditorSubmitSelector
+  if (openSel === undefined || fileSel === undefined || submitSel === undefined) return false
+  try {
+    // 已有封面时先删除，保证以发布配置为准而不是沿用上一轮草稿封面
+    const hadCover = await session.evaluate<boolean>(`return Boolean(findEl('.cover-main .cover-img'));`)
+    if (hadCover) {
+      await session.evaluate(`const b = findEl('.cover-delete-btn'); if (b) b.click(); return Boolean(b);`)
+      await waitUntil(
+        () => session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(openSel)}));`),
+        4000, sleep, '封面清空超时',
+      )
+    }
+    await checkStop()
+    const opened = await session.evaluate<boolean>(
+      `const b = findEl(${JSON.stringify(openSel)}); if (!b) return false; b.click(); return true;`,
+    )
+    if (!opened) return false
+    if (!await waitForField(session, fileSel, Math.ceil(10_000 / 400), sleep)) return false
+    await checkStop()
+    const objectId = await fileInputObjectId(session, fileSel)
+    if (objectId === undefined) return false
+    await session.send('DOM.setFileInputFiles', { files: [coverPath], objectId })
+    await session.evaluate<boolean>(`
+      const el = findEl(${JSON.stringify(fileSel)});
+      if (!el) return false;
+      const E = el.ownerDocument?.defaultView?.Event || Event;
+      el.dispatchEvent(new E('change', { bubbles: true }));
+      return true;
+    `)
+    // verifyAndLoadCoverFile 是本地 blob 读取与 canvas 预览，留 600ms 再点「完成」
+    await sleep(600)
+    await checkStop()
+    const submitted = await session.evaluate<boolean>(`
+      const b = findEl(${JSON.stringify(submitSel)}, document, true);
+      if (!b || String(b.className || '').includes('submit-disabled')) return false;
+      b.click(); return true;
+    `)
+    if (!submitted) return false
+    await waitUntil(
+      async () => {
+        await checkStop()
+        return await session.evaluate<boolean>(
+          `return !findEl('.cover-editor-panel') && Boolean(findEl('.cover-main .cover-img'));`,
+        )
+      },
+      30_000, sleep, '封面上传超时',
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * 执行一键发布。返回结构化结果，绝不抛出用户不可读的底层异常。
  * 任何风控/登录/验证码信号都立即停在当前步骤并返回 `awaiting-user`。
@@ -641,6 +765,18 @@ export async function runOneClickPublish(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { ...base, stopReason: `成片文件不存在或无法读取：${input.videoPath}（${message}）` }
+  }
+
+  // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台推荐封面兜底
+  let coverPath: string | undefined
+  if (tempDir !== undefined && typeof input.coverAtMs === 'number'
+    && Number.isFinite(input.coverAtMs) && input.coverAtMs >= 0
+    && recipe.coverEditorFileSelector !== undefined) {
+    const candidate = join(tempDir, 'cover.jpg')
+    coverPath = await extractCoverFrame(uploadPath, input.coverAtMs, candidate, {
+      ffmpegPath: options.ffmpegPath,
+      run: options.runFfmpeg,
+    })
   }
 
   let session: CdpSession | undefined
@@ -803,12 +939,22 @@ export async function runOneClickPublish(
     }
 
     // B 站封面为必填项：未设置时点「立即投稿」只会弹「请先上传封面」。
-    // 系统推荐封面里可能夹着黑帧，先按背景图亮度挑最亮的一张并点击设为封面，
-    // 确认落到主封面槽后再继续；无候选或未生效就停在发布前，不点终态按钮。
+    // 优先按发布配置 coverAtMs 抽帧，走「封面制作」编辑器上传；失败再退回
+    // 系统推荐封面里按亮度挑最亮的一张（排除黑帧），确认落到主封面槽后再继续。
     if (recipe.autoCoverSelector !== undefined) {
-      const hasCover = recipe.coverReadySelector === undefined ? false
+      let coverReady = recipe.coverReadySelector === undefined ? false
         : await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.coverReadySelector)}));`)
-      if (!hasCover) {
+      if (coverPath !== undefined && recipe.coverEditorFileSelector !== undefined) {
+        emit('publish', 'running', '按发布配置上传封面帧')
+        const uploaded = await uploadCoverViaEditor(session, recipe, coverPath, sleep, () => checkStopOrThrow(session!))
+        if (uploaded) {
+          coverReady = true
+          emit('publish', 'running', '已按发布配置设置封面')
+        } else {
+          emit('publish', 'running', '配置封面未生效，尝试系统推荐封面')
+        }
+      }
+      if (!coverReady) {
         emit('publish', 'running', '正在选择系统推荐封面')
         const bestIndex = await session.evaluate<number>(`
           const items = collectMatches(${JSON.stringify(recipe.autoCoverSelector)}, document, []);
@@ -842,7 +988,7 @@ export async function runOneClickPublish(
           if (!el || typeof el.click !== 'function') return false;
           el.click(); return true;
         `) : false
-        let coverReady = clicked
+        coverReady = clicked
         if (clicked && recipe.coverReadySelector !== undefined) {
           for (let i = 0; i < 25; i += 1) {
             await checkStopOrThrow(session)

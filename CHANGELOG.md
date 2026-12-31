@@ -1,3 +1,10 @@
+## B 站适配封面编辑器上传链，一键发布使用发布配置封面帧（2026-12-31）
+
+- 用户追问「发布配置中不是选了封面取帧了吗」：`coverAtMs` 此前只用于就绪包与候选预览，一键发布没把这张封面传到 B 站，只退而选系统推荐封面。
+- 真机 CDP 全链路逆向并验证：封面编辑器正确上传控件是 `.cover-editor-panel-select .cover-upload input[type=file]`（此前试的两个 `.cover-editor-panel-canvas-empty` 空槽处于 `inactive`，所以零请求）；`DOM.setFileInputFiles` 只写 `files` **不派发 change**，须手动 `dispatchEvent(new Event('change',{bubbles:true}))` 才触发 `bcc-upload.onFileSelected → verifyAndLoadCoverFile → handleUploadChange`（本地 blob，无网络请求）；点 `.cover-editor-button .submit`「完成」才真正 `POST /x/vu/web/cover/up`，弹窗关闭且 `.cover-main .cover-img` 变为 `https://archive.biliimg.com/...`。
+- `src/host/publish-cdp.ts`：新增 `extractCoverFrame`（按 `coverAtMs` 用 ffmpeg 从上传副本抽一帧 JPEG，`PublishCdpOptions` 可注入 `ffmpegPath`/`runFfmpeg`）、`uploadCoverViaEditor`（有旧封面先删→开编辑器→设文件+派发 change→点「完成」→等主封面槽落地），配方新增 `coverEditorOpenSelector`/`coverEditorFileSelector`/`coverEditorSubmitSelector`；封面优先级改为「配置封面帧 → 系统推荐非黑帧 → 停在发布前提示」，抽帧或上传失败自动回退，不阻断投稿。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 29/29（新增配置封面上传、抽帧失败回退、抽帧参数 3 条用例）、`rpc-new-endpoints` 33/33、`client-publish-desk` 33/33；`tsdown` + `check:bundle` 通过（入口 43,921/43,980 B）。9223 真机以 1280×960 封面帧走通全链并确认主封面槽落地。同步 `docs/P2-5-平台DOM配方.md`。
+
 ## YouTube 一键发布向导必填项与误报成功修复（2026-12-31）
 
 - 用户反馈：YouTube 一键发布停在「详细信息」页需要手动选择（「面向儿童的内容吗？（必填）」未选导致「继续」只弹校验红框），且「最后没有点击发布就提示发布成功了」。

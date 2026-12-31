@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   CdpSession, DEFAULT_PUBLISH_CDP_ENDPOINT, PAGE_HELPERS, PLATFORM_CDP_RECIPES,
-  listPublishCdpTargets, runOneClickPublish,
+  extractCoverFrame, listPublishCdpTargets, runOneClickPublish,
 } from '../src/host/publish-cdp.ts'
 import type { CdpWebSocketLike, OneClickPublishInput, PublishCdpOptions, PublishCdpProgressEvent } from '../src/host/publish-cdp.ts'
 
@@ -60,6 +60,12 @@ interface FakePageState {
   publishFormError?: string
   /** 记录自动选择推荐封面的次数。 */
   coverClicks?: number
+  /** 按发布配置上传封面帧后，是否成功写入主封面槽。 */
+  coverEditorSuccess?: boolean
+  /** 封面编辑器文件输入派发 change 的次数。 */
+  coverEditorChanges?: number
+  /** 记录注入到封面编辑器的封面文件路径。 */
+  coverFile?: string
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -118,7 +124,10 @@ class FakeCdpSocket implements CdpWebSocketLike {
         result = { result: { value: this.evaluate(expression, byValue) } }
       }
     } else if (request.method === 'DOM.setFileInputFiles') {
-      this.state.uploadedFiles = [...(request.params.files as string[])]
+      const files = [...(request.params.files as string[])]
+      this.state.uploadedFiles = files
+      const cover = files.find(file => /cover\.jpg$/i.test(file))
+      if (cover !== undefined) this.state.coverFile = cover
       if (this.state.suppressUploadSuccess !== true) this.state.text += '\n上传成功'
     } else if (request.method === 'Page.navigate') {
       this.state.url = String(request.params.url)
@@ -150,13 +159,33 @@ class FakeCdpSocket implements CdpWebSocketLike {
       return 'clicked'
     }
     if (expression.includes('return Boolean(findEl("video"')) return state.uploadedFiles.length > 0
+    if (expression.includes("!findEl('.cover-editor-panel') && Boolean(findEl('.cover-main .cover-img'))")) {
+      return state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0
+    }
+    if (expression.includes("dispatchEvent(new E('change'")) {
+      state.coverEditorChanges = (state.coverEditorChanges ?? 0) + 1
+      return true
+    }
+    if (expression.includes('const b = findEl(".cover-editor-button .submit"')) {
+      state.clicks.push('完成封面')
+      return true
+    }
+    if (expression.includes('const b = findEl(".cover-empty-pill"')) {
+      state.clicks.push('添加封面')
+      return true
+    }
+    if (expression.includes("findEl('.cover-delete-btn')")) return state.bilibiliNeedCover !== true
+    if (expression.includes("return Boolean(findEl('.cover-main .cover-img'))")) {
+      return state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0
+    }
     if (expression.includes('return Boolean(findEl(')) {
       const selector = selectorAfter(expression, 'return Boolean(findEl(')
       // 上传控件始终可用；fieldReadyAfter 仅用于模拟上传后表单字段异步挂载
       if (selector.includes('input[type=file]')) return true
       if (selector.includes('.cover-main .cover-img')) {
-        return state.bilibiliNoCoverCandidate !== true
-          && (state.bilibiliNeedCover !== true || (state.coverClicks ?? 0) > 0)
+        return (state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0)
+          || (state.bilibiliNoCoverCandidate !== true
+            && (state.bilibiliNeedCover !== true || (state.coverClicks ?? 0) > 0))
       }
       this.fieldProbes += 1
       return this.fieldProbes > (state.fieldReadyAfter ?? 0)
@@ -731,5 +760,72 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.stopReason).toContain('请先上传封面')
     expect(result.fallbackText).toContain('要求先设置封面')
     expect(result.stopReason).not.toContain('超时')
+  })
+
+  it('B 站按发布配置 coverAtMs 抽帧并经封面编辑器上传，不走系统推荐封面', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://member.bilibili.com/video/BV1xx411c7mD',
+      bilibiliNeedCover: true,
+      coverEditorSuccess: true,
+    }
+    const ffmpegCalls: string[][] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        ffmpegCalls.push([...args])
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili', coverAtMs: 2500 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(ffmpegCalls.some(args => args.includes('-ss') && args[args.indexOf('-ss') + 1] === '2.500')).toBe(true)
+    expect(state.coverFile).toMatch(/cover\.jpg$/)
+    expect(state.coverEditorChanges).toBe(1)
+    expect(state.clicks).toContain('添加封面')
+    expect(state.clicks).toContain('完成封面')
+    expect(state.clicks).toContain('立即投稿')
+    expect(state.coverClicks ?? 0).toBe(0)
+  })
+
+  it('B 站封面抽帧失败时回退系统推荐封面，仍可完成投稿', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://member.bilibili.com/video/BV1xx411c7mD',
+      bilibiliNeedCover: true,
+    }
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async () => { throw new Error('ffmpeg unavailable') },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili', coverAtMs: 2500 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.coverFile).toBeUndefined()
+    expect(state.coverClicks).toBe(1)
+    expect(state.clicks).toContain('立即投稿')
+  })
+
+  it('extractCoverFrame 按 coverAtMs 抽帧并校验输出非空', async () => {
+    const videoPath = await tempVideo()
+    const out = join(dirname(videoPath), 'cover.jpg')
+    const calls: string[][] = []
+    const ok = await extractCoverFrame(videoPath, 1250, out, {
+      ffmpegPath: 'ffmpeg',
+      run: async (_command, args) => { calls.push([...args]); await writeFile(out, 'fake-jpeg') },
+    })
+    expect(ok).toBe(out)
+    expect(calls[0]).toContain('1.250')
+    const missing = join(dirname(videoPath), 'cover-missing.jpg')
+    expect(await extractCoverFrame(videoPath, 0, missing, {
+      ffmpegPath: 'ffmpeg',
+      run: async () => {},
+    })).toBeUndefined()
   })
 })
