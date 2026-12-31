@@ -797,6 +797,14 @@ describe('entities/extract (B-23)', () => {
     )
     expect(finished.progress?.jobId).toBe('cdp-progress-test')
     expect(finished.progress?.finished).toBe(true)
+    // locale=en 透传到宿主，返回英文原因而非中英混排
+    const en = await ok<{ stopReason: string, jobId: string }>('publish/one-click', {
+      jobId: 'cdp-locale-test', platform: 'douyin', videoPath: 'missing.mp4',
+      copy: { title: 't', description: 'd', tags: [] }, allowPublish: false,
+      endpoint: 'http://127.0.0.1:1', locale: 'en',
+    })
+    expect(en.stopReason).toMatch(/Video file is missing/)
+    expect(en.stopReason).not.toMatch(/[\u4e00-\u9fff]/)
   })
 })
 

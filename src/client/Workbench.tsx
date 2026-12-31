@@ -4375,7 +4375,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       const result = await apiRef.current.oneClickPublish({
         jobId,
         ...ready === undefined ? {} : { recordId: ready.id },
-        platform, videoPath, copy, allowPublish,
+        platform, videoPath, copy, allowPublish, locale: workbenchLocale,
         ...allowPublish ? { authorizedAt: ready?.browserAssist?.authorizedAt ?? new Date().toISOString() } : {},
         ...publishSpec.coverAtMs === undefined ? {} : { coverAtMs: publishSpec.coverAtMs },
         ...publishSpec.plannedAt === undefined || publishSpec.plannedAt === '' ? {} : { plannedAt: publishSpec.plannedAt },

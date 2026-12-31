@@ -5444,6 +5444,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const authorizedAt = optionalText(payload, 'authorizedAt')
       const endpoint = optionalText(payload, 'endpoint')
       const rawCoverAtMs = field(payload, 'coverAtMs')
+      const locale = optionalText(payload, 'locale') === 'en' ? 'en' as const : 'zh' as const
       const jobId = optionalText(payload, 'jobId')
         ?? `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       const job: OneClickJobState = {
@@ -5467,6 +5468,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...authorizedAt === undefined ? {} : { authorizedAt },
             coverAtMs: typeof rawCoverAtMs === 'number' ? rawCoverAtMs : undefined,
             plannedAt: optionalText(payload, 'plannedAt'),
+            locale,
           },
           {
             ...endpoint === undefined || endpoint === '' ? {} : { endpoint },

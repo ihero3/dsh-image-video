@@ -1,3 +1,10 @@
+## 一键发布宿主文案双语化与 YouTube「正在处理视频」成功判据（2026-12-31）
+
+- 用户反馈：英文界面下一键发布出现中英混排（进度条「Stage: Clicking publish」下面却是「等待「发布」按钮解除禁用」，结果卡/停止原因也是中文）；且 YouTube 发布后弹「正在处理视频 / 你的视频才会在 YouTube 上线」对话框却被判「点击发布后未读到成功提示或作品链接」。
+- `src/host/publish-cdp-i18n.ts`（新增）：宿主侧进度详情 / 停止原因 / 兜底提示中英全量文案表（默认中文向后兼容）；`publish-cdp.ts` 新增 `OneClickPublishInput.locale`，`PAGE_HELPERS.stopSignal` 改返回 `LOGIN`/`VERIFY` 代码再按语言映射，展示用按钮标签走 `domLabel`（DOM 匹配仍用平台原文），按钮提示与表单校验在英文模式转译；`client/api.ts` 与 `host/rpc.ts` 透传 `locale`，`Workbench.tsx` 传 `workbenchLocale`。
+- YouTube 配方 `verifySuccessText` 补「正在处理视频 / 你的视频才会在 YouTube 上线 / Processing video / Your video will be live on YouTube」，发布后处理对话框直接判成功，不再空等 60s 超时。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 36/36（含 2 条 `locale=en` 无中文断言与处理弹窗成功用例）、`rpc-new-endpoints` 33/33、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
 ## B 站必填「创作声明」自动选择与校验即时识别（2026-12-31）
 
 - 用户反馈：一键发布到 B 站时提示「Σ( ° △ °|||) 请添加创作声明」，下拉框列出「内容无需标注 / 含AI生成内容 / …」，且页面注明「添加后不可再次编辑、播放时展示」。经用户确认默认选「含AI生成内容」。

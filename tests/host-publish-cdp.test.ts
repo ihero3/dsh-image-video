@@ -703,6 +703,75 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.clicks).toEqual(['上传视频', '继续', '继续', '继续', '发布'])
   })
 
+  it('英文界面 locale=en 时一键发布进度与停止原因全英文，不混中文', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikJSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频 保存或发布',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      suppressUploadSuccess: true,
+      buttonDisabledAttempts: 9999,
+      buttonDisabledHint: '文件上传中，请等待完成后再发表。',
+    }
+    const progress: PublishCdpProgressEvent[] = []
+    const result = await runOneClickPublish(
+      baseInput(videoPath, {
+        platform: 'youtube', locale: 'en',
+        copy: { title: 'Neon Rain', description: 'Rainy mood', tags: ['mood'] },
+      }),
+      { ...fakeOptions(state), onProgress: event => progress.push(event) },
+    )
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason, JSON.stringify(result)).toMatch(/disabled/i)
+    expect(result.stopReason, JSON.stringify(result)).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(result.fallbackText).toMatch(/timed out/i)
+    expect(result.fallbackText).not.toMatch(/[\u4e00-\u9fff]/)
+    const details = progress.map(event => event.detail ?? '').filter(Boolean)
+    expect(details.length).toBeGreaterThan(5)
+    expect(details.join(' | ')).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('英文界面 B 站表单校验提示同样输出英文', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishFormError: 'Σ( ° △ °|||) 请添加创作声明',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'bilibili', locale: 'en' }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toMatch(/creation statement must be added first/i)
+    expect(result.stopReason).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(result.fallbackText).toMatch(/creation statement/i)
+    expect(result.fallbackText).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('YouTube 点击发布后弹「正在处理视频」对话框即判发布成功', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikJSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频 保存或发布 https://youtu.be/draft123 检查完毕。未发现任何问题',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      suppressUploadSuccess: true,
+      youtubeWizardContinue: 3,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), {
+      ...fakeOptions(state),
+      onProgress: event => {
+        // 模拟点击「发布」后平台弹出「正在处理视频」成功对话框
+        if (event.key === 'publish' && event.status === 'ok') {
+          state.text += '\n正在处理视频 视频的标清 (SD) 版处理完毕后，你的视频才会在 YouTube 上线（公开范围：公开）'
+        }
+      },
+    })
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks).toEqual(['上传视频', '继续', '继续', '继续', '发布'])
+    expect(result.steps.find(step => step.key === 'verify')?.status).toBe('ok')
+  })
+
   it('YouTube 草稿页早有作品链接但发布按钮禁用时，绝不误报发布成功', async () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {

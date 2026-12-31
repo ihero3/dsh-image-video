@@ -14,6 +14,7 @@ import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, extname } from 'node:path'
 import { probeFfmpeg } from '../media/ffmpeg.ts'
+import { cdpMessages, type PublishCdpLocale, type PublishCdpMessages } from './publish-cdp-i18n.ts'
 
 /** 默认 CDP attach 端点（与 dev home cordis.patch.yml 的 endpoint 一致）。 */
 export const DEFAULT_PUBLISH_CDP_ENDPOINT = 'http://127.0.0.1:9223'
@@ -43,6 +44,8 @@ export interface PublishCdpOptions {
   readonly runFfmpeg?: (command: string, args: readonly string[]) => Promise<void>
   /** 指定 ffmpeg 路径（默认 probeFfmpeg）。 */
   readonly ffmpegPath?: string
+  /** 宿主文案语言（内部由 runOneClickPublish 注入）。 */
+  readonly messages?: PublishCdpMessages
 }
 
 export type PublishCdpPhase =
@@ -89,6 +92,8 @@ export interface OneClickPublishInput {
   readonly authorizedAt?: string
   readonly coverAtMs?: number
   readonly plannedAt?: string
+  /** 面向用户的提示语言，默认中文；英文界面传 'en'。 */
+  readonly locale?: PublishCdpLocale
 }
 
 export interface OneClickStep {
@@ -297,8 +302,13 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     publishVisibilityRadio: 'tp-yt-paper-radio-button[name="PUBLIC"]',
     publishReadyText: '保存或发布',
     // 草稿「详细信息」页就已显示 https://youtu.be/<id>，不能仅凭链接判发布成功；
-    // 只有点击终态「发布」后出现明确成功文案才算真正发布。
-    verifySuccessText: ['发布成功', '视频已发布', '发布完成', '已发布'],
+    // 点击终态「发布」后中文界面弹「正在处理视频 / 你的视频才会在 YouTube 上线」，
+    // 英文界面弹「Processing video / Your video will be live on YouTube」，均属发布成功。
+    verifySuccessText: [
+      '发布成功', '视频已发布', '发布完成', '已发布',
+      '正在处理视频', '你的视频才会在 YouTube 上线',
+      'Processing video', 'Your video will be live on YouTube',
+    ],
   },
 }
 
@@ -374,9 +384,9 @@ const visibleText = () => {
 const stopSignal = () => {
   const text = visibleText();
   const head = text.slice(0, 6000);
-  if (/登录二维码|扫码登录|请登录|微信扫码/.test(head)) return '页面要求登录，请在专用 Edge 窗口登录后再试';
+  if (/登录二维码|扫码登录|请登录|微信扫码/.test(head)) return 'LOGIN';
   if (/短信验证|验证码|滑块|安全验证|请完成短信验证|v_voucher|code:\\s*601|code:\\s*244001|上传视频过快|实名校验|风控/.test(head)) {
-    return '触发平台验证或风控（短信/滑块/upload 限流），请本人在专用 Edge 窗口完成后再试';
+    return 'VERIFY';
   }
   return '';
 };
@@ -393,22 +403,23 @@ export class CdpSession {
   private readonly pending = new Map<number, { resolve: (value: Record<string, unknown>) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }>()
   private readonly timeoutMs: number
 
-  private constructor(ws: CdpWebSocketLike, timeoutMs: number) {
+  private constructor(ws: CdpWebSocketLike, timeoutMs: number, private readonly messages: PublishCdpMessages = cdpMessages()) {
     this.ws = ws
     this.timeoutMs = timeoutMs
   }
 
-  static async connect(wsUrl: string, options: { webSocket?: new (url: string) => CdpWebSocketLike, timeoutMs?: number } = {}): Promise<CdpSession> {
+  static async connect(wsUrl: string, options: { webSocket?: new (url: string) => CdpWebSocketLike, timeoutMs?: number, messages?: PublishCdpMessages } = {}): Promise<CdpSession> {
+    const m = options.messages ?? cdpMessages()
     const Ctor = options.webSocket ?? (globalThis.WebSocket as unknown as new (url: string) => CdpWebSocketLike)
-    if (typeof Ctor !== 'function') throw new PublishCdpError('UNREACHABLE', '当前 Node 不支持 WebSocket，无法直连 CDP')
+    if (typeof Ctor !== 'function') throw new PublishCdpError('UNREACHABLE', m.noWebSocket)
     const timeoutMs = options.timeoutMs ?? 10_000
     const ws = new Ctor(wsUrl)
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new PublishCdpError('UNREACHABLE', '连接 CDP 超时')) }, timeoutMs)
+      const timer = setTimeout(() => { reject(new PublishCdpError('UNREACHABLE', m.connectTimeout)) }, timeoutMs)
       ws.addEventListener('open', () => { clearTimeout(timer); resolve() })
-      ws.addEventListener('error', () => { clearTimeout(timer); reject(new PublishCdpError('UNREACHABLE', '连接 CDP 失败')) })
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(new PublishCdpError('UNREACHABLE', m.connectFailed)) })
     })
-    const session = new CdpSession(ws, timeoutMs)
+    const session = new CdpSession(ws, timeoutMs, m)
     ws.addEventListener('message', event => {
       let message: { id?: number, result?: Record<string, unknown>, error?: { message?: string } }
       try {
@@ -419,7 +430,7 @@ export class CdpSession {
       if (entry === undefined) return
       session.pending.delete(message.id)
       clearTimeout(entry.timer)
-      if (message.error !== undefined) entry.reject(new Error(message.error.message ?? 'CDP 调用失败'))
+      if (message.error !== undefined) entry.reject(new Error(message.error.message ?? m.cdpCallFailed))
       else entry.resolve(message.result ?? {})
     })
     return session
@@ -430,7 +441,7 @@ export class CdpSession {
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new PublishCdpError('TIMEOUT', `CDP ${method} 超时`))
+        reject(new PublishCdpError('TIMEOUT', this.messages.cdpTimeout(method)))
       }, this.timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       try { this.ws.send(JSON.stringify({ id, method, params })) } catch (error) {
@@ -453,7 +464,7 @@ export class CdpSession {
       ?? (response.result as Record<string, unknown> | undefined)?.exceptionDetails) as
       { text?: string, exception?: { description?: string } } | undefined
     if (exception !== undefined) {
-      throw new Error(`页面脚本异常：${exception.exception?.description ?? exception.text ?? 'unknown'}`)
+      throw new Error(this.messages.pageScriptError(exception.exception?.description ?? exception.text ?? 'unknown'))
     }
     const result = response.result as { value?: T } | undefined
     return result?.value as T
@@ -464,15 +475,16 @@ export class CdpSession {
 
 /** 探测 CDP 端点是否可达，并列出可 attach 的页面。 */
 export async function listPublishCdpTargets(options: PublishCdpOptions = {}): Promise<PublishCdpTarget[]> {
+  const m = options.messages ?? cdpMessages()
   const endpoint = (options.endpoint ?? DEFAULT_PUBLISH_CDP_ENDPOINT).replace(/\/$/, '')
   const fetchImpl = options.fetchImpl ?? fetch
   let response: Response
   try {
     response = await fetchImpl(`${endpoint}/json/list`)
   } catch {
-    throw new PublishCdpError('UNREACHABLE', `无法连接发布浏览器（${endpoint}）：请确认专用 Edge 已以 --remote-debugging-port=9223 启动`)
+    throw new PublishCdpError('UNREACHABLE', m.unreachable(endpoint))
   }
-  if (!response.ok) throw new PublishCdpError('UNREACHABLE', `CDP 端点返回 HTTP ${response.status}`)
+  if (!response.ok) throw new PublishCdpError('UNREACHABLE', m.endpointHttp(response.status))
   const raw: unknown = await response.json()
   if (!Array.isArray(raw)) return []
   return raw.filter((entry): entry is PublishCdpTarget =>
@@ -482,6 +494,7 @@ export async function listPublishCdpTargets(options: PublishCdpOptions = {}): Pr
 
 /** 找到平台已打开的创作页，或让 CDP 打开一个新标签页。 */
 async function connectRecipePage(recipe: PlatformRecipe, options: PublishCdpOptions): Promise<{ session: CdpSession, url: string, wsUrl: string }> {
+  const m = options.messages ?? cdpMessages()
   const endpoint = (options.endpoint ?? DEFAULT_PUBLISH_CDP_ENDPOINT).replace(/\/$/, '')
   const fetchImpl = options.fetchImpl ?? fetch
   const targets = await listPublishCdpTargets(options)
@@ -494,12 +507,12 @@ async function connectRecipePage(recipe: PlatformRecipe, options: PublishCdpOpti
       if (response.ok) created = await response.json() as PublishCdpTarget
     } catch { /* 下方统一报错 */ }
     if (created?.webSocketDebuggerUrl === undefined || created === undefined) {
-      throw new PublishCdpError('NO_PAGE', `专用浏览器没有 ${recipe.origin} 页面，且无法自动打开创作页`)
+      throw new PublishCdpError('NO_PAGE', m.noPage(recipe.origin))
     }
     target = created
   }
   const wsUrl = target.webSocketDebuggerUrl!
-  const session = await CdpSession.connect(wsUrl, { webSocket: options.webSocket, timeoutMs: options.timeoutMs })
+  const session = await CdpSession.connect(wsUrl, { webSocket: options.webSocket, timeoutMs: options.timeoutMs, messages: m })
   return { session, url: target.url, wsUrl }
 }
 
@@ -518,9 +531,10 @@ async function waitUntil(
 }
 
 /** 命中登录/验证码/风控信号立即抛出，由 runOneClickPublish 归类为 awaiting-user。 */
-async function checkStopOrThrow(session: CdpSession): Promise<void> {
+async function checkStopOrThrow(session: CdpSession, messages: PublishCdpMessages = cdpMessages()): Promise<void> {
   const signal = await session.evaluate<string>('return stopSignal()')
-  if (signal !== '') throw new PublishCdpError('STOP_SIGNAL', signal)
+  if (signal === 'LOGIN') throw new PublishCdpError('STOP_SIGNAL', messages.stopLogin)
+  if (signal !== '') throw new PublishCdpError('STOP_SIGNAL', messages.stopVerify)
 }
 
 /** 上传完成后表单字段可能异步挂载，先轮询等待，避免把「还没渲染出来」误判为「平台改版」。 */
@@ -529,9 +543,10 @@ async function waitForField(
   selector: string,
   attempts: number,
   sleep: (ms: number) => Promise<void>,
+  messages: PublishCdpMessages = cdpMessages(),
 ): Promise<boolean> {
   for (let i = 0; i < attempts; i += 1) {
-    await checkStopOrThrow(session)
+    await checkStopOrThrow(session, messages)
     if (await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(selector)}));`)) return true
     await sleep(400)
   }
@@ -548,10 +563,11 @@ async function fillField(
   value: string,
   attempts: number,
   sleep: (ms: number) => Promise<void>,
+  messages: PublishCdpMessages = cdpMessages(),
 ): Promise<string | undefined> {
   const check = value.slice(0, 12)
   for (let i = 0; i < attempts; i += 1) {
-    await checkStopOrThrow(session)
+    await checkStopOrThrow(session, messages)
     if (await setValue(session, selector, value)) {
       const readBack = await readValue(session, selector)
       if (readBack.includes(check)) return readBack
@@ -640,6 +656,7 @@ async function uploadCoverViaEditor(
   coverPath: string,
   sleep: (ms: number) => Promise<void>,
   checkStop: () => Promise<void>,
+  messages: PublishCdpMessages = cdpMessages(),
 ): Promise<boolean> {
   const openSel = recipe.coverEditorOpenSelector
   const fileSel = recipe.coverEditorFileSelector
@@ -652,7 +669,7 @@ async function uploadCoverViaEditor(
       await session.evaluate(`const b = findEl('.cover-delete-btn'); if (b) b.click(); return Boolean(b);`)
       await waitUntil(
         () => session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(openSel)}));`),
-        4000, sleep, '封面清空超时',
+        4000, sleep, messages.coverClearTimeout,
       )
     }
     await checkStop()
@@ -688,7 +705,7 @@ async function uploadCoverViaEditor(
           `return !findEl('.cover-editor-panel') && Boolean(findEl('.cover-main .cover-img'));`,
         )
       },
-      30_000, sleep, '封面上传超时',
+      30_000, sleep, messages.coverUploadTimeout,
     )
     return true
   } catch {
@@ -759,28 +776,32 @@ export async function runOneClickPublish(
   // 长时间视频的平台转码可超过 60s（实测 10 分钟 YouTube 视频仍在后台处理）；
   // 默认上传等待给到 180s，调用方显式传 waitTimeoutMs 时以调用方为准。
   const uploadWaitMs = options.waitTimeoutMs ?? 180_000
+  const m = cdpMessages(input.locale ?? 'zh')
+  const cdpOptions: PublishCdpOptions = { ...options, messages: m }
+  /** 仅用于文案展示的按钮标签翻译；DOM 匹配仍用平台原文。 */
+  const domLabel = (text: string): string => input.locale === 'en'
+    ? ({ '发布': 'Publish', '发表': 'Post', '立即投稿': 'Submit', '继续': 'Continue', '上传视频': 'Upload video', '关闭': 'Close', '公开': 'Public' }[text] ?? text)
+    : text
+  const checkStop = (): Promise<void> => checkStopOrThrow(session!, m)
   const base: OneClickPublishResult = { status: 'failed', platform: input.platform, steps }
-  if (recipe === undefined) return { ...base, stopReason: `不支持的平台：${input.platform}` }
+  if (recipe === undefined) return { ...base, stopReason: m.unsupportedPlatform(input.platform) }
   /** 按实际失败原因给提示，不把上传超时猜成风控/短信验证或预填校验失败。 */
   const fallbackFor = (reason: string | undefined): string => {
-    if (reason !== undefined && /超时/.test(reason)) {
-      const hint = /点击发布后|作品链接/.test(reason)
-        ? '已点击发布但超时未读到成功提示；请到专用浏览器创作页或作品列表核对是否已发布，避免重复投稿。'
-        : '上传或平台后台处理超时，作品可能仍在上传/转码；请到专用浏览器创作页核对，如已上传请按就绪包手动填写并发布。'
-      return recipe.assistPolicy === 'prefill-only' ? `${hint}请在小红书后台点击发布。` : hint
+    if (reason !== undefined && /超时|timed out|timeout/i.test(reason)) {
+      const hint = /点击发布后|作品链接|after clicking publish|post link/i.test(reason)
+        ? m.timeoutPublishedHint : m.timeoutUploadHint
+      return recipe.assistPolicy === 'prefill-only' ? `${hint}${m.xhsPublishHint}` : hint
     }
-    if (reason !== undefined && /登录|验证|风控|短信|滑块/.test(reason)) {
-      return recipe.assistPolicy === 'prefill-only'
-        ? '页面需要本人登录或完成安全验证，请在小红书后台完成后点击发布。'
-        : '页面需要本人登录或完成安全验证，请本人在专用浏览器完成后再试，或按就绪包手动发布。'
+    if (reason !== undefined && /登录|验证|风控|短信|滑块|sign-in|verification|rate limit/i.test(reason)) {
+      return recipe.assistPolicy === 'prefill-only' ? m.xhsLoginHint : m.loginHint
     }
-    if (reason !== undefined && /请先上传封面|请上传封面|选择封面/.test(reason)) {
-      return '投稿页要求先设置封面，已停在发布前；请在创作页选择系统推荐封面或上传自制封面后再投稿。'
+    if (reason !== undefined && /请先上传封面|请上传封面|选择封面|cover/i.test(reason)) {
+      return m.coverFallback
     }
-    if (reason !== undefined && /请添加创作声明|创作声明/.test(reason)) {
-      return '投稿页要求先选择「创作声明」（添加后不可再次编辑），已停在发布前；请在创作页本人确认后选择并投稿。'
+    if (reason !== undefined && /请添加创作声明|创作声明|creation statement/i.test(reason)) {
+      return m.statementFallback
     }
-    return recipe.fallbackText
+    return m.fallbackByPlatform[recipe.id] ?? recipe.fallbackText
   }
   const stopAt = (partial: { stopReason: string, pageUrl?: string, fields?: Record<string, string> }): OneClickPublishResult => ({
     ...base,
@@ -802,7 +823,7 @@ export async function runOneClickPublish(
   }
   const assertNotAborted = (): void => {
     if (options.shouldAbort?.() === true) {
-      throw new PublishCdpError('ABORTED', '用户已停止一键发布，已停在发布前')
+      throw new PublishCdpError('ABORTED', m.aborted)
     }
   }
   // 拆成 ≤200ms 的短睡眠，停止请求发出后最多 200ms 即退出等待，不点终态按钮
@@ -827,14 +848,14 @@ export async function runOneClickPublish(
   let uploadPath = input.videoPath
   try {
     const source = await stat(input.videoPath)
-    if (!source.isFile()) return { ...base, stopReason: `成片文件不存在或不是文件：${input.videoPath}` }
+    if (!source.isFile()) return { ...base, stopReason: m.videoMissing(input.videoPath) }
     tempDir = await mkdtemp(join(tmpdir(), 'dsh-publish-'))
     uploadPath = join(tempDir, `video${extname(input.videoPath) || '.mp4'}`)
     await copyFile(input.videoPath, uploadPath)
-    emitStep('prepare', 'ok', '已准备上传副本')
+    emitStep('prepare', 'ok', m.preparedCopy)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return { ...base, stopReason: `成片文件不存在或无法读取：${input.videoPath}（${message}）` }
+    return { ...base, stopReason: m.videoUnreadable(input.videoPath, message) }
   }
 
   // 按发布配置的封面取帧时间点从成片抽帧；抽不到就以 undefined 走平台推荐封面兜底
@@ -851,11 +872,11 @@ export async function runOneClickPublish(
 
   let session: CdpSession | undefined
   try {
-    emit('attach', 'running', `连接 ${recipe.origin}`)
-    const connected = await connectRecipePage(recipe, options)
+    emit('attach', 'running', m.connecting(recipe.origin))
+    const connected = await connectRecipePage(recipe, cdpOptions)
     session = connected.session
     let pageUrl = connected.url
-    emitStep('attach', 'ok', `已连接 ${recipe.origin}`)
+    emitStep('attach', 'ok', m.connected(recipe.origin))
 
     // 若尚未在创作页则导航过去：只匹配 origin 会停在「视频管理/作品列表」等页，
     // 那里没有 input[type=file]，上传步骤会误报「平台改版」。
@@ -866,11 +887,11 @@ export async function runOneClickPublish(
       // 以目标 URL 到达为准；具体控件由后续 waitForField 轮询等待。
       await waitUntil(
         async () => {
-          await checkStopOrThrow(session!)
+          await checkStop()
           const href = await session!.evaluate<string>('return location.href')
           return href.startsWith(recipe.studioUrl)
         },
-        waitTimeoutMs, sleep, '创作页加载超时',
+        waitTimeoutMs, sleep, m.pageLoadTimeout,
       )
       pageUrl = recipe.studioUrl
     }
@@ -880,27 +901,28 @@ export async function runOneClickPublish(
       await session.send('Page.reload', { ignoreCache: false })
       await waitUntil(
         async () => {
-          await checkStopOrThrow(session!)
+          await checkStop()
           const href = await session!.evaluate<string>('return location.href')
           return href.startsWith(recipe.studioUrl)
         },
-        waitTimeoutMs, sleep, '创作页刷新超时',
+        waitTimeoutMs, sleep, m.pageReloadTimeout,
       )
       await sleep(600)
     }
-    await checkStopOrThrow(session)
+    await checkStop()
     emitStep('page', 'ok', pageUrl)
 
     // YouTube：先点「上传视频」打开模态框
     if (recipe.openUploadText !== undefined) {
-      emit('open-upload', 'running', `点击「${recipe.openUploadText}」`)
+      const openLabel = domLabel(recipe.openUploadText)
+      emit('open-upload', 'running', m.clickOpenUpload(openLabel))
       // SPA 导航后 URL 先到、入口按钮后渲染；上一轮遗留的对话框也会遮挡首页入口。
       // 轮询等待入口出现，若只有「关闭」则先关闭残留对话框再继续等。
       const clickExpr = (label: string): string =>
         `const b = findButton(${JSON.stringify(label)}); if (!b) return false; b.click(); return true;`
       let clicked = false
       for (let i = 0; i < 30; i += 1) {
-        await checkStopOrThrow(session)
+        await checkStop()
         clicked = await session.evaluate<boolean>(clickExpr(recipe.openUploadText))
         if (clicked) break
         if (await session.evaluate<boolean>(`return Boolean(findButton('关闭'));`)) {
@@ -911,23 +933,23 @@ export async function runOneClickPublish(
         }
       }
       if (!clicked) {
-        emitStep('open-upload', 'blocked', `未找到「${recipe.openUploadText}」按钮`)
-        return stopAt({ pageUrl, stopReason: `未找到「${recipe.openUploadText}」入口` })
+        emitStep('open-upload', 'blocked', m.openUploadMissingBtn(openLabel))
+        return stopAt({ pageUrl, stopReason: m.openUploadMissingEntry(openLabel) })
       }
       await sleep(600)
       // 上传对话框/文件输入异步渲染；若仍停在已上传的「详细信息」页则明确提示而不误传缩略图
-      if (!await waitForField(session, recipe.fileSelector, 15, sleep)) {
-        emitStep('open-upload', 'blocked', `未等到视频上传控件：${recipe.fileSelector}`)
-        return stopAt({ pageUrl, stopReason: '上传对话框未出现视频文件输入，请先关闭已打开的详情窗口再试' })
+      if (!await waitForField(session, recipe.fileSelector, 15, sleep, m)) {
+        emitStep('open-upload', 'blocked', m.openUploadWaitMissing(recipe.fileSelector))
+        return stopAt({ pageUrl, stopReason: m.openUploadDialogNoInput })
       }
     }
 
     // 上传文件：Runtime.evaluate 用 returnByValue=false 取 input 的 objectId，再调 DOM.setFileInputFiles
-    emit('upload', 'running', '提交视频文件')
+    emit('upload', 'running', m.submitFile)
     // Wujie/SPA 导航后上传控件随微前端异步挂载，先轮询等到再取 objectId
-    if (!await waitForField(session, recipe.fileSelector, Math.ceil(waitTimeoutMs / 400), sleep)) {
-      emitStep('upload', 'blocked', `未等到上传控件：${recipe.fileSelector}`)
-      return stopAt({ pageUrl, fields, stopReason: `未等到上传控件（${recipe.fileSelector}），请确认创作页已打开` })
+    if (!await waitForField(session, recipe.fileSelector, Math.ceil(waitTimeoutMs / 400), sleep, m)) {
+      emitStep('upload', 'blocked', m.fileInputWaitMissing(recipe.fileSelector))
+      return stopAt({ pageUrl, fields, stopReason: m.fileInputWaitMissing(recipe.fileSelector) })
     }
     const raw = await session.send('Runtime.evaluate', {
       expression: `(() => { ${PAGE_HELPERS}; return findEl(${JSON.stringify(recipe.fileSelector)}); })()`,
@@ -935,24 +957,24 @@ export async function runOneClickPublish(
     })
     const fileNode = (raw.result as { objectId?: string } | undefined)?.objectId
     if (fileNode === undefined) {
-      emitStep('upload', 'blocked', `未找到上传控件：${recipe.fileSelector}`)
-      return stopAt({ pageUrl, stopReason: `未找到上传控件（${recipe.fileSelector}），平台可能改版` })
+      emitStep('upload', 'blocked', m.fileInputMissing(recipe.fileSelector))
+      return stopAt({ pageUrl, stopReason: m.fileInputMissing(recipe.fileSelector) })
     }
     assertNotAborted()
     await session.send('DOM.setFileInputFiles', { files: [uploadPath], objectId: fileNode })
-    emitStep('upload', 'ok', '已提交文件')
+    emitStep('upload', 'ok', m.submittedFile)
 
     // 等待上传完成 + 实时监听风控信号；长视频处理期间按秒更新进度详情
     const uploadStart = Date.now()
     let lastReportSec = -1
-    emit('upload-verify', 'running', '等待上传完成与表单就绪')
+    emit('upload-verify', 'running', m.waitUploadReady)
     await waitUntil(
       async () => {
-        await checkStopOrThrow(session!)
+        await checkStop()
         const elapsedSec = Math.floor((Date.now() - uploadStart) / 1000)
         if (elapsedSec >= 5 && elapsedSec !== lastReportSec && elapsedSec % 5 === 0) {
           lastReportSec = elapsedSec
-          emit('upload-verify', 'running', `等待平台上传与处理完成（已用 ${elapsedSec} 秒）`)
+          emit('upload-verify', 'running', m.waitUploadElapsed(elapsedSec))
         }
         const text = await session!.evaluate<string>('return visibleText()')
         const byText = (recipe.uploadedText ?? []).some(word => text.includes(word))
@@ -964,9 +986,9 @@ export async function runOneClickPublish(
             : false
         return byText || byPreview
       },
-      uploadWaitMs, sleep, '等待上传完成超时',
+      uploadWaitMs, sleep, m.waitUploadTimeout,
     )
-    emitStep('upload-verify', 'ok', recipe.uploadDoneSelector === undefined ? '已确认预览/上传完成' : '已确认表单字段就绪')
+    emitStep('upload-verify', 'ok', m.uploadConfirmed(recipe.uploadDoneSelector !== undefined))
 
     const title = recipe.cleanTitle !== undefined ? recipe.cleanTitle(input.copy.title) : input.copy.title
     const description = input.copy.description
@@ -976,29 +998,29 @@ export async function runOneClickPublish(
     // 表单随上传进度异步挂载/重挂载，等待窗口 15-120s，每 400ms 重试写入并读回
     const fieldAttempts = Math.ceil(Math.max(15_000, Math.min(uploadWaitMs, 120_000)) / 400)
     if (recipe.titleSelector !== undefined) {
-      emit('title', 'running', '回填标题并读回校验')
-      const readBack = await fillField(session, recipe.titleSelector, titleValue, fieldAttempts, sleep)
+      emit('title', 'running', m.fillTitle)
+      const readBack = await fillField(session, recipe.titleSelector, titleValue, fieldAttempts, sleep, m)
       if (readBack === undefined) {
         const visible = await describeVisibleFields(session)
-        emitStep('title', 'blocked', `未找到或无法回填标题字段：${recipe.titleSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
-        return stopAt({ pageUrl, fields, stopReason: '标题字段定位或回填失败，请核对创作页/平台是否改版' })
+        emitStep('title', 'blocked', m.fillTitleFailed(recipe.titleSelector, visible))
+        return stopAt({ pageUrl, fields, stopReason: m.titleFailed })
       }
       fields.title = readBack
       emitStep('title', 'ok', readBack)
     }
     if (recipe.descriptionSelector !== undefined && descValue !== '') {
-      emit('description', 'running', '回填简介并读回校验')
-      const readBack = await fillField(session, recipe.descriptionSelector, descValue, fieldAttempts, sleep)
+      emit('description', 'running', m.fillDescription)
+      const readBack = await fillField(session, recipe.descriptionSelector, descValue, fieldAttempts, sleep, m)
       if (readBack === undefined) {
         const visible = await describeVisibleFields(session)
-        emitStep('description', 'blocked', `未找到或无法回填简介字段：${recipe.descriptionSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
-        return stopAt({ pageUrl, fields, stopReason: '简介字段定位或回填失败，请核对创作页/平台是否改版' })
+        emitStep('description', 'blocked', m.fillDescriptionFailed(recipe.descriptionSelector, visible))
+        return stopAt({ pageUrl, fields, stopReason: m.descriptionFailed })
       }
       fields.description = readBack
       emitStep('description', 'ok', readBack.slice(0, 80))
     }
     if (recipe.tagsSelector !== undefined && input.copy.tags.length > 0) {
-      emit('tags', 'running', '添加话题')
+      emit('tags', 'running', m.addTags)
       for (const tag of input.copy.tags) {
         assertNotAborted()
         await setValue(session, recipe.tagsSelector, tag)
@@ -1011,17 +1033,20 @@ export async function runOneClickPublish(
     // B 站必填「创作声明」：未选时点「立即投稿」只弹「请添加创作声明」；
     // 声明添加后不可再次编辑，按用户确认的默认项选择并读回，失败则停在发布前交本人选择。
     if (recipe.requiredSelect !== undefined) {
-      emit('declaration', 'running', `选择${recipe.requiredSelect.fieldLabel}：${recipe.requiredSelect.optionText}`)
+      const fieldLabel = input.locale === 'en' ? 'creation statement' : recipe.requiredSelect.fieldLabel
+      const optionText = input.locale === 'en' && recipe.requiredSelect.optionText === '含AI生成内容'
+        ? 'AI-generated content' : recipe.requiredSelect.optionText
+      emit('declaration', 'running', m.declaration(fieldLabel, optionText))
       const selected = await selectRequiredOption(
-        session, recipe.requiredSelect, sleep, () => checkStopOrThrow(session!),
+        session, recipe.requiredSelect, sleep, checkStop,
       )
       if (!selected) {
-        const reason = `请添加${recipe.requiredSelect.fieldLabel}：未能自动选择「${recipe.requiredSelect.optionText}」，已停在发布前，请在创作页本人确认后选择`
+        const reason = m.declarationFailed(fieldLabel, optionText)
         emitStep('declaration', 'blocked', reason)
         return stopAt({ pageUrl, fields, stopReason: reason })
       }
       fields[recipe.requiredSelect.fieldLabel] = recipe.requiredSelect.optionText
-      emitStep('declaration', 'ok', recipe.requiredSelect.optionText)
+      emitStep('declaration', 'ok', optionText)
     }
 
     // B 站封面为必填项：未设置时点「立即投稿」只会弹「请先上传封面」。
@@ -1031,17 +1056,17 @@ export async function runOneClickPublish(
       let coverReady = recipe.coverReadySelector === undefined ? false
         : await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.coverReadySelector)}));`)
       if (coverPath !== undefined && recipe.coverEditorFileSelector !== undefined) {
-        emit('publish', 'running', '按发布配置上传封面帧')
-        const uploaded = await uploadCoverViaEditor(session, recipe, coverPath, sleep, () => checkStopOrThrow(session!))
+        emit('publish', 'running', m.uploadCoverFrame)
+        const uploaded = await uploadCoverViaEditor(session, recipe, coverPath, sleep, checkStop, m)
         if (uploaded) {
           coverReady = true
-          emit('publish', 'running', '已按发布配置设置封面')
+          emit('publish', 'running', m.coverFrameSet)
         } else {
-          emit('publish', 'running', '配置封面未生效，尝试系统推荐封面')
+          emit('publish', 'running', m.coverFrameFallback)
         }
       }
       if (!coverReady) {
-        emit('publish', 'running', '正在选择系统推荐封面')
+        emit('publish', 'running', m.choosingRecommendedCover)
         const bestIndex = await session.evaluate<number>(`
           const items = collectMatches(${JSON.stringify(recipe.autoCoverSelector)}, document, []);
           return (async () => {
@@ -1077,29 +1102,29 @@ export async function runOneClickPublish(
         coverReady = clicked
         if (clicked && recipe.coverReadySelector !== undefined) {
           for (let i = 0; i < 25; i += 1) {
-            await checkStopOrThrow(session)
+            await checkStop()
             coverReady = await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.coverReadySelector)}));`)
             if (coverReady) break
             await sleep(400)
           }
         }
         if (!coverReady) {
-          const reason = '请先上传封面：未找到可用的系统推荐封面或选择未生效'
+          const reason = m.coverNoCandidate
           emitStep('publish', 'blocked', reason)
           return stopAt({ pageUrl, fields, stopReason: reason })
         }
-        emit('publish', 'running', '已选择系统推荐封面')
+        emit('publish', 'running', m.recommendedCoverSet)
       }
     }
 
-    await checkStopOrThrow(session)
+    await checkStop()
 
     if (!mayClickPublish || recipe.publishText === undefined) {
       const reason = recipe.assistPolicy === 'prefill-only'
-        ? '已预填到发布前，请在小红书后台点击发布'
+        ? m.prefillStopped
         : !input.allowPublish || typeof input.authorizedAt !== 'string' || input.authorizedAt.trim() === ''
-          ? '未取得面板代点授权，已停在发布按钮前'
-          : '未配置发布终态按钮，已停在发布前'
+          ? m.noAuthStopped
+          : m.noPublishBtnStopped
       emitStep('publish', 'skipped', reason)
       return stopAt({ pageUrl, fields, stopReason: reason })
     }
@@ -1115,6 +1140,11 @@ export async function runOneClickPublish(
       + `   .map((el) => (el.textContent || '').trim())`
       + `   .filter((t) => /上传|等待|请|不可|无法|失败|限制|稍后/.test(t));`
       + ` return tips[0] || '';`
+    const buttonHint = async (label: string): Promise<string> => {
+      const hint = (await session!.evaluate<string>(buttonHintExpr(label)).catch(() => '')) ?? ''
+      if (input.locale !== 'en' || hint === '') return hint
+      return /上传|处理/.test(hint) ? 'Upload still in progress' : hint
+    }
     // 30s 高清片上传 + CDN 处理可超过 60s，默认按钮等待给足 120s，每轮短睡可随时停止
     const buttonWaitMs = options.waitTimeoutMs === undefined ? 120_000 : Math.max(waitTimeoutMs, 10_000)
     /** 仅当单选存在且未选中时点击，返回 'clicked' | 'checked' | 'missing'。 */
@@ -1139,30 +1169,31 @@ export async function runOneClickPublish(
       const nextText = recipe.wizardNextText
       const maxSteps = recipe.wizardMaxSteps ?? 4
       let stalled = 0
+      const nextLabel = domLabel(nextText)
       for (let step = 0; step < maxSteps; step += 1) {
-        await checkStopOrThrow(session)
+        await checkStop()
         if (await publishReady()) break
         let nextState = 'missing'
         for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
-          await checkStopOrThrow(session)
+          await checkStop()
           nextState = await session.evaluate<string>(`return buttonState(${JSON.stringify(nextText)});`)
           if (nextState === 'ready') break
           if (await publishReady()) { nextState = 'missing'; break }
-          emit('publish', 'running', `等待「${nextText}」或「${recipe.publishText}」按钮（向导第 ${step + 1} 步${nextState === 'disabled' ? '，平台处理中' : ''}）`)
+          emit('publish', 'running', m.wizardWait(nextLabel, domLabel(recipe.publishText ?? ''), step + 1, nextState === 'disabled'))
           await sleep(400)
         }
         if (nextState !== 'ready') {
           if (await publishReady()) break
-          const hint = (await session.evaluate<string>(buttonHintExpr(nextText)).catch(() => '')) ?? ''
-          const reason = `等待「${nextText}」或「${recipe.publishText}」按钮超时（向导第 ${step + 1} 步，状态 ${nextState}${hint === '' ? '' : `，提示：${hint}`}）`
+          const hint = await buttonHint(nextText)
+          const reason = m.wizardWaitTimeout(nextLabel, domLabel(recipe.publishText ?? ''), step + 1, nextState, hint)
           emitStep('publish', 'blocked', reason)
-          return stopAt({ pageUrl, fields, stopReason: `${reason}，请到创作页核对` })
+          return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(reason) })
         }
         // YouTube「面向儿童」等平台必填项不勾时点「继续」只弹校验红框、页面不推进
         for (const required of recipe.wizardRequiredRadios ?? []) {
           const radioState = await ensureRadio(required)
           if (radioState === 'clicked') {
-            emit('publish', 'running', '已自动选择平台必填项')
+            emit('publish', 'running', m.wizardRequiredSelected)
             await sleep(300)
           }
         }
@@ -1172,17 +1203,17 @@ export async function runOneClickPublish(
           + ` const b = findButton(${JSON.stringify(nextText)}); b.click(); return 'ok';`,
         )
         if (advanced !== 'ok') {
-          const detail = `「${nextText}」按钮在点击前变为${advanced === 'disabled' ? '禁用' : '不可用'}`
+          const detail = m.wizardBtnChanged(nextLabel, advanced === 'disabled')
           emitStep('publish', 'blocked', detail)
-          return stopAt({ pageUrl, fields, stopReason: `${detail}，请到创作页核对` })
+          return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(detail) })
         }
-        emit('publish', 'running', `已点击「${nextText}」，进入向导下一步（第 ${step + 1} 步）`)
+        emit('publish', 'running', m.wizardNextClicked(nextLabel, step + 1))
         await sleep(600)
-        await checkStopOrThrow(session)
+        await checkStop()
         const after = await session.evaluate<string>('return visibleText()')
         stalled = after === before ? stalled + 1 : 0
         if (stalled >= 2) {
-          const reason = `已点击「${nextText}」但页面未推进，请核对检查项或按就绪包手动发布`
+          const reason = m.wizardStalled(nextLabel)
           emitStep('publish', 'blocked', reason)
           return stopAt({ pageUrl, fields, stopReason: reason })
         }
@@ -1193,51 +1224,52 @@ export async function runOneClickPublish(
     if (recipe.publishVisibilityRadio !== undefined) {
       const radioState = await ensureRadio(recipe.publishVisibilityRadio)
       if (radioState === 'clicked') {
-        emit('publish', 'running', '已选择「公开」可见性')
+        emit('publish', 'running', m.publicSelected)
         await sleep(300)
       }
     }
 
-    emit('publish', 'running', `点击「${recipe.publishText}」`)
+    const publishLabel = domLabel(recipe.publishText)
+    emit('publish', 'running', m.clickPublish(publishLabel))
     assertNotAborted()
     let btnState = 'missing'
     for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
-      await checkStopOrThrow(session)
+      await checkStop()
       btnState = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
       const readyTextOk = recipe.publishReadyText === undefined
         || (await session.evaluate<string>('return visibleText()')).includes(recipe.publishReadyText)
       if (btnState === 'ready' && readyTextOk) break
       emit('publish', 'running', btnState === 'disabled'
-        ? `等待「${recipe.publishText}」按钮解除禁用（文件上传/处理中）`
+        ? m.waitPublishDisabled(publishLabel)
         : btnState === 'loading'
-          ? `等待「${recipe.publishText}」按钮结束加载`
-          : `等待「${recipe.publishText}」按钮出现`)
+          ? m.waitPublishLoading(publishLabel)
+          : m.waitPublishMissing(publishLabel))
       await sleep(400)
     }
     if (btnState !== 'ready') {
-      const hint = (await session.evaluate<string>(buttonHintExpr(recipe.publishText!)).catch(() => '')) ?? ''
+      const hint = await buttonHint(recipe.publishText!)
       const reason = btnState === 'disabled'
-        ? `「${recipe.publishText}」按钮仍为禁用${hint === '' ? '' : `（${hint}）`}`
-        : `「${recipe.publishText}」按钮不可用（${btnState}）`
+        ? m.publishStillDisabled(publishLabel, hint)
+        : m.publishUnavailable(publishLabel, btnState)
       emitStep('publish', 'blocked', reason)
-      return stopAt({ pageUrl, fields, stopReason: `${reason}，请等待平台处理完成或到创作页核对` })
+      return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(reason) })
     }
     const clicked = await session.evaluate<string>(
       `if (buttonState(${JSON.stringify(recipe.publishText!)}) !== 'ready') return 'disabled';`
       + ` const b = findButton(${JSON.stringify(recipe.publishText!)}); b.click(); return 'ok';`,
     )
     if (clicked !== 'ok') {
-      const detail = `「${recipe.publishText}」按钮在点击前变为${clicked === 'disabled' ? '禁用' : '不可用'}`
+      const detail = m.publishBtnChanged(publishLabel, clicked === 'disabled')
       emitStep('publish', 'blocked', detail)
-      return stopAt({ pageUrl, fields, stopReason: `${detail}，请到创作页核对` })
+      return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(detail) })
     }
-    emitStep('publish', 'ok', `已点击「${recipe.publishText}」`)
+    emitStep('publish', 'ok', m.publishClicked(publishLabel))
 
     // 等待发布结果或作品链接；命中风控立即停
-    emit('verify', 'running', '核对发布结果与作品链接')
+    emit('verify', 'running', m.verifyRunning)
     await waitUntil(
       async () => {
-        await checkStopOrThrow(session!)
+        await checkStop()
         const text = await session!.evaluate<string>('return visibleText()')
         const href = await session!.evaluate<string>('return location.href')
         // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
@@ -1251,20 +1283,23 @@ export async function runOneClickPublish(
             && !text.includes('你还没有发表过视频')) return true
         }
         // 投稿页表单校验（如 B 站「请先上传封面」「请添加创作声明」）会阻止真正投稿，立即按真实原因停下，不空等超时
-        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明/)
+        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明|Please (?:add|select|upload) (?:a )?(?:cover|creation statement)/)
         if (formError !== null) {
-          throw new PublishCdpError('STOP_SIGNAL', `投稿页表单校验未通过：${formError[0]}`)
+          const detail = input.locale === 'en'
+            ? (/封面|cover/i.test(formError[0]) ? m.formErrorCover : m.formErrorStatement)
+            : formError[0]
+          throw new PublishCdpError('STOP_SIGNAL', m.formError(detail))
         }
         // 配了严格成功文案的平台（如 YouTube 草稿页已有 youtu.be 链接）不凭作品链接判成功
         if (recipe.verifySuccessText !== undefined) return false
         const post = await readPostUrl(session!)
         return post !== ''
       },
-      60_000, sleep, '点击发布后未读到成功提示或作品链接，请到创作页核对',
+      60_000, sleep, m.verifyTimeout,
     )
     const postUrl = await readPostUrl(session)
     const finalUrl = await session.evaluate<string>('return location.href')
-    emitStep('verify', 'ok', postUrl === '' ? '已显示发布成功，作品链接待读回' : `作品链接：${postUrl}`)
+    emitStep('verify', 'ok', postUrl === '' ? m.verifiedNoUrl : m.verifiedWithUrl(postUrl))
     return {
       status: 'published', platform: input.platform, pageUrl: finalUrl,
       ...postUrl === '' ? {} : { postUrl }, fields, steps,
@@ -1277,7 +1312,7 @@ export async function runOneClickPublish(
       const diag = await session.evaluate<string>(
         `return location.href + ' | ' + visibleText().replace(/\\s+/g, ' ').slice(0, 240);`,
       ).catch(() => '')
-      if (typeof diag === 'string' && diag !== '' && diag !== 'null') message = `${message}（当前页面：${diag}）`
+      if (typeof diag === 'string' && diag !== '' && diag !== 'null') message = `${message}${m.pageDiagnosis(diag)}`
     }
     if (code === 'ABORTED') {
       steps.push({ key: 'cancel', status: 'blocked', detail: message })
