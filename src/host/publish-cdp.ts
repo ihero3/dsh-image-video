@@ -309,7 +309,11 @@ const findEl = (selector, root = document, visibleOnly = false) => {
 // 的 innerText 都等于「发表」），按文档顺序精确匹配会命中最外层容器，点击它不会触发
 // button 上的 Vue click handler —— 必须先选真正的 button/[role=button]，回退时取最内层叶节点。
 const findButton = (text) => {
-  const labelOf = (el) => (el.innerText || el.textContent || '').trim();
+  // 2026-12-31 实测：YouTube 频道信息中心的「上传视频」是纯图标按钮
+  // ytcp-icon-button[id=upload-icon][role=button][aria-label=上传视频]，
+  // 可见文本为空，只能靠 aria-label / title 识别；纯文本按钮优先取可见文本。
+  const labelOf = (el) => (el.innerText || el.textContent || '').trim()
+    || (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
   const short = collectMatches('button, [role=button], span, div, a', document, [])
     .filter((el) => !el.shadowRoot && Boolean(el.offsetParent || el.getClientRects().length))
     .filter((el) => {

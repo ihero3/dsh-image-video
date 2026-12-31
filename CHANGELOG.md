@@ -1,3 +1,10 @@
+## YouTube 图标上传按钮按 aria-label 命中修复（2026-12-31）
+
+- 用户反馈：在 YouTube 频道信息中心点「一键发布」，右上角上传箭头可见，却提示「未找到「上传视频」入口」。
+- 真机 CDP 诊断：频道信息中心右上角上传入口是纯图标按钮 `ytcp-icon-button#upload-icon[role=button][aria-label="上传视频"]`，`innerText`/`textContent` 为空；`PAGE_HELPERS.findButton` 只按可见文本匹配导致漏检（而 `studioUrl` 导航后 YouTube 会停在 `/channel/UC...` 信息中心）。
+- `src/host/publish-cdp.ts`：`labelOf` 在无可见文本时回退读取 `aria-label` / `title`，纯文本按钮仍优先可见文本；9223 真机确认命中 `upload-icon` 并点击后 `input[type=file][name="Filedata"]` 可用。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 30/30（新增纯图标按钮用例）；`tsdown` + `check:bundle` 通过（入口 43,921/43,980 B）。
+
 ## B 站适配封面编辑器上传链，一键发布使用发布配置封面帧（2026-12-31）
 
 - 用户追问「发布配置中不是选了封面取帧了吗」：`coverAtMs` 此前只用于就绪包与候选预览，一键发布没把这张封面传到 B 站，只退而选系统推荐封面。

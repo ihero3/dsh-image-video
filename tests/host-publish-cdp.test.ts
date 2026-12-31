@@ -579,6 +579,29 @@ describe('一键发布直连 CDP（方案 C）', () => {
     }
   })
 
+  it('YouTube 纯图标上传按钮无可见文本时按 aria-label 命中', () => {
+    const original = Element.prototype.getClientRects
+    Element.prototype.getClientRects = () => [{ width: 37, height: 37 } as DOMRect]
+    try {
+      // 2026-12-31 频道信息中心：右上角上传箭头为 <ytcp-icon-button role="button" aria-label="上传视频">
+      document.body.innerHTML = `
+        <ytcp-icon-button id="upload-icon" role="button" aria-label="上传视频">
+          <svg></svg>
+        </ytcp-icon-button>
+        <button type="button" aria-label="关闭"></button>`
+      const helpers = new Function(`${PAGE_HELPERS}; return { findButton, buttonState };`)() as {
+        findButton: (text: string) => Element | null
+        buttonState: (text: string) => string
+      }
+      expect(helpers.findButton('上传视频')?.id).toBe('upload-icon')
+      expect(helpers.buttonState('上传视频')).toBe('ready')
+      expect(helpers.findButton('关闭')?.tagName).toBe('BUTTON')
+    } finally {
+      Element.prototype.getClientRects = original
+      document.body.innerHTML = ''
+    }
+  })
+
   it('不支持的平台与缺失成片均返回失败而不抛异常', async () => {
     const videoPath = await tempVideo()
     const unknown = await runOneClickPublish(baseInput(videoPath, { platform: 'unknown' }), fakeOptions({
