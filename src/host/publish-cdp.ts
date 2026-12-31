@@ -192,8 +192,12 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     assistPolicy: 'confirm-to-publish',
     fallbackText: 'B 站投稿页需要人工核对，已停在发布前；请按就绪包手动填写并投稿。',
     uploadedText: ['上传完成', '上传成功', '视频已上传'],
-    // 实测页面含多个 input[type=file]（视频、封面等），限定视频 accept 避免误选封面上传
-    fileSelector: 'input[type=file][accept*=".mp4"], input[type=file][accept*="video"]',
+    // 2026-12-31 实测：投稿页同时存在隐藏 `.bcc-upload-wrapper input[type=file]`（BccUpload）
+    // 与微前端 `micro-app` 内可见的 `input[name=buploader]`（BUploader）；
+    // findEl 偏好可见节点会选中后者，DOM.setFileInputFiles 后零上传请求、页面无反应并静默清空 files，
+    // 导致长时间卡在「等待上传完成与表单就绪」。必须精确命中隐藏 BccUpload input 才能触发
+    // `POST /upload/file` 并进入带「上传完成」的编辑器。
+    fileSelector: '.bcc-upload-wrapper input[type=file][accept*=".mp4"]',
     titleSelector: 'input[placeholder*="标题"]',
     // 2026-12-29 实测：简介是 Quill 富文本 `<div class="ql-editor" contenteditable="true" data-placeholder="填写更全面的相关信息...">`，没有 textarea
     descriptionSelector: '.ql-editor[contenteditable="true"], div[contenteditable="true"][data-placeholder*="填写更全面"]',

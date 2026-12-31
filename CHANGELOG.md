@@ -1,3 +1,10 @@
+## B 站一键发布卡在 30% 无反应修复（2026-12-31）
+
+- 用户反馈：B 站点「一键发布」后浏览器没反应，进度卡在 30%「等待上传完成与表单就绪 / 等待平台上传与处理完成（已用 60 秒）」。
+- 真机 CDP 诊断：新版投稿页同时存在隐藏 `.bcc-upload-wrapper input[type=file]`（BccUpload）与微前端 `micro-app` 内可见的 `input[name=buploader]`（BUploader）。`findEl` 偏好可见节点，选中后者后 `DOM.setFileInputFiles` 零上传请求、页面完全无变化、`files` 被静默清空；对隐藏 BccUpload 提交同一文件则立即触发 `POST /upload/file` 并进入带「上传完成」的编辑器。
+- `src/host/publish-cdp.ts` 的 `bilibili.fileSelector` 改为 `.bcc-upload-wrapper input[type=file][accept*=".mp4"]`；`tests/host-publish-cdp.test.ts` 新增 `fileSelectors` 记录与 B 站隐藏控件回归用例（21/21），同步 `docs/P2-5-平台DOM配方.md`。
+- 真机验证：用修复后的 `runOneClickPublish`（`allowPublish:false`，未点立即投稿）在 9223 专用 Edge 跑通 30%→46%→90%，标题/简介/标签全部读回一致，停在发布按钮前。证据：`typecheck` 0 错；`host-publish-cdp` 21/21。
+
 ## YouTube 多步向导自动推进到「发布」（2026-12-31）
 
 - 用户反馈：YouTube 上传并回填后停在「详细信息」页，右下角是「继续」按钮，进度条却一直显示「等待「发布」按钮出现」（82%）。

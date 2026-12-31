@@ -48,6 +48,8 @@ interface FakePageState {
   youtubeWizardContinue?: number
   /** 模拟点击「继续」后页面无变化（检查项未通过 / 按钮无效）。 */
   wizardStalled?: boolean
+  /** 记录上传控件查找时实际使用的选择器，防止选错隐藏/可见 input。 */
+  fileSelectors?: string[]
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -92,6 +94,8 @@ class FakeCdpSocket implements CdpWebSocketLike {
         ? raw.slice(prefix.length, -suffix.length)
         : raw
       if (!byValue && expression.includes('return findEl(')) {
+        const selMatch = expression.match(/return findEl\((.+)\);/)
+        if (selMatch !== null) this.state.fileSelectors?.push(JSON.parse(selMatch[1]) as string)
         result = { result: { objectId: 'file-node' } }
       } else {
         result = { result: { value: this.evaluate(expression, byValue) } }
@@ -337,7 +341,7 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(PLATFORM_CDP_RECIPES.channels.uploadDoneSelector).toBe(PLATFORM_CDP_RECIPES.channels.titleSelector)
     expect(PLATFORM_CDP_RECIPES.channels.descriptionSelector).toContain('div[contenteditable][data-placeholder*="描述"]')
     expect(PLATFORM_CDP_RECIPES.bilibili.descriptionSelector).toContain('.ql-editor[contenteditable="true"]')
-    expect(PLATFORM_CDP_RECIPES.bilibili.fileSelector).toContain('accept*=".mp4"')
+    expect(PLATFORM_CDP_RECIPES.bilibili.fileSelector).toBe('.bcc-upload-wrapper input[type=file][accept*=".mp4"]')
     expect(PLATFORM_CDP_RECIPES.youtube.fileSelector).toContain('input[type=file][name="Filedata"]')
     expect(PLATFORM_CDP_RECIPES.xiaohongshu.assistPolicy).toBe('prefill-only')
   })
@@ -570,6 +574,26 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.status).toBe('awaiting-user')
     expect(result.stopReason).toContain('页面未推进')
     expect(state.clicks).not.toContain('发布')
+  })
+
+  it('B 站只向隐藏 BccUpload 控件提交文件，不误选微前端可见 BUploader', async () => {
+    const videoPath = await tempVideo()
+    const fileSelectors: string[] = []
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 点击上传或将视频拖拽到此区域', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      fileSelectors,
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'bilibili', allowPublish: false }),
+      fakeOptions(state),
+    )
+    expect(fileSelectors).toEqual([PLATFORM_CDP_RECIPES.bilibili.fileSelector])
+    expect(fileSelectors[0]).toContain('.bcc-upload-wrapper')
+    expect(result.steps.find(step => step.key === 'upload-verify')?.status).toBe('ok')
+    expect(result.steps.find(step => step.key === 'title')?.status).toBe('ok')
+    expect(result.steps.find(step => step.key === 'description')?.status).toBe('ok')
+    expect(state.clicks).not.toContain('立即投稿')
   })
 
   it('B 站上传超时按真实原因提示核对，不误报风控或短信验证拦截', async () => {
