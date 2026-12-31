@@ -6408,13 +6408,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {t('deskOneClickPostUrl')}：{oneClickResult.postUrl}
               </p>
             )}
-            {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published' ? null : (
+            {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published'
+              || (oneClickResult.stopReason ?? '').replace(/[。.\s]/g, '')
+                === oneClickResult.fallbackText.replace(/[。.\s]/g, '')
+              ? null : (
               <p className="iv-hint">{oneClickResult.fallbackText}</p>
             )}
             <ul className="iv-desk-fields iv-desk-one-click-steps">
               {oneClickResult.steps.map(step => (
                 <li key={step.key} data-publish-one-click-step={step.key}>
-                  {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                  {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}
+                  {step.detail === undefined
+                    || (oneClickResult.stopReason ?? '').replace(/[。.\s]/g, '') === step.detail.replace(/[。.\s]/g, '')
+                    ? '' : ` · ${step.detail}`}
                 </li>
               ))}
             </ul>

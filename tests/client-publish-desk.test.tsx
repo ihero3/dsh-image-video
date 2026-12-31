@@ -816,6 +816,33 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
   })
 
+  it('小红书停在发布前时结果卡不重复显示同一句预填提示', async () => {
+    const readyRecord = {
+      id: 'rec-xhs', platform: 'xiaohongshu', createdAt: '2026-12-29T00:00:00.000Z',
+      timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+      projectId: 'prj-1', status: 'succeeded',
+      artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+      browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-29T00:00:00.000Z' },
+    }
+    const { view } = await renderTimeline({
+      publishRecords: [readyRecord],
+      oneClickPublish: async () => ({
+        status: 'awaiting-user', platform: 'xiaohongshu',
+        steps: [{ key: 'publish', status: 'skipped', detail: '已预填到发布前，请在小红书后台点击发布' }],
+        stopReason: '已预填到发布前，请在小红书后台点击发布',
+        fallbackText: '已预填到发布前，请在小红书后台点击发布。',
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="awaiting-user"]')).toBeTruthy() })
+    expect((view.container.textContent ?? '').split('已预填到发布前，请在小红书后台点击发布').length - 1).toBe(1)
+  })
+
   it('hero 待确认徽章可点开明细，横屏对视频号不误报「低于推荐」，合规词表可查看', async () => {
     const { view } = await renderTimeline()
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'channels' } })

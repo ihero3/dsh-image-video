@@ -1,3 +1,10 @@
+## 一键发布结果卡去重预填提示（2026-12-31）
+
+- 用户反馈：小红书一键发布停在发布前时，「已预填到发布前，请在小红书后台点击发布」重复显示（结果卡标题、兜底文案、步骤详情三处同义）。
+- `src/client/Workbench.tsx`：结果卡渲染时，若 `fallbackText` 或步骤 `detail` 与 `stopReason` 规范化后（忽略句号/空格）一致则省略，仅保留一条主提示；`tests/client-publish-desk.test.tsx` 新增小红书结果卡不重复用例。
+- 小红书自动点击终态「发布」仍维持 `prefill-only` 边界（平台治理公告禁止 AI 托管代发，且按钮位于 closed shadow DOM）；是否改变该边界由用户确认。
+- 证据：`typecheck` 0 错；`client-publish-desk` 34/34、`host-publish-cdp` 39/39、`client-i18n` 5/5；`tsdown` + `check:bundle` 通过。
+
 ## B 站首页封面兜底与「请上传首页图片」即时识别（2026-12-31）
 
 - 用户反馈：B 站发布必须选 Cover frame（封面取帧），否则网页端提示上传首页图片导致投稿不成功。
