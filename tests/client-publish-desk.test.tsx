@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { en } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 import type { OneClickPublishView } from '../src/client/api.ts'
 import { buildPublishPlan, createPublishRecord } from '../src/workbench/publish-desk.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
@@ -932,5 +932,96 @@ describe('生成就绪包进度条（P2-5.8）', () => {
     fireEvent.click(close)
     expect(view.container.querySelector('[data-publish-run-progress]')).toBeNull()
     expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
+  })
+})
+
+describe('发布执行清空旧历史与小红书提示口径（P2-5.13）', () => {
+  const readyDouyin = {
+    id: 'rec-dy', platform: 'douyin', createdAt: '2026-12-31T00:00:00.000Z',
+    timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+    projectId: 'prj-1', status: 'succeeded',
+    artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+    browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-31T00:00:00.000Z' },
+  }
+
+  it('点击生成就绪包时清空上一轮一键发布结果卡与顶部提示，只显示新一轮进度', async () => {
+    const { view } = await renderTimeline({
+      publishRenderHang: true, publishRenderPercent: 42,
+      publishRecords: [readyDouyin],
+      oneClickPublish: async () => ({
+        status: 'published', platform: 'douyin', pageUrl: 'https://creator.douyin.com/creator-micro/content/upload',
+        steps: [{ key: 'publish', status: 'ok', detail: '已点击「发布」' }, { key: 'verify', status: 'ok' }],
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+    expect(view.container.querySelector('.iv-notice')?.textContent).toContain(en.deskOneClickDone)
+
+    // 切到小红书后生成就绪包：不得再显示上一轮抖音的发布结果
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-run-progress="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-progress]')).toBeNull()
+    expect(view.container.querySelector('.iv-notice')).toBeNull()
+  })
+
+  it('重新启动一键发布时清空上一轮停止提示与结果卡，并隐藏就绪包进度', async () => {
+    let finishSecond: ((view: OneClickPublishView) => void) | undefined
+    let calls = 0
+    const { view } = await renderTimeline({
+      publishRenderImmediate: true,
+      publishRecords: [readyDouyin],
+      oneClickPublish: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            status: 'awaiting-user', platform: 'douyin', steps: [{ key: 'cancel', status: 'blocked' }],
+            stopReason: '用户已停止一键发布，已停在发布前',
+          }
+        }
+        return await new Promise<OneClickPublishView>(resolve => { finishSecond = resolve })
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="awaiting-user"]')).toBeTruthy() })
+    expect(view.container.querySelector('.iv-notice')?.textContent).toContain(en.deskOneClickStopped)
+
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    expect(view.container.querySelector('.iv-notice')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-run-progress]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-progress="true"]')).toBeTruthy()
+    finishSecond?.({
+      status: 'published', platform: 'douyin', steps: [{ key: 'publish', status: 'ok' }],
+    })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+  })
+
+  it('小红书提示改为「请在小红书后台点击发布」，不出现「永不代点」', async () => {
+    expect(zh.deskAssistAutoBlocked).toContain('请在小红书后台点击发布')
+    expect(zh.deskAssistAutoBlocked).not.toContain('永不代点')
+    expect(zh.deskReadinessNote).toContain('请在小红书后台点击发布')
+    expect(zh.deskReadinessNote).not.toContain('永不代点')
+    expect(en.deskAssistAutoBlocked).toContain('Xiaohongshu backend')
+    expect(en.deskAssistAutoBlocked).not.toContain('never')
+    expect(en.deskReadinessNote).toContain('Xiaohongshu backend')
+    expect(en.deskReadinessNote).not.toContain('never')
+    const { view } = await renderTimeline()
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')?.textContent)
+      .toContain(en.deskAssistAutoBlocked)
   })
 })

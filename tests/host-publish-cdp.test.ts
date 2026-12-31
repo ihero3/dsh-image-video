@@ -42,6 +42,8 @@ interface FakePageState {
   buttonDisabledAttempts?: number
   /** 按钮持续禁用时 popover 给出的原因提示。 */
   buttonDisabledHint?: string
+  /** 模拟大文件上传中：不自动追加「上传成功」文案。 */
+  suppressUploadSuccess?: boolean
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -92,7 +94,7 @@ class FakeCdpSocket implements CdpWebSocketLike {
       }
     } else if (request.method === 'DOM.setFileInputFiles') {
       this.state.uploadedFiles = [...(request.params.files as string[])]
-      this.state.text += '\n上传成功'
+      if (this.state.suppressUploadSuccess !== true) this.state.text += '\n上传成功'
     } else if (request.method === 'Page.navigate') {
       this.state.url = String(request.params.url)
       this.state.text = '页面加载完成'
@@ -254,7 +256,9 @@ describe('一键发布直连 CDP（方案 C）', () => {
     }
     const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu' }), fakeOptions(state))
     expect(result.status).toBe('awaiting-user')
-    expect(result.stopReason).toContain('永不代点')
+    expect(result.stopReason).toContain('请在小红书后台点击发布')
+    expect(result.fallbackText).toContain('请在小红书后台点击发布')
+    expect(result.fallbackText).not.toContain('永不代点')
     expect(state.clicks).not.toContain('发布')
   })
 
@@ -268,6 +272,8 @@ describe('一键发布直连 CDP（方案 C）', () => {
     const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
     expect(result.status).toBe('awaiting-user')
     expect(result.stopReason).toContain('风控')
+    expect(result.fallbackText).toContain('安全验证')
+    expect(result.fallbackText).not.toContain('超时')
     expect(state.clicks).not.toContain('立即投稿')
   })
 
@@ -495,5 +501,38 @@ describe('一键发布直连 CDP（方案 C）', () => {
     }))
     expect(missing.status).toBe('failed')
     expect(missing.stopReason).toContain('成片文件不存在')
+  })
+
+  it('YouTube 长视频进入「详细信息」页即视为上传完成，继续回填并点击发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
+      text: 'YouTube Studio 已保存为私享视频 检查完毕。未发现任何问题',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
+      suppressUploadSuccess: true,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(result.steps.find(step => step.key === 'upload-verify')?.detail).toBe('已确认表单字段就绪')
+    expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.youtube.titleSelector)
+    expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.youtube.descriptionSelector)
+    expect(state.clicks).toContain('发布')
+  })
+
+  it('B 站上传超时按真实原因提示核对，不误报风控或短信验证拦截', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传中 37%', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      suppressUploadSuccess: true,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('等待上传完成超时')
+    expect(result.fallbackText).toContain('超时')
+    expect(result.fallbackText).toContain('核对')
+    expect(result.fallbackText).not.toContain('风控')
+    expect(result.fallbackText).not.toContain('短信验证')
   })
 })

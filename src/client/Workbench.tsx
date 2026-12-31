@@ -1667,6 +1667,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dupeKeep, setDupeKeep] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | undefined>(undefined)
+  /** 新一轮「生成就绪包 / 一键发布」开始时清掉上一轮结果卡、进度与顶部提示，避免旧历史混入新进度。 */
+  const clearPreviousPublishRun = (): void => {
+    setNotice(undefined)
+    setOneClickResult(undefined)
+    setOneClickProgress(undefined)
+    setPublishDedupeHit(undefined)
+    setPublishAttentionOpen(false)
+    setPublishRunProgressOpen(false)
+  }
 
   // 导演2：生视频连续性检查读本集角色卡（建议态，绝不阻断生成）。
   const [continuityRoleCards] = useWorkbenchField(api, 'roleCards')
@@ -4354,6 +4363,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         title: publishSpec.title, description: publishSpec.description,
         tags: publishSpec.tags === '' ? [] : publishSpec.tags.split(/[,，\s]+/u),
       }
+    clearPreviousPublishRun()
     const jobId = `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     oneClickJobRef.current = jobId
     setOneClickProgress({
@@ -4361,7 +4371,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       steps: [], aborted: false, finished: false,
     })
     setOneClickRunning(true)
-    setOneClickResult(undefined)
     try {
       const result = await apiRef.current.oneClickPublish({
         jobId,
@@ -4382,6 +4391,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         .then(setPublishRecords).catch(() => {})
       loadPublishCdpStatus()
     } catch (error) {
+      setOneClickProgress(prev => prev === undefined || prev.jobId !== jobId ? prev : { ...prev, status: 'blocked', finished: true })
       setNotice({ text: `${t('deskOneClickFail')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
     } finally {
       setOneClickRunning(false)
@@ -4745,6 +4755,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const current = timeline
     const plan = publishPlan
     if (current === undefined || plan === undefined || publishValidation === undefined || !publishValidation.canRun) return
+    clearPreviousPublishRun()
     setPublishRunProgressOpen(true)
     setPublishRunStarting(true)
     void run(async () => {
@@ -6766,7 +6777,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </div>
           </details>
         )}
-        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认，小红书永不代点 */}
+        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认，小红书请在小红书后台点击发布 */}
         <div className="iv-desk-row" data-publish-assist-mode-row="true">
           <label className="iv-check">
             <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"

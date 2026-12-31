@@ -4,7 +4,7 @@
  * 边界说明：本模块绕过宿主 Agent 的 `mcp__chrome-devtools-mcp__*`，直接连接
  * `--remote-debugging-port=9223` 的专用 Edge（attach 仍按 Session 独占，必须复用同一个
  * user-data-dir 的登录态）。不读写账号凭据、不绕过验证码/滑块/短信验证，遇到任何风控
- * 立即停在发布前交用户本人处理；小红书恒 `prefill-only` 永不代点。
+ * 立即停在发布前交用户本人处理；小红书恒 `prefill-only`，请在小红书后台点击发布。
  *
  * 配方选择器来源于 `docs/P2-5-平台DOM配方.md` 的五平台真机验证记录。
  * 无新增第三方依赖：只用 Node 内置 `fetch` / `WebSocket` / `fs/promises`。
@@ -153,7 +153,7 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     origin: 'creator.douyin.com',
     studioUrl: 'https://creator.douyin.com/creator-micro/content/upload',
     assistPolicy: 'confirm-to-publish',
-    fallbackText: '抖音创作页字段或风控拦截，已停在发布前；请按就绪包「文案.txt」手动粘贴并发布。',
+    fallbackText: '抖音创作页需要人工核对，已停在发布前；请按就绪包「文案.txt」手动粘贴并发布。',
     uploadedText: ['上传成功', '视频素材已按原始分辨率上传'],
     expectPreview: true,
     fileSelector: 'input[type=file]',
@@ -167,7 +167,7 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     origin: 'channels.weixin.qq.com',
     studioUrl: 'https://channels.weixin.qq.com/platform/post/create',
     assistPolicy: 'confirm-to-publish',
-    fallbackText: '视频号助手未通过预填校验，请打开创作页并按就绪包手动上传。',
+    fallbackText: '视频号助手需要人工核对，已停在发布前；请打开创作页并按就绪包手动上传。',
     // 实测页面常驻 4 个 shadow <video> 占位，不能只以 video 元素判定上传完成；
     // 短标题字段挂载才代表上传进入可编辑态（30s 高清片可能需 20-60s）。
     uploadDoneSelector: CHANNELS_TITLE_SELECTOR,
@@ -186,8 +186,8 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     origin: 'member.bilibili.com',
     studioUrl: 'https://member.bilibili.com/platform/upload/video/frame',
     assistPolicy: 'confirm-to-publish',
-    fallbackText: 'B 站投稿页风控或短信验证拦截，已停在发布前；请按就绪包手动填写并投稿。',
-    uploadedText: ['上传完成'],
+    fallbackText: 'B 站投稿页需要人工核对，已停在发布前；请按就绪包手动填写并投稿。',
+    uploadedText: ['上传完成', '上传成功', '视频已上传'],
     // 实测页面含多个 input[type=file]（视频、封面等），限定视频 accept 避免误选封面上传
     fileSelector: 'input[type=file][accept*=".mp4"], input[type=file][accept*="video"]',
     titleSelector: 'input[placeholder*="标题"]',
@@ -203,7 +203,7 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     origin: 'creator.xiaohongshu.com',
     studioUrl: 'https://creator.xiaohongshu.com/publish/publish',
     assistPolicy: 'prefill-only',
-    fallbackText: '小红书仅支持预填到发布前，请核对后由你本人点击发布。',
+    fallbackText: '已预填到发布前，请在小红书后台点击发布。',
     expectPreview: true,
     fileSelector: 'input.upload-input[type=file]',
     titleSelector: 'input[placeholder*="标题"]',
@@ -215,8 +215,13 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     origin: 'studio.youtube.com',
     studioUrl: 'https://studio.youtube.com/',
     assistPolicy: 'confirm-to-publish',
-    fallbackText: 'YouTube Studio 未通过预填校验，请按就绪包手动上传。',
+    fallbackText: 'YouTube Studio 需要人工核对，已停在发布前；请按就绪包手动上传与发布。',
     openUploadText: '上传视频',
+    // 2026-12-31 实测：长视频上传后先进入「详细信息」页（右上「已保存为私享视频」），
+    // 处理耗时可达数分钟；以详情页标题字段出现或保存文案作为真正上传就绪信号，
+    // 否则会把已上传成功的作品误判为「等待上传完成超时 / 未通过预填校验」。
+    uploadDoneSelector: '#title-textarea #textbox',
+    uploadedText: ['已保存为私享视频', '检查完毕'],
     // 2026-12-29 实测：列表页常驻 `input#file-loader[accept="image/jpeg,image/png"]` 是缩略图上传；
     // 点击「上传视频」后初始上传步骤才是 `input[type=file][name="Filedata"]`（无 accept 属性）。
     fileSelector: 'input[type=file][name="Filedata"], input[type=file][accept*="video"], input[type=file][accept*=".mp4"]',
@@ -520,8 +525,34 @@ export async function runOneClickPublish(
   const fields: Record<string, string> = {}
   const rawSleep = options.sleep ?? defaultSleep
   const waitTimeoutMs = options.waitTimeoutMs ?? 60_000
+  // 长时间视频的平台转码可超过 60s（实测 10 分钟 YouTube 视频仍在后台处理）；
+  // 默认上传等待给到 180s，调用方显式传 waitTimeoutMs 时以调用方为准。
+  const uploadWaitMs = options.waitTimeoutMs ?? 180_000
   const base: OneClickPublishResult = { status: 'failed', platform: input.platform, steps }
   if (recipe === undefined) return { ...base, stopReason: `不支持的平台：${input.platform}` }
+  /** 按实际失败原因给提示，不把上传超时猜成风控/短信验证或预填校验失败。 */
+  const fallbackFor = (reason: string | undefined): string => {
+    if (reason !== undefined && /超时/.test(reason)) {
+      const hint = /点击发布后|作品链接/.test(reason)
+        ? '已点击发布但超时未读到成功提示；请到专用浏览器创作页或作品列表核对是否已发布，避免重复投稿。'
+        : '上传或平台后台处理超时，作品可能仍在上传/转码；请到专用浏览器创作页核对，如已上传请按就绪包手动填写并发布。'
+      return recipe.assistPolicy === 'prefill-only' ? `${hint}请在小红书后台点击发布。` : hint
+    }
+    if (reason !== undefined && /登录|验证|风控|短信|滑块/.test(reason)) {
+      return recipe.assistPolicy === 'prefill-only'
+        ? '页面需要本人登录或完成安全验证，请在小红书后台完成后点击发布。'
+        : '页面需要本人登录或完成安全验证，请本人在专用浏览器完成后再试，或按就绪包手动发布。'
+    }
+    return recipe.fallbackText
+  }
+  const stopAt = (partial: { stopReason: string, pageUrl?: string, fields?: Record<string, string> }): OneClickPublishResult => ({
+    ...base,
+    status: 'awaiting-user',
+    stopReason: partial.stopReason,
+    ...partial.pageUrl === undefined ? {} : { pageUrl: partial.pageUrl },
+    ...partial.fields === undefined ? {} : { fields: partial.fields },
+    fallbackText: fallbackFor(partial.stopReason),
+  })
 
   let currentPercent = 0
   const emit = (key: PublishCdpPhase, status: PublishCdpProgressEvent['status'], detail?: string): void => {
@@ -602,13 +633,13 @@ export async function runOneClickPublish(
       const clicked = await session.evaluate<boolean>(`const b = findButton(${JSON.stringify(recipe.openUploadText)}); if (!b) return false; b.click(); return true;`)
       if (!clicked) {
         emitStep('open-upload', 'blocked', `未找到「${recipe.openUploadText}」按钮`)
-        return { ...base, status: 'awaiting-user', pageUrl, stopReason: `未找到「${recipe.openUploadText}」入口`, fallbackText: recipe.fallbackText }
+        return stopAt({ pageUrl, stopReason: `未找到「${recipe.openUploadText}」入口` })
       }
       await sleep(600)
       // 上传对话框/文件输入异步渲染；若仍停在已上传的「详细信息」页则明确提示而不误传缩略图
       if (!await waitForField(session, recipe.fileSelector, 15, sleep)) {
         emitStep('open-upload', 'blocked', `未等到视频上传控件：${recipe.fileSelector}`)
-        return { ...base, status: 'awaiting-user', pageUrl, stopReason: '上传对话框未出现视频文件输入，请先关闭已打开的详情窗口再试', fallbackText: recipe.fallbackText }
+        return stopAt({ pageUrl, stopReason: '上传对话框未出现视频文件输入，请先关闭已打开的详情窗口再试' })
       }
     }
 
@@ -617,7 +648,7 @@ export async function runOneClickPublish(
     // Wujie/SPA 导航后上传控件随微前端异步挂载，先轮询等到再取 objectId
     if (!await waitForField(session, recipe.fileSelector, Math.ceil(waitTimeoutMs / 400), sleep)) {
       emitStep('upload', 'blocked', `未等到上传控件：${recipe.fileSelector}`)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `未等到上传控件（${recipe.fileSelector}），请确认创作页已打开`, fallbackText: recipe.fallbackText }
+      return stopAt({ pageUrl, fields, stopReason: `未等到上传控件（${recipe.fileSelector}），请确认创作页已打开` })
     }
     const raw = await session.send('Runtime.evaluate', {
       expression: `(() => { ${PAGE_HELPERS}; return findEl(${JSON.stringify(recipe.fileSelector)}); })()`,
@@ -626,17 +657,24 @@ export async function runOneClickPublish(
     const fileNode = (raw.result as { objectId?: string } | undefined)?.objectId
     if (fileNode === undefined) {
       emitStep('upload', 'blocked', `未找到上传控件：${recipe.fileSelector}`)
-      return { ...base, status: 'awaiting-user', pageUrl, stopReason: `未找到上传控件（${recipe.fileSelector}），平台可能改版`, fallbackText: recipe.fallbackText }
+      return stopAt({ pageUrl, stopReason: `未找到上传控件（${recipe.fileSelector}），平台可能改版` })
     }
     assertNotAborted()
     await session.send('DOM.setFileInputFiles', { files: [uploadPath], objectId: fileNode })
     emitStep('upload', 'ok', '已提交文件')
 
-    // 等待上传完成 + 实时监听风控信号
+    // 等待上传完成 + 实时监听风控信号；长视频处理期间按秒更新进度详情
+    const uploadStart = Date.now()
+    let lastReportSec = -1
     emit('upload-verify', 'running', '等待上传完成与表单就绪')
     await waitUntil(
       async () => {
         await checkStopOrThrow(session!)
+        const elapsedSec = Math.floor((Date.now() - uploadStart) / 1000)
+        if (elapsedSec >= 5 && elapsedSec !== lastReportSec && elapsedSec % 5 === 0) {
+          lastReportSec = elapsedSec
+          emit('upload-verify', 'running', `等待平台上传与处理完成（已用 ${elapsedSec} 秒）`)
+        }
         const text = await session!.evaluate<string>('return visibleText()')
         const byText = (recipe.uploadedText ?? []).some(word => text.includes(word))
         const byDoneSelector = recipe.uploadDoneSelector === undefined ? false
@@ -647,7 +685,7 @@ export async function runOneClickPublish(
             : false
         return byText || byPreview
       },
-      waitTimeoutMs, sleep, '等待上传完成超时',
+      uploadWaitMs, sleep, '等待上传完成超时',
     )
     emitStep('upload-verify', 'ok', recipe.uploadDoneSelector === undefined ? '已确认预览/上传完成' : '已确认表单字段就绪')
 
@@ -656,15 +694,15 @@ export async function runOneClickPublish(
     const titleValue = recipe.titleMax === undefined ? title : title.slice(0, recipe.titleMax)
     const descValue = recipe.descriptionMax === undefined ? description : description.slice(0, recipe.descriptionMax)
 
-    // 表单随上传进度异步挂载/重挂载，等待窗口 15-90s（默认 60s），每 400ms 重试写入并读回
-    const fieldAttempts = Math.ceil(Math.max(15_000, Math.min(waitTimeoutMs, 90_000)) / 400)
+    // 表单随上传进度异步挂载/重挂载，等待窗口 15-120s，每 400ms 重试写入并读回
+    const fieldAttempts = Math.ceil(Math.max(15_000, Math.min(uploadWaitMs, 120_000)) / 400)
     if (recipe.titleSelector !== undefined) {
       emit('title', 'running', '回填标题并读回校验')
       const readBack = await fillField(session, recipe.titleSelector, titleValue, fieldAttempts, sleep)
       if (readBack === undefined) {
         const visible = await describeVisibleFields(session)
         emitStep('title', 'blocked', `未找到或无法回填标题字段：${recipe.titleSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
-        return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: '标题字段定位或回填失败，请核对创作页/平台是否改版', fallbackText: recipe.fallbackText }
+        return stopAt({ pageUrl, fields, stopReason: '标题字段定位或回填失败，请核对创作页/平台是否改版' })
       }
       fields.title = readBack
       emitStep('title', 'ok', readBack)
@@ -675,7 +713,7 @@ export async function runOneClickPublish(
       if (readBack === undefined) {
         const visible = await describeVisibleFields(session)
         emitStep('description', 'blocked', `未找到或无法回填简介字段：${recipe.descriptionSelector}${visible === '' ? '' : `；当前可见字段：${visible}`}`)
-        return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: '简介字段定位或回填失败，请核对创作页/平台是否改版', fallbackText: recipe.fallbackText }
+        return stopAt({ pageUrl, fields, stopReason: '简介字段定位或回填失败，请核对创作页/平台是否改版' })
       }
       fields.description = readBack
       emitStep('description', 'ok', readBack.slice(0, 80))
@@ -695,12 +733,12 @@ export async function runOneClickPublish(
 
     if (!mayClickPublish || recipe.publishText === undefined) {
       const reason = recipe.assistPolicy === 'prefill-only'
-        ? '该平台仅允许预填，永不代点发布'
+        ? '已预填到发布前，请在小红书后台点击发布'
         : !input.allowPublish || typeof input.authorizedAt !== 'string' || input.authorizedAt.trim() === ''
           ? '未取得面板代点授权，已停在发布按钮前'
           : '未配置发布终态按钮，已停在发布前'
       emitStep('publish', 'skipped', reason)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: reason, fallbackText: recipe.fallbackText }
+      return stopAt({ pageUrl, fields, stopReason: reason })
     }
 
     emit('publish', 'running', `点击「${recipe.publishText}」`)
@@ -736,7 +774,7 @@ export async function runOneClickPublish(
         ? `「${recipe.publishText}」按钮仍为禁用${hint === '' ? '' : `（${hint}）`}`
         : `「${recipe.publishText}」按钮不可用（${btnState}）`
       emitStep('publish', 'blocked', reason)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `${reason}，请等待平台处理完成或到创作页核对`, fallbackText: recipe.fallbackText }
+      return stopAt({ pageUrl, fields, stopReason: `${reason}，请等待平台处理完成或到创作页核对` })
     }
     const clicked = await session.evaluate<string>(
       `if (buttonState(${JSON.stringify(recipe.publishText!)}) !== 'ready') return 'disabled';`
@@ -745,38 +783,28 @@ export async function runOneClickPublish(
     if (clicked !== 'ok') {
       const detail = `「${recipe.publishText}」按钮在点击前变为${clicked === 'disabled' ? '禁用' : '不可用'}`
       emitStep('publish', 'blocked', detail)
-      return { ...base, status: 'awaiting-user', pageUrl, fields, stopReason: `${detail}，请到创作页核对`, fallbackText: recipe.fallbackText }
+      return stopAt({ pageUrl, fields, stopReason: `${detail}，请到创作页核对` })
     }
     emitStep('publish', 'ok', `已点击「${recipe.publishText}」`)
 
     // 等待发布结果或作品链接；命中风控立即停
     emit('verify', 'running', '核对发布结果与作品链接')
-    try {
-      await waitUntil(
-        async () => {
-          await checkStopOrThrow(session!)
-          const text = await session!.evaluate<string>('return visibleText()')
-          const href = await session!.evaluate<string>('return location.href')
-          // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
-          if (/发布成功|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
-          // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
-          // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
-          if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
-            && !text.includes('你还没有发表过视频')) return true
-          const post = await readPostUrl(session!)
-          return post !== ''
-        },
-        60_000, sleep, '点击发布后未读到成功提示或作品链接，请到创作页核对',
-      )
-    } catch (error) {
-      if (error instanceof PublishCdpError && error.code === 'TIMEOUT') {
-        const diag = await session.evaluate<string>(
-          `return location.href + ' | ' + visibleText().replace(/\\s+/g, ' ').slice(0, 240);`,
-        ).catch(() => '')
-        throw new PublishCdpError('TIMEOUT', `${error.message}${diag === '' ? '' : `（当前页面：${diag}）`}`)
-      }
-      throw error
-    }
+    await waitUntil(
+      async () => {
+        await checkStopOrThrow(session!)
+        const text = await session!.evaluate<string>('return visibleText()')
+        const href = await session!.evaluate<string>('return location.href')
+        // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
+        if (/发布成功|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
+        // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
+        // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
+        if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
+          && !text.includes('你还没有发表过视频')) return true
+        const post = await readPostUrl(session!)
+        return post !== ''
+      },
+      60_000, sleep, '点击发布后未读到成功提示或作品链接，请到创作页核对',
+    )
     const postUrl = await readPostUrl(session)
     const finalUrl = await session.evaluate<string>('return location.href')
     emitStep('verify', 'ok', postUrl === '' ? '已显示发布成功，作品链接待读回' : `作品链接：${postUrl}`)
@@ -785,14 +813,21 @@ export async function runOneClickPublish(
       ...postUrl === '' ? {} : { postUrl }, fields, steps,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    let message = error instanceof Error ? error.message : String(error)
     const code = error instanceof PublishCdpError ? error.code : 'SELECTOR'
+    // 超时统一附当前页面诊断，区分「上传/转码中」与「已点击发布待核对」，避免误判
+    if (code === 'TIMEOUT' && session !== undefined) {
+      const diag = await session.evaluate<string>(
+        `return location.href + ' | ' + visibleText().replace(/\\s+/g, ' ').slice(0, 240);`,
+      ).catch(() => '')
+      if (typeof diag === 'string' && diag !== '' && diag !== 'null') message = `${message}（当前页面：${diag}）`
+    }
     if (code === 'ABORTED') {
       steps.push({ key: 'cancel', status: 'blocked', detail: message })
       options.onProgress?.({ key: 'cancel', status: 'blocked', percent: currentPercent, detail: message })
       return {
         ...base, status: 'awaiting-user', fields, stopReason: message,
-        fallbackText: recipe.fallbackText,
+        fallbackText: fallbackFor(message),
       }
     }
     emitStep('error', 'blocked', message)
@@ -802,7 +837,7 @@ export async function runOneClickPublish(
       status: softStop ? 'awaiting-user' : 'failed',
       fields,
       stopReason: message,
-      fallbackText: recipe.fallbackText,
+      fallbackText: fallbackFor(message),
     }
   } finally {
     session?.close()
