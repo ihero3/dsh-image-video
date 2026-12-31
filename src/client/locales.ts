@@ -1661,6 +1661,7 @@ export type WorkbenchLocaleKey =
   | 'deskOneClickPhaseTitle'
   | 'deskOneClickPhaseDescription'
   | 'deskOneClickPhaseTags'
+  | 'deskOneClickPhaseDeclaration'
   | 'deskOneClickPhasePublish'
   | 'deskOneClickPhaseVerify'
   | 'deskOneClickPhaseCancel'
@@ -3673,6 +3674,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOneClickPhaseTitle: 'Filling title',
   deskOneClickPhaseDescription: 'Filling description',
   deskOneClickPhaseTags: 'Adding tags',
+  deskOneClickPhaseDeclaration: 'Selecting creation statement',
   deskOneClickPhasePublish: 'Clicking publish',
   deskOneClickPhaseVerify: 'Verifying publish result',
   deskOneClickPhaseCancel: 'Stopping',
@@ -5765,6 +5767,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOneClickPhaseTitle: '回填标题并读回校验',
   deskOneClickPhaseDescription: '回填简介并读回校验',
   deskOneClickPhaseTags: '添加话题',
+  deskOneClickPhaseDeclaration: '选择创作声明',
   deskOneClickPhasePublish: '点击发布',
   deskOneClickPhaseVerify: '核对发布结果与作品链接',
   deskOneClickPhaseCancel: '正在停止',

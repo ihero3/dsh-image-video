@@ -1,3 +1,9 @@
+## B 站必填「创作声明」自动选择与校验即时识别（2026-12-31）
+
+- 用户反馈：一键发布到 B 站时提示「Σ( ° △ °|||) 请添加创作声明」，下拉框列出「内容无需标注 / 含AI生成内容 / …」，且页面注明「添加后不可再次编辑、播放时展示」。经用户确认默认选「含AI生成内容」。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `requiredSelect`（字段/输入/选项选择器与目标文案），B 站配 `input.bcc-select-input-inner[placeholder*="创作声明"]` + `li.bcc-option` + `含AI生成内容`；新增 `selectRequiredOption`（读当前值幂等跳过、下拉未展开时点输入框、点可见选项后读回确认），阶段 `declaration` 占 80–84%；选不中则停在发布前交本人确认。verify 表单校验即时识别「请添加创作声明」并给对应兜底文案，不再空等超时。中英新增 `deskOneClickPhaseDeclaration` 三处同步。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 33/33（新增 3 条创作声明用例）、`client-i18n` 5/5、`client-publish-desk` 33/33；`tsdown` + `check:bundle` 通过；9223 真机确认 `含AI生成内容` 落到 `input.bcc-select-input-inner`。
+
 ## YouTube 图标上传按钮按 aria-label 命中修复（2026-12-31）
 
 - 用户反馈：在 YouTube 频道信息中心点「一键发布」，右上角上传箭头可见，却提示「未找到「上传视频」入口」。

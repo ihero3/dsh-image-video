@@ -66,6 +66,10 @@ interface FakePageState {
   coverEditorChanges?: number
   /** 记录注入到封面编辑器的封面文件路径。 */
   coverFile?: string
+  /** 模拟 B 站创作声明下拉不可用或选项未生效。 */
+  bilibiliNoStatement?: boolean
+  /** 记录当前创作声明选中值。 */
+  statementValue?: string
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -177,6 +181,15 @@ class FakeCdpSocket implements CdpWebSocketLike {
     if (expression.includes("findEl('.cover-delete-btn')")) return state.bilibiliNeedCover !== true
     if (expression.includes("return Boolean(findEl('.cover-main .cover-img'))")) {
       return state.coverEditorSuccess === true && (state.coverEditorChanges ?? 0) > 0
+    }
+    if (expression.includes('const inp = findEl(') && expression.includes('const option = collectMatches(')) {
+      if (state.bilibiliNoStatement === true) return { found: true, value: '', clicked: false }
+      state.statementValue = '含AI生成内容'
+      state.clicks.push('选择创作声明')
+      return { found: true, value: '', clicked: true }
+    }
+    if (expression.includes('const inp = findEl(') && expression.includes('return inp ? String(inp.value')) {
+      return state.statementValue ?? ''
     }
     if (expression.includes('return Boolean(findEl(')) {
       const selector = selectorAfter(expression, 'return Boolean(findEl(')
@@ -740,6 +753,51 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.fallbackText).toContain('核对')
     expect(result.fallbackText).not.toContain('风控')
     expect(result.fallbackText).not.toContain('短信验证')
+  })
+
+  it('B 站自动选择必填创作声明「含AI生成内容」并读回确认', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://member.bilibili.com/video/BV1xx411c7mD',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.statementValue).toBe('含AI生成内容')
+    expect(state.clicks).toContain('选择创作声明')
+    expect(state.clicks.indexOf('选择创作声明')).toBeLessThan(state.clicks.indexOf('立即投稿'))
+    expect(result.steps.find(step => step.key === 'declaration')?.detail).toBe('含AI生成内容')
+    expect(result.fields?.['创作声明']).toBe('含AI生成内容')
+  })
+
+  it('B 站创作声明下拉不可用时停在发布前，交本人确认且不点投稿', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功 请添加创作声明', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      bilibiliNoStatement: true,
+      publishFormError: 'Σ( ° △ °|||) 请添加创作声明',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('请添加创作声明')
+    expect(result.fallbackText).toContain('添加后不可再次编辑')
+    expect(state.clicks).not.toContain('立即投稿')
+  })
+
+  it('B 站点击投稿后弹「请添加创作声明」时立即停下，不空等超时', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishFormError: 'Σ( ° △ °|||) 请添加创作声明',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('请添加创作声明')
+    expect(result.fallbackText).toContain('添加后不可再次编辑')
+    expect(result.stopReason).not.toContain('超时')
   })
 
   it('B 站封面为空时自动选择系统推荐封面，再点「立即投稿」', async () => {

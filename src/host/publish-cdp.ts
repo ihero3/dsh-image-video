@@ -47,7 +47,7 @@ export interface PublishCdpOptions {
 
 export type PublishCdpPhase =
   | 'prepare' | 'attach' | 'page' | 'open-upload' | 'upload' | 'upload-verify'
-  | 'title' | 'description' | 'tags' | 'publish' | 'verify' | 'cancel' | 'error'
+  | 'title' | 'description' | 'tags' | 'declaration' | 'publish' | 'verify' | 'cancel' | 'error'
 
 export interface PublishCdpProgressEvent {
   readonly key: PublishCdpPhase
@@ -66,8 +66,9 @@ const PHASE_PERCENT: Readonly<Record<PublishCdpPhase, readonly [number, number]>
   'upload-verify': [30, 46],
   title: [46, 62],
   description: [62, 76],
-  tags: [76, 82],
-  publish: [82, 90],
+  tags: [76, 80],
+  declaration: [80, 84],
+  publish: [84, 90],
   verify: [90, 100],
   cancel: [90, 100],
   error: [90, 100],
@@ -164,6 +165,13 @@ interface PlatformRecipe {
   readonly wizardRequiredRadios?: readonly string[]
   /** 点击终态发布前需选中的可见性单选（YouTube 未选时按钮显示「保存」而非「发布」）。 */
   readonly publishVisibilityRadio?: string
+  /** 投稿前必填下拉（B 站「创作声明」，添加后不可再次编辑，按用户确认项自动选择）。 */
+  readonly requiredSelect?: {
+    readonly fieldLabel: string
+    readonly inputSelector: string
+    readonly optionSelector: string
+    readonly optionText: string
+  }
   /** 终态按钮可点前页面必须出现的文案，避免向导前误命中同名按钮。 */
   readonly publishReadyText?: string
   /** 配置后 verify 只认这些明确成功文案，不再仅凭页面已有作品链接判成功。 */
@@ -236,6 +244,14 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     coverEditorOpenSelector: '.cover-empty-pill',
     coverEditorFileSelector: '.cover-editor-panel-select .cover-upload input[type=file]',
     coverEditorSubmitSelector: '.cover-editor-button .submit',
+    // 2026-12-31 实测：新增必填「创作声明」，未选时点「立即投稿」弹「请添加创作声明」；
+    // 声明添加后不可再次编辑且会在播放时展示，默认按用户确认选「含AI生成内容」。
+    requiredSelect: {
+      fieldLabel: '创作声明',
+      inputSelector: 'input.bcc-select-input-inner[placeholder*="创作声明"]',
+      optionSelector: 'li.bcc-option',
+      optionText: '含AI生成内容',
+    },
   },
   xiaohongshu: {
     id: 'xiaohongshu',
@@ -680,6 +696,53 @@ async function uploadCoverViaEditor(
   }
 }
 
+/** 选择必填下拉项（B 站创作声明）：先读当前值，已吻合则跳过；否则必要时展开下拉，再点可见选项并读回确认。 */
+async function selectRequiredOption(
+  session: CdpSession,
+  spec: NonNullable<PlatformRecipe['requiredSelect']>,
+  sleep: (ms: number) => Promise<void>,
+  checkStop: () => Promise<void>,
+): Promise<boolean> {
+  const inputSel = JSON.stringify(spec.inputSelector)
+  const optionSel = JSON.stringify(spec.optionSelector)
+  const target = JSON.stringify(spec.optionText)
+  for (let i = 0; i < 25; i += 1) {
+    await checkStop()
+    const outcome = await session.evaluate<{ found: boolean, value: string, clicked: boolean }>(`
+      const inp = findEl(${inputSel}, document, true);
+      if (!inp) return { found: false, value: '', clicked: false };
+      const value = String(inp.value || '');
+      if (value === ${target}) return { found: true, value, clicked: true };
+      const option = collectMatches(${optionSel}, document, [])
+        .find((el) => el.isConnected && Boolean(el.offsetParent || el.getClientRects().length)
+          && (el.innerText || el.textContent || '').trim() === ${target});
+      if (option && typeof option.click === 'function') {
+        option.click();
+        return { found: true, value, clicked: true };
+      }
+      // 下拉未展开时点输入框触发 Vue 渲染选项
+      if (typeof inp.click === 'function') inp.click();
+      return { found: true, value, clicked: false };
+    `)
+    if (!outcome.found) {
+      await sleep(400)
+      continue
+    }
+    if (outcome.clicked) {
+      for (let j = 0; j < 10; j += 1) {
+        await sleep(200)
+        const value = await session.evaluate<string>(
+          `const inp = findEl(${inputSel}, document, true); return inp ? String(inp.value || '') : '';`,
+        )
+        if (value === spec.optionText) return true
+      }
+    } else {
+      await sleep(300)
+    }
+  }
+  return false
+}
+
 /**
  * 执行一键发布。返回结构化结果，绝不抛出用户不可读的底层异常。
  * 任何风控/登录/验证码信号都立即停在当前步骤并返回 `awaiting-user`。
@@ -713,6 +776,9 @@ export async function runOneClickPublish(
     }
     if (reason !== undefined && /请先上传封面|请上传封面|选择封面/.test(reason)) {
       return '投稿页要求先设置封面，已停在发布前；请在创作页选择系统推荐封面或上传自制封面后再投稿。'
+    }
+    if (reason !== undefined && /请添加创作声明|创作声明/.test(reason)) {
+      return '投稿页要求先选择「创作声明」（添加后不可再次编辑），已停在发布前；请在创作页本人确认后选择并投稿。'
     }
     return recipe.fallbackText
   }
@@ -942,6 +1008,22 @@ export async function runOneClickPublish(
       fields.tags = input.copy.tags.join(',')
     }
 
+    // B 站必填「创作声明」：未选时点「立即投稿」只弹「请添加创作声明」；
+    // 声明添加后不可再次编辑，按用户确认的默认项选择并读回，失败则停在发布前交本人选择。
+    if (recipe.requiredSelect !== undefined) {
+      emit('declaration', 'running', `选择${recipe.requiredSelect.fieldLabel}：${recipe.requiredSelect.optionText}`)
+      const selected = await selectRequiredOption(
+        session, recipe.requiredSelect, sleep, () => checkStopOrThrow(session!),
+      )
+      if (!selected) {
+        const reason = `请添加${recipe.requiredSelect.fieldLabel}：未能自动选择「${recipe.requiredSelect.optionText}」，已停在发布前，请在创作页本人确认后选择`
+        emitStep('declaration', 'blocked', reason)
+        return stopAt({ pageUrl, fields, stopReason: reason })
+      }
+      fields[recipe.requiredSelect.fieldLabel] = recipe.requiredSelect.optionText
+      emitStep('declaration', 'ok', recipe.requiredSelect.optionText)
+    }
+
     // B 站封面为必填项：未设置时点「立即投稿」只会弹「请先上传封面」。
     // 优先按发布配置 coverAtMs 抽帧，走「封面制作」编辑器上传；失败再退回
     // 系统推荐封面里按亮度挑最亮的一张（排除黑帧），确认落到主封面槽后再继续。
@@ -1168,8 +1250,8 @@ export async function runOneClickPublish(
           if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
             && !text.includes('你还没有发表过视频')) return true
         }
-        // 投稿页表单校验（如 B 站「请先上传封面」）会阻止真正投稿，立即按真实原因停下，不空等超时
-        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面/)
+        // 投稿页表单校验（如 B 站「请先上传封面」「请添加创作声明」）会阻止真正投稿，立即按真实原因停下，不空等超时
+        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面|请添加创作声明|请选择创作声明/)
         if (formError !== null) {
           throw new PublishCdpError('STOP_SIGNAL', `投稿页表单校验未通过：${formError[0]}`)
         }
