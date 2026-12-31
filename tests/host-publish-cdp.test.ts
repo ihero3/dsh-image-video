@@ -50,9 +50,27 @@ interface FakePageState {
   wizardStalled?: boolean
   /** 记录上传控件查找时实际使用的选择器，防止选错隐藏/可见 input。 */
   fileSelectors?: string[]
+  /** 记录向导/终态自动勾选的单选，按首次点击视为选中。 */
+  radioClicks?: string[]
+  /** 模拟 B 站封面为空，需要自动选系统推荐封面。 */
+  bilibiliNeedCover?: boolean
+  /** 模拟无可用推荐封面或选择未生效。 */
+  bilibiliNoCoverCandidate?: boolean
+  /** 模拟点击投稿后页面弹出表单校验（如「请先上传封面」）。 */
+  publishFormError?: string
+  /** 记录自动选择推荐封面的次数。 */
+  coverClicks?: number
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
+/** 从 CDP 表达式中提取 findEl 的第一个 JSON 字符串参数（兼容转义引号与 visibleOnly 参数）。 */
+function selectorAfter(expression: string, marker: string): string {
+  const at = expression.indexOf(marker)
+  if (at < 0) return ''
+  const match = expression.slice(at + marker.length).match(/^"(?:[^"\\]|\\.)*"/)
+  return match === null ? '' : JSON.parse(match[0]) as string
+}
+
 class FakeCdpSocket implements CdpWebSocketLike {
   readonly readyState = 1
   private readonly listeners: Record<string, ((event: { readonly data: unknown }) => void)[]> = {}
@@ -94,8 +112,7 @@ class FakeCdpSocket implements CdpWebSocketLike {
         ? raw.slice(prefix.length, -suffix.length)
         : raw
       if (!byValue && expression.includes('return findEl(')) {
-        const selMatch = expression.match(/return findEl\((.+)\);/)
-        if (selMatch !== null) this.state.fileSelectors?.push(JSON.parse(selMatch[1]) as string)
+        this.state.fileSelectors?.push(selectorAfter(expression, 'return findEl('))
         result = { result: { objectId: 'file-node' } }
       } else {
         result = { result: { value: this.evaluate(expression, byValue) } }
@@ -105,7 +122,11 @@ class FakeCdpSocket implements CdpWebSocketLike {
       if (this.state.suppressUploadSuccess !== true) this.state.text += '\n上传成功'
     } else if (request.method === 'Page.navigate') {
       this.state.url = String(request.params.url)
-      this.state.text = '页面加载完成'
+      // 重置导航前文本，但保留向导/终态要素（YouTube 回到 Studio 首页后弹窗仍承载向导 DOM）
+      const preserved = this.state.text.split('\n')
+        .filter(line => /保存或发布|已保存为私享视频|检查完毕|详细信息|youtu\.be/.test(line))
+        .join('\n')
+      this.state.text = preserved === '' ? '页面加载完成' : `页面加载完成\n${preserved}`
     }
     queueMicrotask(() => {
       for (const listener of this.listeners.message ?? []) {
@@ -122,14 +143,31 @@ class FakeCdpSocket implements CdpWebSocketLike {
       return state.publishedUrl ?? state.url
     }
     if (expression.includes('return visibleText()')) return state.text
-    if (expression.includes('return Boolean(findEl("video"))')) return state.uploadedFiles.length > 0
+    if (expression.includes('aria-checked') && expression.includes("return 'clicked'")) {
+      const selector = selectorAfter(expression, 'const el = findEl(')
+      if (state.radioClicks?.includes(selector)) return 'checked'
+      state.radioClicks?.push(selector)
+      return 'clicked'
+    }
+    if (expression.includes('return Boolean(findEl("video"')) return state.uploadedFiles.length > 0
     if (expression.includes('return Boolean(findEl(')) {
-      const selMatch = expression.match(/findEl\(("[^"]+")\)/)
-      const selector = selMatch?.[1] ? JSON.parse(selMatch[1]) as string : ''
+      const selector = selectorAfter(expression, 'return Boolean(findEl(')
       // 上传控件始终可用；fieldReadyAfter 仅用于模拟上传后表单字段异步挂载
       if (selector.includes('input[type=file]')) return true
+      if (selector.includes('.cover-main .cover-img')) {
+        return state.bilibiliNoCoverCandidate !== true
+          && (state.bilibiliNeedCover !== true || (state.coverClicks ?? 0) > 0)
+      }
       this.fieldProbes += 1
       return this.fieldProbes > (state.fieldReadyAfter ?? 0)
+    }
+    if (expression.includes('createImageBitmap')) {
+      return state.bilibiliNoCoverCandidate === true ? -1 : 0
+    }
+    if (expression.includes('collectMatches(') && expression.includes('el.click(); return true;')) {
+      if (state.bilibiliNoCoverCandidate === true) return false
+      state.coverClicks = (state.coverClicks ?? 0) + 1
+      return true
     }
     if (expression.includes('findEl(') && !byValue) return { objectId: 'file-node' }
     if (expression.includes('buttonState(') && !expression.includes('b.click()')) {
@@ -156,19 +194,23 @@ class FakeCdpSocket implements CdpWebSocketLike {
         state.youtubeWizardContinue -= 1
         state.text += `\n向导第 ${4 - state.youtubeWizardContinue} 步完成`
       }
-      if ((label === '发布' || label === '发表') && state.publishedUrl !== undefined) {
+      if (state.publishFormError !== undefined && ['发布', '发表', '立即投稿'].includes(label)) {
+        state.text += `\n${state.publishFormError}`
+      } else if (label === '立即投稿' && state.publishedUrl !== undefined) {
+        state.url = state.publishedUrl
+        state.text += '\n投稿成功'
+      } else if ((label === '发布' || label === '发表') && state.publishedUrl !== undefined) {
         state.url = state.publishedUrl
         state.text += label === '发表' ? '\n视频 (1)\n已发表' : '\n发布成功'
       }
       return 'ok'
     }
-    const setMatch = expression.match(/const el = findEl\((.+)\); if \(!el\) return false;/)
-    if (setMatch !== null) {
+    if (expression.includes('if (!el) return false;') && expression.includes('const el = findEl(')) {
       if (state.fillReadyAfter !== undefined && this.fillAttempts < state.fillReadyAfter) {
         this.fillAttempts += 1
         return false
       }
-      const selector = JSON.parse(setMatch[1]) as string
+      const selector = selectorAfter(expression, 'const el = findEl(')
       const valueMatch = expression.match(/const v = ("(?:[^"\\]|\\.)*");/)
       const value = valueMatch?.[1] ? JSON.parse(valueMatch[1]) as string : ''
       state.values[selector] = value
@@ -176,9 +218,8 @@ class FakeCdpSocket implements CdpWebSocketLike {
       state.text += `\n${value}`
       return true
     }
-    const readMatch = expression.match(/const el = findEl\((.+)\); return el \? String/)
-    if (readMatch !== null) {
-      return state.values[JSON.parse(readMatch[1]) as string] ?? ''
+    if (expression.includes('; return el ? String') && expression.includes('const el = findEl(')) {
+      return state.values[selectorAfter(expression, 'const el = findEl(')] ?? ''
     }
     return null
   }
@@ -527,8 +568,9 @@ describe('一键发布直连 CDP（方案 C）', () => {
   it('YouTube 长视频进入「详细信息」页即视为上传完成，继续回填并点击发布', async () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {
-      url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
-      text: 'YouTube Studio 已保存为私享视频 检查完毕。未发现任何问题',
+      // 停在草稿编辑页时也必须导航回 Studio 首页，否则找不到「上传视频」入口
+      url: 'https://studio.youtube.com/video/VIDEO123/edit',
+      text: 'YouTube Studio 已保存为私享视频 检查完毕。未发现任何问题 保存或发布',
       stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
       publishedUrl: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
       suppressUploadSuccess: true,
@@ -545,7 +587,7 @@ describe('一键发布直连 CDP（方案 C）', () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {
       url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
-      text: '详细信息 已保存为私享视频 检查完毕。未发现任何问题',
+      text: '详细信息 已保存为私享视频 检查完毕。未发现任何问题 保存或发布',
       stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
       publishedUrl: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
       suppressUploadSuccess: true,
@@ -564,7 +606,7 @@ describe('一键发布直连 CDP（方案 C）', () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {
       url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
-      text: '详细信息 已保存为私享视频',
+      text: '详细信息 已保存为私享视频 保存或发布',
       stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
       suppressUploadSuccess: true,
       youtubeWizardContinue: 2,
@@ -573,6 +615,42 @@ describe('一键发布直连 CDP（方案 C）', () => {
     const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), fakeOptions(state))
     expect(result.status).toBe('awaiting-user')
     expect(result.stopReason).toContain('页面未推进')
+    expect(state.clicks).not.toContain('发布')
+  })
+
+  it('YouTube 向导自动勾选面向儿童必填项与公开可见性，再点发布', async () => {
+    const videoPath = await tempVideo()
+    const radioClicks: string[] = []
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikJSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频 保存或发布 https://youtu.be/draft123 检查完毕。未发现任何问题',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [], radioClicks,
+      publishedUrl: 'https://studio.youtube.com/channel/UC599ikJSgS6qEgZUVpk3KQ',
+      suppressUploadSuccess: true,
+      youtubeWizardContinue: 3,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(radioClicks).toEqual([
+      PLATFORM_CDP_RECIPES.youtube.wizardRequiredRadios![0],
+      PLATFORM_CDP_RECIPES.youtube.publishVisibilityRadio,
+    ])
+    expect(state.clicks).toEqual(['上传视频', '继续', '继续', '继续', '发布'])
+  })
+
+  it('YouTube 草稿页早有作品链接但发布按钮禁用时，绝不误报发布成功', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikJSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频 https://youtu.be/draft123 保存或发布 你需要回答此问题',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      suppressUploadSuccess: true,
+      buttonDisabledAttempts: 9999,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), fakeOptions(state))
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('disabled')
+    expect(result.stopReason).not.toContain('发布成功')
     expect(state.clicks).not.toContain('发布')
   })
 
@@ -610,5 +688,48 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(result.fallbackText).toContain('核对')
     expect(result.fallbackText).not.toContain('风控')
     expect(result.fallbackText).not.toContain('短信验证')
+  })
+
+  it('B 站封面为空时自动选择系统推荐封面，再点「立即投稿」', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://member.bilibili.com/video/BV1xx411c7mD',
+      bilibiliNeedCover: true,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.coverClicks).toBe(1)
+    expect(state.clicks).toContain('立即投稿')
+  })
+
+  it('B 站没有可用推荐封面时停在发布前，提示上传封面且不点投稿', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      bilibiliNeedCover: true,
+      bilibiliNoCoverCandidate: true,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('请先上传封面')
+    expect(result.fallbackText).toContain('选择系统推荐封面或上传自制封面')
+    expect(state.clicks).not.toContain('立即投稿')
+  })
+
+  it('B 站点击投稿后弹「请先上传封面」时立即停下，不空等超时', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://member.bilibili.com/platform/upload/video/frame',
+      text: '创作中心 上传成功', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishFormError: 'Σ( ° △ °|||) 请先上传封面',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'bilibili' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('请先上传封面')
+    expect(result.fallbackText).toContain('要求先设置封面')
+    expect(result.stopReason).not.toContain('超时')
   })
 })

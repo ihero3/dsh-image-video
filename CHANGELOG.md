@@ -1,3 +1,18 @@
+## YouTube 一键发布向导必填项与误报成功修复（2026-12-31）
+
+- 用户反馈：YouTube 一键发布停在「详细信息」页需要手动选择（「面向儿童的内容吗？（必填）」未选导致「继续」只弹校验红框），且「最后没有点击发布就提示发布成功了」。
+- 真机 CDP 诊断：①「详细信息」页必填单选 `tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]` 未选时点「继续」页面不推进；②「公开范围」页默认可见性三项全未选时右下角按钮是「保存」而非「发布」，选 `name="PUBLIC"` 后才出现「发布」；③草稿「详细信息」页侧栏就已经显示 `https://youtu.be/<id>`（或 `/shorts/<id>`），旧 verify 仅凭作品链接即判成功，未点「发布」也会误报；④上一轮关闭的上传对话框仍残留隐藏 `ytcp-uploads-dialog` DOM，`findEl` 回退到不可见节点会把隐藏 `#title-textarea #textbox` 误判为上传就绪并导致标题回填失败；⑤停在草稿编辑页时 `studioUrl` 前缀判据不会导航回首页，SPA 导航后入口按钮尚未渲染也会误报「未找到上传视频入口」。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `studioUrlExact` / `wizardRequiredRadios` / `publishVisibilityRadio` / `publishReadyText` / `verifySuccessText`；YouTube 配齐并强制刷新 Studio 首页清除残留对话框；`open-upload` 改为轮询等待入口（必要时先关残留对话框）；`findEl` 增 `visibleOnly` 参数，上传完成/表单字段判据只读可见节点（B 站隐藏 BccUpload 仍可命中）；verify 对 YouTube 只认明确成功文案，不再凭草稿链接判成功。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 26/26（新增自动勾选必填项/公开可见性、草稿链接不误报成功用例）；9223 真机跑通上传→回填→自动勾选→3 次「继续」→选「公开」→点击「发布」前安全中止，未误报成功。同步 `docs/P2-5-平台DOM配方.md`。
+
+## B 站必填封面自动选择与校验即时识别（2026-12-31）
+
+- 用户反馈：B 站点「一键发布」后工作台停在「核对发布结果与作品链接」90%，投稿页却提示「Σ( ° △ °|||) 请先上传封面」。
+- 真机 CDP 探测：B 站封面为必填项，未设置时点「立即投稿」只弹校验提示；系统推荐封面是 `.cover-ai .img-item-cover`，点击后 `.cover-empty` → `.cover-img` 即代表封面已设，3 张候选中 2 张为黑帧（亮度 1）、1 张有画面（35）。
+- `src/host/publish-cdp.ts`：配方新增 `autoCoverSelector` / `coverReadySelector`，B 站配 `.cover-ai .img-item-cover:not(.img-item-cover-selected)` 与 `.cover-main .cover-img`；回填后若封面为空，按背景图亮度挑最亮候选点击设为封面，确认落到主封面槽再点「立即投稿」；无候选或未生效则停在发布前并提示上传/选择封面。verify 阶段新增「请先上传封面」等表单校验即时识别，不再空等 60s 超时；兜底文案改为先设置封面。
+- **边界说明**：发布配置里的「封面取帧」（`coverAtMs`）目前只用于就绪包与封面候选，一键发布尚未上传按该时间点抽出的自制封面——真机实测 B 站封面编辑器内 `.bcc-upload-wrapper input[type=file][accept*="image/"]` 即使经 `DOM.setFileInputFiles` 写入文件也不触发上传请求（零请求、弹窗不变），需另行适配封面编辑器上传事件链。本轮先用系统推荐封面中的非黑帧兜住投稿流程。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 26/26（含 3 条新增用例）；`tsdown` + `check:bundle` 通过。
+
 ## B 站一键发布卡在 30% 无反应修复（2026-12-31）
 
 - 用户反馈：B 站点「一键发布」后浏览器没反应，进度卡在 30%「等待上传完成与表单就绪 / 等待平台上传与处理完成（已用 60 秒）」。

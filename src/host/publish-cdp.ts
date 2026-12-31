@@ -128,6 +128,8 @@ interface PlatformRecipe {
   readonly openUploadText?: string
   /** 上传完成判据（页面可见文本正则，命中任一）。 */
   readonly uploadedText?: readonly string[]
+  /** studioUrl 是否为精确入口（YouTube 根路径下 /video/.../edit 等草稿页需导航回首页）。 */
+  readonly studioUrlExact?: boolean
   /** 上传后是否要求页面出现 video 元素或时长文本。 */
   readonly expectPreview?: boolean
   /** 上传完成判据：页面有常驻 video/预览元素时，以该表单字段出现作为真正就绪信号。 */
@@ -144,6 +146,18 @@ interface PlatformRecipe {
   readonly wizardNextText?: string
   /** 向导最多自动推进的步数，防止页面异常时无限点击。 */
   readonly wizardMaxSteps?: number
+  /** 投稿前必填封面的推荐候选选择器（B 站封面为空会被「请先上传封面」拦截）。 */
+  readonly autoCoverSelector?: string
+  /** 封面已设置的判据选择器，用于跳过已选封面并确认自动选择生效。 */
+  readonly coverReadySelector?: string
+  /** 向导每步点击「继续」前需自动勾选的必填单选（仅当存在且未选中时点击）。 */
+  readonly wizardRequiredRadios?: readonly string[]
+  /** 点击终态发布前需选中的可见性单选（YouTube 未选时按钮显示「保存」而非「发布」）。 */
+  readonly publishVisibilityRadio?: string
+  /** 终态按钮可点前页面必须出现的文案，避免向导前误命中同名按钮。 */
+  readonly publishReadyText?: string
+  /** 配置后 verify 只认这些明确成功文案，不再仅凭页面已有作品链接判成功。 */
+  readonly verifySuccessText?: readonly string[]
   /** 标题清洗（视频号短标题对逗号报特殊字符校验）。 */
   readonly cleanTitle?: (title: string) => string
 }
@@ -205,6 +219,10 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     titleMax: 80,
     descriptionMax: 2000,
     publishText: '立即投稿',
+    // 2026-12-31 实测：封面为必填项，未设置时点「立即投稿」只弹「请先上传封面」；
+    // 页面自带系统推荐封面，点击候选即可设为封面（.cover-empty → .cover-img）。
+    autoCoverSelector: '.cover-ai .img-item-cover:not(.img-item-cover-selected)',
+    coverReadySelector: '.cover-main .cover-img',
   },
   xiaohongshu: {
     id: 'xiaohongshu',
@@ -222,6 +240,7 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     id: 'youtube',
     origin: 'studio.youtube.com',
     studioUrl: 'https://studio.youtube.com/',
+    studioUrlExact: true,
     assistPolicy: 'confirm-to-publish',
     fallbackText: 'YouTube Studio 需要人工核对，已停在发布前；请按就绪包手动上传与发布。',
     openUploadText: '上传视频',
@@ -242,6 +261,15 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     // 需依次经过「视频元素」「检查」「公开范围」才出现终态「发布」按钮。
     wizardNextText: '继续',
     wizardMaxSteps: 4,
+    // 「此视频是面向儿童的内容吗？（必填）」未选时点「继续」只会弹红框校验，页面不推进；
+    // 选「不，内容不是面向儿童的」后才真正进入「视频元素」。
+    wizardRequiredRadios: ['tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]'],
+    // 公开范围页默认未选可见性时按钮是「保存」，选「公开」后才变为「发布」。
+    publishVisibilityRadio: 'tp-yt-paper-radio-button[name="PUBLIC"]',
+    publishReadyText: '保存或发布',
+    // 草稿「详细信息」页就已显示 https://youtu.be/<id>，不能仅凭链接判发布成功；
+    // 只有点击终态「发布」后出现明确成功文案才算真正发布。
+    verifySuccessText: ['发布成功', '视频已发布', '发布完成', '已发布'],
   },
 }
 
@@ -256,12 +284,12 @@ const collectMatches = (selector, root, out) => {
   return out;
 };
 // 优先返回可见且仍挂在文档上的匹配项，避免 shadowRoot 重挂载时命中隐藏/游离的旧节点。
-const findEl = (selector, root = document) => {
+// visibleOnly=true 时绝不回退到隐藏节点（如 YouTube 残留的上一个上传对话框）；
+// 默认仍允许隐藏节点，以便命中 B 站隐藏 BccUpload input。
+const findEl = (selector, root = document, visibleOnly = false) => {
   const list = collectMatches(selector, root, []);
   return list.find((el) => el.isConnected && Boolean(el.offsetParent || el.getClientRects().length))
-    ?? list.find((el) => el.isConnected)
-    ?? list[0]
-    ?? null;
+    ?? (visibleOnly ? null : (list.find((el) => el.isConnected) ?? list[0] ?? null));
 };
 // 视频号 Wujie 等微前端把整个子应用挂在 shadowRoot 内，按钮与提示文本都必须穿透读取。
 // 同一文案常被多层容器包裹（视频号「发表」外层 popover wrp / span / button / loading__word
@@ -555,6 +583,9 @@ export async function runOneClickPublish(
         ? '页面需要本人登录或完成安全验证，请在小红书后台完成后点击发布。'
         : '页面需要本人登录或完成安全验证，请本人在专用浏览器完成后再试，或按就绪包手动发布。'
     }
+    if (reason !== undefined && /请先上传封面|请上传封面|选择封面/.test(reason)) {
+      return '投稿页要求先设置封面，已停在发布前；请在创作页选择系统推荐封面或上传自制封面后再投稿。'
+    }
     return recipe.fallbackText
   }
   const stopAt = (partial: { stopReason: string, pageUrl?: string, fields?: Record<string, string> }): OneClickPublishResult => ({
@@ -622,7 +653,8 @@ export async function runOneClickPublish(
 
     // 若尚未在创作页则导航过去：只匹配 origin 会停在「视频管理/作品列表」等页，
     // 那里没有 input[type=file]，上传步骤会误报「平台改版」。
-    if (!pageUrl.startsWith(recipe.studioUrl)) {
+    if (!pageUrl.startsWith(recipe.studioUrl)
+      || (recipe.studioUrlExact === true && pageUrl !== recipe.studioUrl)) {
       await session.send('Page.navigate', { url: recipe.studioUrl })
       // SPA 导航（如视频号从作品列表切到创作页）不会重新触发 readyState=complete，
       // 以目标 URL 到达为准；具体控件由后续 waitForField 轮询等待。
@@ -636,13 +668,42 @@ export async function runOneClickPublish(
       )
       pageUrl = recipe.studioUrl
     }
+    if (recipe.studioUrlExact === true) {
+      // YouTube 关闭上传对话框后仍残留隐藏 ytcp-uploads-dialog DOM（含不可见的 #title-textarea），
+      // 会让隐藏旧字段误判上传就绪并导致新上传打不开；强制刷新拿到干净创作页。
+      await session.send('Page.reload', { ignoreCache: false })
+      await waitUntil(
+        async () => {
+          await checkStopOrThrow(session!)
+          const href = await session!.evaluate<string>('return location.href')
+          return href.startsWith(recipe.studioUrl)
+        },
+        waitTimeoutMs, sleep, '创作页刷新超时',
+      )
+      await sleep(600)
+    }
     await checkStopOrThrow(session)
     emitStep('page', 'ok', pageUrl)
 
     // YouTube：先点「上传视频」打开模态框
     if (recipe.openUploadText !== undefined) {
       emit('open-upload', 'running', `点击「${recipe.openUploadText}」`)
-      const clicked = await session.evaluate<boolean>(`const b = findButton(${JSON.stringify(recipe.openUploadText)}); if (!b) return false; b.click(); return true;`)
+      // SPA 导航后 URL 先到、入口按钮后渲染；上一轮遗留的对话框也会遮挡首页入口。
+      // 轮询等待入口出现，若只有「关闭」则先关闭残留对话框再继续等。
+      const clickExpr = (label: string): string =>
+        `const b = findButton(${JSON.stringify(label)}); if (!b) return false; b.click(); return true;`
+      let clicked = false
+      for (let i = 0; i < 30; i += 1) {
+        await checkStopOrThrow(session)
+        clicked = await session.evaluate<boolean>(clickExpr(recipe.openUploadText))
+        if (clicked) break
+        if (await session.evaluate<boolean>(`return Boolean(findButton('关闭'));`)) {
+          await session.evaluate<boolean>(clickExpr('关闭'))
+          await sleep(600)
+        } else {
+          await sleep(400)
+        }
+      }
       if (!clicked) {
         emitStep('open-upload', 'blocked', `未找到「${recipe.openUploadText}」按钮`)
         return stopAt({ pageUrl, stopReason: `未找到「${recipe.openUploadText}」入口` })
@@ -690,10 +751,10 @@ export async function runOneClickPublish(
         const text = await session!.evaluate<string>('return visibleText()')
         const byText = (recipe.uploadedText ?? []).some(word => text.includes(word))
         const byDoneSelector = recipe.uploadDoneSelector === undefined ? false
-          : await session!.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.uploadDoneSelector)}));`)
+          : await session!.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.uploadDoneSelector)}, document, true));`)
         const byPreview = recipe.uploadDoneSelector !== undefined ? byDoneSelector
           : recipe.expectPreview === true
-            ? await session!.evaluate<boolean>('return Boolean(findEl("video")) || /\\d+:\\d{2}/.test(visibleText())')
+            ? await session!.evaluate<boolean>('return Boolean(findEl("video", document, true)) || /\\d+:\\d{2}/.test(visibleText())')
             : false
         return byText || byPreview
       },
@@ -741,6 +802,64 @@ export async function runOneClickPublish(
       fields.tags = input.copy.tags.join(',')
     }
 
+    // B 站封面为必填项：未设置时点「立即投稿」只会弹「请先上传封面」。
+    // 系统推荐封面里可能夹着黑帧，先按背景图亮度挑最亮的一张并点击设为封面，
+    // 确认落到主封面槽后再继续；无候选或未生效就停在发布前，不点终态按钮。
+    if (recipe.autoCoverSelector !== undefined) {
+      const hasCover = recipe.coverReadySelector === undefined ? false
+        : await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.coverReadySelector)}));`)
+      if (!hasCover) {
+        emit('publish', 'running', '正在选择系统推荐封面')
+        const bestIndex = await session.evaluate<number>(`
+          const items = collectMatches(${JSON.stringify(recipe.autoCoverSelector)}, document, []);
+          return (async () => {
+            let best = -1, bestLum = -1;
+            for (let i = 0; i < items.length; i += 1) {
+              const m = String(items[i].style?.background || '').match(/url\\("?([^")]+)"?\\)/);
+              let lum = 0;
+              if (m?.[1]) {
+                try {
+                  const blob = await (await fetch(m[1])).blob();
+                  const bmp = await createImageBitmap(blob);
+                  const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+                  const ctx = c.getContext('2d'); ctx?.drawImage(bmp, 0, 0, 16, 16);
+                  const d = ctx?.getImageData(0, 0, 16, 16).data;
+                  if (d) {
+                    let sum = 0;
+                    for (let j = 0; j < d.length; j += 4) sum += (d[j] + d[j + 1] + d[j + 2]) / 3;
+                    lum = sum / (d.length / 4);
+                  }
+                } catch (_) { lum = 0; }
+              }
+              if (lum > bestLum) { bestLum = lum; best = i; }
+            }
+            return best;
+          })();
+        `)
+        const clicked = bestIndex >= 0 ? await session.evaluate<boolean>(`
+          const items = collectMatches(${JSON.stringify(recipe.autoCoverSelector)}, document, []);
+          const el = items[${bestIndex}];
+          if (!el || typeof el.click !== 'function') return false;
+          el.click(); return true;
+        `) : false
+        let coverReady = clicked
+        if (clicked && recipe.coverReadySelector !== undefined) {
+          for (let i = 0; i < 25; i += 1) {
+            await checkStopOrThrow(session)
+            coverReady = await session.evaluate<boolean>(`return Boolean(findEl(${JSON.stringify(recipe.coverReadySelector)}));`)
+            if (coverReady) break
+            await sleep(400)
+          }
+        }
+        if (!coverReady) {
+          const reason = '请先上传封面：未找到可用的系统推荐封面或选择未生效'
+          emitStep('publish', 'blocked', reason)
+          return stopAt({ pageUrl, fields, stopReason: reason })
+        }
+        emit('publish', 'running', '已选择系统推荐封面')
+      }
+    }
+
     await checkStopOrThrow(session)
 
     if (!mayClickPublish || recipe.publishText === undefined) {
@@ -766,6 +885,20 @@ export async function runOneClickPublish(
       + ` return tips[0] || '';`
     // 30s 高清片上传 + CDN 处理可超过 60s，默认按钮等待给足 120s，每轮短睡可随时停止
     const buttonWaitMs = options.waitTimeoutMs === undefined ? 120_000 : Math.max(waitTimeoutMs, 10_000)
+    /** 仅当单选存在且未选中时点击，返回 'clicked' | 'checked' | 'missing'。 */
+    const ensureRadio = async (selector: string): Promise<string> => session!.evaluate<string>(
+      `const el = findEl(${JSON.stringify(selector)}); if (!el) return 'missing';`
+      + ` if (el.getAttribute('aria-checked') === 'true') return 'checked';`
+      + ` el.click(); return 'clicked';`,
+    )
+    /** 终态按钮就绪判定：部分平台（YouTube）向导前也有隐藏同名按钮，需页面进入终态步骤才算。 */
+    const publishReady = async (): Promise<boolean> => {
+      if (recipe.publishReadyText !== undefined) {
+        const text = await session!.evaluate<string>('return visibleText()')
+        if (!text.includes(recipe.publishReadyText)) return false
+      }
+      return await session!.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)})`) === 'ready'
+    }
 
     // YouTube Studio 上传并完成回填后停在多步向导的「详细信息」页，右下角只有「继续」，
     // 需依次走完「视频元素」「检查」「公开范围」才出现终态「发布」按钮；
@@ -776,25 +909,30 @@ export async function runOneClickPublish(
       let stalled = 0
       for (let step = 0; step < maxSteps; step += 1) {
         await checkStopOrThrow(session)
-        const publishNow = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
-        if (publishNow === 'ready') break
+        if (await publishReady()) break
         let nextState = 'missing'
         for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
           await checkStopOrThrow(session)
           nextState = await session.evaluate<string>(`return buttonState(${JSON.stringify(nextText)});`)
           if (nextState === 'ready') break
-          const pub = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
-          if (pub === 'ready') { nextState = 'missing'; break }
+          if (await publishReady()) { nextState = 'missing'; break }
           emit('publish', 'running', `等待「${nextText}」或「${recipe.publishText}」按钮（向导第 ${step + 1} 步${nextState === 'disabled' ? '，平台处理中' : ''}）`)
           await sleep(400)
         }
         if (nextState !== 'ready') {
-          const pub = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
-          if (pub === 'ready') break
+          if (await publishReady()) break
           const hint = (await session.evaluate<string>(buttonHintExpr(nextText)).catch(() => '')) ?? ''
           const reason = `等待「${nextText}」或「${recipe.publishText}」按钮超时（向导第 ${step + 1} 步，状态 ${nextState}${hint === '' ? '' : `，提示：${hint}`}）`
           emitStep('publish', 'blocked', reason)
           return stopAt({ pageUrl, fields, stopReason: `${reason}，请到创作页核对` })
+        }
+        // YouTube「面向儿童」等平台必填项不勾时点「继续」只弹校验红框、页面不推进
+        for (const required of recipe.wizardRequiredRadios ?? []) {
+          const radioState = await ensureRadio(required)
+          if (radioState === 'clicked') {
+            emit('publish', 'running', '已自动选择平台必填项')
+            await sleep(300)
+          }
         }
         const before = await session.evaluate<string>('return visibleText()')
         const advanced = await session.evaluate<string>(
@@ -819,13 +957,24 @@ export async function runOneClickPublish(
       }
     }
 
+    // 终态「公开范围」页默认未选可见性时按钮仍是「保存」，选「公开」后才出现「发布」
+    if (recipe.publishVisibilityRadio !== undefined) {
+      const radioState = await ensureRadio(recipe.publishVisibilityRadio)
+      if (radioState === 'clicked') {
+        emit('publish', 'running', '已选择「公开」可见性')
+        await sleep(300)
+      }
+    }
+
     emit('publish', 'running', `点击「${recipe.publishText}」`)
     assertNotAborted()
     let btnState = 'missing'
     for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
       await checkStopOrThrow(session)
       btnState = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
-      if (btnState === 'ready') break
+      const readyTextOk = recipe.publishReadyText === undefined
+        || (await session.evaluate<string>('return visibleText()')).includes(recipe.publishReadyText)
+      if (btnState === 'ready' && readyTextOk) break
       emit('publish', 'running', btnState === 'disabled'
         ? `等待「${recipe.publishText}」按钮解除禁用（文件上传/处理中）`
         : btnState === 'loading'
@@ -860,11 +1009,22 @@ export async function runOneClickPublish(
         const text = await session!.evaluate<string>('return visibleText()')
         const href = await session!.evaluate<string>('return location.href')
         // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
-        if (/发布成功|发布完成|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
-        // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
-        // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
-        if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
-          && !text.includes('你还没有发表过视频')) return true
+        if (recipe.verifySuccessText !== undefined) {
+          if (recipe.verifySuccessText.some(word => text.includes(word))) return true
+        } else {
+          if (/发布成功|发布完成|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
+          // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
+          // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
+          if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
+            && !text.includes('你还没有发表过视频')) return true
+        }
+        // 投稿页表单校验（如 B 站「请先上传封面」）会阻止真正投稿，立即按真实原因停下，不空等超时
+        const formError = text.match(/请先上传封面|请上传封面|请先选择封面|请选择封面|请添加封面/)
+        if (formError !== null) {
+          throw new PublishCdpError('STOP_SIGNAL', `投稿页表单校验未通过：${formError[0]}`)
+        }
+        // 配了严格成功文案的平台（如 YouTube 草稿页已有 youtu.be 链接）不凭作品链接判成功
+        if (recipe.verifySuccessText !== undefined) return false
         const post = await readPostUrl(session!)
         return post !== ''
       },
@@ -944,13 +1104,13 @@ function setValueScript(value: string): string {
 
 async function setValue(session: CdpSession, selector: string, value: string): Promise<boolean> {
   return await session.evaluate<boolean>(
-    `const el = findEl(${JSON.stringify(selector)}); if (!el) return false; ${setValueScript(value)} return true;`,
+    `const el = findEl(${JSON.stringify(selector)}, document, true); if (!el) return false; ${setValueScript(value)} return true;`,
   )
 }
 
 async function readValue(session: CdpSession, selector: string): Promise<string> {
   return await session.evaluate<string>(
-    `const el = findEl(${JSON.stringify(selector)}); return el ? String(el.value ?? el.innerText ?? '') : '';`,
+    `const el = findEl(${JSON.stringify(selector)}, document, true); return el ? String(el.value ?? el.innerText ?? '') : '';`,
   )
 }
 
