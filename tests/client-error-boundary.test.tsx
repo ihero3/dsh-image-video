@@ -75,7 +75,7 @@ describe('B3 pane error boundary', () => {
     // 右栏其余部分照常：模式切换、其他停靠面板、顶栏都在
     expect(screen.getByRole('button', { name: en.modeQuick })).toBeTruthy()
     expect(screen.getByRole('button', { name: en.modeTimeline })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: en.paneTasks })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: en.backgroundJobsSection })).toBeTruthy()
     expect(screen.getByRole('heading', { name: en.paneAssets })).toBeTruthy()
     expect(view.container.querySelector('[data-workbench-kind]')).toBeTruthy()
 
@@ -84,6 +84,6 @@ describe('B3 pane error boundary', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-workbench-pane="paneCanvas"] [data-pane-error]')).toBeTruthy()
     })
-    expect(screen.getByRole('heading', { name: en.paneTasks })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: en.backgroundJobsSection })).toBeTruthy()
   })
 })

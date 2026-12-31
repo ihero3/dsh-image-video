@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyStepResult, buildPublishBatch, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
   applyPublishApproval, applyPublishPost, classifyPublishFailure, COMPLIANCE_LEXICON_VERSION,
-  complianceScan, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
+  complianceScan, computePublishRunProgress, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
   exportPublishRecords, findDuplicatePublishRecord, fingerprintTimeline, fnv1a64Hex,
   isStepRerunnable, normalizeBatchTargets, normalizeExits, platformReadinessCard, publishCopyText,
   publishDedupeKey, publishRetryDelayMs, resolvePlatformDraft, shouldRetryPublishFailure,
@@ -54,6 +54,8 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     })
     expect(unknown.preset).toBeUndefined()
     expect(validatePublishPlan(unknown).blocked.map(check => check.code)).toContain('unknown-platform')
+    expect(validatePublishPlan(unknown).blocked.find(check => check.code === 'unknown-platform')?.message)
+      .toBe('发布平台未选或未知，先在发布配置中选一个发布平台')
     expect(splitDraftTags(' #a，b  c #a ')).toEqual(['a', 'b', 'c'])
     expect(normalizeExits(undefined)).toEqual(['local'])
     expect(normalizeExits(['cloud-library', 'cloud-library'])).toEqual(['cloud-library'])
@@ -118,7 +120,7 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(card.limits.join(' ')).toContain('1080×1920')
     expect(publishCopyText({ title: '雨夜', description: '描述', tags: ['雨夜', '赛博'] }))
       .toBe('雨夜\n描述\n#雨夜 #赛博')
-    expect(resolvePlatform('xiaohongshu').assistPolicy).toBe('prefill-only')
+    expect(resolvePlatform('xiaohongshu').assistPolicy).toBe('confirm-to-publish')
     expect(resolvePlatform('generic').studioUrl).toBeUndefined()
     expect(PUBLISH_PLATFORMS.length).toBe(6)
   })
@@ -144,7 +146,8 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(canAutoPublish('douyin', { mode: 'auto-publish' })).toBe(false)
     expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(true)
     expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z', done: true })).toBe(false)
-    expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
+    expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(true)
+    expect(canAutoPublish('generic', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
     expect(canAutoPublish('douyin', { mode: 'prefill-only', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
   })
 
@@ -284,5 +287,28 @@ describe('publish-desk 有界自动重试（P2-5.2b）', () => {
     expect(shouldRetryPublishFailure({ step: 'render', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
     expect(shouldRetryPublishFailure({ step: 'review', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
     expect(shouldRetryPublishFailure({ step: 'slices', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
+  })
+})
+
+describe('publish-desk 生成就绪包进度视图（P2-5.8）', () => {
+  it('渲染阶段取真实渲染百分比，不误用其它渲染任务的进度', () => {
+    const base = createPublishRecord(plan({ exits: ['local', 'ready-package'] }))
+    const running = applyStepResult(base, 'render', { status: 'running' })
+    expect(computePublishRunProgress({
+      record: running, renderId: 'render-1',
+      renderJob: { id: 'render-1', percent: 40, status: 'running' },
+    })).toMatchObject({ percent: 24, phase: 'render', status: 'running' })
+    expect(computePublishRunProgress({
+      record: running, renderId: 'render-1',
+      renderJob: { id: 'review-1', percent: 99, status: 'running' },
+    })?.percent).toBe(0)
+    const done = applyStepResult(applyStepResult(running, 'render', { status: 'succeeded' }), 'package', { status: 'succeeded' })
+    expect(computePublishRunProgress({ record: done })).toMatchObject({ percent: 100, phase: 'package', status: 'succeeded' })
+  })
+
+  it('步骤失败按已走完计，进度条不卡死并保留失败态', () => {
+    const base = createPublishRecord(plan({ exits: ['local', 'ready-package'] }))
+    const failed = applyStepResult(base, 'render', { status: 'failed', error: 'boom' })
+    expect(computePublishRunProgress({ record: failed })).toMatchObject({ percent: 100, phase: 'render', status: 'failed' })
   })
 })

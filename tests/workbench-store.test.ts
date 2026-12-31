@@ -2,7 +2,7 @@
  * The workbench store on disk: projects and assets survive a process restart,
  * removals are record-only, and the document is never half-written.
  */
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -74,6 +74,39 @@ describe('workbench store', () => {
       .rejects.toThrow(/media kind/)
     expect((await store.attachAsset({ projectId: project.id, path: '/tmp/dub.wav', kind: 'audio' })).asset.kind)
       .toBe('audio')
+  })
+
+  it('newest first 按实际文件时间，刷新入口回填旧记录的 modifiedAt', async () => {
+    const { store } = await makeStore()
+    const project = await store.createProject('素材时间')
+    const mediaDir = await mkdtemp(join(tmpdir(), 'dsh-image-video-asset-time-'))
+    const oldFile = join(mediaDir, 'old.mp4')
+    const newFile = join(mediaDir, 'new.mp4')
+    await writeFile(oldFile, 'old')
+    await writeFile(newFile, 'new')
+    const oldStamp = new Date('2026-10-01T00:00:00.000Z')
+    const newStamp = new Date('2026-10-02T00:00:00.000Z')
+    await utimes(oldFile, oldStamp, oldStamp)
+    await utimes(newFile, newStamp, newStamp)
+
+    // 故意逆着实际文件时间登记：登记顺序不等于生成顺序
+    const newer = await store.attachAsset({ projectId: project.id, path: newFile, kind: 'video' })
+    const older = await store.attachAsset({ projectId: project.id, path: oldFile, kind: 'video' })
+    expect(newer.asset.modifiedAt).toBe(newStamp.toISOString())
+    expect(older.asset.modifiedAt).toBe(oldStamp.toISOString())
+    expect((await store.listAssets(project.id)).map(asset => asset.id)).toEqual([newer.asset.id, older.asset.id])
+
+    // 旧记录只有 createdAt、没有 modifiedAt；文件后来才补出/刷新时应被 compactAssets 校准
+    const legacyPath = join(mediaDir, 'legacy.mp4')
+    const legacy = await store.attachAsset({ projectId: project.id, path: legacyPath, kind: 'video' })
+    expect(legacy.asset.modifiedAt).toBeUndefined()
+    await writeFile(legacyPath, 'legacy')
+    const legacyStamp = new Date('2026-09-01T00:00:00.000Z')
+    await utimes(legacyPath, legacyStamp, legacyStamp)
+    await store.compactAssets()
+    const refreshed = (await store.listAssets(project.id)).find(asset => asset.id === legacy.asset.id)
+    expect(refreshed?.modifiedAt).toBe(legacyStamp.toISOString())
+    expect((await store.listAssets(project.id)).map(asset => asset.id)).toEqual([newer.asset.id, older.asset.id, legacy.asset.id])
   })
 
   it('reloads from disk and keeps record-only deletion semantics', async () => {

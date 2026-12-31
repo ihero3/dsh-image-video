@@ -18,7 +18,8 @@
  *
  * 强调色分层（2026-12-17）：`--iv-acc` 恢复为 Harness info 蓝（浅 #4176E6 / 深经令牌提亮），
  * 用于导航选中/焦点/播放头/交互色；`.iv-btn--acc` 主按钮仍用 `--iv-solid` 近黑，专用于生成/导出这类提交动作。
- * `--iv-acc-soft` 刻意保持中性灰：它铺在面板图标底、空态图标底、hover 背景上，若染蓝会把整页染花。
+ * `--iv-acc-soft` 刻意保持中性灰：它铺在空态图标底、hover 背景上，若染蓝会把整页染花；
+ * 模块图标底（.iv-pane-tile）与五个顶层模式页签按功能族局部着淡彩，不污染全局令牌（2026-12-30 / 2026-12-31）。
  * 字重只用 400/500/600 三档，去掉非标准的 650（跨平台会回退到 600/700 导致不一致）。
  *
  * @module dsh-image-video/client/modern-theme
@@ -29,7 +30,7 @@ import { useEffect } from 'react'
 export const MODERN_THEME_STYLE_ID = 'dsh-image-video-modern-theme'
 
 /** 样式表版本戳：同 id 但内容不同时整表覆盖，避免热替换后残留旧规则。 */
-export const MODERN_THEME_VERSION = '2026-12-18.6'
+export const MODERN_THEME_VERSION = '2026-12-31.1'
 
 /** 主题层样式表：令牌 + 控件 + 容器 + 引导层，布局规则（grid / flex / 定位）一律不动。 */
 export const MODERN_THEME_STYLE = `
@@ -66,18 +67,27 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-top-tools{border-left:1px solid var(--iv-line);padding-left:8px;margin-left:2px}
 /* 登录后顶栏显示「欢迎您！<账号>」（2026-12-11）：账号可能是长邮箱，别让它把顶栏撑出去。 */
 .iv .iv-tools-txt{display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
-.iv .iv-modes{flex:1 0 100%;justify-content:flex-start;gap:2px;margin-top:4px;padding:0;border-radius:0;border-top:1px solid var(--iv-line);background:transparent}
-.iv .iv-modes-btn{position:relative;height:32px;padding:0 12px;gap:6px;border-radius:8px 8px 0 0;font-size:13px;font-weight:500;color:var(--iv-tx3);background:transparent}
-.iv .iv-modes-btn:hover{color:var(--iv-tx);background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}
-.iv .iv-modes-btn.on{background:color-mix(in srgb,var(--iv-tx) 5%,transparent);color:var(--iv-tx);font-weight:600;box-shadow:none}
-.iv .iv-modes-btn.on .iv-ico{color:var(--iv-acc-text)}
-.iv .iv-modes-btn.on::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--iv-acc)}
+.iv .iv-modes{flex:1 0 100%;justify-content:flex-start;gap:4px;margin-top:5px;padding:3px;border-radius:11px;border:1px solid var(--iv-line);background:color-mix(in srgb,var(--iv-tx) 4%,var(--iv-panel))}
+.iv .iv-modes .iv-modes-btn{--iv-mode-color:var(--iv-acc);--iv-mode-text:var(--iv-acc-text);position:relative;height:32px;padding:0 12px;gap:7px;border-radius:8px;border:1px solid transparent;font-size:13px;font-weight:500;color:var(--iv-tx2);background:transparent;transition:background .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease}
+.iv .iv-modes .iv-modes-btn[data-mode="quick"]{--iv-mode-color:var(--iv-acc);--iv-mode-text:var(--iv-acc-text)}
+.iv .iv-modes .iv-modes-btn[data-mode="script"]{--iv-mode-color:var(--iv-ok);--iv-mode-text:var(--iv-ok-text)}
+.iv .iv-modes .iv-modes-btn[data-mode="workflow"]{--iv-mode-color:var(--iv-tx2);--iv-mode-text:var(--iv-tx)}
+.iv .iv-modes .iv-modes-btn[data-mode="timeline"]{--iv-mode-color:var(--iv-warn);--iv-mode-text:var(--iv-warn-text)}
+.iv .iv-modes .iv-modes-btn[data-mode="publish"]{--iv-mode-color:var(--iv-danger);--iv-mode-text:var(--iv-danger-text)}
+.iv .iv-modes .iv-modes-btn .iv-ico{box-sizing:border-box;width:22px;height:22px;padding:3px;border-radius:6px;color:var(--iv-mode-text);background:color-mix(in srgb,var(--iv-mode-color) 11%,transparent)}
+.iv .iv-modes .iv-modes-btn:hover{color:var(--iv-tx);background:color-mix(in srgb,var(--iv-tx) 4%,transparent)}
+.iv .iv-modes .iv-modes-btn:hover .iv-ico{background:color-mix(in srgb,var(--iv-mode-color) 18%,transparent)}
+.iv .iv-modes .iv-modes-btn.on{background:color-mix(in srgb,var(--iv-mode-color) 10%,var(--iv-panel));border-color:color-mix(in srgb,var(--iv-mode-color) 32%,var(--iv-line));color:var(--iv-tx);font-weight:600;box-shadow:0 1px 3px color-mix(in srgb,#0b0d12 8%,transparent)}
+.iv .iv-modes .iv-modes-btn.on .iv-ico{color:var(--iv-mode-text);background:color-mix(in srgb,var(--iv-mode-color) 20%,transparent)}
+.iv .iv-modes .iv-modes-btn.on::after{content:'';position:absolute;left:10px;right:10px;bottom:2px;height:2px;border-radius:2px;background:var(--iv-mode-color)}
+.iv .iv-modes .iv-modes-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--iv-mode-color) 60%,transparent);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.iv .iv-modes .iv-modes-btn{transition:none}}
 @container iv-panel (max-width:1400px){.iv .iv-brand-sub{display:none}}
 @container iv-panel (max-width:1320px){.iv .iv-proj>.iv-micro,.iv .iv-episode>.iv-micro{display:none}}
 @container iv-panel (max-width:1180px){.iv .iv-top .iv-select{max-width:128px!important}.iv .iv-newform .iv-input{width:82px}}
 @container iv-panel (max-width:1060px){.iv .iv-episode .iv-btn-txt{display:none}}
 @container iv-panel (max-width:560px){.iv .iv-brand-text{display:none}.iv .iv-top .iv-select{max-width:104px!important}}
-@container iv-panel (max-width:460px){.iv .iv-modes-txt{display:none}.iv .iv-tools-txt{display:none}.iv .iv-modes-btn{padding:0 11px}}
+@container iv-panel (max-width:460px){.iv .iv-modes-txt{display:none}.iv .iv-tools-txt{display:none}.iv .iv-modes .iv-modes-btn{padding:0 10px}}
 .iv .iv-tabs,.iv .iv-quick-tabs,.iv .iv-skill-tabs,.iv .iv-health-tabs{gap:var(--iv-sp-1);padding:3px;border:0;border-radius:11px;background:color-mix(in srgb,var(--iv-tx) 5%,transparent)}
 .iv .iv-tab{flex:none;height:32px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--iv-tx2);font-size:12.5px;font-weight:500}
 .iv .iv-tab:hover{border-color:transparent;color:var(--iv-tx)}
@@ -199,7 +209,10 @@ font-size:var(--iv-fs-root);line-height:1.55;
 .iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-toggle .iv-ellipsis{flex:1 1 auto}
 .iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-actions{flex:none;flex-wrap:nowrap}
 .iv .iv-pane-title{font-size:15px;font-weight:600;letter-spacing:0}
-.iv .iv-pane-tile{width:28px;height:28px;border-radius:8px;color:var(--iv-tx2);background:var(--iv-acc-soft);border:1px solid var(--iv-line)}
+.iv .iv-pane-tile{width:28px;height:28px;border-radius:8px;color:var(--iv-acc-text);background:color-mix(in srgb,var(--iv-acc) 12%,transparent);border:1px solid color-mix(in srgb,var(--iv-acc) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="paneAssets"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneResources"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneTasks"] .iv-pane-tile{color:var(--iv-ok-text);background:var(--iv-ok-soft);border-color:color-mix(in srgb,var(--iv-ok) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="paneSkills"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="panePromptLibrary"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneHealth"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="paneDiagnostics"] .iv-pane-tile{color:var(--iv-warn-text);background:var(--iv-warn-soft);border-color:color-mix(in srgb,var(--iv-warn) 30%,transparent)}
+.iv .iv-pane[data-workbench-pane="panePublish"] .iv-pane-tile,.iv .iv-pane[data-workbench-pane="panePublishMain"] .iv-pane-tile{color:var(--iv-danger-text);background:var(--iv-danger-soft);border-color:color-mix(in srgb,var(--iv-danger) 34%,transparent)}
 .iv .iv-sub,.iv .iv-fusion,.iv .iv-prompt-studio,.iv .iv-storyboard,.iv .iv-compose-params,.iv .iv-pipeline-pick,.iv .iv-card{gap:10px;padding:14px;border:1px solid var(--iv-line);border-radius:12px;background:var(--iv-surface)}
 .iv .iv-sub-title{font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--iv-tx3)}
 .iv .iv-card-head strong{font-size:13px;font-weight:600}

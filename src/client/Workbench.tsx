@@ -18,7 +18,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { AssetRecord, MediaKind, ProjectRecord, ResourceKind, ResourceRecord, TaskRecord, TaskStatus } from '../workbench/records.ts'
 import type { BackgroundJobSummary } from '../workbench/background-jobs.ts'
-import { newWorkbenchId } from '../workbench/records.ts'
+import { assetSortTimestamp, newWorkbenchId } from '../workbench/records.ts'
 import type { PluginUpdateStatus, WorkbenchOptions } from '../workbench-contract.ts'
 import { mediaKindForPreview as kindForPath } from './media-kind.ts'
 import { AUTH_CHANGED_EVENT } from './auth/auth-events.ts'
@@ -44,12 +44,12 @@ import {
 // `P2-5.1a` 发布工作台域层：同构纯函数（指纹/四档检查/就绪卡/交接文案/记录）
 import {
   buildPublishBatch, buildPublishPlan, createPublishRecord, applyStepResult, applyPublishApproval, applyPublishPost,
-  classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON,
+  classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON, computePublishRunProgress,
   exportPublishRecords, findDuplicatePublishRecord, isStepRerunnable, normalizeBatchTargets,
   platformReadinessCard, publishRetryDelayMs, shouldRetryPublishFailure,
   stepRequiresOverwriteNotice, publishCharCount, publishCopyText, validatePublishBatch,
   validatePublishPlan,
-  type PublishAssistMode, type PublishDraftV3, type PublishExitKind, type PublishRecord,
+  type PublishAssistMode, type PublishCheck, type PublishDraftV3, type PublishExitKind, type PublishRecord,
   type PublishRetryOptions, type PublishStepKey, type PublishTargetOverride,
 } from '../workbench/publish-desk.ts'
 import type { CloudProject } from '../workbench/project-cloud.ts'
@@ -323,11 +323,23 @@ const BAR_GROUPS: ReadonlyArray<{ key: WorkbenchLocaleKey; fields: readonly stri
 ]
 
 /**
- * 滚动到某个面板（左栏快捷入口用）。
+ * 给跳转目标一次性脉冲高亮（描边 + 底色渐隐）。
  *
- * 停靠区四个面板在宽屏下本来就一直可见，`scrollIntoView` 对已在视口内的元素
- * 是"无事发生"——用户点按钮会觉得没反应。所以除了尽可能滚动，还回一手**视觉确认**：
- * 给目标面板加 `iv-pane--flash` 一次性高亮（2 秒渐隐的描边 + 底色）。
+ * 停靠区面板在宽屏下本来就一直可见，`scrollIntoView` 对已在视口内的元素
+ * 是"无事发生"——用户点跳转会觉得没反应，所以除滚动外再给视觉确认。
+ * 重启动画：先摘掉类，强制一次重排，再挂回去。
+ *
+ * @param target - 要闪烁的目标元素。
+ */
+function flashJumpTarget(target: HTMLElement): void {
+  target.classList.remove('iv-pane--flash')
+  void target.offsetWidth
+  target.classList.add('iv-pane--flash')
+  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+}
+
+/**
+ * 滚动到某个面板（左栏快捷入口用）。
  *
  * @param pane - 目标面板的 `data-workbench-pane` 值。
  */
@@ -336,11 +348,7 @@ function scrollToPane(pane: string): void {
   if (target === null) return
   // jsdom / 旧 WebView 没有 scrollIntoView：定位失败不该把流程打断（`T9` 同款防御）
   if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  // 重启动画：先摘掉类，强制一次重排，再挂回去
-  target.classList.remove('iv-pane--flash')
-  void target.offsetWidth
-  target.classList.add('iv-pane--flash')
-  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+  flashJumpTarget(target)
 }
 
 /**
@@ -355,10 +363,7 @@ function jumpToScriptStep(anchor: string): void {
   const target = document.getElementById(anchor)
   if (target === null) return
   if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  target.classList.remove('iv-pane--flash')
-  void target.offsetWidth
-  target.classList.add('iv-pane--flash')
-  target.addEventListener('animationend', () => { target.classList.remove('iv-pane--flash') }, { once: true })
+  flashJumpTarget(target)
 }
 
 /** Save four-state → chip tone. */
@@ -1476,6 +1481,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }>>({})
   /** 正在等渲染完成并接着整理就绪包的发布记录（渲染轮询驱动，不自己起定时器）。 */
   const [publishPending, setPublishPending] = useState<{ record: PublishRecord, renderId: string } | undefined>(undefined)
+  /** 「生成就绪包」进度条：点击即显示，跑完保留可关闭；starting 覆盖首个 RPC 的空窗。 */
+  const [publishRunProgressOpen, setPublishRunProgressOpen] = useState(false)
+  const [publishRunStarting, setPublishRunStarting] = useState(false)
+  const publishPendingRenderRef = useRef<string | undefined>(undefined)
+  publishPendingRenderRef.current = publishPending?.renderId
   /** `P2-5.2` 多平台批次进度：逐平台独立记录、串行队列、可取消剩余（失败不连坐）。 */
   const [publishBatch, setPublishBatch] = useState<{
     readonly running: boolean
@@ -1508,6 +1518,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   } | undefined>(undefined)
   const publishWorksCancelRef = useRef(false)
   const publishWorksRenderRef = useRef<string | undefined>(undefined)
+  /**
+   * 发布检查「时间轴没有画面片段」的直达入口：切到「时间轴精剪」，
+   * 滚动并高亮视频轨的「选择素材 / 添加片段」行，不替用户自动塞素材。
+   */
+  const jumpToVideoTrack = (): void => {
+    setMode('timeline')
+    // 切模式后 paneTimeline 才挂载，等一帧再定位，避免落到还没渲染的节点
+    window.setTimeout(() => {
+      scrollToPane('paneTimeline')
+      const lane = document.querySelector<HTMLElement>('[data-timeline-track="video"]')
+      if (lane === null) return
+      if (typeof lane.scrollIntoView === 'function') lane.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      flashJumpTarget(lane)
+    }, 0)
+  }
+  /** 发布前检查提示「未选平台」时，直达「平台与规格」分组。 */
+  const jumpToPublishConfig = (): void => {
+    const target = document.querySelector<HTMLElement>('[data-publish-group="platform"]')
+    if (target === null) return
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    flashJumpTarget(target)
+  }
   /** 发布计划快照（纯函数，按草稿/规格实时重算；真正生成记录时再换新 id）。 */
   const publishPlan = timeline === undefined
     ? undefined
@@ -1635,6 +1667,15 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const [dupeKeep, setDupeKeep] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | undefined>(undefined)
+  /** 新一轮「生成就绪包 / 一键发布」开始时清掉上一轮结果卡、进度与顶部提示，避免旧历史混入新进度。 */
+  const clearPreviousPublishRun = (): void => {
+    setNotice(undefined)
+    setOneClickResult(undefined)
+    setOneClickProgress(undefined)
+    setPublishDedupeHit(undefined)
+    setPublishAttentionOpen(false)
+    setPublishRunProgressOpen(false)
+  }
 
   // 导演2：生视频连续性检查读本集角色卡（建议态，绝不阻断生成）。
   const [continuityRoleCards] = useWorkbenchField(api, 'roleCards')
@@ -1699,7 +1740,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // 展示列各块的收起态：高频块（预览）默认展开，低频块（资源/导出/任务）默认收起。
   const [dockFolded, setDockFolded] = useState<{ publish: boolean, sync: boolean, resources: boolean, preview: boolean, assets: boolean, skills: boolean, prompts: boolean, exports: boolean, tasks: boolean }>({
     // 云端同步与发布默认展开：发布是「作品出口」的唯一入口，收起就没人找得到；
-    // 其余低频块照旧默认收起。发布面板只在时间轴模式默认展开（其它模式由 mode 关闭）。
+    // 其余低频块照旧默认收起。发布面板在所有模式都随右侧栏展示，不因切 tab 变空。
     publish: false, sync: false, resources: true, preview: false, assets: false, skills: false, prompts: false, exports: true, tasks: true,
   })
   const toggleDockFold = (key: keyof typeof dockFolded): void => {
@@ -4063,10 +4104,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         || (asset.model ?? '').toLowerCase().includes(query))
     const sorted = [...searched]
     switch (assetSort) {
-      case 'oldest': sorted.sort((left, right) => left.createdAt.localeCompare(right.createdAt)); break
+      case 'oldest': sorted.sort((left, right) => assetSortTimestamp(left).localeCompare(assetSortTimestamp(right))); break
       case 'largest': sorted.sort((left, right) => right.bytes - left.bytes); break
       case 'name': sorted.sort((left, right) => baseName(left.path).localeCompare(baseName(right.path), 'zh')); break
-      default: sorted.sort((left, right) => right.createdAt.localeCompare(left.createdAt)); break
+      default: sorted.sort((left, right) => assetSortTimestamp(right).localeCompare(assetSortTimestamp(left))); break
     }
     return sorted
   })()
@@ -4322,6 +4363,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         title: publishSpec.title, description: publishSpec.description,
         tags: publishSpec.tags === '' ? [] : publishSpec.tags.split(/[,，\s]+/u),
       }
+    clearPreviousPublishRun()
     const jobId = `cdp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     oneClickJobRef.current = jobId
     setOneClickProgress({
@@ -4329,12 +4371,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       steps: [], aborted: false, finished: false,
     })
     setOneClickRunning(true)
-    setOneClickResult(undefined)
     try {
       const result = await apiRef.current.oneClickPublish({
         jobId,
         ...ready === undefined ? {} : { recordId: ready.id },
-        platform, videoPath, copy, allowPublish,
+        platform, videoPath, copy, allowPublish, locale: workbenchLocale,
         ...allowPublish ? { authorizedAt: ready?.browserAssist?.authorizedAt ?? new Date().toISOString() } : {},
         ...publishSpec.coverAtMs === undefined ? {} : { coverAtMs: publishSpec.coverAtMs },
         ...publishSpec.plannedAt === undefined || publishSpec.plannedAt === '' ? {} : { plannedAt: publishSpec.plannedAt },
@@ -4350,6 +4391,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         .then(setPublishRecords).catch(() => {})
       loadPublishCdpStatus()
     } catch (error) {
+      setOneClickProgress(prev => prev === undefined || prev.jobId !== jobId ? prev : { ...prev, status: 'blocked', finished: true })
       setNotice({ text: `${t('deskOneClickFail')}：${error instanceof Error ? error.message : String(error)}`, tone: 'error' })
     } finally {
       setOneClickRunning(false)
@@ -4713,6 +4755,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const current = timeline
     const plan = publishPlan
     if (current === undefined || plan === undefined || publishValidation === undefined || !publishValidation.canRun) return
+    clearPreviousPublishRun()
+    setPublishRunProgressOpen(true)
+    setPublishRunStarting(true)
     void run(async () => {
       const realPlan = buildPublishPlan({
         recordId: newWorkbenchId('pub'), timeline: current, draft: publishSpec,
@@ -4739,7 +4784,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setPublishActiveRecord(record)
       const outcome = await performPublishStep({ record, step: 'render' })
       if (outcome.waitingRenderId !== undefined) setPublishPending({ record: outcome.record, renderId: outcome.waitingRenderId })
-    })
+    }).finally(() => setPublishRunStarting(false))
   }
 
   /** 单步重跑：只重做这一步，成功后不自动连带其它步骤（产物复用口径见 `performPublishStep`）。 */
@@ -4760,6 +4805,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     void run(async () => {
       await apiRef.current.cancelRender(publishPending.renderId)
       setPublishPending(undefined)
+      setPublishRunStarting(false)
       setNotice({ text: t('deskCancelDone'), tone: 'info' })
     })
   }
@@ -5714,6 +5760,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // （工具）那边的改动带进来；本地正在编辑的文档（画布/时间轴 dirty/saving）不在这条
   // 线上，不会被轮询数据覆盖。
   const pollingActive = runningRun || renderRunning || hasGeneratingJob
+    || publishPending !== undefined || publishRunStarting
     || tasks.some(task => task.status === 'running' || task.status === 'queued')
     || backgroundJobs.some(job => job.status === 'queued' || job.status === 'running')
   const modeRef = useRef(mode)
@@ -5737,8 +5784,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           await loadBackgroundJobs()
           const project = activeProjectRef.current
           if (project !== undefined) setAssets(await apiRef.current.listAssets(project.id))
-          if ((modeRef.current === 'timeline' || exportRecordIdRef.current !== undefined) && project !== undefined) {
-            setRenderJob((await apiRef.current.listRenders(project.id))[0])
+          if ((modeRef.current === 'timeline' || exportRecordIdRef.current !== undefined
+            || publishPendingRenderRef.current !== undefined) && project !== undefined) {
+            const jobs = await apiRef.current.listRenders(project.id)
+            const pendingId = publishPendingRenderRef.current
+            setRenderJob(pendingId === undefined ? jobs[0] : jobs.find(job => job.id === pendingId) ?? jobs[0])
           }
           if (modeRef.current === 'workflow' && project !== undefined) {
             setRuns(await apiRef.current.listRuns(project.id, workflowIdRef.current))
@@ -6135,14 +6185,55 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     .filter(issue => issue.code === 'no-reference')
     .map(issue => t('continuityNoRef').replace('{name}', issue.detail))
 
-  /** 发布工作台内容：顶部「发布」tab 与时间轴右侧展示列共用这一份，不同时挂载避免控件重复。 */
-  const renderPublishDeskBody = (): ReactNode => {
+  /**
+   * 发布工作台内容：顶部「发布」tab 与时间轴精剪右侧栏渲染完整工作台；
+   * 非精剪模式的右侧栏 `panePublish` 只渲染发布记录台账（`onlyRecords`），避免与主区重复挂整张长表单。
+   */
+  const renderPublishDeskBody = (onlyRecords = false): ReactNode => {
     const checkTierLabel = (check: { readonly tier: string }): string =>
       t(check.tier === 'blocked' ? 'deskCheckBlocked' : check.tier === 'limit' ? 'deskCheckLimit'
         : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')
     const allChecks = publishValidation?.checks ?? []
     const blockedChecks = allChecks.filter(check => check.tier === 'blocked')
     const blockedCount = blockedChecks.length
+    /** 阻断与建议的直达操作：hero 明细与「发布前检查」分组共用，避免一处有引导一处没有。 */
+    const renderCheckActions = (check: PublishCheck): ReactNode => (
+      <>
+        {check.code === 'no-video-clips' ? (
+          <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-video-track="true"
+            onClick={jumpToVideoTrack}>
+            {t('deskGotoVideoTrack')}
+          </button>
+        ) : null}
+        {check.code === 'unknown-platform' ? (
+          <button type="button" className="iv-btn iv-btn--sm" data-publish-goto-publish-config="true"
+            onClick={jumpToPublishConfig}>
+            {t('deskGotoPublishConfig')}
+          </button>
+        ) : null}
+        {check.suggestion === undefined ? null : check.code.startsWith('copy-')
+          ? (
+            <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
+              onClick={() => {
+                const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
+                updatePublishSpec({ [field]: check.suggestion ?? '' })
+              }}>
+              {t('deskCopySuggestion')}
+            </button>
+          )
+          : <i className="iv-hint">{check.suggestion}</i>}
+        {!check.code.startsWith('compliance:') ? null : (
+          <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
+            data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
+            onClick={() => {
+              const term = check.code.slice('compliance:'.length)
+              updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
+            }}>
+            {t('deskComplianceIgnore')}
+          </button>
+        )}
+      </>
+    )
     const attentionChecks = allChecks.filter(check =>
       check.tier === 'limit' || check.tier === 'review-gate' || check.tier === 'suggestion')
     const attentionCount = attentionChecks.length
@@ -6154,19 +6245,26 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         : t('deskHeroReady')
     const heroRunLabel = (publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
       ? t('deskRunRemote') : t('deskRun')
+    const publishRunProgress = computePublishRunProgress({
+      record: publishActiveRecord,
+      ...publishPending === undefined ? {} : { renderId: publishPending.renderId },
+      ...renderJob === undefined ? {} : { renderJob },
+    })
+    const showPublishRunProgress = publishRunProgressOpen
+      && (publishRunStarting || publishPending !== undefined || publishRunProgress !== undefined)
+    const publishRunStepLabel = (key: string): string => key === 'prepare'
+      ? t('deskRunStarting')
+      : t(`deskStepName${key[0]!.toUpperCase()}${key.slice(1)}` as WorkbenchLocaleKey)
     // 结果/进度/待确认明细展开时取消 sticky，否则高卡片会顶住下方内容，无法滚动到上面
     const heroExpanded = oneClickRunning || oneClickProgress?.finished === false
-      || oneClickResult !== undefined || publishAttentionOpen
+      || oneClickResult !== undefined || publishAttentionOpen || showPublishRunProgress
     return (
-    <div className="iv-desk" data-publish-desk="true">
+    <div className="iv-desk" data-publish-desk="true" data-publish-records-only={onlyRecords ? 'true' : undefined}>
+      {onlyRecords ? null : (<>
       {/* ① 置顶主操作卡：把发布状态、主按钮与常用捷径放在首屏，不必滚完整张表单 */}
       <div className="iv-desk-hero" data-publish-section="hero"
         data-publish-hero-expanded={heroExpanded ? 'true' : undefined}>
         <div className="iv-desk-hero-head">
-          <div className="iv-desk-hero-title">
-            <h4>{publishPlatform === undefined ? t('panePublish') : `${t('panePublish')} · ${publishPlatform.name}`}</h4>
-            <p>{t('deskTabHint')}</p>
-          </div>
           <button type="button" className="iv-desk-status iv-desk-status--action"
             data-publish-hero-status={heroStatus} data-publish-hero-status-toggle="true"
             aria-expanded={publishAttentionOpen}
@@ -6207,7 +6305,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
               disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
               onClick={runPublishDesk}>
-              <Icon name="download" size={12} />{heroRunLabel}
+              <Icon name="download" size={12} />{publishRunStarting ? t('deskRunStarting') : heroRunLabel}
             </button>
             {(() => {
               const hasVideo = publishActiveRecord?.platform === publishSpec.platform
@@ -6217,9 +6315,10 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               return (
                 <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-one-click="true"
                   disabled={oneClickRunning || renderRunning || publishPending !== undefined || !hasVideo}
-                  title={publishCdpStatus?.reachable === false
-                    ? `${t('deskOneClickCdpOff')} · ${t('deskOneClickLoginTip')}`
-                    : t('deskOneClickLoginTip')}
+                  title={!hasVideo ? t('deskOneClickNeedPackage')
+                    : publishCdpStatus?.reachable === false
+                      ? `${t('deskOneClickCdpOff')} · ${t('deskOneClickLoginTip')}`
+                      : t('deskOneClickLoginTip')}
                   onClick={() => void runOneClickPublish()}>
                   <Icon name="check" size={12} />{oneClickRunning ? t('deskOneClickRunning') : t('deskOneClick')}
                 </button>
@@ -6243,7 +6342,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               <li key={`${check.tier}:${check.code}:${check.message}`} data-publish-attention-code={check.code}>
                 <b>{checkTierLabel(check)}</b>
                 <span>{check.message}</span>
-                {check.suggestion === undefined ? null : <i className="iv-hint">{check.suggestion}</i>}
+                {renderCheckActions(check)}
               </li>
             ))}
           </ul>
@@ -6264,6 +6363,38 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cdp-recheck="true"
               onClick={loadPublishCdpStatus}>{t('deskAssistRecheck')}</button>
           </p>
+        ) : null}
+        {showPublishRunProgress ? (
+          <div className="iv-desk-fields" data-publish-run-progress="true">
+            <div className="iv-genprog">
+              <span className="iv-chip iv-chip--run">
+                <i className="iv-dot" aria-hidden="true" />
+                {t('deskOneClickStage').replace('{stage}', publishRunStepLabel(publishRunProgress?.phase ?? 'prepare'))}
+              </span>
+              <span className="iv-progress iv-progress--live" role="progressbar"
+                aria-label={t('deskRunProgressLabel')}
+                aria-valuenow={publishRunProgress?.percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                <i style={{ width: `${Math.max(2, publishRunProgress?.percent ?? 0)}%` }} />
+              </span>
+              <span className="iv-hint" data-publish-run-percent="true">{publishRunProgress?.percent ?? 0}%</span>
+              {publishRunProgress === undefined || publishRunProgress.status === 'running' ? null : (
+                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-run-dismiss="true"
+                  onClick={() => setPublishRunProgressOpen(false)}>
+                  <Icon name="x" size={11} />{t('deskClose')}
+                </button>
+              )}
+            </div>
+            {publishRunProgress === undefined || publishRunProgress.steps.length === 0 ? null : (
+              <ul className="iv-desk-fields iv-desk-one-click-steps" data-publish-run-steps="true">
+                {publishRunProgress.steps.map(step => (
+                  <li key={step.key} data-publish-run-step={step.key} data-publish-run-step-status={step.status}>
+                    {publishRunStepLabel(step.key)} · {t(`deskStep${step.status[0]!.toUpperCase()}${step.status.slice(1)}` as WorkbenchLocaleKey)}
+                    {step.error === undefined ? '' : ` · ${step.error}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : null}
         {oneClickRunning || oneClickProgress?.finished === false ? (
           <div className="iv-desk-fields" data-publish-one-click-progress="true">
@@ -6309,13 +6440,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {t('deskOneClickPostUrl')}：{oneClickResult.postUrl}
               </p>
             )}
-            {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published' ? null : (
+            {oneClickResult.fallbackText === undefined || oneClickResult.status === 'published'
+              || (oneClickResult.stopReason ?? '').replace(/[。.\s]/g, '')
+                === oneClickResult.fallbackText.replace(/[。.\s]/g, '')
+              ? null : (
               <p className="iv-hint">{oneClickResult.fallbackText}</p>
             )}
             <ul className="iv-desk-fields iv-desk-one-click-steps">
               {oneClickResult.steps.map(step => (
                 <li key={step.key} data-publish-one-click-step={step.key}>
-                  {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}{step.detail === undefined ? '' : ` · ${step.detail}`}
+                  {oneClickStageLabel(step.key)} · {oneClickStepStatusLabel(step.status)}
+                  {step.detail === undefined
+                    || (oneClickResult.stopReason ?? '').replace(/[。.\s]/g, '') === step.detail.replace(/[。.\s]/g, '')
+                    ? '' : ` · ${step.detail}`}
                 </li>
               ))}
             </ul>
@@ -6504,7 +6641,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 : (
                   <details className="iv-disclosure" data-publish-readiness="true">
                     <summary className="iv-disclosure-head">
-                      <Icon name="check" size={11} />{t('deskReadiness')}
+                      <Icon name="sliders" size={11} />{t('deskReadiness')}
                       <Icon name="chevron" size={10} className="iv-caret" />
                     </summary>
                     <div className="iv-disclosure-body">
@@ -6512,7 +6649,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                         {publishReadiness.fields.map(field => (
                           <li key={field.key} data-publish-readiness-field={field.key}>
                             {field.label} · {field.required ? '*' : ''}
-                            <i>{t(field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
+                            <i>{t(field.source === 'tool' ? 'deskFieldToRender'
+                              : field.filled ? 'deskFieldFilled' : 'deskFieldMissing')}</i>
                           </li>
                         ))}
                       </ul>
@@ -6624,27 +6762,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     : check.tier === 'limit' ? 'deskCheckLimit'
                       : check.tier === 'review-gate' ? 'deskCheckReviewGate' : 'deskCheckSuggestion')}</b>
                   <span>{check.message}</span>
-                  {check.suggestion === undefined ? null : check.code.startsWith('copy-')
-                    ? (
-                      <button type="button" className="iv-btn iv-btn--sm" data-publish-adopt={check.code}
-                        onClick={() => {
-                          const field = check.code.replace('copy-', '') as 'title' | 'description' | 'tags'
-                          updatePublishSpec({ [field]: check.suggestion ?? '' })
-                        }}>
-                        {t('deskCopySuggestion')}
-                      </button>
-                    )
-                    : <i className="iv-hint">{check.suggestion}</i>}
-                  {!check.code.startsWith('compliance:') ? null : (
-                    <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost"
-                      data-publish-ignore-compliance={check.code.slice('compliance:'.length)}
-                      onClick={() => {
-                        const term = check.code.slice('compliance:'.length)
-                        updatePublishSpec({ ignoredCompliance: [...(publishSpec.ignoredCompliance ?? []), term] })
-                      }}>
-                      {t('deskComplianceIgnore')}
-                    </button>
-                  )}
+                  {renderCheckActions(check)}
                 </li>
               ))}
             </ul>
@@ -6697,7 +6815,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </div>
           </details>
         )}
-        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认，小红书永不代点 */}
+        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认 */}
         <div className="iv-desk-row" data-publish-assist-mode-row="true">
           <label className="iv-check">
             <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"
@@ -6825,10 +6943,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       </div>
         </div>
       </div>
+      </>)}
       {/* ④ 发布记录台账（按项目筛选，独立账本不进项目包） */}
       <div className="iv-desk-section" data-publish-section="records">
         <h4 className="iv-desk-title">
-          <span>{t('deskRecords')}</span>
+          {onlyRecords ? null : <span>{t('deskRecords')}</span>}
           <div className="iv-desk-title-actions">
             <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-export="csv"
               onClick={() => downloadPublishRecords('csv')}>{t('deskExportCsv')}</button>
@@ -7379,6 +7498,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
               key={candidate}
               type="button"
               className={`iv-modes-btn${candidate === mode ? ' on' : ''}`}
+              data-mode={candidate}
               aria-label={t(MODE_KEYS[candidate])}
               aria-pressed={candidate === mode}
               title={t(MODE_KEYS[candidate])}
@@ -11041,11 +11161,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           </button>
           {/* 用户面板：顺序见 data-dock-order / 样式表 */}
           <div className="iv-dock">
-            {/* `P2-5.1a` 发布工作台：与精剪导出条共享发布平台/导出预设状态（D1），右侧独立面板（D2） */}
+            {/* `P2-5.1a` 右侧发布模块：精剪模式为完整发布工作台，其它模式只展示「发布记录」台账（D2）；
+                `P2-5.8` 按用户动线移到右侧最后，先看内容、再导出、最后交付发布 */}
             <section
-              className={`iv-pane${dockFolded.publish || mode !== 'timeline' ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.publish ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePublish"
-              data-dock-order="1"
+              data-dock-order="11"
               data-workbench-planned="false"
             >
               <PaneBoundary label={t('panePublish')} t={t}>
@@ -11055,12 +11176,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                       type="button"
                       className="iv-pane-toggle"
                       data-pane-toggle="publish"
-                      aria-label={`${t('panePublish')} · ${t('dockTitle')}`}
+                      aria-label={`${mode === 'timeline' ? t('panePublish') : t('deskRecords')} · ${t('dockTitle')}`}
                       aria-expanded={!dockFolded.publish}
                       onClick={() => { toggleDockFold('publish') }}
                     >
                       <span className="iv-pane-tile"><Icon name="upload" size={13} /></span>
-                      {t('panePublish')}
+                      {mode === 'timeline' ? t('panePublish') : t('deskRecords')}
                     </button>
                   </h3>
                   <div className="iv-pane-actions">
@@ -11077,13 +11198,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     </button>
                   </div>
                 </div>
-              {mode === 'timeline' ? renderPublishDeskBody() : null}
+              {renderPublishDeskBody(mode !== 'timeline')}
               </PaneBoundary>
             </section>
             {/* B-11 素材库体检 pane：运维用途（体积排行/去重/项目统计），对创作没有价值 → 默认不展示 */}
             {showMaintenancePanes
               ? (
-              <section className="iv-pane" data-workbench-pane="paneHealth" data-dock-order="9" data-workbench-planned="false">
+              <section className="iv-pane iv-pane--quiet" data-workbench-pane="paneHealth" data-dock-order="9" data-workbench-planned="false">
               <PaneBoundary label={t('paneHealth')} t={t}>
                 <div className="iv-pane-head">
                   <span className="iv-pane-tile"><Icon name="sliders" size={13} /></span>
@@ -11701,7 +11822,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </section>
 
             <section
-              className={`iv-pane${dockFolded.preview ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.preview ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="panePreview"
               data-dock-order="3"
               data-workbench-planned="false"
@@ -11872,7 +11993,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </section>
 
             <section
-              className={`iv-pane${dockFolded.resources ? ' iv-pane--folded' : ''}`}
+              className={`iv-pane iv-pane--quiet${dockFolded.resources ? ' iv-pane--folded' : ''}`}
               data-workbench-pane="paneResources"
               data-dock-order="2"
               data-workbench-planned="false"
@@ -12229,11 +12350,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     type="button"
                     className="iv-pane-toggle"
                     data-pane-toggle="tasks"
+                    aria-label={`${t('backgroundJobsSection')} · ${t('dockTitle')}`}
                     aria-expanded={!dockFolded.tasks}
                     onClick={() => { toggleDockFold('tasks') }}
                   >
                     <span className="iv-pane-tile"><Icon name="clock" size={13} /></span>
-                    {t('paneTasks')}
+                    {t('backgroundJobsSection')}
                   </button>
                 </h3>
                 <div className="iv-pane-actions">
@@ -12256,9 +12378,6 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 {backgroundJobs.length > 0
                   ? (
                     <div className="iv-bg-jobs" data-background-jobs="true">
-                      <div className="iv-pane-head">
-                        <h4 className="iv-pane-title">{t('backgroundJobsSection')}</h4>
-                      </div>
                       <ul className="iv-list" data-background-job-list="true">
                         {visibleBackgroundJobs.map(job => (
                           <li

@@ -27,12 +27,23 @@ export interface AssetRecord {
   /** Absolute path of the file. The host never copies it during this slice. */
   readonly path: string
   readonly bytes: number
+  /** 登记进素材库的时间；新记录为 now，老记录不迁移。 */
   readonly createdAt: string
+  /** 实际文件修改/生成时间；刷新补登记时由文件 mtime 回填，老记录可能缺失。 */
+  readonly modifiedAt?: string
   /** Provider/model that produced it, when known. */
   readonly provider?: string
   readonly model?: string
   /** Prompt that produced it, when known. */
   readonly prompt?: string
+}
+
+/**
+ * 素材「最新优先」的排序时间：优先用实际文件时间 modifiedAt，老记录没有时回落登记时间。
+ * 不直接用 createdAt 是因为刷新会把一批旧产物补登记成当前时间，注册顺序不等于生成顺序。
+ */
+export function assetSortTimestamp(asset: Pick<AssetRecord, 'modifiedAt' | 'createdAt'>): string {
+  return asset.modifiedAt ?? asset.createdAt
 }
 
 /**

@@ -130,7 +130,7 @@ export const PUBLISH_PLATFORMS: readonly PlatformPreset[] = [
     maxFileMB: 2000, maxDurationSec: 900, minFps: 24,
     timingWindowHint: '约 1 小时–14 天，以后台为准',
     studioUrl: 'https://creator.xiaohongshu.com',
-    assistPolicy: 'prefill-only',
+    assistPolicy: 'confirm-to-publish',
     uploadFields: [
       { key: 'video', label: '视频文件', required: true },
       { key: 'cover', label: '封面', required: true },

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
-import { en } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 import type { OneClickPublishView } from '../src/client/api.ts'
 import { buildPublishPlan, createPublishRecord } from '../src/workbench/publish-desk.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
@@ -39,7 +39,7 @@ describe('panePublish (P2-5.1a)', () => {
   it('shares platform and export preset state with the timeline export bar (D1/D2)', async () => {
     const { view } = await renderTimeline()
     const desk = view.container.querySelector('[data-workbench-pane="panePublish"]')
-    expect(desk?.getAttribute('data-dock-order')).toBe('1')
+    expect(desk?.getAttribute('data-dock-order')).toBe('11')
     const deskPlatform = view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement
     const timelinePlatform = view.container.querySelector('[data-timeline-publish-platform]') as HTMLSelectElement
     expect(deskPlatform).toBeTruthy()
@@ -319,9 +319,12 @@ describe('panePublish browser assist (P2-5.4)', () => {
       browserAssistStatus: { servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready' },
     })
     expect(view.container.querySelector('[data-publish-assist-status]')?.textContent).toContain('chrome-devtools-mcp')
-    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'generic' } })
     const auto = view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement
     expect(auto.disabled).toBe(true)
+
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    expect(auto.disabled).toBe(false)
 
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
     expect(auto.disabled).toBe(false)
@@ -578,26 +581,59 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     const { view } = await renderTimeline({ publishRenderImmediate: true })
     const tab = screen.getByRole('button', { name: en.panePublish })
     expect(tab.getAttribute('aria-pressed')).toBe('false')
+    // 精剪模式右侧栏是完整发布工作台：折叠头「发布」+ 台账小节「发布记录」
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.panePublish)
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"] .iv-desk-title')?.textContent)
+      .toContain(en.deskRecords)
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'bilibili' } })
     fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '母版标题' } })
 
     fireEvent.click(tab)
     await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
     expect(tab.getAttribute('aria-pressed')).toBe('true')
-    // 全页只挂一份发布工作台，顶部 tab 与精剪右侧不会同时出现两套同名控件
-    expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(1)
+    // 右侧栏「发布」模块只显示发布记录台账；完整发布工作台仅在主区 tab 一份
+    expect(view.container.querySelectorAll('[data-publish-desk="true"]')).toHaveLength(2)
     expect(view.container.querySelectorAll('[data-publish-run="true"]')).toHaveLength(1)
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('bilibili')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('母版标题')
-    expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).toContain('iv-pane--folded')
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"]')?.className).not.toContain('iv-pane--folded')
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="hero"]')).toBeNull()
+    // 发布 tab 下右侧栏折叠头直接叫「发布记录」，内部不再重复标题
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.deskRecords)
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-publish-section="records"] .iv-desk-title')?.textContent)
+      .not.toContain(en.deskRecords)
 
     // 在发布 tab 改标题与平台，切回精剪后共享草稿仍一致
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
     fireEvent.change(view.container.querySelector('[data-publish-title]') as HTMLInputElement, { target: { value: '发布页标题' } })
     fireEvent.click(screen.getByRole('button', { name: en.modeTimeline }))
     await waitFor(() => { expect(view.container.querySelector('[data-timeline-lane="video"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-workbench-pane="panePublish"] [data-pane-toggle="publish"]')?.textContent)
+      .toContain(en.panePublish)
     expect((view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement).value).toBe('douyin')
     expect((view.container.querySelector('[data-publish-title]') as HTMLInputElement).value).toBe('发布页标题')
+  })
+
+  it('非时间轴模式下右侧栏发布模块只显示发布记录，点击标题可折叠/展开', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.click(screen.getByRole('button', { name: en.modeScript }))
+    await waitFor(() => { expect(screen.getByRole('button', { name: en.modeScript }).getAttribute('aria-pressed')).toBe('true') })
+    const dock = view.container.querySelector('[data-workbench-pane="panePublish"]')
+    expect(dock?.className).not.toContain('iv-pane--folded')
+    expect(dock?.querySelector('[data-publish-section="records"]')).toBeTruthy()
+    // 折叠头承担唯一「发布记录」标题，台账内不再重复
+    expect(dock?.querySelector('[data-pane-toggle="publish"]')?.textContent).toContain(en.deskRecords)
+    expect(dock?.querySelector('[data-publish-section="records"] .iv-desk-title')?.textContent).not.toContain(en.deskRecords)
+    for (const section of ['hero', 'config', 'checks', 'execute']) {
+      expect(dock?.querySelector(`[data-publish-section="${section}"]`)).toBeNull()
+    }
+    fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
+    expect(dock?.className).toContain('iv-pane--folded')
+    fireEvent.click(dock?.querySelector('[data-pane-toggle="publish"]') as HTMLElement)
+    expect(dock?.className).not.toContain('iv-pane--folded')
   })
 
   it('can run the publish flow from the top-level tab', async () => {
@@ -610,6 +646,93 @@ describe('顶部「发布」tab（P2-5.5）', () => {
     await waitFor(() => { expect(host.publishRecords).toHaveLength(1) })
     expect(host.publishRecords[0]?.copy.title).toBe('从发布 tab 生成')
     expect(host.calls).toContain('timelines/render')
+  })
+
+  it('视频轨空时给出直达跳转，落到时间轴精剪的添加片段行且不擅自补素材', async () => {
+    const emptyTimeline: TimelineRecord = {
+      schemaVersion: 1, id: 'tl-empty', projectId: 'prj-1', name: '霓虹雨夜 成片', frameRate: 30,
+      tracks: [
+        { id: 'track-video', kind: 'video', clips: [] },
+        { id: 'track-subtitle', kind: 'subtitle', clips: [
+          { id: 'sub-1', startMs: 0, durationMs: 3000, text: '字幕在，画面还没加' },
+        ] },
+      ],
+      burnSubtitles: false,
+      createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z',
+    }
+    const host = fakeApi({ timelines: [emptyTimeline] })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    const blocked = view.container.querySelector('[data-publish-check-code="no-video-clips"]')
+    expect(blocked?.textContent).toContain('时间轴没有画面片段')
+    const goto = blocked?.querySelector('[data-publish-goto-video-track="true"]') as HTMLButtonElement
+    expect(goto?.textContent).toBe(en.deskGotoVideoTrack)
+
+    fireEvent.click(goto)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: en.modeTimeline }).getAttribute('aria-pressed')).toBe('true')
+      expect(view.container.querySelector('[data-timeline-track="video"]')?.className).toContain('iv-pane--flash')
+    })
+    const lane = view.container.querySelector('[data-timeline-track="video"]')
+    expect(lane?.querySelector('select')).toBeTruthy()
+    expect(lane?.querySelector('button[aria-label^="Add to track"]')).toBeTruthy()
+    expect(lane?.querySelectorAll('[data-timeline-clip]')).toHaveLength(0)
+  })
+
+  it('hero 阻断明细同样带直达按钮，就绪卡标待渲染，一键发布禁用说明先产出成片', async () => {
+    const emptyTimeline: TimelineRecord = {
+      schemaVersion: 1, id: 'tl-empty', projectId: 'prj-1', name: '霓虹雨夜 成片', frameRate: 30,
+      tracks: [
+        { id: 'track-video', kind: 'video', clips: [] },
+        { id: 'track-subtitle', kind: 'subtitle', clips: [
+          { id: 'sub-1', startMs: 0, durationMs: 3000, text: '字幕在，画面还没加' },
+        ] },
+      ],
+      burnSubtitles: false,
+      createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z',
+    }
+    const host = fakeApi({ timelines: [emptyTimeline] })
+    host.projects.push({
+      schemaVersion: 1, id: 'prj-1', name: '霓虹雨夜',
+      createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+    })
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-check-code="no-video-clips"]')).toBeTruthy() })
+
+    fireEvent.click(view.container.querySelector('[data-publish-hero-status-toggle="true"]') as HTMLElement)
+    const heroItem = view.container.querySelector('[data-publish-hero-attention-list="true"] [data-publish-attention-code="no-video-clips"]')
+    expect(heroItem?.querySelector('[data-publish-goto-video-track="true"]')?.textContent).toBe(en.deskGotoVideoTrack)
+
+    expect(view.container.querySelector('[data-publish-readiness="true"] summary')?.textContent).toContain(en.deskReadiness)
+    for (const key of ['video', 'cover']) {
+      const field = view.container.querySelector(`[data-publish-readiness-field="${key}"]`)
+      expect(field?.textContent).toContain(en.deskFieldToRender)
+      expect(field?.textContent).not.toContain(en.deskFieldFilled)
+    }
+
+    const oneClick = view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement
+    expect(oneClick.disabled).toBe(true)
+    expect(oneClick.getAttribute('title')).toContain(en.deskOneClickNeedPackage)
+  })
+
+  it('未选平台阻断给出直达发布配置的跳转', async () => {
+    const { view } = await renderTimeline()
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    const check = view.container.querySelector('[data-publish-check-code="unknown-platform"]')
+    expect(check).toBeTruthy()
+    const goto = check?.querySelector('[data-publish-goto-publish-config="true"]') as HTMLButtonElement
+    expect(goto?.textContent).toBe(en.deskGotoPublishConfig)
+    fireEvent.click(goto)
+    expect(view.container.querySelector('[data-publish-group="platform"]')?.className).toContain('iv-pane--flash')
   })
 })
 
@@ -696,6 +819,33 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
   })
 
+  it('小红书停在发布前时结果卡不重复显示同一句预填提示', async () => {
+    const readyRecord = {
+      id: 'rec-xhs', platform: 'xiaohongshu', createdAt: '2026-12-29T00:00:00.000Z',
+      timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+      projectId: 'prj-1', status: 'succeeded',
+      artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+      browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-29T00:00:00.000Z' },
+    }
+    const { view } = await renderTimeline({
+      publishRecords: [readyRecord],
+      oneClickPublish: async () => ({
+        status: 'awaiting-user', platform: 'xiaohongshu',
+        steps: [{ key: 'publish', status: 'skipped', detail: '已预填到发布前，请在小红书后台点击发布' }],
+        stopReason: '已预填到发布前，请在小红书后台点击发布',
+        fallbackText: '已预填到发布前，请在小红书后台点击发布。',
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="awaiting-user"]')).toBeTruthy() })
+    expect((view.container.textContent ?? '').split('已预填到发布前，请在小红书后台点击发布').length - 1).toBe(1)
+  })
+
   it('hero 待确认徽章可点开明细，横屏对视频号不误报「低于推荐」，合规词表可查看', async () => {
     const { view } = await renderTimeline()
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'channels' } })
@@ -755,12 +905,155 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     expect(resultText).toContain(en.deskStepSucceeded)
     expect(resultText).not.toContain('publish · ok')
 
-    // 小红书仅预填：禁用原因不再只藏在 title 里
-    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    // 仅预填平台（generic）：禁用原因不再只藏在 title 里
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'generic' } })
     await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeTruthy() })
     const status = view.container.querySelector('[data-publish-hero-status-toggle="true"]') as HTMLButtonElement
     expect(status.tagName).toBe('BUTTON')
     fireEvent.click(status)
     expect(view.container.querySelector('[data-publish-hero-attention-list="true"]')).toBeTruthy()
+  })
+
+  it('各模式下面板内不出现重复标题（任务/发布折叠头与内容区去重）', async () => {
+    const { view } = await renderTimeline()
+    for (const label of [en.modeQuick, en.modeScript, en.modeWorkflow, en.modeTimeline, en.panePublish]) {
+      const btn = screen.getByRole('button', { name: label })
+      fireEvent.click(btn)
+      await waitFor(() => { expect(btn.getAttribute('aria-pressed')).toBe('true') })
+      for (const pane of view.container.querySelectorAll('[data-workbench-pane]')) {
+        const texts = [...pane.querySelectorAll('h1,h2,h3,h4,h5,p,span.iv-chip')]
+          .filter(el => el.closest('[data-workbench-pane]') === pane)
+          .map(el => (el.textContent ?? '').trim())
+          .filter(text => text.length > 1 && text.length < 60)
+        expect(new Set(texts).size,
+          `${label}/${pane.getAttribute('data-workbench-pane')}: ${texts.join(' | ')}`).toBe(texts.length)
+      }
+    }
+  })
+})
+
+describe('生成就绪包进度条（P2-5.8）', () => {
+  it('点击即显示阶段、真实渲染百分比与步骤清单，并取消 sticky hero', async () => {
+    const { host, view } = await renderTimeline({ publishRenderHang: true, publishRenderPercent: 42 })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-run-percent="true"]')?.textContent).toBe('25%') })
+    expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25')
+    expect(view.container.querySelector('[data-publish-run-progress="true"]')?.textContent)
+      .toContain(en.deskOneClickStage.replace('{stage}', en.deskStepNameRender))
+    expect(view.container.querySelector('[data-publish-run-step="render"]')?.getAttribute('data-publish-run-step-status')).toBe('running')
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBe('true')
+    fireEvent.click(view.container.querySelector('[data-publish-cancel="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.calls).toContain('timelines/render-cancel') })
+  })
+
+  it('完成后进度到 100%，可关闭并恢复 sticky hero', async () => {
+    const { view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-run-step="render"][data-publish-run-step-status="succeeded"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-publish-run-percent="true"]')?.textContent).toBe('100%')
+    const close = view.container.querySelector('[data-publish-run-dismiss="true"]') as HTMLButtonElement
+    expect(close.textContent).toContain(en.deskClose)
+    fireEvent.click(close)
+    expect(view.container.querySelector('[data-publish-run-progress]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
+  })
+})
+
+describe('发布执行清空旧历史与小红书提示口径（P2-5.13）', () => {
+  const readyDouyin = {
+    id: 'rec-dy', platform: 'douyin', createdAt: '2026-12-31T00:00:00.000Z',
+    timelineName: 'Timeline 1', timelineFingerprint: 'abcdef123456', exits: ['local'],
+    projectId: 'prj-1', status: 'succeeded',
+    artifacts: { outputPath: '/tmp/outputs/clip.mp4' },
+    browserAssist: { mode: 'auto-publish', authorizedAt: '2026-12-31T00:00:00.000Z' },
+  }
+
+  it('点击生成就绪包时清空上一轮一键发布结果卡与顶部提示，只显示新一轮进度', async () => {
+    const { view } = await renderTimeline({
+      publishRenderHang: true, publishRenderPercent: 42,
+      publishRecords: [readyDouyin],
+      oneClickPublish: async () => ({
+        status: 'published', platform: 'douyin', pageUrl: 'https://creator.douyin.com/creator-micro/content/upload',
+        steps: [{ key: 'publish', status: 'ok', detail: '已点击「发布」' }, { key: 'verify', status: 'ok' }],
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+    expect(view.container.querySelector('.iv-notice')?.textContent).toContain(en.deskOneClickDone)
+
+    // 切到小红书后生成就绪包：不得再显示上一轮抖音的发布结果
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-run-progress="true"]')).toBeTruthy() })
+    expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-progress]')).toBeNull()
+    expect(view.container.querySelector('.iv-notice')).toBeNull()
+  })
+
+  it('重新启动一键发布时清空上一轮停止提示与结果卡，并隐藏就绪包进度', async () => {
+    let finishSecond: ((view: OneClickPublishView) => void) | undefined
+    let calls = 0
+    const { view } = await renderTimeline({
+      publishRenderImmediate: true,
+      publishRecords: [readyDouyin],
+      oneClickPublish: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            status: 'awaiting-user', platform: 'douyin', steps: [{ key: 'cancel', status: 'blocked' }],
+            stopReason: '用户已停止一键发布，已停在发布前',
+          }
+        }
+        return await new Promise<OneClickPublishView>(resolve => { finishSecond = resolve })
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.panePublish }))
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-tab="true"]')).toBeTruthy() })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    fireEvent.click(view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement)
+    fireEvent.click(view.container.querySelector('[data-publish-assist-confirm]') as HTMLElement)
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="awaiting-user"]')).toBeTruthy() })
+    expect(view.container.querySelector('.iv-notice')?.textContent).toContain(en.deskOneClickStopped)
+
+    fireEvent.click(view.container.querySelector('[data-publish-one-click="true"]') as HTMLButtonElement)
+    expect(view.container.querySelector('.iv-notice')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-result]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-run-progress]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-one-click-progress="true"]')).toBeTruthy()
+    finishSecond?.({
+      status: 'published', platform: 'douyin', steps: [{ key: 'publish', status: 'ok' }],
+    })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
+  })
+
+  it('小红书授权后可代点发布，停点提示通用化且不出现「永不代点」', async () => {
+    expect(zh.deskAssistAutoBlocked).not.toContain('永不代点')
+    expect(zh.deskAssistAutoBlocked).not.toContain('小红书后台')
+    expect(zh.deskReadinessNote).not.toContain('永不代点')
+    expect(zh.deskReadinessNote).not.toContain('小红书后台')
+    expect(en.deskAssistAutoBlocked).not.toContain('never')
+    expect(en.deskAssistAutoBlocked).not.toContain('Xiaohongshu backend')
+    expect(en.deskReadinessNote).not.toContain('never')
+    expect(en.deskReadinessNote).not.toContain('Xiaohongshu backend')
+    const { view } = await renderTimeline()
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeNull() })
+    const auto = view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement
+    expect(auto.disabled).toBe(false)
+    fireEvent.click(auto)
+    expect(view.container.querySelector('[data-publish-assist-confirm-row]')).toBeTruthy()
   })
 })

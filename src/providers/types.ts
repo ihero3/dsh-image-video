@@ -37,7 +37,7 @@ export interface VideoGenParams {
   prompt: string
   /** 视频时长（秒），上限 10。 */
   duration: number
-  /** 可选宽高比，如 "16:9"。存在 image 时构图由首帧图片决定，适配器不传该字段。 */
+  /** 可选宽高比，如 "16:9"。是否随素材生效由服务商/上游决定；threevideo 会把指定值随请求提交。 */
   aspectRatio?: string
   /** 可选模型名，留空使用适配器默认模型。 */
   model?: string

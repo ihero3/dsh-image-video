@@ -207,6 +207,11 @@ export interface PublishReadinessField {
   readonly label: string
   readonly required: boolean
   readonly filled: boolean
+  /**
+   * 字段由本工具渲染产出而非用户填写（`video` / `cover`）。
+   * 发布前尚未生成文件，界面据此显示「待渲染」，避免把 `filled: true` 误读成已有产物。
+   */
+  readonly source?: 'tool'
 }
 
 /** 平台就绪卡。 */
@@ -597,7 +602,7 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
   const checks: PublishCheck[] = []
   const preset = plan.preset
   if (preset === undefined) {
-    checks.push({ tier: 'blocked', code: 'unknown-platform', message: '发布平台未选或未知，先在上方选一个平台' })
+    checks.push({ tier: 'blocked', code: 'unknown-platform', message: '发布平台未选或未知，先在发布配置中选一个发布平台' })
   }
   if (context.hasVideoClips === false) {
     checks.push({ tier: 'blocked', code: 'no-video-clips', message: '时间轴没有画面片段，无法生成成片' })
@@ -679,7 +684,7 @@ export function validatePublishPlan(plan: PublishPlan, context: PublishPlanConte
 export function platformReadinessCard(preset: PlatformPreset, meta: PublishMeta): PublishReadinessCard {
   const hasCopy = (value: string): boolean => value.trim() !== ''
   const filledByKey: Record<string, boolean> = {
-    video: true, // 主成片由本工具渲染产出
+    video: true, // 主成片由本工具渲染产出（发布前尚未生成，见 source）
     cover: true,
     title: hasCopy(meta.title),
     description: hasCopy(meta.description),
@@ -688,6 +693,7 @@ export function platformReadinessCard(preset: PlatformPreset, meta: PublishMeta)
   const fields = (preset.uploadFields ?? []).map(field => ({
     ...field,
     filled: filledByKey[field.key] ?? false,
+    ...field.key === 'video' || field.key === 'cover' ? { source: 'tool' as const } : {},
   }))
   const limits: string[] = [
     `${preset.width}×${preset.height} · ${preset.frameRate}fps`,
@@ -790,6 +796,54 @@ export function applyStepResult(
           ? 'partial'
           : 'queued'
   return { ...record, steps, status, updatedAt: at }
+}
+
+/** 「生成就绪包」进度视图：渲染步用真实渲染进度，其余步按步骤完成度推进。 */
+export interface PublishRunProgressView {
+  readonly percent: number
+  readonly phase: PublishStepKey | 'prepare'
+  readonly status: 'running' | 'succeeded' | 'failed'
+  readonly steps: readonly PublishStep[]
+}
+
+/**
+ * 由发布记录与当前渲染任务推导进度条视图（纯函数，不自己造计时器或假百分比）。
+ * 渲染步占 60%（直接取宿主上报的 `renderJob.percent`），其余启用步骤平分 40%；
+ * 跳过步不计分母，失败步按已走完计，避免进度条卡死。
+ */
+export function computePublishRunProgress(input: {
+  readonly record?: PublishRecord
+  readonly renderId?: string
+  readonly renderJob?: { readonly id: string, readonly percent: number, readonly status: string }
+}): PublishRunProgressView | undefined {
+  const record = input.record
+  if (record === undefined || record.steps.length === 0) return undefined
+  const active = record.steps.filter(step => step.status !== 'skipped')
+  const renderWeight = active.some(step => step.key === 'render') ? 0.6 : 0
+  const otherCount = active.filter(step => step.key !== 'render').length
+  const otherWeight = otherCount === 0 ? 0 : (1 - renderWeight) / otherCount
+  let percent = 0
+  for (const step of active) {
+    const weight = step.key === 'render' ? renderWeight : otherWeight
+    if (step.status === 'succeeded' || step.status === 'failed') {
+      percent += weight
+    } else if (step.status === 'running' && step.key === 'render' && input.renderJob !== undefined
+      && input.renderJob.id === input.renderId && input.renderJob.status === 'running') {
+      // 只有当前渲染任务上报的真实百分比才计入；其它步骤没有子进度，不伪造数字
+      percent += weight * Math.max(0, Math.min(100, input.renderJob.percent)) / 100
+    }
+  }
+  const running = active.find(step => step.status === 'running')
+  const failed = active.find(step => step.status === 'failed')
+  const status: PublishRunProgressView['status'] = running === undefined
+    ? failed === undefined ? 'succeeded' : 'failed'
+    : 'running'
+  return {
+    percent: status === 'running' ? Math.max(0, Math.min(100, Math.round(percent * 100))) : 100,
+    phase: running?.key ?? failed?.key ?? active[active.length - 1]?.key ?? 'prepare',
+    status,
+    steps: record.steps,
+  }
 }
 
 /**

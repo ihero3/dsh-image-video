@@ -84,6 +84,9 @@ describe('切页后任务仍在（宿主账本 + 模块级状态）', () => {
     })
     expect(view.container.querySelector('[data-background-job="bg-1"]')?.getAttribute('data-background-job-status'))
       .toBe('running')
+    // 折叠头已是「后台任务」唯一标题，内容区不再重复
+    expect(view.container.querySelector('[data-pane-toggle="tasks"]')?.textContent).toContain(en.backgroundJobsSection)
+    expect(screen.getAllByText(en.backgroundJobsSection)).toHaveLength(1)
   })
 
   it('本集工作区：卸载后队列仍观察宿主任务，切回看到本批计数与服务商', async () => {

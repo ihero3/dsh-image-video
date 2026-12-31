@@ -224,7 +224,7 @@ describe('宿主 Agent 交接清单（P2-5.4）', () => {
     }
   })
 
-  it('小红书清单的 assistPolicy 恒为 prefill-only，且缺省交接块保持旧清单结构', async () => {
+  it('小红书清单的 assistPolicy 随平台预设为 confirm-to-publish，且缺省交接块保持旧清单结构', async () => {
     const root = await tempDir()
     try {
       const plain = await buildPublishPackage({ outputsDir: root, recordId: 'pub-plain' })
@@ -244,7 +244,7 @@ describe('宿主 Agent 交接清单（P2-5.4）', () => {
       const manifest = JSON.parse(await readFile(join(root, 'publish', 'pub-xhs', 'package-manifest.json'), 'utf8')) as {
         readonly publishDesk: { readonly assist: { readonly assistPolicy: string } }
       }
-      expect(manifest.publishDesk.assist.assistPolicy).toBe('prefill-only')
+      expect(manifest.publishDesk.assist.assistPolicy).toBe('confirm-to-publish')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

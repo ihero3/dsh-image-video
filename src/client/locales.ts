@@ -1513,6 +1513,9 @@ export type WorkbenchLocaleKey =
   | 'deskGroupOutputs'
   | 'deskGroupTargets'
   | 'deskGroupDeliverables'
+  | 'deskGotoVideoTrack'
+  | 'deskGotoPublishConfig'
+  | 'deskFieldToRender'
   | 'deskConfig'
   | 'deskChecks'
   | 'deskExecute'
@@ -1566,6 +1569,8 @@ export type WorkbenchLocaleKey =
   | 'deskFieldFilled'
   | 'deskFieldMissing'
   | 'deskRunRemote'
+  | 'deskRunStarting'
+  | 'deskRunProgressLabel'
   | 'deskRunDoneRemote'
   | 'deskReuseExisting'
   | 'deskReuseCloud'
@@ -1656,6 +1661,7 @@ export type WorkbenchLocaleKey =
   | 'deskOneClickPhaseTitle'
   | 'deskOneClickPhaseDescription'
   | 'deskOneClickPhaseTags'
+  | 'deskOneClickPhaseDeclaration'
   | 'deskOneClickPhasePublish'
   | 'deskOneClickPhaseVerify'
   | 'deskOneClickPhaseCancel'
@@ -3522,7 +3528,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskGroupCover: 'Cover frame',
   deskGroupOutputs: 'Outputs & schedule',
   deskGroupTargets: 'Multi-platform targets',
-  deskGroupDeliverables: 'Deliverables & platform readiness',
+  deskGroupDeliverables: 'Expected deliverables & platform fields',
+  deskGotoVideoTrack: 'Go to video track',
+  deskGotoPublishConfig: 'Go to publish setup',
   deskConfig: 'Publish setup',
   deskChecks: 'Pre-publish checks',
   deskExecute: 'Execution',
@@ -3540,8 +3548,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskExitReview: 'Review link',
   deskPlannedAt: 'Planned time (local reminder)',
   deskTimingHint: 'Official timing window: {hint}',
-  deskReadiness: 'Platform readiness card',
-  deskReadinessNote: 'No personal publishing API. Use one-click publish to upload and fill in the form, or open the studio and copy the text. Clicking publish requires "Allow assistant to click publish" plus the confirmation box (never auto-publishes on Xiaohongshu).',
+  deskReadiness: 'Platform upload fields & specs',
+  deskReadinessNote: 'No personal publishing API. Use one-click publish to upload and fill in the form, or open the studio and copy the text. Clicking publish requires "Allow assistant to click publish" plus the confirmation box.',
   deskCopy: 'Copy copy',
   deskCopyDone: 'Copy text written to clipboard',
   deskCopyFailed: 'Clipboard unavailable — copy the text from the ready package manually',
@@ -3549,6 +3557,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOpenStudioFailed: 'Could not open studio: {reason}',
   deskRun: 'Generate ready package',
   deskRunRemote: 'Start publishing',
+  deskRunStarting: 'Generating…',
+  deskRunProgressLabel: 'Generate ready package progress',
   deskRunFailed: 'Publish run failed',
   deskRunDone: 'Ready package generated; review it in the studio before publishing',
   deskRunDoneRemote: 'Publish steps finished; open the links or studio to finish publishing',
@@ -3575,8 +3585,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskStepSucceeded: 'Done',
   deskStepFailed: 'Failed',
   deskStepSkipped: 'Skipped',
-  deskFieldFilled: 'Ready',
+  deskFieldFilled: 'Filled',
   deskFieldMissing: 'Missing',
+  deskFieldToRender: 'To render',
   deskReuseExisting: 'Ready package already exists — reusing it; rerun to rebuild',
   deskReuseCloud: 'Already in the cloud library — reusing the existing entry',
   deskReuseReview: 'Review link already exists — reusing it',
@@ -3641,7 +3652,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskAssistUsage: 'These options control one-click publishing: "Prefill only" stops before the publish button; clicking publish requires "Allow assistant to click publish" plus the confirmation box. Log in to each platform in the debugging browser first.',
   deskAssistModePrefill: 'Prefill only (default)',
   deskAssistModeAuto: 'Allow assistant to click publish',
-  deskAssistAutoBlocked: 'This platform is prefill-only; assisted publishing is never allowed',
+  deskAssistAutoBlocked: 'Prefilled up to publishing — confirm to publish manually',
   deskOneClick: 'One-click publish',
   deskOneClickRunning: 'Publishing via dedicated browser...',
   deskOneClickDone: 'Published successfully',
@@ -3665,6 +3676,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOneClickPhaseTitle: 'Filling title',
   deskOneClickPhaseDescription: 'Filling description',
   deskOneClickPhaseTags: 'Adding tags',
+  deskOneClickPhaseDeclaration: 'Selecting creation statement',
   deskOneClickPhasePublish: 'Clicking publish',
   deskOneClickPhaseVerify: 'Verifying publish result',
   deskOneClickPhaseCancel: 'Stopping',
@@ -5613,7 +5625,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskGroupCover: '封面取帧',
   deskGroupOutputs: '出口与定时',
   deskGroupTargets: '多平台目标',
-  deskGroupDeliverables: '交付物料与就绪卡',
+  deskGroupDeliverables: '预计交付文件与平台字段',
+  deskGotoVideoTrack: '去视频轨添加片段',
+  deskGotoPublishConfig: '去发布配置',
   deskConfig: '发布配置',
   deskChecks: '发布前检查',
   deskExecute: '发布执行',
@@ -5631,8 +5645,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskExitReview: '审片链接',
   deskPlannedAt: '计划发布时间（仅本地提醒）',
   deskTimingHint: '平台官方定时窗口：{hint}',
-  deskReadiness: '平台就绪卡',
-  deskReadinessNote: '平台没有个人发布 API。可用「一键发布」自动上传回填；也可打开创作页并复制文案，或在对话里交给助手预填。代点发表需选「允许助手代点发布」并勾选确认（小红书永不代点）。',
+  deskReadiness: '平台上传字段与规格',
+  deskReadinessNote: '平台没有个人发布 API。可用「一键发布」自动上传回填；也可打开创作页并复制文案，或在对话里交给助手预填。代点发表需选「允许助手代点发布」并勾选确认。',
   deskCopy: '复制文案',
   deskCopyDone: '文案已复制到剪贴板',
   deskCopyFailed: '剪贴板不可用，请手动复制就绪包里的「文案.txt」',
@@ -5640,6 +5654,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOpenStudioFailed: '创作页唤起失败：{reason}',
   deskRun: '生成就绪包',
   deskRunRemote: '开始发布',
+  deskRunStarting: '生成中…',
+  deskRunProgressLabel: '生成就绪包进度',
   deskRunFailed: '发布执行失败',
   deskRunDone: '就绪包已生成，请在创作页核对后发布',
   deskRunDoneRemote: '发布步骤已跑完，请打开链接或创作页完成发布',
@@ -5668,6 +5684,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskStepSkipped: '已跳过',
   deskFieldFilled: '已填',
   deskFieldMissing: '待填',
+  deskFieldToRender: '待渲染',
   deskReuseExisting: '已有就绪包，直接复用；重跑才会重新整理',
   deskReuseCloud: '云端已有该成片，直接复用既有条目',
   deskReuseReview: '已有审片链接，直接复用',
@@ -5732,7 +5749,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskAssistUsage: '这里控制一键发布的行为：选「仅预填」会填好文案并停在发表按钮前；要代点发表须选「允许助手代点发布」并勾选下方确认。请先在调试浏览器里登录目标平台。',
   deskAssistModePrefill: '仅预填到发布前（默认）',
   deskAssistModeAuto: '允许助手代点发布',
-  deskAssistAutoBlocked: '该平台仅允许预填，永不代点发布',
+  deskAssistAutoBlocked: '仅预填到发布前，需本人确认后手动发布',
   deskOneClick: '一键发布',
   deskOneClickRunning: '正在通过专用浏览器发布…',
   deskOneClickDone: '已发布成功',
@@ -5756,6 +5773,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOneClickPhaseTitle: '回填标题并读回校验',
   deskOneClickPhaseDescription: '回填简介并读回校验',
   deskOneClickPhaseTags: '添加话题',
+  deskOneClickPhaseDeclaration: '选择创作声明',
   deskOneClickPhasePublish: '点击发布',
   deskOneClickPhaseVerify: '核对发布结果与作品链接',
   deskOneClickPhaseCancel: '正在停止',

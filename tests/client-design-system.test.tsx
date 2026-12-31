@@ -343,6 +343,17 @@ describe('视觉层级契约（R7）', () => {
     expect(rule).toContain('border-color')
   })
 
+  it('右侧栏所有模块统一浅灰底，不出现灰白交替（2026-12-30 截图缺陷）', () => {
+    const host = fakeApi()
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    const dockPanes = [...view.container.querySelectorAll('.iv-dock > .iv-pane')]
+    expect(dockPanes.length).toBeGreaterThan(0)
+    for (const pane of dockPanes) {
+      expect(pane.classList.contains('iv-pane--quiet'),
+        `${pane.getAttribute('data-workbench-pane') ?? '(未命名)'} 应统一为浅灰底`).toBe(true)
+    }
+  })
+
   it('小号按钮的 busy 环缩到 10px，避免撑破 20px 高度', () => {
     expect(ruleOf('.iv-btn--sm.iv-btn--busy::before{')).toContain('width:10px')
   })

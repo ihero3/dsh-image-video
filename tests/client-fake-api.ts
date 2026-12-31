@@ -125,6 +125,8 @@ export function fakeApi(options: {
   publishRenderImmediate?: boolean
   /** `P2-5.2` 批次取消替身：渲染一直保持 running，直到 `cancelRender` 置为 cancelled。 */
   publishRenderHang?: boolean
+  /** `P2-5.8` 生成就绪包进度替身：running 渲染进度百分比。 */
+  publishRenderPercent?: number
   /** `P2-5.1a` 发布工作台替身：记录账本、就绪包、创作页、封面候选。 */
   publishRecords?: PublishRecord[]
   publishPackage?: PublishPackageView
@@ -1637,7 +1639,7 @@ export function fakeApi(options: {
           coverPath: '/tmp/outputs/成片-douyin.jpg',
           manifestPath: '/tmp/outputs/成片-douyin.json',
         }]
-        : [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: 0, startedAt: '2026-10-16T00:00:00.000Z' }]
+        : [{ id: 'render-1', timelineId, projectId: 'prj-1', status: 'running', percent: fakeApiOptions.publishRenderPercent ?? 0, startedAt: '2026-10-16T00:00:00.000Z' }]
       return renderJobs[0]!
     },
     // `P2-3` L1：审片包替身。清单用**真实域函数**算（替身要仿真宿主，不能自己编锚点），

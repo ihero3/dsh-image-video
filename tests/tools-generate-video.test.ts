@@ -170,7 +170,7 @@ describe('generate_video 参数与编排', () => {
     expect(String(value.prompt)).toContain('- Aspect Ratio: 9:16')
   })
 
-  it('带参考图等 media 时上游不传 ratio，提示词 Generation Settings 同步写 auto', async () => {
+  it('带参考图等 media 时自动比例跟随全局配置并提交，不再写 auto', async () => {
     reset()
     const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
     const { tool } = harness({ runtime: { videoAspectRatio: '9:16' }, promptSkills: { apply } })
@@ -180,9 +180,23 @@ describe('generate_video 参数与编排', () => {
       media: [{ image: '/out/ref.png', type: 'reference_image' }],
     }, exec) as Record<string, unknown>
     const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
-    expect(params.aspectRatio).toBeUndefined()
-    expect(String(value.prompt)).toContain('- Aspect Ratio: auto')
-    expect(String(value.prompt)).not.toContain('- Aspect Ratio: 9:16')
+    expect(params.aspectRatio).toBe('9:16')
+    expect(String(value.prompt)).toContain('- Aspect Ratio: 9:16')
+    expect(String(value.prompt)).not.toContain('- Aspect Ratio: auto')
+  })
+
+  it('带参考图时显式比例优先于全局配置', async () => {
+    reset()
+    const apply = vi.fn(async () => ({ prompt: '原样', applied: false }))
+    const { tool } = harness({ runtime: { videoAspectRatio: '9:16' }, promptSkills: { apply } })
+    media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_image', url: 'data:image/png;base64,A' }])
+    const value = await tool.execute({
+      prompt: '让画面动起来', aspectRatio: '16:9',
+      media: [{ image: '/out/ref.png', type: 'reference_image' }],
+    }, exec) as Record<string, unknown>
+    const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
+    expect(params.aspectRatio).toBe('16:9')
+    expect(String(value.prompt)).toContain('- Aspect Ratio: 16:9')
   })
 
   it('视频水印默认关闭；启用并填写名称后调用后处理并更新字节/notes', async () => {
@@ -259,10 +273,10 @@ describe('generate_video 参数与编排', () => {
       { type: 'reference_video', url: 'data:video/mp4;base64,AAA' },
       { type: 'reference_image', url: 'data:image/png;base64,BBB' },
     ])
-    const { tool } = harness({ runtime: { videoModel: 'seedance-2.0-mini' } })
+    const { tool } = harness({ runtime: { videoModel: 'seedance-2.0-mini', videoAspectRatio: '9:16' } })
     await tool.execute({ prompt: '用参考图替换视频中的女角', model: 'seedance-2.0-mini', media: frames }, exec)
     const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
-    expect(params).toMatchObject({ model: 'seedance-2.0-mini', aspectRatio: 'adaptive' })
+    expect(params).toMatchObject({ model: 'seedance-2.0-mini', aspectRatio: '9:16' })
     expect(params.media).toEqual([
       { type: 'reference_video', url: 'data:video/mp4;base64,AAA' },
       { type: 'reference_image', url: 'data:image/png;base64,BBB' },
@@ -367,16 +381,16 @@ describe('generate_video 参数与编排', () => {
     expect(poll).not.toHaveBeenCalled()
   })
 
-  it('参考视频缺省时长 -1 与 ratio adaptive，并给出视频编辑说明', async () => {
+  it('参考视频缺省时长 -1 与全局比例，并给出视频编辑说明', async () => {
     reset()
-    const { tool } = harness()
+    const { tool } = harness({ runtime: { videoAspectRatio: '9:16' } })
     media.resolveVideoMedia.mockResolvedValue([{ type: 'reference_video', url: 'data:video/mp4;base64,AAA' }])
     const value = await tool.execute({
       prompt: '把猫换成狗', media: [{ video: '/out/src.mp4', type: 'reference_video' }],
     }, exec) as Record<string, unknown>
     const params = adapters.threevideo.submitVideo.mock.calls[0]![0] as Record<string, unknown>
     expect(params.duration).toBe(-1)
-    expect(params.aspectRatio).toBe('adaptive')
+    expect(params.aspectRatio).toBe('9:16')
     expect(value.mode).toBe('video-edit')
     expect((value.notes as string[]).join(' ')).toContain('视频编辑')
   })

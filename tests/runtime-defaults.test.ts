@@ -265,6 +265,12 @@ describe('settings 持久默认提取（extractPersistedDefaults）', () => {
     })
   })
 
+  it('imageSize 的比例/标签写法统一归一成协议尺寸串', () => {
+    expect(extractPersistedDefaults(makeConfig({ defaultImageSize: '3:4' })).imageSize).toBe('1152*1536')
+    expect(extractPersistedDefaults(makeConfig({ defaultImageSize: '9:16' })).imageSize).toBe('720*1280')
+    expect(extractPersistedDefaults(makeConfig({ defaultImageSize: '1:1' })).imageSize).toBe('1024*1024')
+  })
+
   it('合法服务商的持久默认被提取', () => {
     const view = extractPersistedDefaults(makeConfig({ defaultImageProvider: 'wanx', defaultVideoProvider: 'seedance' }))
     expect(view.imageProvider).toBe('wanx')

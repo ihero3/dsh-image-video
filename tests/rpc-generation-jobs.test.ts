@@ -55,6 +55,21 @@ const SCRIPT = [
   '第三段正文。',
 ].join('\n')
 
+/** 合法的一集草案：至少两镜，避免新契约「过薄/规则兜底 = 失败」把它拦下。 */
+const STEP_PLAN = JSON.stringify({
+  episodes: [{
+    title: '第 1 集',
+    script: '第一段正文。',
+    segments: [{
+      promptText: '第一段正文',
+      shots: [
+        { shot: '镜头1', imagePrompt: '第一段正文画面一', videoPrompt: '画面一推进', durationSec: 5 },
+        { shot: '镜头2', imagePrompt: '第一段正文画面二', videoPrompt: '画面二拉远', durationSec: 5 },
+      ],
+    }],
+  }],
+})
+
 describe('批量生成任务端点', () => {
   it('start 按标记切出三集，重复 start 幂等', async () => {
     const { call, project } = await harness()
@@ -129,17 +144,17 @@ describe('批量生成任务端点', () => {
   })
 
   it('建任务时锁定文本模型，逐集 step 不再报「请先配置文本模型」', async () => {
-    // 假模型返回不可解析的文本：step 会因解析失败而 failed，
-    // 但错误绝不能再是「请先配置文本模型」——那说明模型没传进 step。
+    // 假模型返回合法草案；重点是模型/provider 从 job 补齐，step 能跑成功，
+    // 错误绝不能再是「请先配置文本模型」——那说明模型没传进 step。
     const seen: string[] = []
     const fake = {
       prepareCall: async () => ({
         config: {},
         stream: async function* () {
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
           seen.push('called')
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
         },
       }),
     }
@@ -154,8 +169,7 @@ describe('批量生成任务端点', () => {
 
     const step = await call<{ item: { status: string; error?: string } }>('jobs/step', { jobId: started.job.id })
     expect(seen.length).toBeGreaterThan(0)
-    // 模型、projectId 都从 job 补齐后，即使模型返回不可解析文本，
-    // 也会被规则兜底接住并成功落库——不再因缺参数失败。
+    // 模型、projectId 都从 job 补齐后，逐集草案能正常解析并落库——不再因缺参数失败。
     expect(step.item.status).toBe('succeeded')
     expect(step.item.episodeId).toBeTruthy()
     expect(step.item.error).toBeUndefined()
@@ -167,8 +181,8 @@ describe('批量生成任务端点', () => {
         config: {},
         stream: async function* () {
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
         },
       }),
     }
@@ -206,8 +220,8 @@ describe('批量生成任务端点', () => {
         config: {},
         stream: async function* () {
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
         },
       }),
     }
@@ -256,15 +270,20 @@ describe('批量生成任务端点', () => {
     const fake = {
       prepareCall: async () => ({
         config: {},
-        stream: async function* () {
-          inFlight += 1
-          maxInFlight = Math.max(maxInFlight, inFlight)
+        stream: async function* (options: unknown) {
+          // 只统计结构草案调用（无 system）；逐秒帧补齐是另一类模型调用，
+          // 不计入「同时只有 2 集在跑」的并发度断言。
+          const counted = (options as { system?: string }).system === undefined
+          if (counted) {
+            inFlight += 1
+            maxInFlight = Math.max(maxInFlight, inFlight)
+          }
           // 让先启动的那集慢一点，制造"后完成的先写"的竞态窗口
           await new Promise<void>(resolve => { setTimeout(resolve, 20) })
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
-          inFlight -= 1
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
+          if (counted) inFlight -= 1
         },
       }),
     }
@@ -291,8 +310,8 @@ describe('批量生成任务端点', () => {
         config: {},
         stream: async function* () {
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
         },
       }),
     }
@@ -326,8 +345,8 @@ describe('批量生成任务端点', () => {
           // 让先启动的集更慢，制造"后完成的先落库"的竞态
           await new Promise<void>(resolve => { setTimeout(resolve, inFlight === 1 ? 30 : 5) })
           yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: 'not a plan' }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'not a plan' } }
+          yield { type: 'text-delta', index: 0, text: STEP_PLAN }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: STEP_PLAN } }
           inFlight -= 1
         },
       }),
@@ -371,10 +390,12 @@ describe('批量生成任务端点', () => {
     const fake = {
       prepareCall: async () => ({
         config: {},
-        stream: async function* () {
-          planCalls += 1
+        stream: async function* (options: unknown) {
+          // 逐秒帧补齐是另一类调用；只对结构草案（无 system）计数，避免打乱过薄重试的次序。
+          const isPlan = (options as { system?: string }).system === undefined
+          if (isPlan) planCalls += 1
           // 第一次给 1 镜（过薄），之后给 3 镜正常
-          const raw = planCalls === 1 ? planWith(1) : planWith(3)
+          const raw = isPlan ? (planCalls === 1 ? planWith(1) : planWith(3)) : ''
           yield { type: 'block-start', index: 0, blockType: 'text' }
           yield { type: 'text-delta', index: 0, text: raw }
           yield { type: 'block-end', index: 0, block: { type: 'text', text: raw } }
@@ -392,7 +413,7 @@ describe('批量生成任务端点', () => {
       await new Promise<void>(resolve => { setTimeout(resolve, 20) })
     }
     const episodes = await store.listEpisodes(project.id)
-    const first = episodes.find(e => e.title?.includes('石头裂开'))
+    const first = episodes[0]
     const shots = (first?.storyboards ?? []).reduce((sum, sb) => sum + sb.shots.length, 0)
     // 过薄输出触发重试，最终落库不是 1 镜
     expect(shots).toBeGreaterThan(1)

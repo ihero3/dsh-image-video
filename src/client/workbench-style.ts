@@ -26,7 +26,7 @@ export const WORKBENCH_STYLE_ID = 'dsh-image-video-workbench-style'
  * 界面就会出现"新旧混排"（旧规则给新结构定位，标签和控件错行）。
  * 所以注入时不做"已存在就跳过"，而是比对版本戳、不一致就整表覆盖。
  */
-export const WORKBENCH_STYLE_VERSION = '2026-12-29.7'
+export const WORKBENCH_STYLE_VERSION = '2026-12-30.3'
 
 /** 整张工作台样式表（类名统一 `iv-` 前缀，作用域根为 `.iv`）。 */
 export const WORKBENCH_STYLE = `
@@ -524,10 +524,9 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 
 /* ============ 面板 ============ */
 .iv-page{display:flex;flex-direction:column;gap:var(--iv-sp-5);padding:10px;flex:none}
-/* 停靠区顺序按「用户动线」排：先选料（资源）→ 看效果（预览）→ 素材库 → 交付（导出历史）→ 任务；
+/* 停靠区顺序按「用户动线」排：先选料（资源）→ 看效果（预览）→ 素材库 → 交付（导出历史）→ 任务 → 发布（最后）；
    用 order 排而不是搬 JSX：大块 JSX 移动易错，且面板内容与顺序无关。 */
 .iv-dock > [data-dock-order="0"]{order:0}
-.iv-dock > [data-dock-order="1"]{order:1}
 .iv-dock > [data-dock-order="2"]{order:2}
 .iv-dock > [data-dock-order="3"]{order:3}
 .iv-dock > [data-dock-order="4"]{order:4}
@@ -537,6 +536,7 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-dock > [data-dock-order="8"]{order:8}
 .iv-dock > [data-dock-order="9"]{order:9}
 .iv-dock > [data-dock-order="10"]{order:10}
+.iv-dock > [data-dock-order="11"]{order:11}
 /* P2-5.1a / P2-5.6 发布工作台：置顶主操作卡 + 分段卡片 + 顶部 tab 双栏，全部走令牌 */
 .iv-desk{display:flex;flex-direction:column;gap:var(--iv-sp-5);min-width:0}
 .iv-desk-hero{display:flex;flex-direction:column;gap:var(--iv-sp-3);padding:var(--iv-sp-5);
@@ -544,6 +544,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-pane[data-publish-tab="true"] .iv-desk-hero{position:sticky;top:0;z-index:var(--iv-z-sticky);background:var(--iv-surface)}
 .iv-desk-hero-head,.iv-desk-hero-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--iv-sp-3)}
 .iv-desk-hero-head{align-items:flex-start}
+/* 标题由面板头承担，hero 头部只留状态徽章并右对齐 */
+.iv-desk-hero-head>:only-child{margin-left:auto}
 .iv-desk-hero-title{display:flex;flex-direction:column;gap:var(--iv-sp-1);min-width:0}
 .iv-desk-hero-title h4{margin:0;font-size:var(--iv-fs-lead);font-weight:var(--iv-fw-bold);color:var(--iv-tx)}
 .iv-desk-hero-title p{margin:0;font-size:var(--iv-fs-meta);color:var(--iv-tx3)}
@@ -582,6 +584,8 @@ textarea.iv-input{height:auto;padding:4px 8px;line-height:1.45;resize:vertical}
 .iv-desk-title{display:flex;align-items:center;justify-content:space-between;gap:var(--iv-sp-3);margin:0;
   font-size:var(--iv-fs-title);font-weight:var(--iv-fw-bold);color:var(--iv-tx)}
 .iv-desk-title-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--iv-sp-2)}
+/* 仅发布记录模式下标题已由折叠头承担，操作条右对齐保持 header 视觉 */
+.iv-desk[data-publish-records-only="true"] [data-publish-section="records"] .iv-desk-title-actions{margin-left:auto}
 .iv-desk-group-title{margin:0;font-size:var(--iv-fs-body);font-weight:var(--iv-fw-bold);color:var(--iv-tx2)}
 .iv-desk .iv-field-label{display:inline-flex;align-items:center;gap:var(--iv-sp-2);color:var(--iv-tx2)}
 .iv-desk .iv-field-note{font-size:var(--iv-fs-micro);font-style:normal;font-family:var(--iv-mono);color:var(--iv-tx3);

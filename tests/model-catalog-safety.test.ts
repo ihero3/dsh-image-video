@@ -131,6 +131,19 @@ describe('模型能力卡', () => {
       ])
   })
 
+  it('seedream-5.0 已登记为图片卡；通道未实测前保持未校验', () => {
+    const card = cardsForProviderCatalog({ ok: true, ids: ['seedream-5.0'] })
+      .find(entry => entry.id === 'seedream-5.0')
+    expect(card).toBeDefined()
+    expect(card?.unregistered).toBeUndefined()
+    expect(card?.kinds).toEqual(['image'])
+    expect(card?.verified).toBe(false)
+    expect(card?.features.image?.textToImage.supported).toBe(true)
+    expect(card?.features.image?.imageToImage.supported).toBe(true)
+    expect(card?.features.image?.multiReference.supported).toBe(true)
+    expect(providerModelKind('seedream-5.0')).toBe('image')
+  })
+
   // 2026-12-28 用户要求：模型展示名必须等于服务商 /models 返回的 id
   // （`happywan` 不要写成「HappyWan」，`wan3-video` 不要写成「Wan 3.0 Video」）。
   it('模型展示名恒等于服务商目录 id（能力卡不再二次命名）', () => {

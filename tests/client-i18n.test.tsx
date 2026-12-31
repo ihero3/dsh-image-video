@@ -55,3 +55,13 @@ describe('N5 入口字典预算（台账 #9）', () => {
     }
   })
 })
+
+/** `P2-5.8` 内容出口术语统一：创作者把作品上线到平台一律叫「发布」，不用「发行」。 */
+describe('内容出口术语统一', () => {
+  it('中英文案统一使用「发布」，不出现「发行」', () => {
+    for (const text of [...Object.values(ZHF), ...Object.values(chromeZh)]) {
+      expect(text).not.toContain('发行')
+    }
+    expect(ZHF.panePublish).toContain('发布')
+  })
+})

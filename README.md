@@ -235,11 +235,11 @@ dsh --profile <profile>
   duration: 5
 
 → 本地路径自动编码为 data URL（http(s)/data URL 原样透传）
-→ 存在 image 时构图由首帧决定：不传 aspectRatio，模型依次按运行时默认 / 配置 / 服务商 i2v 默认解析（图生视频时该参数被忽略）
+→ 存在 image 时构图由首帧决定，但宽高比仍按「显式 aspectRatio > 全局当前生效比例 > 内置默认 9:16」解析并随 image 一起提交 `ratio`（上游是否按比例裁切以模型为准）
 → 完成后视频首帧即该图片
 ```
 
-`generate_video` 的提示词 Generation Settings 与实际提交同源：纯文生视频未显式选比例时按运行时覆盖或内置默认 `9:16` 提交 `ratio` 并同步写入提示词；存在参考图/首帧等 `media` 时上游不传 `ratio`，提示词写 `auto`（参考视频写 `adaptive`，保持原片宽高比）。
+`generate_video` 的比例优先级（2026-12-30 用户明确）：显式 `aspectRatio` > 全局当前生效值（运行时覆盖 > settings > 内置默认 `9:16`）> 兜底 `9:16`；无论文生视频、参考图、首帧还是参考视频，最终比例都会同步写入提示词 Generation Settings 并提交给上游（Threevideo 带 media/image 也发 `ratio`）。图片同理：显式 `size` > 全局当前生效图片尺寸（`config.defaultImageSize`，如 `3:4` 会归一成 `1152*1536`）> 内置默认 `1024*1024`（1:1）。
 
 `resolution` 为可选分辨率档位；插件按模型给出三档：`wan3-video` / `happywan` 为 `480P/720P/1080P`（默认 `720P`），`minimax-h3` / `MiniMax-H3` / `MiniMax-H3-Highspeed` 为 `480P/768P/2K`（默认 `768P`）。留空时适配器自动注入模型默认值，不支持的值由上游响亮报错。图生视频的字段映射：threevideo `image`、wanx `input.img_url`、Seedance content 数组 `image_url` 块、MiniMax 官方 `first_frame_image`（MiniMax/Seedance 分支按官方协议实现，未在真实账号验证）。
 
@@ -255,7 +255,7 @@ dsh --profile <profile>
     { image: "/path/person.png", type: "reference_image" }
   ]
 
-→ 存在参考视频且未显式指定 model 时：用户全局默认视频模型在能力清单内就按配置（系统默认 `seedance-2.0-mini`），否则回落清单首项 `seedance-2.0-mini`；aspectRatio=adaptive、duration=-1（保持原片时长）
+→ 存在参考视频且未显式指定 model 时：用户全局默认视频模型在能力清单内就按配置（系统默认 `seedance-2.0-mini`），否则回落清单首项 `seedance-2.0-mini`；aspectRatio 缺省跟随全局当前生效比例（无覆盖时 `9:16`，显式选比例优先）、duration=-1（保持原片时长）
 → 本地素材在客户端预处理：图片按需压到长边 1600 的 JPEG，视频压到 ≤15 秒 / 720p / CRF 32
 → 完成后视频保存到 outputs/，并缺省额外产出一条「原片 / 复刻」对比片
 ```
@@ -394,7 +394,7 @@ dsh-image-video/
 | `videoDownloader.script` | `string` | `''` | 视频 URL 下载用的 `video-downloader` 脚本/目录；留空自动查找（`.tools/kangarooking-skills` 等）；安装见 [docs/url-video-source.md](docs/url-video-source.md) |
 | `videoDownloader.python` | `string` | `'python3'` | 运行 `video-downloader` 的 Python 解释器 |
 | `videoDownloader.quality` | `'1080p' \| '720p' \| '480p' \| 'best'` | `'1080p'` | 平台视频下载画质偏好；缺档位由 skill 回退最高可用 |
-| `defaultImageSize` | `string` | `'1024*1024'` | 默认图片尺寸，形如 `宽*高`（百炼接口要求 `*` 分隔） |
+| `defaultImageSize` | `string` | `'3:4'` | 全局默认图片尺寸/比例（`3:4` / `16:9` 等比例会归一成协议 `宽*高` 串；也接受 `1152*1536` 这种直接尺寸） |
 | `defaultVideoDuration` | `number` | `5` | 默认视频时长（秒），范围 1–30（上限由上游模型校验） |
 | `timeoutMs` | `number` | `60000` | 单次 HTTP 请求超时（毫秒） |
 | `pollIntervalMs` | `number` | `5000` | 视频任务轮询间隔（毫秒） |

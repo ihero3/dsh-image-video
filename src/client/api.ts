@@ -1954,6 +1954,7 @@ export interface WorkbenchApi {
     readonly coverAtMs?: number
     readonly plannedAt?: string
     readonly endpoint?: string
+    readonly locale?: 'zh' | 'en'
   }) => Promise<OneClickPublishView>
   /** 查询一键发布实时阶段进度（面板进度条轮询）。 */
   oneClickStatus: (jobId?: string) => Promise<OneClickProgressView | undefined>

@@ -1,3 +1,222 @@
+## 抖音接入发布配置「封面取帧」（2026-12-31）
+
+- 用户反馈：发布设置中已经选择了封面取帧，但抖音发布没有添加封面。此前 `coverAtMs` 抽帧只接入了 B 站（`coverEditorFileSelector`），抖音配方没有封面上传链，所以一键发布的抖音封面一直沿用平台默认首帧。
+- 9223 真机实测抖音封面事件链：真实鼠标点 `.coverControl-CjlzqC .cover-Jg3T4p`（竖封面 3:4）→ 弹窗 `[role=dialog]` 内 `.semi-upload.upload-BvM5FF input.semi-upload-hidden-input` 需 `DOM.setFileInputFiles` + 手动 dispatch `change` → 出现 `.outer-img-wrap-ItpQQ9 img[src^="data:image/"]` 预览 → 真实鼠标点「完成」上传回填 → 封面槽文本由「选择封面」变为「竖封面3:4」，图片 URL 变为新上传封面；横封面 4:3 为可选建议。弹窗/引导遮罩在关闭动画后仍 `pointer-events:auto` 覆盖「发布」按钮，需要在回填后清理。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `coverDialog`，抖音配置该配方；新增 `clickSelectorByMouse`、`clickTextByMouse`、`uploadCoverViaDialog` 并在发布前执行；封面抽帧门槛放开到所有带封面上传能力的平台，抖音未显式选 `coverAtMs` 时默认 0ms 抽帧；封面上传失败时沿用平台默认封面不阻断发布，成功后清理残留封面弹窗遮罩避免挡住终态「发布」。
+- `src/host/publish-cdp-i18n.ts`：新增中英 `coverFrameDefault`（配置封面未生效，沿用平台默认封面）。
+- `tests/host-publish-cdp.test.ts`：新增 3 条抖音封面用例（按 `coverAtMs` 抽帧→弹窗上传→回填→终态顺序、默认 0ms、失败沿用默认不阻断），49/49。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 49/49；`tsdown` + `check:bundle` 通过；9223 真机用本地测试帧走通上传与回填并确认遮罩清理后「发布」按钮可命中（未点发布，避免产生真实作品）。需重启宿主加载新 `lib/index.js` 生效。
+
+## 抖音终态改用真实鼠标点击并早停「点击无响应」（2026-12-31）
+
+- 用户反馈：抖音上传成功后右侧已显示「作品未见异常」，但一键发布停在 90%「核对发布结果与作品链接」「等待平台上传与处理完成」，没有真正点「发布」。
+- 真机确认：`findButton('发布')` 命中正确按钮（`button.button-dhlUZE.primary-cECiOJ`，状态 ready），React onClick 合成事件在页面其他控件可用，但原实现用 `b.click()` 派发不可信事件，抖音终态提交未响应，verify 空等 300s。
+- `src/host/publish-cdp.ts`：新增 `clickButtonByMouse`，终态按钮优先用 CDP `Input.dispatchMouseEvent`（真实鼠标移动/按下/抬起，坐标取按钮中心并先滚动到可视区），取不到几何信息才回退合成点击；点击后先以 15s 短窗口确认页面是否出现上传/成功迹象或按钮状态变化，无响应则合成点击兜底重试一次，仍无变化立即按「未确认发布」停下，不再空等 300s。
+- `src/host/publish-cdp-i18n.ts`：新增中英 `publishRetry` / `publishNoEffect` / `publishNoEffectFallback`，明确先到创作页核对避免重复投稿、检查必填项或手动点发布。
+- `tests/host-publish-cdp.test.ts`：新增真实鼠标点击路径与点击无响应早停两条用例；`host-publish-cdp` 46/46。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 46/46、`rpc-new-endpoints` 33/33、`client-publish-desk` 34/34、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过；9223 真机只读验证鼠标中心坐标 `{x:436.83,y:705.89}`。
+
+## 抖音「作品上传中」不误报发布成功（2026-12-31）
+
+- 用户反馈：抖音一键发布提示发布成功，但网页端仍显示「作品上传中，请勿关闭页面 / 上传速度 0.0MB/s 剩余 100 秒」，也没有成功内容。
+- 真机确认：抖音是**点击「发布」后才开始上传视频**，上传弹层期间 `visibleText()` 不含成功文案与作品链接；原先 verify 走通用成功词/作品链接判据，容易把同屏残留成功信号误判为已发布。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `verifyPendingText` / `verifyTimeoutMs`，抖音配上传中优先排除（「作品上传中」「请勿关闭页面」「上传速度」「取消发布」等）与严格 `verifySuccessText`，核对超时延长到 300s 并每 5s 上报等待进度；`PublishCdpOptions.verifyTimeoutMs` 便于测试与调用方覆写。
+- `src/host/publish-cdp-i18n.ts`：新增 `verifyUploadingTimeout` / `verifyUploadingFallback` 中英双语，明确「未确认发布成功，请到创作页核对避免重复投稿」；英文界面上传中诊断只附 URL，不混中文页面原文。
+- `tests/host-publish-cdp.test.ts`：新增 3 条用例（上传中同屏出现成功词/链接不误判、上传结束后才判成功、英文上传中提示无中文），并新增 `douyinUploadingProbes` 状态模拟。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 44/44、`rpc-new-endpoints` 33/33、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
+## 小红书授权后自动点击「发布」（2026-12-31，用户确认）
+
+- 用户确认：小红书也在一键发布授权后自动完成最后一步「发布」；同时反馈结果卡同义提示重复。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `shadowPublishButton`，小红书配方改 `confirm-to-publish` + `publishText: '发布'` + `verifySuccessText`；新增 `closedShadowButton`（CDP `DOM.getDocument({ pierce: true })` 穿透 `<xhs-publish-btn>` closed shadow DOM → `DOM.resolveNode` → `Runtime.callFunctionOn` 读状态/点击）与 `inspectPublishButton`，终态等待/点击统一走此入口，未授权仍停在发布前。
+- `src/workbench/publish-spec.ts` 平台预设与 `src/client/Workbench.tsx` 授权门同步放开小红书；`src/client/locales.ts`、`src/host/publish-cdp-i18n.ts`、`src/host/publish-desk.ts` 去掉「小红书请在后台点击发布」特例，停点提示通用化。
+- 真机 CDP 只读穿透确认 `button.ce-btn.bg-red`（文本「发布」、`disabled=false`）；为避免在用户账号下产生真实笔记，未做真点投稿验证，成功判据以明确成功文案为准、超时保守提示核对避免重复投稿。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 41/41、`client-publish-desk` 34/34、`host-publish-desk` 8/8、`workbench-publish-desk` 14/14、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
+## 一键发布结果卡去重预填提示（2026-12-31）
+
+- 用户反馈：小红书一键发布停在发布前时，「已预填到发布前，请在小红书后台点击发布」重复显示（结果卡标题、兜底文案、步骤详情三处同义）。
+- `src/client/Workbench.tsx`：结果卡渲染时，若 `fallbackText` 或步骤 `detail` 与 `stopReason` 规范化后（忽略句号/空格）一致则省略，仅保留一条主提示；`tests/client-publish-desk.test.tsx` 新增小红书结果卡不重复用例。
+- 小红书自动点击终态「发布」仍维持 `prefill-only` 边界（平台治理公告禁止 AI 托管代发，且按钮位于 closed shadow DOM）；是否改变该边界由用户确认。
+- 证据：`typecheck` 0 错；`client-publish-desk` 34/34、`host-publish-cdp` 39/39、`client-i18n` 5/5；`tsdown` + `check:bundle` 通过。
+
+## B 站首页封面兜底与「请上传首页图片」即时识别（2026-12-31）
+
+- 用户反馈：B 站发布必须选 Cover frame（封面取帧），否则网页端提示上传首页图片导致投稿不成功。
+- `src/host/publish-cdp.ts`：对带封面编辑器的平台（B 站），发布配置未显式选 `coverAtMs` 时仍默认按 0ms 从成片抽帧并经封面编辑器上传，不再只赌系统推荐封面；verify 表单校验与 `fallbackFor` 增补「请上传首页图片 / 首页图片 / 封面图片」及英文变体，命中即时停下并按界面语言输出，兜底文案指向发布配置的「封面取帧」。
+- `src/host/publish-cdp-i18n.ts`：中英 `coverFallback` / `coverNoCandidate` 补「封面取帧（Cover frame）」指引。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 39/39（新增默认 0ms 抽帧、首页图片中英即时停下 3 条用例）、`rpc-new-endpoints` 33/33、`client-i18n` 5/5、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
+## 一键发布宿主文案双语化与 YouTube「正在处理视频」成功判据（2026-12-31）
+
+- 用户反馈：英文界面下一键发布出现中英混排（进度条「Stage: Clicking publish」下面却是「等待「发布」按钮解除禁用」，结果卡/停止原因也是中文）；且 YouTube 发布后弹「正在处理视频 / 你的视频才会在 YouTube 上线」对话框却被判「点击发布后未读到成功提示或作品链接」。
+- `src/host/publish-cdp-i18n.ts`（新增）：宿主侧进度详情 / 停止原因 / 兜底提示中英全量文案表（默认中文向后兼容）；`publish-cdp.ts` 新增 `OneClickPublishInput.locale`，`PAGE_HELPERS.stopSignal` 改返回 `LOGIN`/`VERIFY` 代码再按语言映射，展示用按钮标签走 `domLabel`（DOM 匹配仍用平台原文），按钮提示与表单校验在英文模式转译；`client/api.ts` 与 `host/rpc.ts` 透传 `locale`，`Workbench.tsx` 传 `workbenchLocale`。
+- YouTube 配方 `verifySuccessText` 补「正在处理视频 / 你的视频才会在 YouTube 上线 / Processing video / Your video will be live on YouTube」，发布后处理对话框直接判成功，不再空等 60s 超时。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 36/36（含 2 条 `locale=en` 无中文断言与处理弹窗成功用例）、`rpc-new-endpoints` 33/33、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
+## B 站必填「创作声明」自动选择与校验即时识别（2026-12-31）
+
+- 用户反馈：一键发布到 B 站时提示「Σ( ° △ °|||) 请添加创作声明」，下拉框列出「内容无需标注 / 含AI生成内容 / …」，且页面注明「添加后不可再次编辑、播放时展示」。经用户确认默认选「含AI生成内容」。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `requiredSelect`（字段/输入/选项选择器与目标文案），B 站配 `input.bcc-select-input-inner[placeholder*="创作声明"]` + `li.bcc-option` + `含AI生成内容`；新增 `selectRequiredOption`（读当前值幂等跳过、下拉未展开时点输入框、点可见选项后读回确认），阶段 `declaration` 占 80–84%；选不中则停在发布前交本人确认。verify 表单校验即时识别「请添加创作声明」并给对应兜底文案，不再空等超时。中英新增 `deskOneClickPhaseDeclaration` 三处同步。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 33/33（新增 3 条创作声明用例）、`client-i18n` 5/5、`client-publish-desk` 33/33；`tsdown` + `check:bundle` 通过；9223 真机确认 `含AI生成内容` 落到 `input.bcc-select-input-inner`。
+
+## YouTube 图标上传按钮按 aria-label 命中修复（2026-12-31）
+
+- 用户反馈：在 YouTube 频道信息中心点「一键发布」，右上角上传箭头可见，却提示「未找到「上传视频」入口」。
+- 真机 CDP 诊断：频道信息中心右上角上传入口是纯图标按钮 `ytcp-icon-button#upload-icon[role=button][aria-label="上传视频"]`，`innerText`/`textContent` 为空；`PAGE_HELPERS.findButton` 只按可见文本匹配导致漏检（而 `studioUrl` 导航后 YouTube 会停在 `/channel/UC...` 信息中心）。
+- `src/host/publish-cdp.ts`：`labelOf` 在无可见文本时回退读取 `aria-label` / `title`，纯文本按钮仍优先可见文本；9223 真机确认命中 `upload-icon` 并点击后 `input[type=file][name="Filedata"]` 可用。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 30/30（新增纯图标按钮用例）；`tsdown` + `check:bundle` 通过（入口 43,921/43,980 B）。
+
+## B 站适配封面编辑器上传链，一键发布使用发布配置封面帧（2026-12-31）
+
+- 用户追问「发布配置中不是选了封面取帧了吗」：`coverAtMs` 此前只用于就绪包与候选预览，一键发布没把这张封面传到 B 站，只退而选系统推荐封面。
+- 真机 CDP 全链路逆向并验证：封面编辑器正确上传控件是 `.cover-editor-panel-select .cover-upload input[type=file]`（此前试的两个 `.cover-editor-panel-canvas-empty` 空槽处于 `inactive`，所以零请求）；`DOM.setFileInputFiles` 只写 `files` **不派发 change**，须手动 `dispatchEvent(new Event('change',{bubbles:true}))` 才触发 `bcc-upload.onFileSelected → verifyAndLoadCoverFile → handleUploadChange`（本地 blob，无网络请求）；点 `.cover-editor-button .submit`「完成」才真正 `POST /x/vu/web/cover/up`，弹窗关闭且 `.cover-main .cover-img` 变为 `https://archive.biliimg.com/...`。
+- `src/host/publish-cdp.ts`：新增 `extractCoverFrame`（按 `coverAtMs` 用 ffmpeg 从上传副本抽一帧 JPEG，`PublishCdpOptions` 可注入 `ffmpegPath`/`runFfmpeg`）、`uploadCoverViaEditor`（有旧封面先删→开编辑器→设文件+派发 change→点「完成」→等主封面槽落地），配方新增 `coverEditorOpenSelector`/`coverEditorFileSelector`/`coverEditorSubmitSelector`；封面优先级改为「配置封面帧 → 系统推荐非黑帧 → 停在发布前提示」，抽帧或上传失败自动回退，不阻断投稿。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 29/29（新增配置封面上传、抽帧失败回退、抽帧参数 3 条用例）、`rpc-new-endpoints` 33/33、`client-publish-desk` 33/33；`tsdown` + `check:bundle` 通过（入口 43,921/43,980 B）。9223 真机以 1280×960 封面帧走通全链并确认主封面槽落地。同步 `docs/P2-5-平台DOM配方.md`。
+
+## YouTube 一键发布向导必填项与误报成功修复（2026-12-31）
+
+- 用户反馈：YouTube 一键发布停在「详细信息」页需要手动选择（「面向儿童的内容吗？（必填）」未选导致「继续」只弹校验红框），且「最后没有点击发布就提示发布成功了」。
+- 真机 CDP 诊断：①「详细信息」页必填单选 `tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]` 未选时点「继续」页面不推进；②「公开范围」页默认可见性三项全未选时右下角按钮是「保存」而非「发布」，选 `name="PUBLIC"` 后才出现「发布」；③草稿「详细信息」页侧栏就已经显示 `https://youtu.be/<id>`（或 `/shorts/<id>`），旧 verify 仅凭作品链接即判成功，未点「发布」也会误报；④上一轮关闭的上传对话框仍残留隐藏 `ytcp-uploads-dialog` DOM，`findEl` 回退到不可见节点会把隐藏 `#title-textarea #textbox` 误判为上传就绪并导致标题回填失败；⑤停在草稿编辑页时 `studioUrl` 前缀判据不会导航回首页，SPA 导航后入口按钮尚未渲染也会误报「未找到上传视频入口」。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `studioUrlExact` / `wizardRequiredRadios` / `publishVisibilityRadio` / `publishReadyText` / `verifySuccessText`；YouTube 配齐并强制刷新 Studio 首页清除残留对话框；`open-upload` 改为轮询等待入口（必要时先关残留对话框）；`findEl` 增 `visibleOnly` 参数，上传完成/表单字段判据只读可见节点（B 站隐藏 BccUpload 仍可命中）；verify 对 YouTube 只认明确成功文案，不再凭草稿链接判成功。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 26/26（新增自动勾选必填项/公开可见性、草稿链接不误报成功用例）；9223 真机跑通上传→回填→自动勾选→3 次「继续」→选「公开」→点击「发布」前安全中止，未误报成功。同步 `docs/P2-5-平台DOM配方.md`。
+
+## B 站必填封面自动选择与校验即时识别（2026-12-31）
+
+- 用户反馈：B 站点「一键发布」后工作台停在「核对发布结果与作品链接」90%，投稿页却提示「Σ( ° △ °|||) 请先上传封面」。
+- 真机 CDP 探测：B 站封面为必填项，未设置时点「立即投稿」只弹校验提示；系统推荐封面是 `.cover-ai .img-item-cover`，点击后 `.cover-empty` → `.cover-img` 即代表封面已设，3 张候选中 2 张为黑帧（亮度 1）、1 张有画面（35）。
+- `src/host/publish-cdp.ts`：配方新增 `autoCoverSelector` / `coverReadySelector`，B 站配 `.cover-ai .img-item-cover:not(.img-item-cover-selected)` 与 `.cover-main .cover-img`；回填后若封面为空，按背景图亮度挑最亮候选点击设为封面，确认落到主封面槽再点「立即投稿」；无候选或未生效则停在发布前并提示上传/选择封面。verify 阶段新增「请先上传封面」等表单校验即时识别，不再空等 60s 超时；兜底文案改为先设置封面。
+- **边界说明**：发布配置里的「封面取帧」（`coverAtMs`）目前只用于就绪包与封面候选，一键发布尚未上传按该时间点抽出的自制封面——真机实测 B 站封面编辑器内 `.bcc-upload-wrapper input[type=file][accept*="image/"]` 即使经 `DOM.setFileInputFiles` 写入文件也不触发上传请求（零请求、弹窗不变），需另行适配封面编辑器上传事件链。本轮先用系统推荐封面中的非黑帧兜住投稿流程。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 26/26（含 3 条新增用例）；`tsdown` + `check:bundle` 通过。
+
+## B 站一键发布卡在 30% 无反应修复（2026-12-31）
+
+- 用户反馈：B 站点「一键发布」后浏览器没反应，进度卡在 30%「等待上传完成与表单就绪 / 等待平台上传与处理完成（已用 60 秒）」。
+- 真机 CDP 诊断：新版投稿页同时存在隐藏 `.bcc-upload-wrapper input[type=file]`（BccUpload）与微前端 `micro-app` 内可见的 `input[name=buploader]`（BUploader）。`findEl` 偏好可见节点，选中后者后 `DOM.setFileInputFiles` 零上传请求、页面完全无变化、`files` 被静默清空；对隐藏 BccUpload 提交同一文件则立即触发 `POST /upload/file` 并进入带「上传完成」的编辑器。
+- `src/host/publish-cdp.ts` 的 `bilibili.fileSelector` 改为 `.bcc-upload-wrapper input[type=file][accept*=".mp4"]`；`tests/host-publish-cdp.test.ts` 新增 `fileSelectors` 记录与 B 站隐藏控件回归用例（21/21），同步 `docs/P2-5-平台DOM配方.md`。
+- 真机验证：用修复后的 `runOneClickPublish`（`allowPublish:false`，未点立即投稿）在 9223 专用 Edge 跑通 30%→46%→90%，标题/简介/标签全部读回一致，停在发布按钮前。证据：`typecheck` 0 错；`host-publish-cdp` 21/21。
+
+## YouTube 多步向导自动推进到「发布」（2026-12-31）
+
+- 用户反馈：YouTube 上传并回填后停在「详细信息」页，右下角是「继续」按钮，进度条却一直显示「等待「发布」按钮出现」（82%）。
+- `src/host/publish-cdp.ts` 的 `PlatformRecipe` 新增 `wizardNextText` / `wizardMaxSteps`，YouTube 配方配置为「继续」、最多 4 步；在点击终态「发布」前先按向导逐步推进（详细信息 → 视频元素 → 检查 → 公开范围），每步复核按钮 `ready` 状态并实时上报「已点击「继续」，进入向导下一步」；若「发布」已就绪直接跳出，连续两步点击后页面无变化则停下交用户核对检查项，不盲点发布。成功判据补认「发布完成」。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 20/20（含 2 条新增向导用例）；`tsdown` + `check:bundle` 通过。
+
+## 发布执行历史清理与真实失败归因（2026-12-31）
+
+- 用户反馈五点：①点「生成就绪包」时上一轮抖音的「已发布成功」结果还在；②小红书不该说「永不代点」，应提示「请在小红书后台点击发布」；③点「一键发布」顶部仍显示上次的「已停止一键发布，已停在发布前」；④B 站实际是「等待上传完成超时」，却提示「风控或短信验证拦截」；⑤YouTube 实际已上传成功（「已保存为私享视频」、检查完毕、youtu.be 链接），却报「等待上传完成超时 / YouTube Studio 未通过预填校验」。
+- `src/client/Workbench.tsx` 新增 `clearPreviousPublishRun`：启动「生成就绪包」或「一键发布」时清空上一轮结果卡、进度条、顶部提示与待确认展开；一键发布 RPC 异常时同步结束进度态，避免进度条卡住。
+- `src/client/locales.ts` 与 `src/host/publish-cdp.ts`：小红书中英文提示、停在发布前原因与结果卡兜底统一改为「请在小红书后台点击发布」，去掉「永不代点」。
+- `src/host/publish-cdp.ts`：按实际失败原因生成兜底文案（超时 → 平台仍在上传/转码，请到创作页核对，避免重复投稿；登录/风控 → 本人在专用浏览器完成后再试），不再把上传超时猜成风控或预填校验失败；所有超时附当前页面诊断。YouTube 补 `uploadDoneSelector: '#title-textarea #textbox'` 与 `uploadedText: ['已保存为私享视频','检查完毕']`，B 站补 `上传成功/视频已上传`；默认上传等待从 60s 提到 180s，期间每 5s 上报已用秒数。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 18/18、`client-publish-desk` 33/33（含 5 条新增用例）、`client-i18n` 5/5、`client-design-system` 54/54；`tsdown` + `check:bundle` 通过（入口 raw 43,921 / gzip 14,119，预算内）。
+
+## 生成就绪包进度条（2026-12-31）
+
+- 用户反馈：点击「生成就绪包」后没有进度条，参照一键发布补上。
+- `src/workbench/publish-desk.ts` 新增纯函数 `computePublishRunProgress`：渲染步直接取宿主上报的真实 `renderJob.percent`（占 60%），其余启用步骤按完成度分摊 40%；非渲染步骤无子进度不伪造数字，跳过步不计分母、失败步按已走完计，进度条不卡死，阶段优先指向正在执行或失败的步骤。
+- `src/client/Workbench.tsx`：点击「生成就绪包」即在 hero 显示与一键发布一致的阶段 chip、流动高光进度条、百分比与步骤清单，运行中按钮显示「生成中…」，结束后保留「关闭」按钮并恢复 sticky hero；顺带修复发布 tab 下统一轮询仅在 `timeline`/`exportRecordId` 时刷新 `renderJob` 的盲区，挂起 `publishPending` 时按 `renderId` 精确取对应渲染任务，避免导出历史遥测失败导致发布进度卡住。
+- `src/client/locales.ts` 三处同步新增 `deskRunStarting` / `deskRunProgressLabel`，复用 `deskOneClickStage` 与 `deskStepName*` / `deskStep*`；复用现有样式类名未改 `WORKBENCH_STYLE_VERSION`。
+- 证据：`typecheck` 0 错；`workbench-publish-desk` 14/14、`client-publish-desk` 30/30、`client-i18n` 5/5、`client-design-system` 54/54（含 4 条新增进度条用例）；`tsdown` + `check:bundle` 通过（入口 raw 43,921 / gzip 14,119，预算内）。
+
+## [1.1.13] - 2026-12-30
+
+本版汇总 1.1.12 之后的改动：一键发布收口（空视频轨阻断直达时间轴精剪添加片段行、未选平台提示指向发布配置、假就绪字段与直达引导收口、阶段进度与停止按钮、非精剪模式右侧栏发布模块只显示发布记录、发布分组文案与术语统一、右侧发布模块移至最后并按功能族着语义色）；素材库按实际文件时间最新优先排序；视频比例按显式/全局/9:16 优先级提交并覆盖带素材场景；剧本生成质量与场景/逐秒帧单一真源；右侧栏模块背景统一浅灰底、任务与发布模块标题去重、hero 重复标题移除与各模式标题去重契约；登记 seedream-5.0 图片能力卡（未校验，通道待服务商修复）。逐条明细见下方各条（按日期倒序排列）。
+
+## 登记 seedream-5.0 图片模型能力卡（2026-12-30）
+
+- 用户截图：模型详情里 `seedream-5.0` 显示「能力未登记」。原因是服务商实时目录已列出该模型，但 `MODEL_CARDS` 没有对应能力卡，`cardsForProviderCatalog` 自动补了最小卡。
+- 在 `src/media/model-catalog.ts` 新增 `seedream-5.0` 图片能力卡：`id`/`name` 同为 `seedream-5.0`，`kinds: ['image']`，登记文生图 / 单图生图 / 多参考图与图片尺寸档位、提示词建议；能力依据火山方舟《Doubao-Seedream-5.0 系列教程》（https://docs.volcengine.com/docs/ark/seedream-5-0-pro）。
+- **不伪称已实测**：本机 Threevideo 分组对该模型的图片请求仍持续返回 HTTP 502 / `Not Found`（`request_id` 包含 `8e225074-f51d-4e0a-a8d7-2557ea097540`、`28bf422a-d149-4fa0-b159-301623b62a06`），没有成功出图；所以卡片标 `verified: false`。登记只消除客户端的「能力未登记」，模型选择器仍会带未校验标记；模型 502 的根因需 Threevideo 侧修通道，登记不会让调用恢复。
+- 测试：`tests/model-catalog-safety.test.ts` 新增「seedream-5.0 已登记为图片卡；通道未实测前保持未校验」。
+- 验证：`pnpm run typecheck` 0 错；定向 `model-catalog-safety` 26/26、`model-health` 9/9、`client-models-catalog` 14/14；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2941 通过 / 14 跳过（2955），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,730,668 / gzip 632,707）。
+
+## 右侧栏模块背景统一为浅灰底（2026-12-30）
+
+- 用户反馈右侧折叠卡片背景灰白交替。真机 DOM 核对：9 个面板中 6 个带 `iv-pane--quiet`（`--iv-surface` 浅灰底），`paneResources` / `panePreview` / `panePublish` 3 个不带（白底），分布无规律；而 `0f69ea3` 已给图标按功能族着语义色，背景再交替属于双重编码、互相干扰。
+- 按用户选择全部统一为浅灰底：`panePublish`、`panePreview`、`paneResources`、`paneHealth` 补 `iv-pane--quiet`，右侧栏全部面板统一使用 `--iv-surface` 与 quiet 边界色；未改 CSS 令牌与 `WORKBENCH_STYLE_VERSION`（仅类名调整，样式表未变）。
+- `tests/client-design-system.test.tsx` 新增契约：右侧栏 `.iv-dock > .iv-pane` 全部带 `iv-pane--quiet`，防止后续新增面板再出现灰白交替。
+- 验证：`pnpm run typecheck` 0 错；定向 4 文件 93/93 通过（按验证口径未跑全量）。
+
+## 发布工作台 hero 标题去重（2026-12-30）
+
+- 承接上一轮标题去重，对五个模式做了 DOM 级扫描，发现发布工作台 hero 卡仍重复面板头标题：`<h4>发布 · 平台名</h4>` 与 `<p>{deskTabHint}</p>`，在发布 tab 下与面板头「发布」+ `deskTabHint` chip 完全撞车，在时间轴精剪右侧栏也与折叠头「发布」重复。
+- 删除 hero 的重复标题与说明行，状态徽章独占头部并右对齐（`.iv-desk-hero-head>:only-child{margin-left:auto}`），平台/规格信息与一键发布按钮保留在 hero 操作区；`WORKBENCH_STYLE_VERSION` → `2026-12-30.3`。
+- `tests/client-publish-desk.test.tsx` 新增「各模式下面板内不出现重复标题」门禁，覆盖 Quick/Script/Workflow/Timeline/Publish 五个模式。
+- 验证：`typecheck` 0 错；定向 6 文件 137/137（按验证口径未跑全量）。
+
+## 右侧「任务」「发布」模块标题去重（2026-12-30）
+
+- 用户反馈两处 title 重复：任务面板折叠头「任务」与内容区「后台任务」并列；非精剪模式右侧发布模块折叠头「发布」与台账「发布记录」并列。
+- 折叠头改为唯一保留的标题，内容区不再重复：`paneTasks` 折叠头显示「后台任务 / Background jobs」并移除 `iv-bg-jobs` 内的小标题；`panePublish` 在非时间轴模式（含顶部「发布」tab）显示「发布记录 / Publish history」并隐藏台账内同名 `<span>`（导出 CSV/JSON/刷新按钮保留、右对齐），时间轴精剪模式仍显示「发布 / Publish」且台账内保留「发布记录」小节标题。折叠态仍有语义文字，aria-label 同步。
+- `WORKBENCH_STYLE_VERSION` → `2026-12-30.2`；同步 `tests/workbench.client.test.tsx`、`tests/client-error-boundary.test.tsx` 的标题断言，并在 `client-background-survives-switch` / `client-publish-desk` 新增「标题仅出现一次」防回归。
+- 验证：`typecheck` 0 错；定向 6 文件 135/135（按验证口径未跑全量）。
+
+## 右侧模块图标按功能族着语义色（2026-12-30）
+
+- 用户反馈右侧各模块图标一片灰、不好看。根因是 `modern-theme.ts` 的 `.iv .iv-pane-tile` 把图标色覆盖为 `--iv-tx2`、底色设为中性灰 `--iv-acc-soft`，所有模块用同一套灰。
+- 按「一族一色、60-30-10」上色，不搞 11 色彩虹：蓝（`--iv-acc-text` + 12% 淡蓝底）给同步/预览/导出与主区 pane；绿（`--iv-ok-text` / `--iv-ok-soft`）给素材/资源/任务；琥珀（`--iv-warn-text` / `--iv-warn-soft`）给技能/提示词/体检/诊断；**珊瑚（`--iv-danger-text` / `--iv-danger-soft`）只给发布**，作为右侧最底部唯一暖色锚点，一眼找到交付出口。全局 `--iv-acc-soft` 保持中性灰不动，避免染花空态与 hover 背景；前景全部走已有 `-text` AA 对比度令牌，深浅主题自适应。
+- `MODERN_THEME_VERSION` → `2026-12-30.1`；`tests/client-modern-theme.test.tsx` 新增功能族配色契约（20/20）。
+- 验证：`typecheck` 0 错；定向 `client-modern-theme` 20/20、`client-design-system` 53/53、`client-publish-desk` 27/27。
+
+## 右侧栏发布模块移至最后 + 内容出口术语统一（2026-12-30）
+
+- 用户反馈右侧模块顺序应调整，发布放最后：`panePublish` 的 `data-dock-order` 由 `1` 改为 `11`，`workbench-style.ts` 补 `[data-dock-order="11"]{order:11}` 并移除空置的 `order:1`，视觉顺序变为「云端同步 → 资源 → 预览 → 素材 → 技能 → 提示词库 → 导出 → 任务 → 发布 → 运维体检/诊断」，先看内容、再导出、最后交付发布。`WORKBENCH_STYLE_VERSION` → `2026-12-30.1`。
+- 术语统一为「发布 / Publish」：全仓（含 `src/`、`docs/`、`tests/`、`lib/`、中英字典）检索确认已无「发行」；宿主仓 `deepseek-harness` 中的「发行版 / 发行来源」属软件 release 语义，不在本次范围。`tests/client-i18n.test.tsx` 新增术语门禁防回退。
+- 同步 `docs/P2-5-发布功能详细设计.md` §4、`docs/需求功能台账.md` F-98 与 `tests/workbench.client.test.tsx`、`tests/client-publish-desk.test.tsx` 的顺序断言。
+- 验证：`typecheck` 0 错；定向 `workbench.client` 45/45、`client-publish-desk` 27/27、`client-i18n` 5/5 共 77/77（按验证口径未跑全量）。
+
+## 素材库「最新优先」按实际文件时间排序（2026-12-30）
+
+- 用户反馈：素材库选择「最新优先」时，新生成的素材刷新后没有排在第一个。
+- 排查证据：本地 workbench 数据里 `1791972775533-…` 等 3 个旧产物的 `createdAt` 都是 `2026-12-30T10:27:32.902Z`（一次刷新批量补登记），而文件 mtime 是 `2026-10-14`；09:35 新生成的 `我叫吕布-E00-002.mp4` 反而排在它们后面。原因是 `listAssets` 与客户端排序只用登记时间 `createdAt`，批量补登记旧产物会被记成「刚刚」。
+- 改法：`AssetRecord` 增加可选 `modifiedAt`（真实文件 mtime）；`attachAsset` 新登记时写 `stat().mtime`；`compactAssets`（刷新按钮调用的维护入口）为全部资产回填/校准 `modifiedAt`；`listAssets` 与客户端「最新/最早」排序统一用 `assetSortTimestamp = modifiedAt ?? createdAt`（旧记录无该字段仍回落 `createdAt`）。未改 `outputs/list` 扫描数量与登记规则。
+- 说明：旧记录首次需点一次「刷新」由 `compactAssets` 回填 `modifiedAt`；此后新生成的素材在登记时即带 mtime，无需再刷新。
+- 测试：`workbench-store` 新增真实 mtime 排序与旧记录回填用例；`client-asset-search` 新增 `modifiedAt` 与 `createdAt` 冲突时排序用例。
+- 验证：`pnpm run typecheck` 0 错；定向 `workbench-store` 15/15、`client-asset-search` 7/7、`store-scale`、`workbench-tools` 19/19、`package-roundtrip-lossless` 2/2；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2936 通过 / 14 跳过（2950），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,730,659 / gzip 632,382）。`check:emphasis` 未跑（本机无 playwright）。
+
+## 右侧栏发布模块按模式分流（2026-12-30）
+
+- 用户反馈：顶部切到「发布」tab 后右侧栏「发布」框为空、点标题没反应，且右侧发布模块只需要显示「发布记录」。原 `panePublish` 只在 `mode === 'timeline'` 渲染完整工作台，其余模式输出 `null` 并强制 `iv-pane--folded`，标题按钮只切折叠态。
+- 按用户口径调整 D2：右侧栏不再因切 tab 变空或强制折叠；`renderPublishDeskBody(onlyRecords)` 支持只渲染 `data-publish-section="records"` 台账（带 `data-publish-records-only`）。**时间轴精剪模式**右侧栏保留完整发布工作台（P2-5.1a 直接发布入口不变），**其它模式（含顶部「发布」tab）**右侧栏只显示发布记录台账，避免与主区重复挂载同一张长表单。同步 `docs/P2-5-发布功能详细设计.md` D2、`docs/需求功能台账.md` F-97，更新 `tests/client-publish-desk.test.tsx` 并新增非精剪模式仅发布记录/折叠用例。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-publish-desk` 27/27、`client-publish-panel` 9/9、`client-i18n` 4/4 共 40/40 通过（按验证口径未跑全量）。
+
+## 发布工作台「假就绪 / 引导不全」收口（2026-12-30）
+
+- 就绪卡不再把 `video` / `cover` 显示成「已填」：`PublishReadinessField` 新增 `source?: 'tool'`，`platformReadinessCard()` 给工具产出的两项打标，界面显示「待渲染」（`deskFieldToRender` / `To render`）；折叠标题由「平台就绪卡」/ `Platform readiness card` 改为「平台上传字段与规格」/ `Platform upload fields & specs`，✓ 装饰图标换为 `sliders`。英文 `deskFieldFilled` 由 `Ready` 改为 `Filled`。
+- 阻断直达操作统一：`renderCheckActions()` 抽出供置顶 hero 明细与「发布前检查」分组共用，`no-video-clips`、`unknown-platform`（新增 `deskGotoPublishConfig`「去发布配置」，滚动并高亮 `[data-publish-group="platform"]`）、`copy-*` 采纳建议与 `compliance:*` 误报忽略在两处表现一致。
+- 「一键发布」按钮无成功成片记录时禁用提示由通用登录提醒改为 `deskOneClickNeedPackage`（「请先点击「生成就绪包」，再点一键发布」），说明真正的前置条件。
+- `tests/client-publish-desk.test.tsx` 补 2 例回归；验证：`pnpm run typecheck` 0 错，定向 `client-i18n` 4/4、`client-publish-desk` 26/26、`workbench-publish-desk` 12/12 共 42/42 通过（按验证口径未跑全量）。
+
+## 空视频轨阻断直达跳转（2026-12-30）
+
+- 发布前检查命中 `no-video-clips` 时新增「去视频轨添加片段」按钮（`deskGotoVideoTrack` 中英三处同步，`data-publish-goto-video-track`）：点击切到「时间轴精剪」，滚动并一次性高亮 `[data-timeline-track="video"]` 的「选择素材 / 添加片段」行；不替用户自动塞素材。抽出 `flashJumpTarget` 复用原有的面板/剧本步骤脉冲高亮。
+- `tests/client-publish-desk.test.tsx` 补回归用例：空视频轨 + 有字幕轨时给出跳转按钮，点击后进入精剪并高亮视频轨添加行，不自动加片段。
+- 验证：`pnpm run typecheck` 0 错；新增跳转用例、`client-i18n` 4/4 通过。定向 `client-publish-desk` 23/24、`client-publish-panel` 6/9 的 4 例失败为 HEAD 基线既有的模式往返/幂等竞态（已 stash 全部本轮改动复现同样 4 例），与本次改动无关，待单独收口。
+
+## 发布分组文案口径修正（2026-12-30）
+
+- `deskGroupDeliverables` 中英由「交付物料与就绪卡」/ `Deliverables & platform readiness` 改为「预计交付文件与平台字段」/ `Expected deliverables & platform fields`：该分组展示的是按当前项目/集/平台名实时推算的预计文件名清单与平台字段状态，不是已生成产物或历史记录，避免与「时间轴没有画面片段」阻断并置时产生误解。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-i18n` 4/4、`client-publish-desk` 23/23、`client-publish-panel` 9/9 共 36/36 通过。
+
+## 视频/图片比例优先级 + 带素材仍提交比例（2026-12-30）
+
+- 用户口径：「选择什么比例就做什么比例的视频或者图片，默认按照全局配置，最后在默认是9:16；如果用户选择了比例按照用户选择的，如果用户没选择默认自动，就是先看全局的……如果用户把全局换了尺寸，那就按照全局配置的，最后兜底是9:16」。
+- 视频：`generate-video.ts` 不再按 `media`/首帧/参考视频分叉成「不传 ratio / 提示词写 auto / adaptive」；统一按 显式 `aspectRatio` > 全局当前生效值（运行时覆盖 > settings > 内置默认 `9:16`）> 兜底 `9:16` 解析，并把同一结果写进提示词 Generation Settings 与 `VideoGenParams.aspectRatio`。`src/providers/threevideo.ts` 只要拿到 `aspectRatio` 就提交 `ratio`（带 image/media 也提交；是否严格按比例输出仍由上游/模型决定）。参考视频不再默认 `adaptive`；显式传 `adaptive` 仍可用。
+- 图片：`generate-image.ts` 的 `size` 改为 显式 > `resolveDefaultsView` 全局当前生效值 > 内置默认 `1024*1024`；`extractPersistedDefaults` 把 `config.defaultImageSize` 的比例/标签写法（如 `3:4`）归一为协议尺寸 `1152*1536`。这样全局「图片尺寸」的配置默认 3:4 才真正进入生效视图（此前被只认 `宽*高` 的校验忽略，界面误显示 1:1）。
+- 工具描述、README、SKILL/MEMORY 同步；未改 workflow 节点的显式默认、分辨率/时长默认与生成适配器行为（本项只保证比例随请求提交）。
+- 顺带修复合流 `e99539d` 后全量红用例（2 文件 8 例）：只给 brief 让模型写剧本时，`episodes/generate` 前置富化里的 `text(payload,'script')` 改为 `optionalText`（否则先报「script must be a non-empty string」，模型没机会写剧本）；逐集/锁定分集标题沿用原文标记；`rpc-generation-jobs` 的 6 个机制用例改用合法两镜草案（新契约下不可解析模型输出 + 规则兜底会如实 failed，不再伪装成功）。
+- 验证：`pnpm run typecheck` 0 错；定向 `tools-generate-video` 31/31、`tools-generate-image` 17/17、`providers` 50/50、`runtime-defaults` 60/60、`rpc-generation-jobs` 19/19、`rpc-new-endpoints` 33/33；全量 `npx vitest run --maxWorkers=2 --retry=0`：**361 文件通过 / 7 跳过（368），2930 通过 / 14 跳过（2944），0 失败**；`pnpm run build` 与 `pnpm run check:bundle` 通过（入口 raw 43,921 / gzip 13,850；总产物 raw 2,728,247 / gzip 631,409）。`check:emphasis` 未跑（本机无 playwright）；未跑付费真机，线上模型是否严格按带素材的 ratio 输出仍待实测。
+## 五个顶层模式页签视觉突出（2026-12-31）
+
+- 用户反馈「快速创作 / 剧本生成 / 专业工作流 / 时间轴精剪 / 发布」五个 tab 不够醒目，要求加背景色突出。改用浅灰托盘承载五枚独立圆角页签，每枚带 22px 功能色图标徽章与选中态彩底/描边/2px 底线：蓝（快速创作）、绿（剧本生成）、中性石板（专业工作流）、琥珀（时间轴精剪）、珊瑚（发布，与 12-30 右侧模块图标的「发布唯一暖色锚点」一致）。所有颜色走现有 `--iv-*` 语义令牌，深浅主题自适应；补齐 hover、键盘焦点与减少动效偏好。
+- `Workbench.tsx` 的 `.iv-modes-btn` 补 `data-mode` 锚点；`MODERN_THEME_VERSION` → `2026-12-31.1`；`client-modern-theme` / `client-topbar` 补配色与顺序契约。
+- 验证：`pnpm run typecheck` 0 错；定向 `client-modern-theme` 21/21、`client-topbar` 4/4、`client-design-system` 54/54、`client-style-injection` 7/7（4 文件 86/86）。
+
+## 发布检查文案口径修正（2026-12-30）
+
+- `publish-desk.ts` 的 `unknown-platform` 阻断提示由「发布平台未选或未知，先在上方选一个平台」改为「发布平台未选或未知，先在发布配置中选一个发布平台」，与发布 tab 的「发布配置」分组名对应；`tests/workbench-publish-desk.test.ts` 补文案断言。
+- 验证：`pnpm run typecheck` 0 错；定向 `workbench-publish-desk` 12/12 通过。
+
 ## [1.1.12] - 2026-12-29
 
 本版汇总 1.1.11 之后的改动：新增顶部「发布」tab 与版面重排、一键发布（方案 C：插件直连专用浏览器 CDP，含上传/回填/读回校验/风控即停、阶段进度条与可停止、视频号回填与终态点击根因修复）、五平台真机预填与代点配方验证、发布面板文案与双语口径收口；修复渲染时 Windows 字幕字体、混合链时基与 Fontconfig 误判，视频自动比例与提示词参数对齐；全量 359 文件 / 2852 用例通过。逐条明细见下方各条（按日期倒序排列）。

@@ -97,8 +97,58 @@ describe('modern theme coverage', () => {
     expect(MODERN_THEME_STYLE).toContain('--iv-acc:var(--dsw-alias-button-info-fill,#4176e6)')
     // 生成/导出这类提交动作仍用近黑，与蓝色交互形成视觉重量分层。
     expect(MODERN_THEME_STYLE).toContain('.iv .iv-btn--acc,.iv .iv-btn--acc:hover:not(:disabled){background:var(--iv-solid)')
-    // acc-soft 铺在面板图标底/空态图标底，必须保持中性灰，染蓝会把整页染花。
+    // acc-soft 铺在空态图标底/hover 背景，必须保持中性灰，染蓝会把整页染花；
+    // 模块图标底改用局部淡彩，不污染该令牌。
     expect(MODERN_THEME_STYLE).toContain('--iv-acc-soft:color-mix(in srgb,var(--iv-tx) 6%,transparent)')
+  })
+
+  it('模块图标按功能族着语义色，发布为唯一暖色锚点（2026-12-30）', () => {
+    const rules = MODERN_THEME_STYLE.split('\n')
+    expect(rules.find(line => line.startsWith('.iv .iv-pane-tile{')))
+      .toContain('color:var(--iv-acc-text);background:color-mix(in srgb,var(--iv-acc) 12%,transparent)')
+    const okRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-ok-text);background:var(--iv-ok-soft)'))
+    expect(okRule).toBeDefined()
+    for (const pane of ['paneAssets', 'paneResources', 'paneTasks']) {
+      expect(okRule).toContain(`data-workbench-pane="${pane}"`)
+    }
+    const warnRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-warn-text);background:var(--iv-warn-soft)'))
+    expect(warnRule).toBeDefined()
+    for (const pane of ['paneSkills', 'panePromptLibrary', 'paneHealth', 'paneDiagnostics']) {
+      expect(warnRule).toContain(`data-workbench-pane="${pane}"`)
+    }
+    const publishRule = rules.find(line => line.includes('.iv-pane-tile') && line.includes('color:var(--iv-danger-text);background:var(--iv-danger-soft)'))
+    expect(publishRule).toBeDefined()
+    for (const pane of ['panePublish', 'panePublishMain']) {
+      expect(publishRule).toContain(`data-workbench-pane="${pane}"`)
+    }
+  })
+
+  it('五个顶层模式页签：独立托盘 + 功能色图标徽章 + 选中态彩底与底线（2026-12-31）', () => {
+    const rules = MODERN_THEME_STYLE.split('\n')
+    const tray = rules.find(line => line.startsWith('.iv .iv-modes{'))
+    expect(tray).toContain('border-radius:11px')
+    expect(tray).toContain('background:color-mix(in srgb,var(--iv-tx) 4%,var(--iv-panel))')
+    const badge = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn .iv-ico{'))
+    expect(badge).toContain('width:22px;height:22px;padding:3px;border-radius:6px')
+    expect(badge).toContain('background:color-mix(in srgb,var(--iv-mode-color) 11%,transparent)')
+    const modeColors: Record<string, string> = {
+      quick: '--iv-acc',
+      script: '--iv-ok',
+      workflow: '--iv-tx2',
+      timeline: '--iv-warn',
+      publish: '--iv-danger',
+    }
+    for (const [mode, color] of Object.entries(modeColors)) {
+      const rule = rules.find(line => line.includes(`.iv-modes-btn[data-mode="${mode}"]{`))
+      expect(rule, `缺少 ${mode} 模式配色`).toContain(`--iv-mode-color:var(${color})`)
+    }
+    const active = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn.on{'))
+    expect(active).toContain('background:color-mix(in srgb,var(--iv-mode-color) 10%,var(--iv-panel))')
+    expect(active).toContain('border-color:color-mix(in srgb,var(--iv-mode-color) 32%,var(--iv-line))')
+    const bar = rules.find(line => line.includes('.iv .iv-modes .iv-modes-btn.on::after{'))
+    expect(bar).toContain('background:var(--iv-mode-color)')
+    // 窄档容器查询必须提到新选择器层级，否则弯窄时左右内边距压不回去
+    expect(MODERN_THEME_STYLE).toContain('.iv .iv-modes .iv-modes-btn{padding:0 10px}')
   })
 
   it('分镜提示词区：模型行紧贴输入框，下一组提示词留间隔，字段不被 flex-basis 撑高', () => {

@@ -383,6 +383,37 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     verified: true,
   },
   {
+    // 2026-12-30：能力按火山方舟 Seedream 5.0 系列官方文档登记；本机 Threevideo
+    // 分组的 seedream-5.0 通道连续返回 HTTP 502，尚未成功出图，所以标为未校验，
+    // 不把“目录已列出”或官方文档当成“本机实测通过”。
+    id: 'seedream-5.0',
+    name: 'seedream-5.0',
+    family: 'seedance',
+    kinds: ['image'],
+    strength: 'Seedream 5.0 系列图片模型；官方文档标注支持文生图、单图生图与多参考图',
+    costTier: 'medium',
+    aspectRatios: IMAGE_RATIOS,
+    resolutions: IMAGE_RESOLUTIONS,
+    features: {
+      imageToVideo: false,
+      firstLastFrame: { supported: false },
+      multiFrame: { supported: false, note: '图片模型不谈多关键帧' },
+      referenceVideo: { supported: false },
+      audio: { supported: false },
+      image: {
+        textToImage: { supported: true, note: 'Seedream 5.0 系列官方文档标注；本机通道尚未实测' },
+        imageToImage: { supported: true, note: 'Seedream 5.0 系列官方文档标注；本机通道尚未实测' },
+        multiReference: { supported: true, note: 'Seedream 5.0 系列官方文档标注；本机通道尚未实测' },
+      },
+    },
+    promptTips: [
+      '主体 + 环境 + 光线 + 风格四段式描述，先结构后风格',
+      '图片编辑先说「改什么、保留什么」，多参考图按「图1 / 图2」标清用途',
+      '一次只做一种编辑意图，避免在同一句里混合多项修改',
+    ],
+    verified: false,
+  },
+  {
     id: 'minimax-h3',
     name: 'minimax-h3',
     family: 'minimax',
