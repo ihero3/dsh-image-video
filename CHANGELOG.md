@@ -1,3 +1,11 @@
+## 小红书接入发布配置「封面取帧」，并核查五平台封面覆盖（2026-12-31）
+
+- 用户追问「其他几个平台是不是存在类似问题」：核查五平台配方后确认，`coverAtMs` 此前只接了 B 站与抖音；小红书、视频号、YouTube 均未接。
+- 9223 真机逐平台结论：小红书有完整封面上传链，已接入；视频号网页创作页没有自定义封面控件（仅「公众号文章红包封面」链接设置，封面需端内另选），不是同类漏接；YouTube 缩略图非必填，且 `#file-loader` 用 `DOM.setFileInputFiles` 不触发上传（需文件选择器交互），暂不自动化。
+- `src/host/publish-cdp.ts`：`coverDialog` 扩展 `hoverSelector` / `dismissText?` / `slotIdleText?` / `dispatchChange` / `slotBackground` / `maskSelector`，新增 `hoverSelectorByMouse`；小红书按 `coverAtMs`（缺省 0ms）抽帧，悬停 `.cover-plugin-preview .default` 点 `.cover-edit-entry-text` 打开 `.cover-modal`，写 `.cover-modal input.upload-input[accept*="image/"]`（不派发 change，组件自动替换 input 并渲染 `blob:` 预览），点「完成」后以主封面槽 `background-image` URL 变化判回填，并清理 `.d-modal-mask` / `.cover-modal` 关闭动画残留遮罩；失败沿用平台默认第一帧不阻断发布。
+- `tests/host-publish-cdp.test.ts`：新增小红书封面上传成功与失败兜底两条用例；`host-publish-cdp` 51/51。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 51/51；9223 真机用本地测试帧走通小红书悬停→编辑封面→上传→完成→主封面槽 URL 更新与遮罩清理（未点发布）。需重启宿主加载新 `lib/index.js` 生效。
+
 ## 抖音接入发布配置「封面取帧」（2026-12-31）
 
 - 用户反馈：发布设置中已经选择了封面取帧，但抖音发布没有添加封面。此前 `coverAtMs` 抽帧只接入了 B 站（`coverEditorFileSelector`），抖音配方没有封面上传链，所以一键发布的抖音封面一直沿用平台默认首帧。

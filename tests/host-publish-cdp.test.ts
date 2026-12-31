@@ -84,6 +84,12 @@ interface FakePageState {
   douyinCoverDialogFail?: boolean
   /** 抖音封面上传控件派发 change 的次数。 */
   douyinCoverChanges?: number
+  /** 模拟小红书「编辑封面」弹窗可用并成功回填主封面槽。 */
+  xhsCoverDialog?: boolean
+  /** 模拟小红书封面弹窗上传后未回填主封面槽。 */
+  xhsCoverDialogFail?: boolean
+  /** 小红书封面上传控件收到文件的次数（不依赖 change 事件）。 */
+  xhsCoverChanges?: number
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -147,7 +153,12 @@ class FakeCdpSocket implements CdpWebSocketLike {
       const files = [...(request.params.files as string[])]
       this.state.uploadedFiles = files
       const cover = files.find(file => /cover\.jpg$/i.test(file))
-      if (cover !== undefined) this.state.coverFile = cover
+      if (cover !== undefined) {
+        this.state.coverFile = cover
+        if (this.state.xhsCoverDialog === true) {
+          this.state.xhsCoverChanges = (this.state.xhsCoverChanges ?? 0) + 1
+        }
+      }
       if (this.state.suppressUploadSuccess !== true) this.state.text += '\n上传成功'
     } else if (request.method === 'DOM.getDocument') {
       const hasBtn = this.state.shadowPublish !== undefined && this.state.shadowPublish !== 'missing'
@@ -222,14 +233,23 @@ class FakeCdpSocket implements CdpWebSocketLike {
     if (expression.includes('return stopSignal()')) return state.stop
     if (expression.includes('document.readyState')) return 'complete'
     if (expression.includes('scrollIntoView')) {
-      // 抖音封面弹窗的真实鼠标点击：按表达式区分目标并记录，避免与终态按钮坐标混淆
+      // 抖音 / 小红书封面弹窗的真实鼠标点击：按表达式区分目标并记录，避免与终态按钮坐标混淆
       if (expression.includes('.coverControl-CjlzqC')) {
         if (state.douyinCoverDialog !== true) return null
         state.clicks.push('打开封面槽')
         return { x: 10, y: 20 }
       }
+      if (expression.includes('.cover-plugin-preview .default')) {
+        return state.xhsCoverDialog === true ? { x: 5, y: 6 } : null
+      }
+      if (expression.includes('.cover-edit-entry-text')) {
+        if (state.xhsCoverDialog !== true) return null
+        state.clicks.push('打开编辑封面')
+        return { x: 15, y: 25 }
+      }
       if (expression.includes('buttonState("完成")')) {
-        if (state.douyinCoverDialog === true && state.douyinCoverDialogFail !== true) {
+        if ((state.douyinCoverDialog === true || state.xhsCoverDialog === true)
+          && state.douyinCoverDialogFail !== true && state.xhsCoverDialogFail !== true) {
           state.clicks.push('完成')
           return { x: 30, y: 40 }
         }
@@ -247,6 +267,16 @@ class FakeCdpSocket implements CdpWebSocketLike {
     if (expression.includes('return slots.length > 0 && slots.some(')) {
       return state.douyinCoverDialog === true && state.douyinCoverDialogFail !== true
         && (state.douyinCoverChanges ?? 0) > 0 && state.clicks.includes('完成')
+    }
+    if (expression.includes('.cover-edit-entry-text")') && expression.includes('getBoundingClientRect()')) {
+      return state.xhsCoverDialog === true ? { width: 40, height: 20 } : null
+    }
+    if (expression.includes('bg !== "url(old-cover)"')) {
+      return state.xhsCoverDialog === true && state.xhsCoverDialogFail !== true
+        && (state.xhsCoverChanges ?? 0) > 0 && state.clicks.includes('完成')
+    }
+    if (expression.includes('return el ? String(el.style?.backgroundImage')) {
+      return 'url(old-cover)'
     }
     // 超时诊断表达式同时含 location.href 与 visibleText()，先按上传中状态拼诊断
     if (expression.includes('visibleText().replace(')) {
@@ -313,6 +343,12 @@ class FakeCdpSocket implements CdpWebSocketLike {
       }
       if (selector.includes('outer-img-wrap-ItpQQ9 img[src^="data:image/"]')) {
         return state.douyinCoverDialog === true && (state.douyinCoverChanges ?? 0) > 0
+      }
+      if (selector.includes('.cover-modal input.upload-input[accept*="image/"]')) {
+        return state.xhsCoverDialog === true
+      }
+      if (selector.includes('.cover-modal img[src^="blob:"]')) {
+        return state.xhsCoverDialog === true && (state.xhsCoverChanges ?? 0) > 0
       }
       if (selector.includes('input[type=file]')) return true
       if (selector.includes('.cover-main .cover-img')) {
@@ -1329,6 +1365,63 @@ describe('一键发布直连 CDP（方案 C）', () => {
     const result = await runOneClickPublish(baseInput(videoPath, { platform: 'douyin', coverAtMs: 2500 }), options)
     expect(result.status, JSON.stringify(result)).toBe('published')
     expect(state.clicks).toContain('打开封面槽')
+    expect(state.clicks).not.toContain('完成')
+    expect(details.some(detail => detail.includes('沿用平台默认封面'))).toBe(true)
+  })
+
+  it('小红书按发布配置 coverAtMs 抽帧并经「编辑封面」弹窗上传后再发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.xiaohongshu.com/publish/publish',
+      text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      shadowPublish: 'ready',
+      publishedUrl: 'https://creator.xiaohongshu.com/publish/success',
+      xhsCoverDialog: true,
+    }
+    const ffmpegCalls: string[][] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        ffmpegCalls.push([...args])
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu', coverAtMs: 4400 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(ffmpegCalls.some(args => args.includes('-ss') && args[args.indexOf('-ss') + 1] === '4.400')).toBe(true)
+    expect(state.coverFile).toMatch(/cover\.jpg$/)
+    expect(state.xhsCoverChanges).toBe(1)
+    expect(state.douyinCoverChanges ?? 0).toBe(0)
+    expect(state.clicks).toEqual(expect.arrayContaining(['打开编辑封面', '完成', '发布']))
+    expect(state.clicks.indexOf('打开编辑封面')).toBeLessThan(state.clicks.indexOf('完成'))
+    expect(state.clicks.indexOf('完成')).toBeLessThan(state.clicks.indexOf('发布'))
+  })
+
+  it('小红书封面弹窗未回填时沿用平台第一帧，不阻断发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.xiaohongshu.com/publish/publish',
+      text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      shadowPublish: 'ready',
+      publishedUrl: 'https://creator.xiaohongshu.com/publish/success',
+      xhsCoverDialog: true,
+      xhsCoverDialogFail: true,
+    }
+    const details: string[] = []
+    const options: PublishCdpOptions = {
+      ...fakeOptions(state),
+      onProgress: event => { if (event.detail !== undefined) details.push(event.detail) },
+      ffmpegPath: 'ffmpeg',
+      runFfmpeg: async (_command, args) => {
+        const out = args[args.length - 1]
+        if (typeof out === 'string') await writeFile(out, 'fake-cover-jpeg')
+      },
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu', coverAtMs: 2500 }), options)
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks).toContain('打开编辑封面')
     expect(state.clicks).not.toContain('完成')
     expect(details.some(detail => detail.includes('沿用平台默认封面'))).toBe(true)
   })
