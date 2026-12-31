@@ -44,7 +44,7 @@ import {
 // `P2-5.1a` 发布工作台域层：同构纯函数（指纹/四档检查/就绪卡/交接文案/记录）
 import {
   buildPublishBatch, buildPublishPlan, createPublishRecord, applyStepResult, applyPublishApproval, applyPublishPost,
-  classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON,
+  classifyPublishFailure, COMPLIANCE_LEXICON_VERSION, DEFAULT_COMPLIANCE_LEXICON, computePublishRunProgress,
   exportPublishRecords, findDuplicatePublishRecord, isStepRerunnable, normalizeBatchTargets,
   platformReadinessCard, publishRetryDelayMs, shouldRetryPublishFailure,
   stepRequiresOverwriteNotice, publishCharCount, publishCopyText, validatePublishBatch,
@@ -1481,6 +1481,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   }>>({})
   /** 正在等渲染完成并接着整理就绪包的发布记录（渲染轮询驱动，不自己起定时器）。 */
   const [publishPending, setPublishPending] = useState<{ record: PublishRecord, renderId: string } | undefined>(undefined)
+  /** 「生成就绪包」进度条：点击即显示，跑完保留可关闭；starting 覆盖首个 RPC 的空窗。 */
+  const [publishRunProgressOpen, setPublishRunProgressOpen] = useState(false)
+  const [publishRunStarting, setPublishRunStarting] = useState(false)
+  const publishPendingRenderRef = useRef<string | undefined>(undefined)
+  publishPendingRenderRef.current = publishPending?.renderId
   /** `P2-5.2` 多平台批次进度：逐平台独立记录、串行队列、可取消剩余（失败不连坐）。 */
   const [publishBatch, setPublishBatch] = useState<{
     readonly running: boolean
@@ -4740,6 +4745,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     const current = timeline
     const plan = publishPlan
     if (current === undefined || plan === undefined || publishValidation === undefined || !publishValidation.canRun) return
+    setPublishRunProgressOpen(true)
+    setPublishRunStarting(true)
     void run(async () => {
       const realPlan = buildPublishPlan({
         recordId: newWorkbenchId('pub'), timeline: current, draft: publishSpec,
@@ -4766,7 +4773,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setPublishActiveRecord(record)
       const outcome = await performPublishStep({ record, step: 'render' })
       if (outcome.waitingRenderId !== undefined) setPublishPending({ record: outcome.record, renderId: outcome.waitingRenderId })
-    })
+    }).finally(() => setPublishRunStarting(false))
   }
 
   /** 单步重跑：只重做这一步，成功后不自动连带其它步骤（产物复用口径见 `performPublishStep`）。 */
@@ -4787,6 +4794,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     void run(async () => {
       await apiRef.current.cancelRender(publishPending.renderId)
       setPublishPending(undefined)
+      setPublishRunStarting(false)
       setNotice({ text: t('deskCancelDone'), tone: 'info' })
     })
   }
@@ -5741,6 +5749,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   // （工具）那边的改动带进来；本地正在编辑的文档（画布/时间轴 dirty/saving）不在这条
   // 线上，不会被轮询数据覆盖。
   const pollingActive = runningRun || renderRunning || hasGeneratingJob
+    || publishPending !== undefined || publishRunStarting
     || tasks.some(task => task.status === 'running' || task.status === 'queued')
     || backgroundJobs.some(job => job.status === 'queued' || job.status === 'running')
   const modeRef = useRef(mode)
@@ -5764,8 +5773,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           await loadBackgroundJobs()
           const project = activeProjectRef.current
           if (project !== undefined) setAssets(await apiRef.current.listAssets(project.id))
-          if ((modeRef.current === 'timeline' || exportRecordIdRef.current !== undefined) && project !== undefined) {
-            setRenderJob((await apiRef.current.listRenders(project.id))[0])
+          if ((modeRef.current === 'timeline' || exportRecordIdRef.current !== undefined
+            || publishPendingRenderRef.current !== undefined) && project !== undefined) {
+            const jobs = await apiRef.current.listRenders(project.id)
+            const pendingId = publishPendingRenderRef.current
+            setRenderJob(pendingId === undefined ? jobs[0] : jobs.find(job => job.id === pendingId) ?? jobs[0])
           }
           if (modeRef.current === 'workflow' && project !== undefined) {
             setRuns(await apiRef.current.listRuns(project.id, workflowIdRef.current))
@@ -6190,9 +6202,19 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         : t('deskHeroReady')
     const heroRunLabel = (publishSpec.exits ?? ['local']).some(kind => kind === 'cloud-library' || kind === 'review-link')
       ? t('deskRunRemote') : t('deskRun')
+    const publishRunProgress = computePublishRunProgress({
+      record: publishActiveRecord,
+      ...publishPending === undefined ? {} : { renderId: publishPending.renderId },
+      ...renderJob === undefined ? {} : { renderJob },
+    })
+    const showPublishRunProgress = publishRunProgressOpen
+      && (publishRunStarting || publishPending !== undefined || publishRunProgress !== undefined)
+    const publishRunStepLabel = (key: string): string => key === 'prepare'
+      ? t('deskRunStarting')
+      : t(`deskStepName${key[0]!.toUpperCase()}${key.slice(1)}` as WorkbenchLocaleKey)
     // 结果/进度/待确认明细展开时取消 sticky，否则高卡片会顶住下方内容，无法滚动到上面
     const heroExpanded = oneClickRunning || oneClickProgress?.finished === false
-      || oneClickResult !== undefined || publishAttentionOpen
+      || oneClickResult !== undefined || publishAttentionOpen || showPublishRunProgress
     return (
     <div className="iv-desk" data-publish-desk="true" data-publish-records-only={onlyRecords ? 'true' : undefined}>
       {onlyRecords ? null : (<>
@@ -6240,7 +6262,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button type="button" className="iv-btn iv-btn--acc iv-btn--cta" data-publish-run="true"
               disabled={renderRunning || publishValidation === undefined || !publishValidation.canRun || timeline === undefined}
               onClick={runPublishDesk}>
-              <Icon name="download" size={12} />{heroRunLabel}
+              <Icon name="download" size={12} />{publishRunStarting ? t('deskRunStarting') : heroRunLabel}
             </button>
             {(() => {
               const hasVideo = publishActiveRecord?.platform === publishSpec.platform
@@ -6298,6 +6320,38 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-cdp-recheck="true"
               onClick={loadPublishCdpStatus}>{t('deskAssistRecheck')}</button>
           </p>
+        ) : null}
+        {showPublishRunProgress ? (
+          <div className="iv-desk-fields" data-publish-run-progress="true">
+            <div className="iv-genprog">
+              <span className="iv-chip iv-chip--run">
+                <i className="iv-dot" aria-hidden="true" />
+                {t('deskOneClickStage').replace('{stage}', publishRunStepLabel(publishRunProgress?.phase ?? 'prepare'))}
+              </span>
+              <span className="iv-progress iv-progress--live" role="progressbar"
+                aria-label={t('deskRunProgressLabel')}
+                aria-valuenow={publishRunProgress?.percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                <i style={{ width: `${Math.max(2, publishRunProgress?.percent ?? 0)}%` }} />
+              </span>
+              <span className="iv-hint" data-publish-run-percent="true">{publishRunProgress?.percent ?? 0}%</span>
+              {publishRunProgress === undefined || publishRunProgress.status === 'running' ? null : (
+                <button type="button" className="iv-btn iv-btn--sm iv-btn--ghost" data-publish-run-dismiss="true"
+                  onClick={() => setPublishRunProgressOpen(false)}>
+                  <Icon name="x" size={11} />{t('deskClose')}
+                </button>
+              )}
+            </div>
+            {publishRunProgress === undefined || publishRunProgress.steps.length === 0 ? null : (
+              <ul className="iv-desk-fields iv-desk-one-click-steps" data-publish-run-steps="true">
+                {publishRunProgress.steps.map(step => (
+                  <li key={step.key} data-publish-run-step={step.key} data-publish-run-step-status={step.status}>
+                    {publishRunStepLabel(step.key)} · {t(`deskStep${step.status[0]!.toUpperCase()}${step.status.slice(1)}` as WorkbenchLocaleKey)}
+                    {step.error === undefined ? '' : ` · ${step.error}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : null}
         {oneClickRunning || oneClickProgress?.finished === false ? (
           <div className="iv-desk-fields" data-publish-one-click-progress="true">

@@ -1,3 +1,11 @@
+## 生成就绪包进度条（2026-12-31）
+
+- 用户反馈：点击「生成就绪包」后没有进度条，参照一键发布补上。
+- `src/workbench/publish-desk.ts` 新增纯函数 `computePublishRunProgress`：渲染步直接取宿主上报的真实 `renderJob.percent`（占 60%），其余启用步骤按完成度分摊 40%；非渲染步骤无子进度不伪造数字，跳过步不计分母、失败步按已走完计，进度条不卡死，阶段优先指向正在执行或失败的步骤。
+- `src/client/Workbench.tsx`：点击「生成就绪包」即在 hero 显示与一键发布一致的阶段 chip、流动高光进度条、百分比与步骤清单，运行中按钮显示「生成中…」，结束后保留「关闭」按钮并恢复 sticky hero；顺带修复发布 tab 下统一轮询仅在 `timeline`/`exportRecordId` 时刷新 `renderJob` 的盲区，挂起 `publishPending` 时按 `renderId` 精确取对应渲染任务，避免导出历史遥测失败导致发布进度卡住。
+- `src/client/locales.ts` 三处同步新增 `deskRunStarting` / `deskRunProgressLabel`，复用 `deskOneClickStage` 与 `deskStepName*` / `deskStep*`；复用现有样式类名未改 `WORKBENCH_STYLE_VERSION`。
+- 证据：`typecheck` 0 错；`workbench-publish-desk` 14/14、`client-publish-desk` 30/30、`client-i18n` 5/5、`client-design-system` 54/54（含 4 条新增进度条用例）；`tsdown` + `check:bundle` 通过（入口 raw 43,921 / gzip 14,119，预算内）。
+
 ## [1.1.13] - 2026-12-30
 
 本版汇总 1.1.12 之后的改动：一键发布收口（空视频轨阻断直达时间轴精剪添加片段行、未选平台提示指向发布配置、假就绪字段与直达引导收口、阶段进度与停止按钮、非精剪模式右侧栏发布模块只显示发布记录、发布分组文案与术语统一、右侧发布模块移至最后并按功能族着语义色）；素材库按实际文件时间最新优先排序；视频比例按显式/全局/9:16 优先级提交并覆盖带素材场景；剧本生成质量与场景/逐秒帧单一真源；右侧栏模块背景统一浅灰底、任务与发布模块标题去重、hero 重复标题移除与各模式标题去重契约；登记 seedream-5.0 图片能力卡（未校验，通道待服务商修复）。逐条明细见下方各条（按日期倒序排列）。

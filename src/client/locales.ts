@@ -1569,6 +1569,8 @@ export type WorkbenchLocaleKey =
   | 'deskFieldFilled'
   | 'deskFieldMissing'
   | 'deskRunRemote'
+  | 'deskRunStarting'
+  | 'deskRunProgressLabel'
   | 'deskRunDoneRemote'
   | 'deskReuseExisting'
   | 'deskReuseCloud'
@@ -3552,6 +3554,8 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   deskOpenStudioFailed: 'Could not open studio: {reason}',
   deskRun: 'Generate ready package',
   deskRunRemote: 'Start publishing',
+  deskRunStarting: 'Generating…',
+  deskRunProgressLabel: 'Generate ready package progress',
   deskRunFailed: 'Publish run failed',
   deskRunDone: 'Ready package generated; review it in the studio before publishing',
   deskRunDoneRemote: 'Publish steps finished; open the links or studio to finish publishing',
@@ -5642,6 +5646,8 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   deskOpenStudioFailed: '创作页唤起失败：{reason}',
   deskRun: '生成就绪包',
   deskRunRemote: '开始发布',
+  deskRunStarting: '生成中…',
+  deskRunProgressLabel: '生成就绪包进度',
   deskRunFailed: '发布执行失败',
   deskRunDone: '就绪包已生成，请在创作页核对后发布',
   deskRunDoneRemote: '发布步骤已跑完，请打开链接或创作页完成发布',

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyStepResult, buildPublishBatch, buildPublishPlan, canAutoPublish, canonicalJson, checkPlatformLimits,
   applyPublishApproval, applyPublishPost, classifyPublishFailure, COMPLIANCE_LEXICON_VERSION,
-  complianceScan, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
+  complianceScan, computePublishRunProgress, createPublishRecord, DEFAULT_COMPLIANCE_LEXICON, defaultCoverTimes,
   exportPublishRecords, findDuplicatePublishRecord, fingerprintTimeline, fnv1a64Hex,
   isStepRerunnable, normalizeBatchTargets, normalizeExits, platformReadinessCard, publishCopyText,
   publishDedupeKey, publishRetryDelayMs, resolvePlatformDraft, shouldRetryPublishFailure,
@@ -286,5 +286,28 @@ describe('publish-desk 有界自动重试（P2-5.2b）', () => {
     expect(shouldRetryPublishFailure({ step: 'render', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
     expect(shouldRetryPublishFailure({ step: 'review', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
     expect(shouldRetryPublishFailure({ step: 'slices', error: 'fetch failed', attempt: 0, options: on })).toBe(false)
+  })
+})
+
+describe('publish-desk 生成就绪包进度视图（P2-5.8）', () => {
+  it('渲染阶段取真实渲染百分比，不误用其它渲染任务的进度', () => {
+    const base = createPublishRecord(plan({ exits: ['local', 'ready-package'] }))
+    const running = applyStepResult(base, 'render', { status: 'running' })
+    expect(computePublishRunProgress({
+      record: running, renderId: 'render-1',
+      renderJob: { id: 'render-1', percent: 40, status: 'running' },
+    })).toMatchObject({ percent: 24, phase: 'render', status: 'running' })
+    expect(computePublishRunProgress({
+      record: running, renderId: 'render-1',
+      renderJob: { id: 'review-1', percent: 99, status: 'running' },
+    })?.percent).toBe(0)
+    const done = applyStepResult(applyStepResult(running, 'render', { status: 'succeeded' }), 'package', { status: 'succeeded' })
+    expect(computePublishRunProgress({ record: done })).toMatchObject({ percent: 100, phase: 'package', status: 'succeeded' })
+  })
+
+  it('步骤失败按已走完计，进度条不卡死并保留失败态', () => {
+    const base = createPublishRecord(plan({ exits: ['local', 'ready-package'] }))
+    const failed = applyStepResult(base, 'render', { status: 'failed', error: 'boom' })
+    expect(computePublishRunProgress({ record: failed })).toMatchObject({ percent: 100, phase: 'render', status: 'failed' })
   })
 })

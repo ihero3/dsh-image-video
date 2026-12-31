@@ -798,6 +798,54 @@ export function applyStepResult(
   return { ...record, steps, status, updatedAt: at }
 }
 
+/** 「生成就绪包」进度视图：渲染步用真实渲染进度，其余步按步骤完成度推进。 */
+export interface PublishRunProgressView {
+  readonly percent: number
+  readonly phase: PublishStepKey | 'prepare'
+  readonly status: 'running' | 'succeeded' | 'failed'
+  readonly steps: readonly PublishStep[]
+}
+
+/**
+ * 由发布记录与当前渲染任务推导进度条视图（纯函数，不自己造计时器或假百分比）。
+ * 渲染步占 60%（直接取宿主上报的 `renderJob.percent`），其余启用步骤平分 40%；
+ * 跳过步不计分母，失败步按已走完计，避免进度条卡死。
+ */
+export function computePublishRunProgress(input: {
+  readonly record?: PublishRecord
+  readonly renderId?: string
+  readonly renderJob?: { readonly id: string, readonly percent: number, readonly status: string }
+}): PublishRunProgressView | undefined {
+  const record = input.record
+  if (record === undefined || record.steps.length === 0) return undefined
+  const active = record.steps.filter(step => step.status !== 'skipped')
+  const renderWeight = active.some(step => step.key === 'render') ? 0.6 : 0
+  const otherCount = active.filter(step => step.key !== 'render').length
+  const otherWeight = otherCount === 0 ? 0 : (1 - renderWeight) / otherCount
+  let percent = 0
+  for (const step of active) {
+    const weight = step.key === 'render' ? renderWeight : otherWeight
+    if (step.status === 'succeeded' || step.status === 'failed') {
+      percent += weight
+    } else if (step.status === 'running' && step.key === 'render' && input.renderJob !== undefined
+      && input.renderJob.id === input.renderId && input.renderJob.status === 'running') {
+      // 只有当前渲染任务上报的真实百分比才计入；其它步骤没有子进度，不伪造数字
+      percent += weight * Math.max(0, Math.min(100, input.renderJob.percent)) / 100
+    }
+  }
+  const running = active.find(step => step.status === 'running')
+  const failed = active.find(step => step.status === 'failed')
+  const status: PublishRunProgressView['status'] = running === undefined
+    ? failed === undefined ? 'succeeded' : 'failed'
+    : 'running'
+  return {
+    percent: status === 'running' ? Math.max(0, Math.min(100, Math.round(percent * 100))) : 100,
+    phase: running?.key ?? failed?.key ?? active[active.length - 1]?.key ?? 'prepare',
+    status,
+    steps: record.steps,
+  }
+}
+
 /**
  * 助手能否在用户二次确认后代点（D10 守卫）。
  * @param platform - 平台 id。

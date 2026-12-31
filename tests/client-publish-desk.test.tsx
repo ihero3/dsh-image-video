@@ -901,3 +901,36 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     }
   })
 })
+
+describe('生成就绪包进度条（P2-5.8）', () => {
+  it('点击即显示阶段、真实渲染百分比与步骤清单，并取消 sticky hero', async () => {
+    const { host, view } = await renderTimeline({ publishRenderHang: true, publishRenderPercent: 42 })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-run-percent="true"]')?.textContent).toBe('25%') })
+    expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25')
+    expect(view.container.querySelector('[data-publish-run-progress="true"]')?.textContent)
+      .toContain(en.deskOneClickStage.replace('{stage}', en.deskStepNameRender))
+    expect(view.container.querySelector('[data-publish-run-step="render"]')?.getAttribute('data-publish-run-step-status')).toBe('running')
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBe('true')
+    fireEvent.click(view.container.querySelector('[data-publish-cancel="true"]') as HTMLElement)
+    await waitFor(() => { expect(host.calls).toContain('timelines/render-cancel') })
+  })
+
+  it('完成后进度到 100%，可关闭并恢复 sticky hero', async () => {
+    const { view } = await renderTimeline({ publishRenderImmediate: true })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
+    await waitFor(() => { expect((view.container.querySelector('[data-publish-run]') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.container.querySelector('[data-publish-run]') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-publish-run-step="render"][data-publish-run-step-status="succeeded"]')).toBeTruthy()
+    })
+    expect(view.container.querySelector('[data-publish-run-percent="true"]')?.textContent).toBe('100%')
+    const close = view.container.querySelector('[data-publish-run-dismiss="true"]') as HTMLButtonElement
+    expect(close.textContent).toContain(en.deskClose)
+    fireEvent.click(close)
+    expect(view.container.querySelector('[data-publish-run-progress]')).toBeNull()
+    expect(view.container.querySelector('[data-publish-section="hero"]')?.getAttribute('data-publish-hero-expanded')).toBeNull()
+  })
+})
