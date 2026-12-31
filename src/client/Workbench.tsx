@@ -6783,7 +6783,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
             </div>
           </details>
         )}
-        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认，小红书请在小红书后台点击发布 */}
+        {/* 发布方式：默认仅预填到发布前；代点需显式勾选确认 */}
         <div className="iv-desk-row" data-publish-assist-mode-row="true">
           <label className="iv-check">
             <input type="radio" name="publish-assist-mode" data-publish-assist-mode="prefill-only"

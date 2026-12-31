@@ -4,7 +4,7 @@
  * 边界说明：本模块绕过宿主 Agent 的 `mcp__chrome-devtools-mcp__*`，直接连接
  * `--remote-debugging-port=9223` 的专用 Edge（attach 仍按 Session 独占，必须复用同一个
  * user-data-dir 的登录态）。不读写账号凭据、不绕过验证码/滑块/短信验证，遇到任何风控
- * 立即停在发布前交用户本人处理；小红书恒 `prefill-only`，请在小红书后台点击发布。
+ * 立即停在发布前交用户本人处理；各平台是否可代点由 `assistPolicy` 决定（需面板二次确认授权）。
  *
  * 配方选择器来源于 `docs/P2-5-平台DOM配方.md` 的五平台真机验证记录。
  * 无新增第三方依赖：只用 Node 内置 `fetch` / `WebSocket` / `fs/promises` / `child_process`。
@@ -154,6 +154,12 @@ interface PlatformRecipe {
   readonly titleMax?: number
   readonly descriptionMax?: number
   readonly publishText?: string
+  /** 终态按钮位于 closed shadow DOM 时的穿透定位（小红书 xhs-publish-btn）。 */
+  readonly shadowPublishButton?: {
+    readonly hostTag: string
+    readonly buttonClass: string
+    readonly buttonText: string
+  }
   /** 多步投稿向导的「继续」按钮文案（YouTube 上传后需逐步走到最后的「发布」页）。 */
   readonly wizardNextText?: string
   /** 向导最多自动推进的步数，防止页面异常时无限点击。 */
@@ -262,13 +268,23 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     id: 'xiaohongshu',
     origin: 'creator.xiaohongshu.com',
     studioUrl: 'https://creator.xiaohongshu.com/publish/publish',
-    assistPolicy: 'prefill-only',
-    fallbackText: '已预填到发布前，请在小红书后台点击发布。',
+    assistPolicy: 'confirm-to-publish',
+    fallbackText: '小红书创作页需要人工核对，已停在发布前；请按就绪包手动填写并发布。',
     expectPreview: true,
     fileSelector: 'input.upload-input[type=file]',
     titleSelector: 'input[placeholder*="标题"]',
     descriptionSelector: '.ProseMirror, div[contenteditable="true"]',
     titleMax: 20,
+    publishText: '发布',
+    // 2026-12-31 实测：终态「发布」按钮在 `<xhs-publish-btn>` 的 closed shadow DOM 内，
+    // 页面脚本读不到；用 CDP DOM.getDocument({ pierce: true }) 穿透后用 button.ce-btn.bg-red 命中。
+    shadowPublishButton: {
+      hostTag: 'XHS-PUBLISH-BTN',
+      buttonClass: 'ce-btn',
+      buttonText: '发布',
+    },
+    // 草稿编辑页不会有成功文案，只认明确发布成功提示，避免未点发布就误报成功。
+    verifySuccessText: ['发布成功', '笔记发布成功', '发布完成', '已发布', 'Published successfully'],
   },
   youtube: {
     id: 'youtube',
@@ -639,6 +655,89 @@ async function fileInputObjectId(session: CdpSession, selector: string): Promise
     returnByValue: false,
   })
   return (raw.result as { objectId?: string } | undefined)?.objectId
+}
+
+interface CdpDomNode {
+  nodeId?: number
+  nodeName?: string
+  nodeValue?: string
+  attributes?: string[]
+  children?: CdpDomNode[]
+  shadowRoots?: { document?: CdpDomNode }[]
+}
+
+/**
+ * 穿透 closed shadow DOM 定位终态发布按钮（小红书 `<xhs-publish-btn>`）。
+ * 页面脚本读不到 `element.shadowRoot`，必须用 CDP `DOM.getDocument({ pierce: true })`
+ * 拿到节点 id 后再 `DOM.resolveNode` 转 objectId 调 `Runtime.callFunctionOn`。
+ */
+async function closedShadowButton(
+  session: CdpSession,
+  spec: NonNullable<PlatformRecipe['shadowPublishButton']>,
+): Promise<{ state: string, click: () => Promise<'ok' | 'disabled'> } | undefined> {
+  const doc = await session.send('DOM.getDocument', { depth: -1, pierce: true })
+  const matches: number[] = []
+  const walk = (node: CdpDomNode | undefined, path: string): void => {
+    if (node === undefined) return
+    const tag = String(node.nodeName ?? '')
+    const attrs = node.attributes ?? []
+    const cls = attrs[attrs.indexOf('class') + 1] ?? ''
+    if (tag === 'BUTTON' && path.includes(`>${spec.hostTag}#shadow`)
+      && cls.includes(spec.buttonClass) && typeof node.nodeId === 'number') {
+      matches.push(node.nodeId)
+    }
+    for (const child of node.children ?? []) walk(child, `${path}>${tag}`)
+    for (const root of node.shadowRoots ?? []) walk(root.document, `${path}>${tag}#shadow`)
+  }
+  walk(doc.root as CdpDomNode | undefined, '')
+  if (matches.length === 0) return undefined
+  const resolved = await session.send('DOM.resolveNode', { nodeId: matches[0] })
+  const objectId = (resolved.object as { objectId?: string } | undefined)?.objectId
+  if (objectId === undefined) return undefined
+  const probe = await session.send('Runtime.callFunctionOn', {
+    objectId,
+    functionDeclaration: 'function () { return { text: (this.innerText || this.textContent || "").trim(), cls: String(this.className || ""), disabled: Boolean(this.disabled || this.getAttribute("aria-disabled") === "true"), clickable: typeof this.click === "function" }; }',
+    returnByValue: true,
+  })
+  const info = (probe.result as { value?: { text: string, cls: string, disabled: boolean, clickable: boolean } } | undefined)?.value
+  if (info === undefined || !info.clickable || info.text !== spec.buttonText) return undefined
+  const state = info.cls.includes('loading') || info.cls.includes('submit-disabled') ? 'loading'
+    : info.disabled || info.cls.includes('disabled') ? 'disabled' : 'ready'
+  return {
+    state,
+    click: async () => {
+      const res = await session.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: 'function () { if (this.disabled || String(this.className || "").includes("disabled")) return "disabled"; this.click(); return "ok"; }',
+        returnByValue: true,
+      })
+      return (res.result as { value?: string } | undefined)?.value === 'ok' ? 'ok' : 'disabled'
+    },
+  }
+}
+
+/** 统一读取终态按钮状态与点击入口（普通 DOM 与 closed shadow DOM 共用等待/点击流程）。 */
+async function inspectPublishButton(
+  session: CdpSession,
+  recipe: PlatformRecipe,
+): Promise<{ state: string, click: () => Promise<'ok' | 'disabled'> }> {
+  if (recipe.shadowPublishButton !== undefined) {
+    const btn = await closedShadowButton(session, recipe.shadowPublishButton)
+    if (btn !== undefined) return btn
+    return { state: 'missing', click: async () => 'disabled' }
+  }
+  const label = JSON.stringify(recipe.publishText)
+  const state = await session.evaluate<string>(`return buttonState(${label});`)
+  return {
+    state,
+    click: async () => {
+      const outcome = await session.evaluate<string>(
+        `if (buttonState(${label}) !== 'ready') return 'disabled';`
+        + ` const b = findButton(${label}); b.click(); return 'ok';`,
+      )
+      return outcome === 'ok' ? 'ok' : 'disabled'
+    },
+  }
 }
 
 /**
@@ -1160,6 +1259,9 @@ export async function runOneClickPublish(
     )
     /** 终态按钮就绪判定：部分平台（YouTube）向导前也有隐藏同名按钮，需页面进入终态步骤才算。 */
     const publishReady = async (): Promise<boolean> => {
+      if (recipe.shadowPublishButton !== undefined) {
+        return (await inspectPublishButton(session!, recipe)).state === 'ready'
+      }
       if (recipe.publishReadyText !== undefined) {
         const text = await session!.evaluate<string>('return visibleText()')
         if (!text.includes(recipe.publishReadyText)) return false
@@ -1240,7 +1342,7 @@ export async function runOneClickPublish(
     let btnState = 'missing'
     for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
       await checkStop()
-      btnState = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
+      btnState = (await inspectPublishButton(session!, recipe)).state
       const readyTextOk = recipe.publishReadyText === undefined
         || (await session.evaluate<string>('return visibleText()')).includes(recipe.publishReadyText)
       if (btnState === 'ready' && readyTextOk) break
@@ -1259,10 +1361,7 @@ export async function runOneClickPublish(
       emitStep('publish', 'blocked', reason)
       return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(reason) })
     }
-    const clicked = await session.evaluate<string>(
-      `if (buttonState(${JSON.stringify(recipe.publishText!)}) !== 'ready') return 'disabled';`
-      + ` const b = findButton(${JSON.stringify(recipe.publishText!)}); b.click(); return 'ok';`,
-    )
+    const clicked = await (await inspectPublishButton(session!, recipe)).click()
     if (clicked !== 'ok') {
       const detail = m.publishBtnChanged(publishLabel, clicked === 'disabled')
       emitStep('publish', 'blocked', detail)

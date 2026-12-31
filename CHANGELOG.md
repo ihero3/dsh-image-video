@@ -1,3 +1,11 @@
+## 小红书授权后自动点击「发布」（2026-12-31，用户确认）
+
+- 用户确认：小红书也在一键发布授权后自动完成最后一步「发布」；同时反馈结果卡同义提示重复。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `shadowPublishButton`，小红书配方改 `confirm-to-publish` + `publishText: '发布'` + `verifySuccessText`；新增 `closedShadowButton`（CDP `DOM.getDocument({ pierce: true })` 穿透 `<xhs-publish-btn>` closed shadow DOM → `DOM.resolveNode` → `Runtime.callFunctionOn` 读状态/点击）与 `inspectPublishButton`，终态等待/点击统一走此入口，未授权仍停在发布前。
+- `src/workbench/publish-spec.ts` 平台预设与 `src/client/Workbench.tsx` 授权门同步放开小红书；`src/client/locales.ts`、`src/host/publish-cdp-i18n.ts`、`src/host/publish-desk.ts` 去掉「小红书请在后台点击发布」特例，停点提示通用化。
+- 真机 CDP 只读穿透确认 `button.ce-btn.bg-red`（文本「发布」、`disabled=false`）；为避免在用户账号下产生真实笔记，未做真点投稿验证，成功判据以明确成功文案为准、超时保守提示核对避免重复投稿。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 41/41、`client-publish-desk` 34/34、`host-publish-desk` 8/8、`workbench-publish-desk` 14/14、`client-i18n` 5/5、`rpc-contract-drift` 2/2、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
 ## 一键发布结果卡去重预填提示（2026-12-31）
 
 - 用户反馈：小红书一键发布停在发布前时，「已预填到发布前，请在小红书后台点击发布」重复显示（结果卡标题、兜底文案、步骤详情三处同义）。

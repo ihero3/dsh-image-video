@@ -70,6 +70,8 @@ interface FakePageState {
   bilibiliNoStatement?: boolean
   /** 记录当前创作声明选中值。 */
   statementValue?: string
+  /** 模拟小红书 closed shadow DOM 内终态「发布」按钮状态。 */
+  shadowPublish?: 'ready' | 'disabled' | 'missing'
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -133,6 +135,48 @@ class FakeCdpSocket implements CdpWebSocketLike {
       const cover = files.find(file => /cover\.jpg$/i.test(file))
       if (cover !== undefined) this.state.coverFile = cover
       if (this.state.suppressUploadSuccess !== true) this.state.text += '\n上传成功'
+    } else if (request.method === 'DOM.getDocument') {
+      const hasBtn = this.state.shadowPublish !== undefined && this.state.shadowPublish !== 'missing'
+      result = {
+        root: {
+          nodeId: 1, nodeName: '#document',
+          children: hasBtn ? [{
+            nodeId: 10, nodeName: 'XHS-PUBLISH-BTN',
+            shadowRoots: [{
+              document: {
+                nodeId: 11, nodeName: '#document-fragment',
+                children: [{
+                  nodeId: 12, nodeName: 'BUTTON', attributes: ['class', 'ce-btn bg-red'],
+                  children: [{ nodeId: 13, nodeName: '#text', nodeValue: '发布' }],
+                }],
+              },
+            }],
+          }] : [],
+        },
+      }
+    } else if (request.method === 'DOM.resolveNode') {
+      result = { object: { objectId: 'xhs-shadow-publish' } }
+    } else if (request.method === 'Runtime.callFunctionOn') {
+      if (String(request.params.functionDeclaration).includes('clickable')) {
+        result = {
+          result: {
+            value: {
+              text: '发布',
+              cls: this.state.shadowPublish === 'disabled' ? 'ce-btn bg-red disabled' : 'ce-btn bg-red',
+              disabled: this.state.shadowPublish === 'disabled',
+              clickable: true,
+            },
+          },
+        }
+      } else {
+        this.state.clicks.push('发布')
+        if (this.state.publishFormError !== undefined) this.state.text += `\n${this.state.publishFormError}`
+        else if (this.state.publishedUrl !== undefined) {
+          this.state.url = this.state.publishedUrl
+          this.state.text += '\n发布成功'
+        }
+        result = { result: { value: 'ok' } }
+      }
     } else if (request.method === 'Page.navigate') {
       this.state.url = String(request.params.url)
       // 重置导航前文本，但保留向导/终态要素（YouTube 回到 Studio 首页后弹窗仍承载向导 DOM）
@@ -352,17 +396,46 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.uploadedFiles).toHaveLength(1)
   })
 
-  it('小红书恒 prefill-only：即使授权也不点发布', async () => {
+  it('小红书授权后穿透 closed shadow DOM 点击「发布」并按成功文案判成功', async () => {
     const videoPath = await tempVideo()
     const state: FakePageState = {
       url: 'https://creator.xiaohongshu.com/publish/publish',
       text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      shadowPublish: 'ready',
+      publishedUrl: 'https://creator.xiaohongshu.com/publish/success',
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu' }), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks).toContain('发布')
+    expect(result.steps.find(step => step.key === 'verify')?.status).toBe('ok')
+  })
+
+  it('小红书未授权时停在发布前，不点 closed shadow DOM 的终态发布', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.xiaohongshu.com/publish/publish',
+      text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      shadowPublish: 'ready',
+    }
+    const result = await runOneClickPublish(
+      baseInput(videoPath, { platform: 'xiaohongshu', allowPublish: false, authorizedAt: undefined }),
+      fakeOptions(state),
+    )
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('授权')
+    expect(state.clicks).not.toContain('发布')
+  })
+
+  it('小红书终态发布按钮禁用时等待后停点，不盲点', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.xiaohongshu.com/publish/publish',
+      text: '小红书创作服务平台', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      shadowPublish: 'disabled',
     }
     const result = await runOneClickPublish(baseInput(videoPath, { platform: 'xiaohongshu' }), fakeOptions(state))
     expect(result.status).toBe('awaiting-user')
-    expect(result.stopReason).toContain('请在小红书后台点击发布')
-    expect(result.fallbackText).toContain('请在小红书后台点击发布')
-    expect(result.fallbackText).not.toContain('永不代点')
+    expect(result.stopReason).toContain('禁用')
     expect(state.clicks).not.toContain('发布')
   })
 
@@ -426,7 +499,8 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(PLATFORM_CDP_RECIPES.bilibili.descriptionSelector).toContain('.ql-editor[contenteditable="true"]')
     expect(PLATFORM_CDP_RECIPES.bilibili.fileSelector).toBe('.bcc-upload-wrapper input[type=file][accept*=".mp4"]')
     expect(PLATFORM_CDP_RECIPES.youtube.fileSelector).toContain('input[type=file][name="Filedata"]')
-    expect(PLATFORM_CDP_RECIPES.xiaohongshu.assistPolicy).toBe('prefill-only')
+    expect(PLATFORM_CDP_RECIPES.xiaohongshu.assistPolicy).toBe('confirm-to-publish')
+    expect(PLATFORM_CDP_RECIPES.xiaohongshu.shadowPublishButton?.hostTag).toBe('XHS-PUBLISH-BTN')
   })
 
   it('实时上报阶段进度，百分比单调上升直到 100%', async () => {

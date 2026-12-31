@@ -319,9 +319,12 @@ describe('panePublish browser assist (P2-5.4)', () => {
       browserAssistStatus: { servicePresent: true, providerName: 'chrome-devtools-mcp', recommendation: 'ready' },
     })
     expect(view.container.querySelector('[data-publish-assist-status]')?.textContent).toContain('chrome-devtools-mcp')
-    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'generic' } })
     const auto = view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement
     expect(auto.disabled).toBe(true)
+
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    expect(auto.disabled).toBe(false)
 
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'douyin' } })
     expect(auto.disabled).toBe(false)
@@ -902,8 +905,8 @@ describe('一键发布进度条与停止（P2-5.7）', () => {
     expect(resultText).toContain(en.deskStepSucceeded)
     expect(resultText).not.toContain('publish · ok')
 
-    // 小红书仅预填：禁用原因不再只藏在 title 里
-    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
+    // 仅预填平台（generic）：禁用原因不再只藏在 title 里
+    fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'generic' } })
     await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeTruthy() })
     const status = view.container.querySelector('[data-publish-hero-status-toggle="true"]') as HTMLButtonElement
     expect(status.tagName).toBe('BUTTON')
@@ -1036,19 +1039,21 @@ describe('发布执行清空旧历史与小红书提示口径（P2-5.13）', () 
     await waitFor(() => { expect(view.container.querySelector('[data-publish-one-click-result="published"]')).toBeTruthy() })
   })
 
-  it('小红书提示改为「请在小红书后台点击发布」，不出现「永不代点」', async () => {
-    expect(zh.deskAssistAutoBlocked).toContain('请在小红书后台点击发布')
+  it('小红书授权后可代点发布，停点提示通用化且不出现「永不代点」', async () => {
     expect(zh.deskAssistAutoBlocked).not.toContain('永不代点')
-    expect(zh.deskReadinessNote).toContain('请在小红书后台点击发布')
+    expect(zh.deskAssistAutoBlocked).not.toContain('小红书后台')
     expect(zh.deskReadinessNote).not.toContain('永不代点')
-    expect(en.deskAssistAutoBlocked).toContain('Xiaohongshu backend')
+    expect(zh.deskReadinessNote).not.toContain('小红书后台')
     expect(en.deskAssistAutoBlocked).not.toContain('never')
-    expect(en.deskReadinessNote).toContain('Xiaohongshu backend')
+    expect(en.deskAssistAutoBlocked).not.toContain('Xiaohongshu backend')
     expect(en.deskReadinessNote).not.toContain('never')
+    expect(en.deskReadinessNote).not.toContain('Xiaohongshu backend')
     const { view } = await renderTimeline()
     fireEvent.change(view.container.querySelector('[data-publish-publish-platform]') as HTMLSelectElement, { target: { value: 'xiaohongshu' } })
-    await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeTruthy() })
-    expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')?.textContent)
-      .toContain(en.deskAssistAutoBlocked)
+    await waitFor(() => { expect(view.container.querySelector('[data-publish-assist-blocked-note="true"]')).toBeNull() })
+    const auto = view.container.querySelector('[data-publish-assist-mode="auto-publish"]') as HTMLInputElement
+    expect(auto.disabled).toBe(false)
+    fireEvent.click(auto)
+    expect(view.container.querySelector('[data-publish-assist-confirm-row]')).toBeTruthy()
   })
 })

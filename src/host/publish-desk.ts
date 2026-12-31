@@ -183,7 +183,7 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
     '1. 在发布专用浏览器打开平台创作页（工作台的「打开创作页并复制文案」可唤起）。',
     '2. 上传主成片（video）与封面（cover），按需附带字幕（srt）。',
     '3. 粘贴 `文案.txt` 里的标题、描述与话题；若提示超限，请手动精简，工具不会替你截断。',
-    '4. **默认停在「发布 / 投稿」按钮前，由你本人确认后点击**；小红书不允许助手代点。',
+    '4. **默认停在「发布 / 投稿」按钮前，由你本人确认后点击**；一键发布代点需面板显式授权并勾选确认。',
     '',
     '## 引用文件',
     ...(existing.length === 0 ? ['（无已就绪的产物文件）'] : existing.map(file => `- ${file.kind}: ${file.path}`)),

@@ -120,7 +120,7 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(card.limits.join(' ')).toContain('1080×1920')
     expect(publishCopyText({ title: '雨夜', description: '描述', tags: ['雨夜', '赛博'] }))
       .toBe('雨夜\n描述\n#雨夜 #赛博')
-    expect(resolvePlatform('xiaohongshu').assistPolicy).toBe('prefill-only')
+    expect(resolvePlatform('xiaohongshu').assistPolicy).toBe('confirm-to-publish')
     expect(resolvePlatform('generic').studioUrl).toBeUndefined()
     expect(PUBLISH_PLATFORMS.length).toBe(6)
   })
@@ -146,7 +146,8 @@ describe('publish-desk 域层（P2-5.1a）', () => {
     expect(canAutoPublish('douyin', { mode: 'auto-publish' })).toBe(false)
     expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(true)
     expect(canAutoPublish('douyin', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z', done: true })).toBe(false)
-    expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
+    expect(canAutoPublish('xiaohongshu', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(true)
+    expect(canAutoPublish('generic', { mode: 'auto-publish', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
     expect(canAutoPublish('douyin', { mode: 'prefill-only', authorizedAt: '2026-12-28T10:00:00Z' })).toBe(false)
   })
 
