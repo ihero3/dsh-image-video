@@ -44,6 +44,10 @@ interface FakePageState {
   buttonDisabledHint?: string
   /** 模拟大文件上传中：不自动追加「上传成功」文案。 */
   suppressUploadSuccess?: boolean
+  /** 模拟 YouTube 多步向导：还需点击几次「继续」才出现「发布」按钮。 */
+  youtubeWizardContinue?: number
+  /** 模拟点击「继续」后页面无变化（检查项未通过 / 按钮无效）。 */
+  wizardStalled?: boolean
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -126,6 +130,15 @@ class FakeCdpSocket implements CdpWebSocketLike {
     if (expression.includes('findEl(') && !byValue) return { objectId: 'file-node' }
     if (expression.includes('buttonState(') && !expression.includes('b.click()')) {
       this.buttonProbes += 1
+      const labelMatch = expression.match(/buttonState\(("[^"]+")\)/)
+      const label = labelMatch?.[1] ? JSON.parse(labelMatch[1]) as string : ''
+      const left = state.youtubeWizardContinue ?? 0
+      if (left > 0) {
+        if (label === '继续') return 'ready'
+        if (label === '发布') return 'missing'
+      } else if (state.youtubeWizardContinue !== undefined && label === '继续') {
+        return 'missing'
+      }
       if (this.buttonProbes <= (state.buttonLoadingAttempts ?? 0)) return 'loading'
       if (this.buttonProbes <= (state.buttonLoadingAttempts ?? 0) + (state.buttonDisabledAttempts ?? 0)) return 'disabled'
       return 'ready'
@@ -135,6 +148,10 @@ class FakeCdpSocket implements CdpWebSocketLike {
       const match = expression.match(/findButton\(("[^"]+")\)/)
       const label = match?.[1] ? JSON.parse(match[1]) as string : ''
       state.clicks.push(label)
+      if (label === '继续' && state.youtubeWizardContinue !== undefined && state.youtubeWizardContinue > 0 && state.wizardStalled !== true) {
+        state.youtubeWizardContinue -= 1
+        state.text += `\n向导第 ${4 - state.youtubeWizardContinue} 步完成`
+      }
       if ((label === '发布' || label === '发表') && state.publishedUrl !== undefined) {
         state.url = state.publishedUrl
         state.text += label === '发表' ? '\n视频 (1)\n已发表' : '\n发布成功'
@@ -518,6 +535,41 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.youtube.titleSelector)
     expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.youtube.descriptionSelector)
     expect(state.clicks).toContain('发布')
+  })
+
+  it('YouTube 向导先点「继续」走完详细信息/视频元素/检查，再到终态「发布」', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频 检查完毕。未发现任何问题',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
+      suppressUploadSuccess: true,
+      youtubeWizardContinue: 3,
+    }
+    const progress: PublishCdpProgressEvent[] = []
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), {
+      ...fakeOptions(state), onProgress: event => progress.push(event),
+    })
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(state.clicks).toEqual(['上传视频', '继续', '继续', '继续', '发布'])
+    expect(progress.filter(event => event.detail?.includes('已点击「继续」'))).toHaveLength(3)
+  })
+
+  it('YouTube 点击「继续」后页面无推进时停下，不盲点终态「发布」', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://studio.youtube.com/channel/UC599ikSgS6qEgZUVpk3KQ',
+      text: '详细信息 已保存为私享视频',
+      stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      suppressUploadSuccess: true,
+      youtubeWizardContinue: 2,
+      wizardStalled: true,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { platform: 'youtube' }), fakeOptions(state))
+    expect(result.status).toBe('awaiting-user')
+    expect(result.stopReason).toContain('页面未推进')
+    expect(state.clicks).not.toContain('发布')
   })
 
   it('B 站上传超时按真实原因提示核对，不误报风控或短信验证拦截', async () => {

@@ -140,6 +140,10 @@ interface PlatformRecipe {
   readonly titleMax?: number
   readonly descriptionMax?: number
   readonly publishText?: string
+  /** 多步投稿向导的「继续」按钮文案（YouTube 上传后需逐步走到最后的「发布」页）。 */
+  readonly wizardNextText?: string
+  /** 向导最多自动推进的步数，防止页面异常时无限点击。 */
+  readonly wizardMaxSteps?: number
   /** 标题清洗（视频号短标题对逗号报特殊字符校验）。 */
   readonly cleanTitle?: (title: string) => string
 }
@@ -230,6 +234,10 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     titleMax: 100,
     descriptionMax: 5000,
     publishText: '发布',
+    // 2026-12-31 实测：上传回填后停在「详细信息」页，右下角是「继续」，
+    // 需依次经过「视频元素」「检查」「公开范围」才出现终态「发布」按钮。
+    wizardNextText: '继续',
+    wizardMaxSteps: 4,
   },
 }
 
@@ -741,8 +749,6 @@ export async function runOneClickPublish(
       return stopAt({ pageUrl, fields, stopReason: reason })
     }
 
-    emit('publish', 'running', `点击「${recipe.publishText}」`)
-    assertNotAborted()
     // 视频号在视频 CDN 上传/处理未结束时给按钮挂 weui-desktop-btn_loading 或
     // weui-desktop-btn_disabled（后者 disabled 属性仍为 false，popover 提示
     // 「文件上传中，请等待完成后再发表。」），此时点击不会发起 post_create；
@@ -754,9 +760,64 @@ export async function runOneClickPublish(
       + `   .map((el) => (el.textContent || '').trim())`
       + `   .filter((t) => /上传|等待|请|不可|无法|失败|限制|稍后/.test(t));`
       + ` return tips[0] || '';`
-    let btnState = 'missing'
     // 30s 高清片上传 + CDN 处理可超过 60s，默认按钮等待给足 120s，每轮短睡可随时停止
     const buttonWaitMs = options.waitTimeoutMs === undefined ? 120_000 : Math.max(waitTimeoutMs, 10_000)
+
+    // YouTube Studio 上传并完成回填后停在多步向导的「详细信息」页，右下角只有「继续」，
+    // 需依次走完「视频元素」「检查」「公开范围」才出现终态「发布」按钮；
+    // 每步都复核按钮状态并实时上报进度，连续两步无页面变化则停下交用户核对。
+    if (recipe.wizardNextText !== undefined) {
+      const nextText = recipe.wizardNextText
+      const maxSteps = recipe.wizardMaxSteps ?? 4
+      let stalled = 0
+      for (let step = 0; step < maxSteps; step += 1) {
+        await checkStopOrThrow(session)
+        const publishNow = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
+        if (publishNow === 'ready') break
+        let nextState = 'missing'
+        for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
+          await checkStopOrThrow(session)
+          nextState = await session.evaluate<string>(`return buttonState(${JSON.stringify(nextText)});`)
+          if (nextState === 'ready') break
+          const pub = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
+          if (pub === 'ready') { nextState = 'missing'; break }
+          emit('publish', 'running', `等待「${nextText}」或「${recipe.publishText}」按钮（向导第 ${step + 1} 步${nextState === 'disabled' ? '，平台处理中' : ''}）`)
+          await sleep(400)
+        }
+        if (nextState !== 'ready') {
+          const pub = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
+          if (pub === 'ready') break
+          const hint = (await session.evaluate<string>(buttonHintExpr(nextText)).catch(() => '')) ?? ''
+          const reason = `等待「${nextText}」或「${recipe.publishText}」按钮超时（向导第 ${step + 1} 步，状态 ${nextState}${hint === '' ? '' : `，提示：${hint}`}）`
+          emitStep('publish', 'blocked', reason)
+          return stopAt({ pageUrl, fields, stopReason: `${reason}，请到创作页核对` })
+        }
+        const before = await session.evaluate<string>('return visibleText()')
+        const advanced = await session.evaluate<string>(
+          `if (buttonState(${JSON.stringify(nextText)}) !== 'ready') return 'disabled';`
+          + ` const b = findButton(${JSON.stringify(nextText)}); b.click(); return 'ok';`,
+        )
+        if (advanced !== 'ok') {
+          const detail = `「${nextText}」按钮在点击前变为${advanced === 'disabled' ? '禁用' : '不可用'}`
+          emitStep('publish', 'blocked', detail)
+          return stopAt({ pageUrl, fields, stopReason: `${detail}，请到创作页核对` })
+        }
+        emit('publish', 'running', `已点击「${nextText}」，进入向导下一步（第 ${step + 1} 步）`)
+        await sleep(600)
+        await checkStopOrThrow(session)
+        const after = await session.evaluate<string>('return visibleText()')
+        stalled = after === before ? stalled + 1 : 0
+        if (stalled >= 2) {
+          const reason = `已点击「${nextText}」但页面未推进，请核对检查项或按就绪包手动发布`
+          emitStep('publish', 'blocked', reason)
+          return stopAt({ pageUrl, fields, stopReason: reason })
+        }
+      }
+    }
+
+    emit('publish', 'running', `点击「${recipe.publishText}」`)
+    assertNotAborted()
+    let btnState = 'missing'
     for (let i = 0; i < Math.ceil(buttonWaitMs / 400); i += 1) {
       await checkStopOrThrow(session)
       btnState = await session.evaluate<string>(`return buttonState(${JSON.stringify(recipe.publishText!)});`)
@@ -795,7 +856,7 @@ export async function runOneClickPublish(
         const text = await session!.evaluate<string>('return visibleText()')
         const href = await session!.evaluate<string>('return location.href')
         // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
-        if (/发布成功|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
+        if (/发布成功|发布完成|投稿成功|发表成功|已发布|已发表|审核中/.test(text)) return true
         // 视频号发表成功后直接跳到作品列表页，未出现「发表成功」文案；
         // 列表非空（不再显示「你还没有发表过视频」）即代表作品已入账。
         if (recipe.id === 'channels' && /\/platform\/post\/(list|detail)/.test(href)
