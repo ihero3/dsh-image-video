@@ -72,6 +72,8 @@ interface FakePageState {
   statementValue?: string
   /** 模拟小红书 closed shadow DOM 内终态「发布」按钮状态。 */
   shadowPublish?: 'ready' | 'disabled' | 'missing'
+  /** 模拟抖音点击「发布」后前 N 次 visibleText 仍停在「作品上传中」弹层（即便同屏有成功词/链接）。 */
+  douyinUploadingProbes?: number
 }
 
 /** 最小 CDP WebSocket 替身：按表达式识别页面操作并记录副作用。 */
@@ -89,6 +91,8 @@ class FakeCdpSocket implements CdpWebSocketLike {
   private fieldProbes = 0
   private fillAttempts = 0
   private buttonProbes = 0
+  private verifyProbes = 0
+  private publishClicked = false
   constructor(private readonly state: FakePageState) {}
 
   addEventListener(type: string, listener: (event: { readonly data: unknown }) => void): void {
@@ -170,6 +174,7 @@ class FakeCdpSocket implements CdpWebSocketLike {
         }
       } else {
         this.state.clicks.push('发布')
+        this.publishClicked = true
         if (this.state.publishFormError !== undefined) this.state.text += `\n${this.state.publishFormError}`
         else if (this.state.publishedUrl !== undefined) {
           this.state.url = this.state.publishedUrl
@@ -196,10 +201,24 @@ class FakeCdpSocket implements CdpWebSocketLike {
     const state = this.state
     if (expression.includes('return stopSignal()')) return state.stop
     if (expression.includes('document.readyState')) return 'complete'
+    // 超时诊断表达式同时含 location.href 与 visibleText()，先按上传中状态拼诊断
+    if (expression.includes('visibleText().replace(')) {
+      const uploading = this.publishClicked && state.douyinUploadingProbes !== undefined
+        && this.verifyProbes < state.douyinUploadingProbes
+        ? '\n作品上传中，请勿关闭页面\n上传速度 0.0MB/s 剩余 100 秒' : ''
+      return `${state.publishedUrl ?? state.url} | ${(state.text + uploading).replace(/\s+/g, ' ')}`
+    }
     if (expression.includes('return location.href') || expression.includes('const href = location.href')) {
       return state.publishedUrl ?? state.url
     }
-    if (expression.includes('return visibleText()')) return state.text
+    if (expression.includes('return visibleText()')) {
+      if (this.publishClicked && state.douyinUploadingProbes !== undefined
+        && this.verifyProbes < state.douyinUploadingProbes) {
+        this.verifyProbes += 1
+        return `${state.text}\n作品上传中，请勿关闭页面\n上传速度 0.0MB/s 剩余 100 秒`
+      }
+      return state.text
+    }
     if (expression.includes('aria-checked') && expression.includes("return 'clicked'")) {
       const selector = selectorAfter(expression, 'const el = findEl(')
       if (state.radioClicks?.includes(selector)) return 'checked'
@@ -276,6 +295,7 @@ class FakeCdpSocket implements CdpWebSocketLike {
       const match = expression.match(/findButton\(("[^"]+")\)/)
       const label = match?.[1] ? JSON.parse(match[1]) as string : ''
       state.clicks.push(label)
+      if (['发布', '发表', '立即投稿'].includes(label)) this.publishClicked = true
       if (label === '继续' && state.youtubeWizardContinue !== undefined && state.youtubeWizardContinue > 0 && state.wizardStalled !== true) {
         state.youtubeWizardContinue -= 1
         state.text += `\n向导第 ${4 - state.youtubeWizardContinue} 步完成`
@@ -345,6 +365,7 @@ function fakeOptions(state: FakePageState, endpoint = DEFAULT_PUBLISH_CDP_ENDPOI
     } as unknown as PublishCdpOptions['webSocket'],
     sleep: async ms => { void ms },
     waitTimeoutMs: 1000,
+    verifyTimeoutMs: 1000,
   }
 }
 
@@ -379,6 +400,54 @@ describe('一键发布直连 CDP（方案 C）', () => {
     expect(state.filledSelectors).toContain(PLATFORM_CDP_RECIPES.douyin.titleSelector)
     expect(state.clicks).toContain('发布')
     expect(result.steps.some(step => step.key === 'publish' && step.status === 'ok')).toBe(true)
+  })
+
+  it('抖音点发布后「作品上传中」期间不误报成功，上传结束后才判发布成功', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      // 前 3 次核对仍显示上传中弹层；同屏还有 state.text 里的「发布成功」与作品链接
+      douyinUploadingProbes: 3,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), fakeOptions(state))
+    expect(result.status, JSON.stringify(result)).toBe('published')
+    expect(result.postUrl).toBe('https://www.douyin.com/video/1234567890')
+  })
+
+  it('抖音停留在「作品上传中」时不误报成功，按真实上传中原因提示核对', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: '抖音创作者中心', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      douyinUploadingProbes: 9999,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath), {
+      ...fakeOptions(state), verifyTimeoutMs: 200,
+    })
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toContain('作品仍在上传中')
+    expect(result.fallbackText).toContain('避免重复投稿')
+    expect(result.fallbackText).not.toContain('风控')
+  })
+
+  it('英文界面抖音上传中提示全英文不混中文', async () => {
+    const videoPath = await tempVideo()
+    const state: FakePageState = {
+      url: 'https://creator.douyin.com/creator-micro/content/upload',
+      text: 'Douyin Studio', stop: '', values: {}, clicks: [], uploadedFiles: [], filledSelectors: [],
+      publishedUrl: 'https://www.douyin.com/video/1234567890',
+      douyinUploadingProbes: 9999,
+    }
+    const result = await runOneClickPublish(baseInput(videoPath, { locale: 'en' }), {
+      ...fakeOptions(state), verifyTimeoutMs: 200,
+    })
+    expect(result.status, JSON.stringify(result)).toBe('awaiting-user')
+    expect(result.stopReason).toMatch(/still uploading/i)
+    expect(result.stopReason).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(result.fallbackText).not.toMatch(/[\u4e00-\u9fff]/)
   })
 
   it('未授权时停在发布按钮前，不点终态', async () => {

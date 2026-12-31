@@ -34,6 +34,8 @@ export interface PublishCdpOptions {
   readonly timeoutMs?: number
   /** 单步轮询超时（上传/页面加载），默认 60s。 */
   readonly waitTimeoutMs?: number
+  /** 点击发布后核对结果的等待超时，默认 60s。 */
+  readonly verifyTimeoutMs?: number
   /** 注入时钟以便测试（毫秒）。 */
   readonly sleep?: (ms: number) => Promise<void>
   /** 阶段进度回调：面板进度条实时显示当前阶段与百分比。 */
@@ -187,6 +189,10 @@ interface PlatformRecipe {
   readonly publishReadyText?: string
   /** 配置后 verify 只认这些明确成功文案，不再仅凭页面已有作品链接判成功。 */
   readonly verifySuccessText?: readonly string[]
+  /** 命中任一文案即代表平台仍在处理中（如抖音「作品上传中」），即使同屏出现成功词/链接也不得判成功。 */
+  readonly verifyPendingText?: readonly string[]
+  /** 该平台点击发布后的结果核对超时（如抖音上传视频需数分钟），默认 60s。 */
+  readonly verifyTimeoutMs?: number
   /** 标题清洗（视频号短标题对逗号报特殊字符校验）。 */
   readonly cleanTitle?: (title: string) => string
 }
@@ -208,6 +214,12 @@ export const PLATFORM_CDP_RECIPES: Readonly<Record<string, PlatformRecipe>> = {
     descriptionSelector: 'textarea[placeholder*="作品简介"], div[data-placeholder*="作品简介"]',
     titleMax: 30,
     publishText: '发布',
+    // 2026-12-31 真机实测：点击「发布」后抖音才开始上传视频，页面弹
+    // 「作品上传中，请勿关闭页面 / 上传速度 0.0MB/s 剩余 100 秒 / 取消发布」。
+    // 此时绝不能凭通用成功词或页面残留链接判成功，必须等上传结束并出现明确成功文案。
+    verifyPendingText: ['作品上传中', '请勿关闭页面', '上传完成后将自动发布', '上传速度', '取消发布'],
+    verifySuccessText: ['发布成功', '作品发布成功', '发布完成', '已发布', '审核中', 'Published successfully'],
+    verifyTimeoutMs: 300_000,
   },
   channels: {
     id: 'channels',
@@ -886,6 +898,7 @@ export async function runOneClickPublish(
   if (recipe === undefined) return { ...base, stopReason: m.unsupportedPlatform(input.platform) }
   /** 按实际失败原因给提示，不把上传超时猜成风控/短信验证或预填校验失败。 */
   const fallbackFor = (reason: string | undefined): string => {
+    if (reason !== undefined && /仍在上传中|still uploading/i.test(reason)) return m.verifyUploadingFallback
     if (reason !== undefined && /超时|timed out|timeout/i.test(reason)) {
       const hint = /点击发布后|作品链接|after clicking publish|post link/i.test(reason)
         ? m.timeoutPublishedHint : m.timeoutUploadHint
@@ -912,6 +925,7 @@ export async function runOneClickPublish(
   })
 
   let currentPercent = 0
+  let publishClicked = false
   const emit = (key: PublishCdpPhase, status: PublishCdpProgressEvent['status'], detail?: string): void => {
     currentPercent = PHASE_PERCENT[key][status === 'running' ? 0 : 1]
     options.onProgress?.({ key, status, percent: currentPercent, ...detail === undefined ? {} : { detail } })
@@ -1368,14 +1382,24 @@ export async function runOneClickPublish(
       return stopAt({ pageUrl, fields, stopReason: m.publishCheckPage(detail) })
     }
     emitStep('publish', 'ok', m.publishClicked(publishLabel))
+    publishClicked = true
 
     // 等待发布结果或作品链接；命中风控立即停
     emit('verify', 'running', m.verifyRunning)
+    const verifyStart = Date.now()
+    let lastVerifyReportSec = -1
     await waitUntil(
       async () => {
         await checkStop()
+        const elapsedSec = Math.floor((Date.now() - verifyStart) / 1000)
+        if (elapsedSec >= 5 && elapsedSec !== lastVerifyReportSec && elapsedSec % 5 === 0) {
+          lastVerifyReportSec = elapsedSec
+          emit('verify', 'running', m.waitUploadElapsed(elapsedSec))
+        }
         const text = await session!.evaluate<string>('return visibleText()')
         const href = await session!.evaluate<string>('return location.href')
+        // 平台仍在处理中（如抖音「作品上传中，请勿关闭页面」）时，即使同屏出现成功词或作品链接也不得判成功
+        if (recipe.verifyPendingText?.some(word => text.includes(word)) === true) return false
         // 视频号「已发表」toast 可能出现在页面文本末尾，不能只截前 3000 字
         if (recipe.verifySuccessText !== undefined) {
           if (recipe.verifySuccessText.some(word => text.includes(word))) return true
@@ -1399,7 +1423,7 @@ export async function runOneClickPublish(
         const post = await readPostUrl(session!)
         return post !== ''
       },
-      60_000, sleep, m.verifyTimeout,
+      options.verifyTimeoutMs ?? recipe.verifyTimeoutMs ?? 60_000, sleep, m.verifyTimeout,
     )
     const postUrl = await readPostUrl(session)
     const finalUrl = await session.evaluate<string>('return location.href')
@@ -1416,7 +1440,15 @@ export async function runOneClickPublish(
       const diag = await session.evaluate<string>(
         `return location.href + ' | ' + visibleText().replace(/\\s+/g, ' ').slice(0, 240);`,
       ).catch(() => '')
-      if (typeof diag === 'string' && diag !== '' && diag !== 'null') message = `${message}${m.pageDiagnosis(diag)}`
+      if (typeof diag === 'string' && diag !== '' && diag !== 'null') {
+        if (publishClicked && recipe?.verifyPendingText?.some(word => diag.includes(word)) === true) {
+          message = m.verifyUploadingTimeout
+          // 平台上传中文案只有中文原文；英文界面只附页面 URL，避免中英混排
+          message = `${message}${m.pageDiagnosis(input.locale === 'en' ? diag.split(' | ')[0] ?? '' : diag)}`
+        } else {
+          message = `${message}${m.pageDiagnosis(diag)}`
+        }
+      }
     }
     if (code === 'ABORTED') {
       steps.push({ key: 'cancel', status: 'blocked', detail: message })

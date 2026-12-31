@@ -83,6 +83,8 @@ export interface PublishCdpMessages {
   readonly formErrorCover: string
   readonly formErrorStatement: string
   readonly verifyTimeout: string
+  readonly verifyUploadingTimeout: string
+  readonly verifyUploadingFallback: string
   readonly verifiedWithUrl: (url: string) => string
   readonly verifiedNoUrl: string
   readonly pageDiagnosis: (diag: string) => string
@@ -171,6 +173,8 @@ const ZH: PublishCdpMessages = {
   formErrorCover: '请先上传封面',
   formErrorStatement: '请添加创作声明',
   verifyTimeout: '点击发布后未读到成功提示或作品链接，请到创作页核对',
+  verifyUploadingTimeout: '点击发布后作品仍在上传中，尚未读到发布成功提示',
+  verifyUploadingFallback: '作品仍在上传或平台处理中，未确认发布成功；请到创作页核对上传是否完成，避免重复投稿。',
   verifiedWithUrl: url => `作品链接：${url}`,
   verifiedNoUrl: '已显示发布成功，作品链接待读回',
   pageDiagnosis: diag => `（当前页面：${diag}）`,
@@ -265,6 +269,8 @@ const EN: PublishCdpMessages = {
   formErrorCover: 'a cover must be added first',
   formErrorStatement: 'a creation statement must be added first',
   verifyTimeout: 'No success message or post link detected after clicking publish; check the studio page',
+  verifyUploadingTimeout: 'The video is still uploading after clicking publish; no success message was detected',
+  verifyUploadingFallback: 'The video is still uploading or being processed; publishing is not confirmed. Check the studio page before retrying to avoid duplicate posts.',
   verifiedWithUrl: url => `Post link: ${url}`,
   verifiedNoUrl: 'Publish confirmed; post link not yet available',
   pageDiagnosis: diag => ` (current page: ${diag})`,

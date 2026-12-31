@@ -1,3 +1,12 @@
+## 抖音「作品上传中」不误报发布成功（2026-12-31）
+
+- 用户反馈：抖音一键发布提示发布成功，但网页端仍显示「作品上传中，请勿关闭页面 / 上传速度 0.0MB/s 剩余 100 秒」，也没有成功内容。
+- 真机确认：抖音是**点击「发布」后才开始上传视频**，上传弹层期间 `visibleText()` 不含成功文案与作品链接；原先 verify 走通用成功词/作品链接判据，容易把同屏残留成功信号误判为已发布。
+- `src/host/publish-cdp.ts`：`PlatformRecipe` 新增 `verifyPendingText` / `verifyTimeoutMs`，抖音配上传中优先排除（「作品上传中」「请勿关闭页面」「上传速度」「取消发布」等）与严格 `verifySuccessText`，核对超时延长到 300s 并每 5s 上报等待进度；`PublishCdpOptions.verifyTimeoutMs` 便于测试与调用方覆写。
+- `src/host/publish-cdp-i18n.ts`：新增 `verifyUploadingTimeout` / `verifyUploadingFallback` 中英双语，明确「未确认发布成功，请到创作页核对避免重复投稿」；英文界面上传中诊断只附 URL，不混中文页面原文。
+- `tests/host-publish-cdp.test.ts`：新增 3 条用例（上传中同屏出现成功词/链接不误判、上传结束后才判成功、英文上传中提示无中文），并新增 `douyinUploadingProbes` 状态模拟。
+- 证据：`typecheck` 0 错；`host-publish-cdp` 44/44、`rpc-new-endpoints` 33/33、`requirement-ledger` 3/3；`tsdown` + `check:bundle` 通过。
+
 ## 小红书授权后自动点击「发布」（2026-12-31，用户确认）
 
 - 用户确认：小红书也在一键发布授权后自动完成最后一步「发布」；同时反馈结果卡同义提示重复。
