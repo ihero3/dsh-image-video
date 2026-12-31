@@ -279,6 +279,11 @@ export function PipelineCard(props: PipelineCardProps) {
         })
         : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error('任务不存在') })()
       setBatchJob(job)
+      // 分集结果前置告知：AI 分集一完成就正向告诉用户分了几集，进度交给进度条，
+      // 不再等到整批结束才和「尚有 N 集进行中」拼成一条像报错的提示。
+      if (stillOwner && autoSplitCount !== undefined) {
+        setNotice(t('pipelineAutoSplit').replace('{count}', String(autoSplitCount)))
+      }
       // 模型配置：宿主 worker 会从 job 里取，这里显式带上兼容旧任务（没存模型的）。
       const modelSeparator = textModelKey.indexOf('::')
       const modelHint = modelSeparator > 0
@@ -395,8 +400,12 @@ export function PipelineCard(props: PipelineCardProps) {
       const refsNote = enrichFailed
         ? '引用未自动补（可手动选）'
         : linkedShots > 0 ? `引用已补 ${linkedShots} 镜` : '引用无需补'
-      const autoSplitNote = autoSplitCount === undefined ? undefined : t('pipelineAutoSplit').replace('{count}', String(autoSplitCount))
-      if (stillOwner) setNotice([...autoSplitNote === undefined ? [] : [autoSplitNote], summary, refsNote, ...enrichWarnings].join('；'))
+      // 个别集有块按规则补齐时，把「第 N 集…」如实并进收尾提示（不静默降级）。
+      const degradedNotes = settled.items
+        .filter(item => item.warning !== undefined && item.warning !== '')
+        .map(item => item.warning!.replace(/^\[局部降级\]\s*/u, ''))
+      // 分集说明已在开跑时前置告知，收尾只报生成结果与引用，不再和进度拼成一条像报错的提示。
+      if (stillOwner) setNotice([summary, refsNote, ...degradedNotes, ...enrichWarnings].join('；'))
     } catch (cause) {
       if (controller.signal.aborted && batchOwnerProject.current === projectId) setNotice(t('pipelineGenerateCancelled'))
       else setError(cause instanceof Error ? cause.message : String(cause))

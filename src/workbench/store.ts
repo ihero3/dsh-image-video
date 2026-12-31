@@ -78,7 +78,7 @@ function skillStackFields(input: {
 }
 
 /** One stored document: every project and asset the workbench knows about. */
-interface WorkbenchDocument {
+export interface WorkbenchDocument {
   schemaVersion: number
   projects: ProjectRecord[]
   assets: AssetRecord[]
@@ -223,6 +223,31 @@ function emptyDocument(): WorkbenchDocument {
     runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [], episodes: [], reviewNotes: [],
     reviewShares: [], generationJobs: [], backgroundJobs: [], roleAppearanceByProject: {},
   }
+}
+
+/**
+ * 清理「项目已删、记录还在」的孤儿数据。
+ * 判定依据只有项目存在性（projectId 不在 projects 里），与剧本内容无关、不碰任何真实项目的数据。
+ * 只清占空间最大的 episodes / generationJobs / backgroundJobs 三类；
+ * tasks 历史账本按既有契约保留（产物文件仍在磁盘上），roleAppearanceByProject
+ * 允许先于项目落库且体积极小，启动时不清、仅由 removeProject 显式级联删除。
+ * @param document - 归一化后的完整文档。
+ * @returns 清理后的文档与被删掉的孤儿条数（0 表示无需写回磁盘）。
+ */
+export function pruneOrphanRecords(document: WorkbenchDocument): {
+  readonly document: WorkbenchDocument
+  readonly removed: number
+} {
+  const live = new Set(document.projects.map(project => project.id))
+  const episodes = document.episodes.filter(episode => live.has(episode.projectId))
+  const generationJobs = document.generationJobs.filter(job => live.has(job.projectId))
+  // backgroundJobs.projectId 可选：无归属的全局任务不是孤儿，保留
+  const backgroundJobs = document.backgroundJobs.filter(job => job.projectId === undefined || live.has(job.projectId))
+  const removed = (document.episodes.length - episodes.length)
+    + (document.generationJobs.length - generationJobs.length)
+    + (document.backgroundJobs.length - backgroundJobs.length)
+  if (removed === 0) return { document, removed: 0 }
+  return { document: { ...document, episodes, generationJobs, backgroundJobs }, removed }
 }
 
 export class WorkbenchStore {
@@ -428,6 +453,16 @@ export class WorkbenchStore {
     document.reviewNotes = document.reviewNotes.filter(entry => !droppedTimelines.has(entry.timelineId))
     document.reviewShares = document.reviewShares.filter(entry => !droppedTimelines.has(entry.timelineId))
     document.resourceUsage = document.resourceUsage.filter(usage => usage.projectId !== id)
+    // 这几类曾漏删、随反复删项目/重建测试越攒越大（约占 14MB 文件的 90%）。
+    // tasks 历史账本按既有契约保留（产物文件仍在磁盘上，见 listTasks 注释）。
+    document.episodes = document.episodes.filter(episode => episode.projectId !== id)
+    document.generationJobs = document.generationJobs.filter(job => job.projectId !== id)
+    document.backgroundJobs = document.backgroundJobs.filter(job => job.projectId !== id)
+    if (document.roleAppearanceByProject !== undefined && id in document.roleAppearanceByProject) {
+      const rest = { ...document.roleAppearanceByProject }
+      delete rest[id]
+      document.roleAppearanceByProject = rest
+    }
     await this.save(document)
     return true
   }
@@ -2155,6 +2190,17 @@ export class WorkbenchStore {
     return closed
   }
 
+  /**
+   * 清理「项目已删、记录还在」的孤儿数据。
+   * 判定依据只有项目存在性（projectId 不在项目表里），与剧本内容无关：
+   * 只清 episodes / generationJobs / backgroundJobs / roleAppearanceByProject，
+   * tasks 历史账本按既有契约保留（产物文件仍在磁盘上）。返回是否发生清理，
+   * 供 readDocument 决定是否写回磁盘完成瘦身。
+   */
+  static pruneOrphans(document: WorkbenchDocument): { document: WorkbenchDocument; removed: number } {
+    return pruneOrphanRecords(document)
+  }
+
   /** 把任意读到的对象补成完整文档（缺字段补默认值）。 */
   private normalize(raw: Partial<WorkbenchDocument>): WorkbenchDocument {
     return {
@@ -2211,7 +2257,12 @@ export class WorkbenchStore {
         await this.save(this.cache).catch(() => undefined)
         return this.cache
       }
-      this.cache = this.normalize(parsed as Partial<WorkbenchDocument>)
+      const normalized = this.normalize(parsed as Partial<WorkbenchDocument>)
+      const { document, removed } = pruneOrphanRecords(normalized)
+      this.cache = document
+      // 启动时自愈：历史删项目遗留的孤儿一次清掉并写回磁盘，让重启后文件真正瘦身。
+      // 失败不阻断读取（下次启动仍会再试），只当内存中已清干净。
+      if (removed > 0) await this.save(this.cache).catch(() => undefined)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // 商用底线：**数据坏了也不能把用户卡死**。
@@ -2220,7 +2271,7 @@ export class WorkbenchStore {
         const backup = `${this.file}.bak`
         const recovered = await readFile(backup, 'utf8').then(text => JSON.parse(text)).catch(() => undefined)
         if (recovered !== undefined && typeof recovered === 'object' && recovered !== null) {
-          this.cache = this.normalize(recovered as Partial<WorkbenchDocument>)
+          this.cache = pruneOrphanRecords(this.normalize(recovered as Partial<WorkbenchDocument>)).document
           await copyFile(this.file, `${this.file}.corrupt-${Date.now()}`).catch(() => undefined)
           return this.cache
         }

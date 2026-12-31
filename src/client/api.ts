@@ -550,6 +550,10 @@ export interface ModelCardView {
   readonly duration?: { readonly minSec: number; readonly maxSec: number; readonly customizable: boolean; readonly note?: string }
   readonly aspectRatios: readonly string[]
   readonly resolutions?: readonly string[]
+  /** 视频类：计费系数（宿主目录下发；未登记时卡片显示占位）。 */
+  readonly coefficient?: string
+  /** 官方定价页链接（宿主目录下发；「和官方定价一致：」后渲染成可点击链接）。 */
+  readonly officialPricingUrl?: string
   readonly resolutionPricing?: readonly {
     readonly resolution: string
     readonly outputPerSec: number
@@ -943,6 +947,8 @@ export interface GenerationJobView {
     readonly status: 'pending' | 'running' | 'succeeded' | 'failed'
     readonly episodeId?: string
     readonly error?: string
+    /** 非致命的局部降级告警（个别块已按规则补齐），成功也如实显示。 */
+    readonly warning?: string
     readonly attempts: number
   }[]
   readonly review?: readonly { readonly no: number; readonly passed: boolean; readonly issues: readonly string[] }[]

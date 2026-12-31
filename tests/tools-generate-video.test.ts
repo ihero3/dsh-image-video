@@ -127,8 +127,8 @@ describe('generate_video 参数与编排', () => {
   it('时长超上限/低于下限在提交前响亮失败', async () => {
     reset()
     const { tool } = harness()
-    await expect(tool.execute({ prompt: '猫', duration: 31 }, exec)).rejects.toThrow('1-30')
-    await expect(tool.execute({ prompt: '猫', duration: 0 }, exec)).rejects.toThrow('1-30')
+    await expect(tool.execute({ prompt: '猫', duration: 46 }, exec)).rejects.toThrow('1-45')
+    await expect(tool.execute({ prompt: '猫', duration: 0 }, exec)).rejects.toThrow('1-45')
     expect(adapters.threevideo.submitVideo).not.toHaveBeenCalled()
   })
 

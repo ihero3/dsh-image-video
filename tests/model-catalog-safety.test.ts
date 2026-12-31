@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { createWorkbenchHandler, type WorkbenchRpcDeps } from '../src/host/rpc.ts'
+import { createWorkbenchHandler, workbenchOptions, type WorkbenchRpcDeps } from '../src/host/rpc.ts'
 import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, modelCards, providerModelKind, providerModelsFromIds } from '../src/media/model-catalog.ts'
 import { assertPromptAllowed, scanPrompt } from '../src/media/prompt-safety.ts'
 import { WorkbenchStore } from '../src/workbench/store.ts'
@@ -379,6 +379,7 @@ describe('模型能力卡', () => {
       expect(Object.values(card!.features.video!).every(flag => flag.supported), id).toBe(true)
       expect(card?.clipPricing?.noVideo.length, id).toBeGreaterThan(0)
       expect(card?.clipPricing?.withVideo.length, id).toBeGreaterThan(0)
+      expect(card?.duration?.minSec, id).toBe(4)
       expect(card?.duration?.maxSec, id).toBe(id.startsWith('seedance-2.5') ? 30 : 15)
       expect(providerModelKind(id)).toBe('video')
     }
@@ -412,6 +413,53 @@ describe('模型能力卡', () => {
       { resolution: '720p', perClip: 2.48, perSec: 0.50 },
     ])
     expect(catalogConsistencyIssues()).toEqual([])
+  })
+
+  it('官方定价链接按系列对应到各视频卡，图片/语音卡不登记', () => {
+    const cards = modelCards()
+    const byId = (id: string) => cards.find(card => card.id === id)
+    const minimaxUrl = 'https://platform.minimax.cn/docs/pricing/overview#models/video'
+    const seedanceUrl = 'https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&_vtm_=a441938.b105878.0_0.0_0.0.597_7722695544317871666'
+    const happywanUrl = 'https://help.aliyun.com/zh/model-studio/happywan?spm=a2c4g.11186623.0.i2'
+    const wan3Url = 'https://help.aliyun.com/zh/model-studio/wan3-0-video?spm=a2c4g.11186623.help-menu-2400256.d_1_0_6_3_11.30bf49b5b4E5C1&scm=20140722.H_3049636._.OR_help-T_cn~zh-V_1'
+    expect(byId('MiniMax-H3-Highspeed')?.officialPricingUrl).toBe(minimaxUrl)
+    expect(byId('minimax-h3')?.officialPricingUrl).toBe(minimaxUrl)
+    for (const id of ['seedance-2.0-mini', 'seedance-2.0-fast', 'seedance-2.5', 'seedance-2.5-flash']) {
+      expect(byId(id)?.officialPricingUrl, id).toBe(seedanceUrl)
+    }
+    expect(byId('happywan')?.officialPricingUrl).toBe(happywanUrl)
+    expect(byId('wan3-video')?.officialPricingUrl).toBe(wan3Url)
+    expect(byId('qwen-image-3.0')?.officialPricingUrl).toBeUndefined()
+    expect(byId('qwen-audio-3.1-tts-flash')?.officialPricingUrl).toBeUndefined()
+    // 目录探测走 cardsForProviderCatalog 时链接字段照常带出，且用原始 id 覆盖后不丢
+    const providerCards = cardsForProviderCatalog({ ok: true, ids: ['happywan', 'MiniMax-H3-Highspeed'] })
+    expect(providerCards.find(card => card.id === 'happywan')?.officialPricingUrl).toBe(happywanUrl)
+    expect(providerCards.find(card => card.id === 'MiniMax-H3-Highspeed')?.officialPricingUrl).toBe(minimaxUrl)
+  })
+
+  it('视频卡时长按官方规格：minimax 4–15、happywan 最长 45、wan3 最长 30、seedance 4 起步', () => {
+    const cards = modelCards('video')
+    const range = (id: string) => {
+      const duration = cards.find(card => card.id === id)?.duration
+      return duration === undefined ? undefined : [duration.minSec, duration.maxSec]
+    }
+    expect(range('minimax-h3')).toEqual([4, 15])
+    expect(range('MiniMax-H3-Highspeed')).toEqual([4, 15])
+    expect(range('happywan')).toEqual([2, 45])
+    expect(range('wan3-video')).toEqual([2, 30])
+    expect(range('seedance-2.5')).toEqual([4, 30])
+    expect(range('seedance-2.5-flash')).toEqual([4, 30])
+    expect(range('seedance-2.0-mini')).toEqual([4, 15])
+    expect(range('seedance-2.0-fast')).toEqual([4, 15])
+  })
+
+  it('workbenchOptions 下发每模型时长范围，与能力卡同源', () => {
+    const options = workbenchOptions()
+    expect(options.videoDurationOptions?.['minimax-h3']).toEqual({ min: 4, max: 15 })
+    expect(options.videoDurationOptions?.['happywan']).toEqual({ min: 2, max: 45 })
+    expect(options.videoDurationOptions?.['seedance-2.5']).toEqual({ min: 4, max: 30 })
+    expect(options.videoDurationOptions?.['seedance-2.0-mini']).toEqual({ min: 4, max: 15 })
+    expect(options.videoDurationOptions?.['wan3-video']).toEqual({ min: 2, max: 30 })
   })
 })
 

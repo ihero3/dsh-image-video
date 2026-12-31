@@ -56,6 +56,10 @@ export interface ModelCapabilityCard {
   readonly aspectRatios: readonly string[]
   /** 视频类：分辨率档位。 */
   readonly resolutions?: readonly string[]
+  /** 视频类：计费系数（用于把官方定价换算成本项目实际扣费）；未登记时不显示值。 */
+  readonly coefficient?: string
+  /** 官方定价页链接（能力卡「和官方定价一致：」后渲染成可点击链接）；未登记时不显示链接。 */
+  readonly officialPricingUrl?: string
   /** 按分辨率列的价格（元/秒），用于能力卡展示；没有就不显示价格表。 */
   readonly resolutionPricing?: readonly {
     readonly resolution: string
@@ -166,6 +170,14 @@ export const SEEDANCE_VIDEO_IDS = [
   'seedance-2.5-flash',
 ] as const
 
+/** 官方定价页链接：能力卡「和官方定价一致：」后渲染成可点击跳转。 */
+const OFFICIAL_PRICING_URL = {
+  minimax: 'https://platform.minimax.cn/docs/pricing/overview#models/video',
+  seedance: 'https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&_vtm_=a441938.b105878.0_0.0_0.0.597_7722695544317871666',
+  happywan: 'https://help.aliyun.com/zh/model-studio/happywan?spm=a2c4g.11186623.0.i2',
+  wan3Video: 'https://help.aliyun.com/zh/model-studio/wan3-0-video?spm=a2c4g.11186623.help-menu-2400256.d_1_0_6_3_11.30bf49b5b4E5C1&scm=20140722.H_3049636._.OR_help-T_cn~zh-V_1',
+} as const
+
 /** Seedance 2.x 三档估算说明（按用户定价表原文）。 */
 const SEEDANCE_NO_VIDEO_NOTE = '以下价格均按 16:9、输出视频时长 5 秒估算。'
 const SEEDANCE_WITH_VIDEO_NOTE_2_0 = '以下价格均按 16:9、输入视频时长 2～15 秒、输出视频时长 5 秒估算。价格下限对应输入 2～4 秒，价格上限对应输入 15 秒。'
@@ -228,10 +240,11 @@ function seedanceVideoCards(): readonly ModelCapabilityCard[] {
     kinds: ['video'] as const,
     strength: 'Seedance 2.x 全能力视频：文生/图生视频、多图参考、参考视频、首尾帧、音频',
     costTier: 'medium' as const,
-    // Seedance 2.5 系列时长上限 30 秒，2.0 系列 15 秒
-    duration: { minSec: 1, maxSec: id.startsWith('seedance-2.5') ? 30 : 15, customizable: true },
+    // Seedance 2.5 系列 4–30 秒，2.0 系列 4–15 秒
+    duration: { minSec: 4, maxSec: id.startsWith('seedance-2.5') ? 30 : 15, customizable: true },
     aspectRatios: [...VIDEO_RATIOS],
     resolutions: SEEDANCE_CLIP_PRICING[id]?.noVideo.map(row => row.resolution),
+    officialPricingUrl: OFFICIAL_PRICING_URL.seedance,
     clipPricing: {
       ...SEEDANCE_CLIP_PRICING[id],
       noVideoNote: SEEDANCE_NO_VIDEO_NOTE,
@@ -376,9 +389,10 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     kinds: ['video'],
     strength: '图生视频默认模型，支持首尾帧与多关键帧，动作自然',
     costTier: 'medium',
-    duration: { minSec: 1, maxSec: 30, customizable: true },
+    duration: { minSec: 4, maxSec: 15, customizable: true },
     aspectRatios: VIDEO_RATIOS,
     resolutions: ['768P', '2K'],
+    officialPricingUrl: OFFICIAL_PRICING_URL.minimax,
     resolutionPricing: [
       { resolution: '768P', outputPerSec: 0.50, inputPerSec: 0.50 },
       { resolution: '2K', outputPerSec: 0.80, inputPerSec: 0.80 },
@@ -413,9 +427,10 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     kinds: ['video'],
     strength: '兼顾质量与速度，适合日常内容创作',
     costTier: 'medium',
-    duration: { minSec: 1, maxSec: 30, customizable: true },
+    duration: { minSec: 4, maxSec: 15, customizable: true },
     aspectRatios: VIDEO_RATIOS,
     resolutions: ['480P', '768P'],
+    officialPricingUrl: OFFICIAL_PRICING_URL.minimax,
     resolutionPricing: [
       { resolution: '480P', outputPerSec: 0.26, inputPerSec: 0.26 },
       { resolution: '768P', outputPerSec: 0.40, inputPerSec: 0.40 },
@@ -450,9 +465,10 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     kinds: ['video'],
     strength: 'All-in-One：既能参考图/多关键帧，也能参考视频做「编辑」与「续写」',
     costTier: 'high',
-    duration: { minSec: 1, maxSec: 30, customizable: true },
+    duration: { minSec: 2, maxSec: 30, customizable: true },
     aspectRatios: [...VIDEO_RATIOS, 'adaptive'],
     resolutions: ['480P', '720P', '1080P'],
+    officialPricingUrl: OFFICIAL_PRICING_URL.wan3Video,
     resolutionPricing: [
       { resolution: '480P', outputPerSec: 0.30, inputPerSec: 0.30 },
       { resolution: '720P', outputPerSec: 0.60, inputPerSec: 0.60 },
@@ -486,11 +502,12 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
     name: 'happywan',
     family: 'happywan',
     kinds: ['video'],
-    strength: '全能视频：文生 / 首尾帧 / 参考图·视频·音频，支持视频编辑与延长；单次 30 秒（官方 45 秒），可输出对白、配乐与音效',
+    strength: '全能视频：文生 / 首尾帧 / 参考图·视频·音频，支持视频编辑与延长；单次最长 45 秒，可输出对白、配乐与音效',
     costTier: 'high',
-    duration: { minSec: 2, maxSec: 30, customizable: true, note: '官方支持 2–45 秒；插件当前单次上限 30 秒' },
+    duration: { minSec: 2, maxSec: 45, customizable: true, note: '官方支持 2–45 秒' },
     aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive'],
     resolutions: ['480P', '720P', '1080P'],
+    officialPricingUrl: OFFICIAL_PRICING_URL.happywan,
     resolutionPricing: [
       { resolution: '480P', outputPerSec: 0.30, inputPerSec: 0.30 },
       { resolution: '720P', outputPerSec: 0.60, inputPerSec: 0.60 },
@@ -516,7 +533,7 @@ export const MODEL_CARDS: readonly ModelCapabilityCard[] = [
       '全能参考：用「图1 / 视频1 / 音频1」指代素材，按编号写清每份素材的用途',
       '编辑：明确说「替换/改成/去掉」什么，保留原片动作交给模型；续写用 continuation=true',
       '首帧/尾帧与参考素材（reference_*）互斥，不能在同一请求里混用',
-      '官方支持最长 45 秒；当前插件单次上限 30 秒，超长请先分段再拼',
+      '官方支持最长 45 秒，超长内容请分段再拼接',
     ],
     verified: true,
   },

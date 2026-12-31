@@ -62,7 +62,7 @@ export interface RuntimeDefaults {
   videoResolution?: string
   /** 视频宽高比覆盖（如 '16:9'）；undefined 跟随 settings，再缺省用内置兜底。 */
   videoAspectRatio?: string
-  /** 视频时长覆盖（秒，1-30）；undefined 跟随 settings，再缺省用内置兜底。 */
+  /** 视频时长覆盖（秒，1-45）；undefined 跟随 settings，再缺省用内置兜底。 */
   videoDuration?: number
   /**
    * 图片/视频品牌水印开关覆盖；undefined 跟随 settings（config.watermark.enabled），
@@ -166,8 +166,8 @@ export const VIDEO_ASPECT_RATIOS: ReadonlyArray<string> = ['16:9', '9:16', '1:1'
 
 /** 视频时长下限（与 generate_video 工具的强制规范一致）。 */
 export const MIN_VIDEO_DURATION = 1
-/** 视频时长上限。 */
-export const MAX_VIDEO_DURATION = 30
+/** 视频时长上限（最长的单次视频模型 happywan 支持 45 秒；各模型具体范围见能力卡）。 */
+export const MAX_VIDEO_DURATION = 45
 
 /** 水印文字最大长度（trim 后）：工作台输入框与协议层校验共用同一上限。 */
 export const MAX_WATERMARK_TEXT_LENGTH = 40
@@ -396,7 +396,7 @@ export type PersistedDefaultsView = Partial<RuntimeDefaults>
 /**
  * 从插件持久 config 提取 settings 默认值，作为 defaults 路由合并视图的回落层。
  * 白名单/范围守卫：服务商须命中 PROVIDERS 白名单（空串 = 跟随激活服务商，不
- * 提取）、imageSize 须命中 IMAGE_SIZE_OPTIONS 白名单、videoDuration 须 1-30 整数；
+ * 提取）、imageSize 须命中 IMAGE_SIZE_OPTIONS 白名单、videoDuration 须 1-45 整数；
  * settings 手填的遗留越界值一律忽略（composer 显示「自动」，工具用内置默认），
  * 避免把非法持久值经合并视图当作生效值回显。
  * @param config - 已由 Schemastery 填充默认值的插件配置。
@@ -570,7 +570,7 @@ export function parseDefaultsPatch(body: unknown): { ok: true; patch: RuntimeDef
       patch[key] = trimmed === '' ? null : trimmed
       continue
     }
-    // videoDuration：1-30 整数
+    // videoDuration：1-45 整数
     if (typeof value !== 'number' || !Number.isInteger(value) || value < MIN_VIDEO_DURATION || value > MAX_VIDEO_DURATION) {
       return { ok: false, error: `videoDuration 必须是 ${MIN_VIDEO_DURATION}-${MAX_VIDEO_DURATION} 的整数秒` }
     }

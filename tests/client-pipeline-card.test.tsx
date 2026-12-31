@@ -680,4 +680,47 @@ describe('PipelineCard · 只生成剧本', () => {
       expect(container.querySelector('[data-pipeline-batch-progress]')).toBeNull()
     })
   })
+
+  it('自动分集文案中性正向，不把「无第 N 集标记」写成告警', () => {
+    expect(en.pipelineAutoSplit).not.toContain('No episode markers')
+    expect(zh.pipelineAutoSplit).not.toContain('未识别到')
+    expect(en.pipelineAutoSplit).toContain('{count}')
+    expect(zh.pipelineAutoSplit).toContain('{count}')
+  })
+
+  it('无标记剧本开跑时就告知分了几集，收尾只报结果与引用、不再拼分集说明', async () => {
+    let releaseWorker: (() => void) | undefined
+    const workerGate = new Promise<void>(done => { releaseWorker = done })
+    let finished = false
+    const snapshot = () => ({
+      id: 'job-1', projectId: 'prj-1', scriptHash: 'h', status: 'running' as const,
+      provider: 'threerouter', model: 'deepseek-v4-pro',
+      slices: [{ no: 1, title: '第一集' }, { no: 2, title: '第二集' }],
+      items: [1, 2].map(no => ({
+        no, status: finished ? 'succeeded' as const : 'pending' as const, attempts: 0,
+        ...finished ? { episodeId: `ep-${no}` } : {},
+      })),
+    })
+    const api = queueApi({
+      getGenerationJob: vi.fn(async () => snapshot()) as never,
+      runGenerationWorkerJob: vi.fn(async () => { await workerGate; finished = true; return { started: true, jobId: 'job-1' } }) as never,
+    })
+    const { container } = render(<PipelineCard api={api} t={t} projectId="prj-1" />)
+    fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。林夏抬头。' } })
+    fireEvent.click(generateButton(container))
+    // 开跑瞬间（worker 尚未结束）就正向告知分了几集，进度交给进度条
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent)
+        .toContain(en.pipelineAutoSplit.replace('{count}', '2'))
+    })
+    expect(container.querySelector('[data-pipeline-notice]')?.textContent)
+      .not.toContain('尚有 2 集进行中')
+    // 放行 worker 跑完，收尾 notice 只报批量完成与引用，不再重复分集说明
+    releaseWorker?.()
+    await waitFor(() => {
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+    }, { timeout: 8000 })
+    expect(container.querySelector('[data-pipeline-notice]')?.textContent)
+      .not.toContain(en.pipelineAutoSplit.replace('{count}', '2'))
+  })
 })

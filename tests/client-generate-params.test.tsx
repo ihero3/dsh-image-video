@@ -52,9 +52,11 @@ describe('生成参数下拉（T1）', () => {
     await openCreateTab(view, 'video')
     const aspect = view.container.querySelector('[data-generate-aspect]') as HTMLSelectElement
     const duration = view.container.querySelector('[data-generate-duration]') as HTMLSelectElement
-    // 宿主下发 2 个尺寸 + 3 个比例 + 1..30 秒
+    // 宿主下发 2 个尺寸 + 3 个比例；时长跟随默认模型 minimax-h3 的范围 4..15（12 档 + 自动）
     expect(aspect.options.length).toBe(4)
-    expect(duration.options.length).toBe(31)
+    await waitFor(() => { expect(duration.options.length).toBe(13) })
+    expect([...duration.options].map(option => option.value))
+      .toEqual(['', ...Array.from({ length: 12 }, (_, index) => String(4 + index))])
   })
 
   it('选中的尺寸与时长随请求下发', async () => {

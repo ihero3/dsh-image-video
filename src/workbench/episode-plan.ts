@@ -356,7 +356,7 @@ export function buildEpisodePlanPrompt(
     ...roleCardsText === undefined || roleCardsText.trim() === '' ? [] : [roleCardsText.trim()],
     ...highlightsRule === undefined || highlightsRule.trim() === '' ? [] : [highlightsRule],
     countRule,
-    '每集的 script 字段逐字照抄该集已有剧本原文，一段都不许省略 / 改写 / 压缩；正文由系统最终用原文覆盖，你写的 script 仅作参考。再按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '不要输出 script 字段：本集正文由系统直接用输入原文填入，你只管分段与分镜。按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每集还要给出编剧骨架：hook（让人想看下一集的问题）、conflict（本集核心矛盾）、payoff（本集兑现的爽点）。三者都要具体到事，不写空话。',
     '可选：每集再给一张分集表 card（logline 一句话梗概、goal 本集目标、conflict 核心矛盾、payoff 爽点兑现、hook 集尾钩子、paywall 是否付费卡点集）。给了 card 就必须有非空 logline（不超过 40 字），paywall 是布尔值；没有就不给 card，不要编造。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
@@ -366,11 +366,11 @@ export function buildEpisodePlanPrompt(
     '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
     '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
     '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
-    '事实链（不可越界）：本集正文必须逐字保留输入剧本原文，分段与分镜只是给它分层，不改写、不压缩、不补写；角色与场景只能沿用输入中出现的名字，不凭记忆新增。',
+    '事实链（不可越界）：分段与分镜只是给输入剧本分层，不改写、不压缩、不补写剧情；角色与场景只能沿用输入中出现的名字，不凭记忆新增。正文无需你复述，由系统用原文填入。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '集标题取剧情要点（不要写“第几集”前缀）；集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","hook":"下一集的悬念问题","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"beats":[{"kind":"action","text":"推门而入","sec":2},{"kind":"dialogue","text":"你来了","sec":3}],"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -486,7 +486,7 @@ export function buildEpisodeExpandPrompt(
     `本集分集表：${cardLine}。`,
     '正文必须完成「本集目标」、撞上「核心矛盾」、在结尾兑现「爽点兑现」，并以「集尾钩子」收尾（钩子写成卡在哪个动作或哪句话上）。',
     countRule,
-    '每集先写完整剧本正文（包含该集的分段剧情），再按剧情顺序拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
+    '不要输出 script 字段：正文由系统直接用输入原文填入。只需按剧情顺序把原文拆成分段；每个分段用 1–3 句可直接生图的画面描述。',
     '每个分段先给场次标头 sceneHeading：{"intExt":"int|ext|int-ext","location":"具体地点","timeOfDay":"day|night|dawn|dusk"}，以及 charactersPresent（本场出场角色名数组）和 scenesPresent（本场用到的已登记场景标准名数组，从上方场景清单里选、一字不差，清单里没有的不要编造；location 按剧情写具体地点即可，不用迁就清单名）；日夜与内外景属于场次，同一场的镜头不要逐镜重复写（镜头级 setting / time 可留空）。',
     '每个分镜写一行镜头描述，以及画面提示词与视频提示词；画面提示词只写可见画面，视频提示词只写运动与连续性。',
     ROLE_LOCK_RULE,
@@ -495,11 +495,11 @@ export function buildEpisodeExpandPrompt(
     '每个分镜必须逐镜给出以下字段，缺一不可（这是硬要求，不是可选建议）：beats（该镜认领的连续节拍：每条写 kind 为 action 或 dialogue、text 为内容、sec 为秒数）、shotSize（景别）、lighting（光照氛围）、speaker（说话人：角色名或「旁白」）、dialogue（只说这一句台词，不带「名字：」前缀）、sound（音效）、camera（运镜）、stage（站位布局，对象：anchor 站在哪件剧本里出现的物件旁、side 该物件的哪一侧、posture 坐/站/靠、facing 面朝谁或哪、move 镜内怎么走；一律按场景方位写，不写画面左/右——机位一换左右就翻；剧本没写就整个 stage 不给，不要编造物件）、transition（转场：切/淡入/淡出/叠化）、setting（内景/外景/内外景）、time（日/夜/黄昏/黎明）、finalPrompt（可直接送生图/生视频的最终提示词）；字段确实无内容时给空数组或空字符串，但键必须出现——不要省略整个字段，否则该镜会被丢弃。',
     '站位只写场景相对方位：用剧本里真出现的物件当锚点（如「长桌」「门口」）、写朝向谁；不要写「画面左侧」「前景」这类机位相关的词。',
     '对白驱动拆镜：台词一句话一个镜头；两人对话用正反打——过肩镜头与反应镜头交替（谁说话给谁近景，听的人给反应），不要一镜塞多句台词。',
-    '事实链（不可越界）：本集正文必须逐字保留输入剧本原文，分段与分镜只是给它分层，不改写、不压缩、不补写；角色与场景只能沿用输入中出现的名字，不凭记忆新增。',
+    '事实链（不可越界）：分段与分镜只是给输入剧本分层，不改写、不压缩、不补写剧情；角色与场景只能沿用输入中出现的名字，不凭记忆新增。正文无需你复述，由系统用原文填入。',
     'beats 的 sec 之和必须等于该镜 durationSec；台词节拍的秒数不得长于镜头；同一段内各镜时长不要全部相同。',
     '输出一个 episodes 数组，里面只有一个对象；该对象同时给顶层 hook / conflict / payoff 与 card，两者值保持一致，card.logline 沿用分集表的一句话梗概。集标题取剧情要点（不要写「第几集」前缀），集号不给。',
     '只输出 JSON，不要 Markdown 代码块与任何前后缀文字。字符串里的台词只用中文引号「」或‘’，不要用英文双引号，避免破坏 JSON。格式：',
-    '{"episodes":[{"title":"标题","script":"本集剧本正文","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
+    '{"episodes":[{"title":"标题","hook":"集尾钩子","conflict":"核心矛盾","payoff":"爽点兑现","card":{"logline":"一句话梗概","goal":"本集目标","conflict":"核心矛盾","payoff":"爽点兑现","hook":"集尾钩子","paywall":false},"segments":[{"promptText":"分段画面描述","sceneHeading":{"intExt":"int","location":"家宴厅","timeOfDay":"night"},"charactersPresent":["假女婿","真千金"],"scenesPresent":["家宴厅"],"shots":[{"shot":"镜头描述","imagePrompt":"画面提示词","videoPrompt":"视频提示词","durationSec":5,"shotSize":"中景","lighting":"冷蓝月光","speaker":"林夏","dialogue":"你来了","sound":"雨声","camera":"缓慢推近","stage":{"anchor":"长桌","side":"靠门一侧","posture":"站","facing":"面朝假女婿","move":"从门口走向长桌"},"transition":"切","setting":"内景","time":"夜","finalPrompt":""}]}]}]}',
     source,
   ].join('\n')
 }
@@ -541,14 +541,55 @@ function repairUnescapedQuotes(input: string): string {
   return out
 }
 
+/** 有界解析的安全上限：候选数与总扫描步数，防止畸形输出引发 O(n²) 内存/时间放大。 */
+const MAX_JSON_CANDIDATES = 64
+const MAX_JSON_SCAN_STEPS = 2_000_000
+
+/**
+ * 从每个 `{` 出发做一次括号平衡扫描，找到它真正匹配的 `}`，每个开括号至多产出一个候选。
+ * 相比旧版「所有 `{` × 所有 `}` 两两组合」的 O(n²) 候选，这里是 O(n) 候选、
+ * 且每个候选都括号平衡，天然跳过 JSON 末尾追加的解释文字；候选数与总扫描步数都有硬上限，
+ * 畸形输出（大量不配对花括号）不会把宿主堆吃爆。
+ */
+function balancedObjectCandidates(raw: string): string[] {
+  const out: string[] = []
+  let steps = 0
+  for (let start = raw.indexOf('{'); start >= 0; start = raw.indexOf('{', start + 1)) {
+    if (out.length >= MAX_JSON_CANDIDATES || steps >= MAX_JSON_SCAN_STEPS) break
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let i = start; i < raw.length && steps < MAX_JSON_SCAN_STEPS; i += 1) {
+      steps += 1
+      const ch = raw[i] ?? ''
+      if (inString) {
+        if (escaped) escaped = false
+        else if (ch === '\\') escaped = true
+        else if (ch === '"') inString = false
+        continue
+      }
+      if (ch === '"') inString = true
+      else if (ch === '{') depth += 1
+      else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) {
+          out.push(raw.slice(start, i + 1))
+          break
+        }
+      }
+    }
+  }
+  return out
+}
+
 /**
  * 取第一个能解析的 JSON 对象。
  *
  * 模型输出常带三类噪声，逐层兜底：
  * 1. Markdown 代码块围栏；2. JSON 前后的说明文字；
  * 3. JSON 末尾被追加解释文字（"Unexpected non-whitespace character after JSON"）。
- * 做法是收集所有 `{…}` 候选片段（代码块优先、整段其次、再逐个花括号配对），
- * 逐个 JSON.parse 取第一个成功的——这样末尾多话不会毁掉整集。
+ * 做法是收集有界的 `{…}` 候选片段（代码块优先、整段其次、再按括号平衡逐个配对），
+ * 逐个 JSON.parse 取第一个成功的——这样末尾多话不会毁掉整集，也不会因候选爆炸吃爆堆。
  */
 function extractJson(raw: string): unknown {
   const candidates: string[] = []
@@ -557,12 +598,7 @@ function extractJson(raw: string): unknown {
   const first = raw.indexOf('{')
   const last = raw.lastIndexOf('}')
   if (first >= 0 && last > first) candidates.push(raw.slice(first, last + 1))
-  // 从每个开括号出发，逐个尝试更靠前的闭合括号，跳过 JSON 后面的解释文字
-  for (let start = raw.indexOf('{'); start >= 0; start = raw.indexOf('{', start + 1)) {
-    for (let end = raw.lastIndexOf('}'); end > start; end = raw.lastIndexOf('}', end - 1)) {
-      candidates.push(raw.slice(start, end + 1))
-    }
-  }
+  candidates.push(...balancedObjectCandidates(raw))
   // 第二遍：对解析失败的候选，修复「字符串值里未转义的英文双引号」再试。
   // 模型写台词/诗句时常直接嵌 "…"，导致 Expected property name or '}' 错误。
   const repaired = candidates.map(repairUnescapedQuotes).filter(body => body !== '' && !candidates.includes(body))
@@ -938,6 +974,46 @@ function splitScript(script: string): string[] {
     .split(/[\n。！？!?；;]+/u)
     .map(chunk => chunk.trim())
     .filter(chunk => chunk !== '')
+}
+
+/**
+ * 把超长剧本按句边界切成每块不超过 maxChars 的原文块，供分块送模型规划。
+ *
+ * 只在句末标点（。！？!?；;）或换行之后切开，原文逐字保留、不丢标点、不改写；
+ * 单句本身超过 maxChars（无句末标点的长段）时按 maxChars 硬切，避免单块撑爆输出。
+ * 短剧本（≤ maxChars）原样返回单块，与未分块行为逐字节一致。
+ *
+ * @param script - 本集或整段剧本文本。
+ * @param maxChars - 单块字数上限（正整数）。
+ * @returns 按原文顺序排列的块（至少一块，空串返回空数组）。
+ */
+export function splitScriptForPlanning(script: string, maxChars: number): string[] {
+  const text = script.trim()
+  if (text === '') return []
+  const limit = Math.max(1, Math.floor(maxChars))
+  if (text.length <= limit) return [text]
+  // 在句末标点 / 换行后保留标点切分，逐字拼回原文
+  const sentences = text.match(/[^。！？!?；;\n]*[。！？!?；;\n]|[^。！？!?；;\n]+$/gu) ?? [text]
+  const blocks: string[] = []
+  let current = ''
+  for (const sentence of sentences) {
+    if (sentence.length > limit) {
+      // 超长单句：先冲刷已有块，再按 limit 硬切
+      if (current !== '') { blocks.push(current); current = '' }
+      for (let offset = 0; offset < sentence.length; offset += limit) {
+        blocks.push(sentence.slice(offset, offset + limit))
+      }
+      continue
+    }
+    if (current !== '' && current.length + sentence.length > limit) {
+      blocks.push(current)
+      current = sentence
+    } else {
+      current += sentence
+    }
+  }
+  if (current !== '') blocks.push(current)
+  return blocks
 }
 
 /**

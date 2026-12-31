@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { WORKBENCH_SCHEMA_VERSION } from '../src/workbench/records.ts'
-import { WorkbenchStore, resolveWorkbenchDirectory } from '../src/workbench/store.ts'
+import { WorkbenchStore, pruneOrphanRecords, resolveWorkbenchDirectory, type WorkbenchDocument } from '../src/workbench/store.ts'
 
 /** A store over a throwaway directory with a frozen clock. */
 async function makeStore() {
@@ -209,5 +209,102 @@ describe('workbench store', () => {
     const clean = [{ name: '悟空', appearance: '三十出头，瘦削脸，浅金棕短毛' }]
     expect(await reopened.ensureRoleAppearance('prj-old', clean)).toEqual(clean)
     expect(await reopened.getRoleAppearance('prj-old')).toEqual(clean)
+  })
+
+  it('removeProject 级联删除集 / 批量任务 / 后台任务 / 外貌基线，保留历史账本', async () => {
+    const { store, directory } = await makeStore()
+    const project = await store.createProject('待删')
+    const live = await store.createProject('保留')
+    await store.recordTask({ kind: 'video', status: 'succeeded', projectId: project.id })
+    // 直接写入跨项目的记录，构造与真实工作台一致的形状
+    const file = join(directory, 'workbench.json')
+    const doc = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    doc.episodes = [
+      { id: 'ep-a', projectId: project.id, no: 1, title: '集A', segments: [], storyboards: [] },
+      { id: 'ep-b', projectId: live.id, no: 1, title: '集B', segments: [], storyboards: [] },
+    ]
+    doc.generationJobs = [
+      { id: 'job-a', projectId: project.id, slices: [], items: [] },
+      { id: 'job-b', projectId: live.id, slices: [], items: [] },
+    ]
+    doc.backgroundJobs = [
+      { id: 'bg-a', projectId: project.id, endpoint: 'episodes/generate' },
+      { id: 'bg-b', projectId: live.id, endpoint: 'episodes/generate' },
+      { id: 'bg-global', endpoint: 'media/generate' },
+    ]
+    doc.roleAppearanceByProject = { [project.id]: [], [live.id]: [] }
+    await writeFile(file, JSON.stringify(doc), 'utf8')
+    const reopened = new WorkbenchStore({ directory, now: () => new Date('2026-10-14T00:00:00.000Z') })
+
+    expect(await reopened.removeProject(project.id)).toBe(true)
+    const after = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    expect((after.episodes as Array<{ id: string }>).map(e => e.id)).toEqual(['ep-b'])
+    expect((after.generationJobs as Array<{ id: string }>).map(j => j.id)).toEqual(['job-b'])
+    expect((after.backgroundJobs as Array<{ id: string }>).map(j => j.id)).toEqual(['bg-b', 'bg-global'])
+    expect(Object.keys(after.roleAppearanceByProject as Record<string, unknown>)).toEqual([live.id])
+    // tasks 历史账本按既有契约保留
+    expect((after.tasks as Array<{ projectId?: string }>).some(t => t.projectId === project.id)).toBe(true)
+  })
+
+  it('pruneOrphanRecords 只按项目存在性清理孤儿，不动真实项目 / 全局任务 / 账本', () => {
+    const base = {
+      schemaVersion: WORKBENCH_SCHEMA_VERSION,
+      projects: [{ id: 'p1' }],
+      assets: [], tasks: [{ id: 't1', projectId: 'p-deleted' }], resources: [], workflows: [],
+      runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [],
+      episodes: [
+        { id: 'e1', projectId: 'p1' },
+        { id: 'e2', projectId: 'p-deleted' },
+        { id: 'e3', projectId: 'p-deleted' },
+      ],
+      reviewNotes: [], reviewShares: [],
+      generationJobs: [
+        { id: 'g1', projectId: 'p1' },
+        { id: 'g2', projectId: 'p-deleted' },
+      ],
+      backgroundJobs: [
+        { id: 'b1', projectId: 'p1' },
+        { id: 'b2', projectId: 'p-deleted' },
+        { id: 'b3' },
+      ],
+      roleAppearanceByProject: { p1: [], 'p-deleted': [] },
+    } as unknown as WorkbenchDocument
+    const { document, removed } = pruneOrphanRecords(base)
+    expect(removed).toBe(4) // 2 集 + 1 批量任务 + 1 后台任务；外貌基线 / 账本启动时不清理
+    expect(document.episodes.map(e => e.id)).toEqual(['e1'])
+    expect(document.generationJobs.map(j => j.id)).toEqual(['g1'])
+    expect(document.backgroundJobs.map(j => j.id)).toEqual(['b1', 'b3'])
+    expect(Object.keys(document.roleAppearanceByProject ?? {})).toEqual(['p1', 'p-deleted'])
+    expect(document.tasks).toHaveLength(1)
+    // 幂等：已无孤儿时不再清理，返回同一文档引用
+    const again = pruneOrphanRecords(document)
+    expect(again.removed).toBe(0)
+    expect(again.document).toBe(document)
+  })
+
+  it('启动时自愈清掉现存孤儿并把瘦身结果写回磁盘', async () => {
+    const { directory } = await makeStore()
+    const file = join(directory, 'workbench.json')
+    const orphan = Array.from({ length: 200 }, (_, index) => ({
+      id: `ep-orphan-${index}`, projectId: 'p-gone', no: index, title: '孤儿集', segments: [], storyboards: [],
+    }))
+    const doc = {
+      schemaVersion: WORKBENCH_SCHEMA_VERSION,
+      projects: [{ id: 'p-live', name: '真实项目' }],
+      assets: [], tasks: [], resources: [], workflows: [],
+      runs: [], timelines: [], nodeCache: [], resourceUsage: [], exportPresets: [],
+      episodes: [
+        ...orphan,
+        { id: 'ep-live', projectId: 'p-live', no: 1, title: '真实集', segments: [], storyboards: [] },
+      ],
+      reviewNotes: [], reviewShares: [], generationJobs: [], backgroundJobs: [], roleAppearanceByProject: {},
+    }
+    const before = Buffer.byteLength(JSON.stringify(doc))
+    await writeFile(file, JSON.stringify(doc), 'utf8')
+    const reopened = new WorkbenchStore({ directory, now: () => new Date('2026-10-14T00:00:00.000Z') })
+    expect(await reopened.listProjects()).toHaveLength(1)
+    const after = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    expect((after.episodes as Array<{ id: string }>).map(e => e.id)).toEqual(['ep-live'])
+    expect(Buffer.byteLength(JSON.stringify(after))).toBeLessThan(before)
   })
 })

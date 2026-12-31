@@ -1813,7 +1813,9 @@ export type WorkbenchLocaleKey =
   | 'modelCardPrice'
   | 'modelCardPriceOutput'
   | 'modelCardPriceInput'
-  | 'modelCardClipPriceUnit'
+  | 'modelCardCoefficient'
+  | 'modelCardOfficialPricing'
+  | 'modelCardOfficialPricingLink'
   | 'modelCardPriceNoVideo'
   | 'modelCardPriceWithVideo'
   | 'modelCardPricingItem'
@@ -1995,7 +1997,7 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   pipelineBatchReview: 'Review: {failed} episodes need attention',
   pipelineRetrySucceeded: 'Episode {no} regenerated successfully',
   pipelineRetryFailed: 'Episode {no} regeneration failed: {error}',
-  pipelineAutoSplit: 'No episode markers found; auto-split into {count} episodes',
+  pipelineAutoSplit: 'Auto-split into {count} episodes and generating them one by one; to set episodes yourself, write "Episode 1 / Episode 2" on separate lines',
   pipelineGeneratingScript: 'Generating…',
   pipelineGenerateNeedsSource: 'Write a script or a one-line idea above first',
   pipelineNeedsProject: 'Create or pick a series first',
@@ -3805,10 +3807,12 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   modelCardRatios: 'Aspect ratios',
   modelCardPrice: 'Price',
   modelCardPriceOutput: 'Output / sec',
-  modelCardClipPriceUnit: 'CNY / clip',
   modelCardPriceNoVideo: 'No video input',
   modelCardPriceWithVideo: 'With video input',
   modelCardPriceInput: 'Input / sec',
+  modelCardCoefficient: 'Coefficient',
+  modelCardOfficialPricing: 'Matches official pricing:',
+  modelCardOfficialPricingLink: 'Official pricing',
   modelCardPricingItem: 'Item',
   modelCardPricingPrice: 'Price',
   modelCardPricingUnit: 'Unit',
@@ -4019,10 +4023,12 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   modelCardRatios: '支持画幅',
   modelCardPrice: '价格',
   modelCardPriceOutput: '输出/秒',
-  modelCardClipPriceUnit: '元/个',
   modelCardPriceNoVideo: '输入不含视频',
   modelCardPriceWithVideo: '输入包含视频',
   modelCardPriceInput: '输入/秒',
+  modelCardCoefficient: '系数',
+  modelCardOfficialPricing: '和官方定价一致：',
+  modelCardOfficialPricingLink: '官方价格',
   modelCardPricingItem: '计费项',
   modelCardPricingPrice: '价格',
   modelCardPricingUnit: '单位',
@@ -4083,7 +4089,7 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   pipelineBatchReview: '校验：{failed} 集需人工复核',
   pipelineRetrySucceeded: '第 {no} 集已重新生成成功',
   pipelineRetryFailed: '第 {no} 集重新生成失败：{error}',
-  pipelineAutoSplit: '未识别到「第 N 集」分集标记，已按 AI 自动分成 {count} 集',
+  pipelineAutoSplit: '已按剧情自动分成 {count} 集，正在逐集生成；想自己定集数，可把「第1集 / 第2集」各写成一行',
   pipelineGeneratingScript: '生成中…',
   pipelineGenerateNeedsSource: '请先在上面写剧本或一句话创意',
   pipelineNeedsProject: '先创建或选择一个剧集',

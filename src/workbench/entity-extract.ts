@@ -155,7 +155,7 @@ function belongsToCategory(item: ExtractItem, category: ExtractCategory | undefi
  * 场景名归一：统一间隔符与空白，用于去重（「花果山·山巅」与「花果山山巅」算同一处）。
  * 只做保守归一，不改字、不合并嵌套地点（「五行山」与「五行山下」仍是两处）。
  */
-function sceneKey(name: string): string {
+export function sceneKey(name: string): string {
   return name.normalize('NFKC').replace(/[\s·・\-—_]/gu, '').trim()
 }
 

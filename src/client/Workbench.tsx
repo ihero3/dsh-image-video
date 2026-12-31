@@ -5909,7 +5909,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       case 'videoAspectRatio':
         return [unset, ...(options?.videoAspectRatios ?? []).map(ratio => ({ value: ratio, label: ratio }))]
       case 'videoDuration': {
-        const duration = options?.videoDuration
+        // 时长范围跟随当前草稿里选中的视频模型（未选时用默认视频模型）；旧宿主回退全局范围
+        const model = (defaultsDraft?.videoModel ?? '').trim() === ''
+          ? defaultVideoModel
+          : (defaultsDraft?.videoModel ?? '').trim()
+        const duration = videoDurationOptionsFor(model)
         if (duration === undefined) return [unset]
         return [unset, ...Array.from({ length: duration.max - duration.min + 1 }, (_, index) => {
           const value = String(duration.min + index)
@@ -5937,7 +5941,35 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     return options?.videoResolutionOptions?.[model]
       ?? (options?.videoResolutionModels?.includes(model) ? options?.videoResolutions : undefined)
   }
+  // 时长按「当前生效视频模型」取宿主下发的模型专属范围；模型不在表里回退全局范围。
+  const videoDurationOptionsFor = (model: string): { readonly min: number; readonly max: number } | undefined => {
+    if (model !== '') {
+      const perModel = options?.videoDurationOptions?.[model]
+      if (perModel !== undefined) return perModel
+    }
+    return options?.videoDuration
+  }
+  // 快速生成时长候选：按当前生效视频模型的 min–max 生成，首项仍是「自动」。
+  const generateVideoDurationOptions = (model: string) => {
+    const duration = videoDurationOptionsFor(model)
+    const auto = { value: '', label: t('generateParamAuto') }
+    if (duration === undefined) return [auto]
+    return [auto, ...Array.from({ length: duration.max - duration.min + 1 }, (_, index) => {
+      const value = String(duration.min + index)
+      return { value, label: value }
+    })]
+  }
   const effectiveVideoModel = generateVideoModel.trim() === '' ? defaultVideoModel : generateVideoModel.trim()
+  // 切换/加载模型后，已选时长不在新模型范围内就清回「自动」，避免下发模型不支持的秒数
+  useEffect(() => {
+    if (generateDuration === '') return
+    const duration = videoDurationOptionsFor(effectiveVideoModel)
+    if (duration === undefined) return
+    const seconds = Number(generateDuration)
+    if (!Number.isFinite(seconds) || seconds < duration.min || seconds > duration.max) {
+      setGenerateDuration('')
+    }
+  }, [effectiveVideoModel, generateDuration, options])
   const resolutionOptions = videoResolutionOptionsFor(effectiveVideoModel)
   // 工作台「当前生效参数」里设的默认分辨率优先；否则回退模型内置默认档位
   const defaultResolution = defaultVideoResolution !== ''
@@ -8560,7 +8592,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                 disabled={videoJob !== undefined}
                                 onChange={event => setGenerateDuration(event.target.value)}
                               >
-                                {generateParameterOptions('videoDuration').map(option => (
+                                {generateVideoDurationOptions(effectiveVideoModel).map(option => (
                                   <option key={option.value} value={option.value}>{option.label}</option>
                                 ))}
                               </select>
@@ -8595,6 +8627,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   const allowed = videoResolutionOptionsFor(target)
                                   if (generateVideoResolution !== '' && (allowed === undefined || !allowed.includes(generateVideoResolution))) {
                                     setGenerateVideoResolution('')
+                                  }
+                                  const durationRange = videoDurationOptionsFor(target)
+                                  const seconds = Number(generateDuration)
+                                  if (generateDuration !== '' && durationRange !== undefined
+                                    && (!Number.isFinite(seconds) || seconds < durationRange.min || seconds > durationRange.max)) {
+                                    setGenerateDuration('')
                                   }
                                 }}
                                 disabled={videoJob !== undefined}

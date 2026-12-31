@@ -3,7 +3,7 @@
  * 万象（wanx，百炼直连）/ MiniMax 官方平台 / Seedance（火山方舟），按模型家族自动路由。
  * 提交任务后后台轮询直到完成，下载视频到 outputs/ 目录。
  * 视频生成耗时较长（1-5 分钟），轮询过程不产生中间输出，仅最终结果返回模型，
- * 不阻塞对话上下文。时长上限 30 秒，由 schema 与运行时双重校验。
+ * 不阻塞对话上下文。时长上限 45 秒，由 schema 与运行时双重校验（各模型具体范围见能力卡）。
  * @module dsh-image-video/tools/generate-video
  */
 
@@ -31,8 +31,8 @@ import { assertContinuation, composeVideoPrompt, resolveVideoDuration, videoMode
 import type { PromptSkillService } from '../prompt-skills.ts'
 import { formatGenerationSettings, type MediaPromptParameters } from '../workbench/media-prompt.ts'
 
-/** 视频时长上限（秒），强制规范。 */
-const MAX_VIDEO_DURATION = 30
+/** 视频时长上限（秒），强制规范（最长单次模型 happywan 支持 45 秒）。 */
+const MAX_VIDEO_DURATION = 45
 
 /** 工具依赖。 */
 export interface GenerateVideoDeps {
@@ -61,7 +61,7 @@ export interface GenerateVideoDeps {
 
 /**
  * 创建 generate_video 工具定义。
- * 工具参数：prompt（必填）、duration（可选，1–30 秒；-1 = 保持参考视频原时长）、model（可选）、aspectRatio（可选）、
+ * 工具参数：prompt（必填）、duration（可选，1–45 秒；-1 = 保持参考视频原时长）、model（可选）、aspectRatio（可选）、
  * image（可选首帧图片，传了即图生视频）、resolution（可选分辨率档位）。
  */
 export function createGenerateVideoTool(deps: GenerateVideoDeps) {
@@ -82,7 +82,7 @@ export function createGenerateVideoTool(deps: GenerateVideoDeps) {
       + '生成完成后视频保存到本地 outputs/ 目录；按用户配置可选加品牌水印（默认关闭，需在设置里启用并填写水印名称）。'
       + '提示词辅助 skill：只有显式传 promptSkill 时才加载该 skill，并结合首帧、尾帧、参考视频（续写/复刻）与高级参数生成最终提示词；'
       + '不传则不加载技能，原始提示词直接进入生成（仍会附带 Generation Settings 参数段）。'
-      + '参数：prompt（提示词，必填）、duration（时长秒数，1-30；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
+      + '参数：prompt（提示词，必填）、duration（时长秒数，1-45；传 -1 表示保持参考视频原时长/由模型智能决定）、model（模型名，可选，留空依次使用运行时默认视频模型、配置默认或服务商内置默认模型）、'
       + 'aspectRatio（宽高比，可选，留空使用运行时默认比例/16:9；图生视频时忽略，多关键帧时也忽略，参考视频时默认 adaptive 保持原片比例）、image（首帧图片：本地路径/URL，可选，单图时用）、'
       + 'media（参考素材序列：数组，每项含 image 路径/URL 或 video 路径/URL，可带 type 与 position；'
       + '传 video 即「视频编辑」——把参考视频交给 wan3-video，配合提示词里的编辑意图（如"替换""改成""去掉"）改内容而保留原片动作，'

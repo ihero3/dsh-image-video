@@ -35,6 +35,96 @@ describe('ModelCardsPanel (B-6)', () => {
     await waitFor(() => expect(screen.getByText(/drifted from runtime/i)).toBeTruthy())
   })
 
+  it('视频卡在分辨率与价格之间显示系数行、价格表下方显示官方定价行；图片卡不显示', async () => {
+    const host = fakeApi()
+    const videoCard: ModelCardView = {
+      id: 'v-card', name: 'Video Card', family: 'test', kinds: ['video'], strength: '', costTier: 'medium',
+      aspectRatios: ['16:9'],
+      resolutionPricing: [{ resolution: '720P', outputPerSec: 0.5, inputPerSec: 0.5 }],
+      features: {
+        imageToVideo: true,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false },
+        audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    }
+    const imageCard: ModelCardView = {
+      id: 'i-card', name: 'Image Card', family: 'test', kinds: ['image'], strength: '', costTier: 'medium',
+      aspectRatios: ['1:1'],
+      imagePricing: [{ scene: '文生图', resolution: '1024', price: 0.2 }],
+      features: {
+        imageToVideo: false,
+        firstLastFrame: { supported: false },
+        multiFrame: { supported: false },
+        referenceVideo: { supported: false },
+        audio: { supported: false },
+        image: {
+          textToImage: { supported: true },
+          imageToImage: { supported: true },
+          multiReference: { supported: false },
+        },
+      },
+      promptTips: [], verified: true,
+    }
+    host.api.modelsCatalog = async () => ({ cards: [videoCard, imageCard], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-card="v-card"]')).toBeTruthy() })
+    const card = view.container.querySelector('[data-model-card="v-card"]') as HTMLElement
+    // 系数行存在且未登记时显示占位
+    const coefficient = card.querySelector('[data-model-coefficient]') as HTMLElement
+    expect(coefficient).toBeTruthy()
+    expect(coefficient.textContent).toContain(en.modelCardCoefficient)
+    expect(coefficient.textContent).toContain('—')
+    // 官方定价行在价格表之后
+    const official = card.querySelector('[data-model-official-pricing]') as HTMLElement
+    expect(official).toBeTruthy()
+    expect(official.textContent).toContain(en.modelCardOfficialPricing)
+    const pricing = card.querySelector('[data-model-pricing]') as HTMLElement
+    expect(pricing).toBeTruthy()
+    // 顺序：分辨率 → 系数 → 价格表 → 官方定价
+    const order = [...card.children].map(el => el.getAttribute('data-model-coefficient') !== null
+      ? 'coefficient'
+      : el.getAttribute('data-model-official-pricing') !== null ? 'official' : el === pricing ? 'pricing' : 'other')
+    expect(order.indexOf('coefficient')).toBeLessThan(order.indexOf('pricing'))
+    expect(order.indexOf('pricing')).toBeLessThan(order.indexOf('official'))
+    // 未登记链接时只显示文案，不渲染可点击链接
+    expect(official.querySelector('[data-model-official-pricing-link]')).toBeNull()
+    // 图片卡两行都不出现
+    const imageEl = view.container.querySelector('[data-model-card="i-card"]') as HTMLElement
+    expect(imageEl.querySelector('[data-model-coefficient]')).toBeNull()
+    expect(imageEl.querySelector('[data-model-official-pricing]')).toBeNull()
+  })
+
+  it('官方定价行渲染成可点击链接：href 取卡片地址、新窗打开，未登记链接时不渲染', async () => {
+    const host = fakeApi()
+    const url = 'https://platform.minimax.cn/docs/pricing/overview#models/video'
+    const linked: ModelCardView = {
+      id: 'minimax-h3', name: 'minimax-h3', family: 'minimax', kinds: ['video'], strength: '', costTier: 'medium',
+      aspectRatios: ['16:9'], officialPricingUrl: url,
+      resolutionPricing: [{ resolution: '768P', outputPerSec: 0.5, inputPerSec: 0.5 }],
+      features: {
+        imageToVideo: true, firstLastFrame: { supported: false }, multiFrame: { supported: false },
+        referenceVideo: { supported: false }, audio: { supported: false },
+      },
+      promptTips: [], verified: true,
+    }
+    const plain: ModelCardView = { ...linked, id: 'plain-video', name: 'Plain Video', officialPricingUrl: undefined }
+    host.api.modelsCatalog = async () => ({ cards: [linked, plain], consistencyIssues: [] })
+    const view = render(<ModelCardsPanel api={host.api} t={t} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-model-card="minimax-h3"]')).toBeTruthy() })
+    const link = view.container.querySelector('[data-model-official-pricing-link="minimax-h3"]') as HTMLAnchorElement
+    expect(link).toBeTruthy()
+    expect(link.getAttribute('href')).toBe(url)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noreferrer')
+    expect(link.textContent).toContain(en.modelCardOfficialPricingLink)
+    const row = view.container.querySelector('[data-model-official-pricing="minimax-h3"]') as HTMLElement
+    expect(row.textContent).toContain(en.modelCardOfficialPricing)
+    expect(view.container.querySelector('[data-model-official-pricing-link="plain-video"]')).toBeNull()
+  })
+
   it('shows the provider catalog as returned and marks unregistered capability cards', async () => {
     const host = fakeApi()
     const live = {
@@ -379,7 +469,9 @@ describe('ModelCardsPanel (B-6)', () => {
     const view = render(<ModelCardsPanel api={host.api} t={t} />)
     await waitFor(() => { expect(view.container.querySelector('[data-model-clip-pricing="seedance-2.5"]')).toBeTruthy() })
     const table = view.container.querySelector('[data-model-clip-pricing="seedance-2.5"]') as HTMLElement
-    expect(view.container.textContent).toContain(en.modelCardClipPriceUnit)
+    // 价格行不再显示「元/个」单位，只保留「价格：」标签
+    expect(view.container.textContent).not.toContain('元/个')
+    expect(view.container.textContent).not.toContain('CNY / clip')
     expect(table.textContent).toContain(en.modelCardPriceNoVideo)
     expect(table.textContent).toContain(en.modelCardPriceWithVideo)
     expect(table.textContent).toContain('¥3.36')

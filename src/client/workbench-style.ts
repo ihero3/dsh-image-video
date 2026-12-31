@@ -1866,6 +1866,9 @@ background:var(--iv-panel-3);cursor:pointer}
 .iv-model-card-row{display:flex;gap:var(--iv-sp-2);font-size:var(--iv-fs-body);color:var(--iv-tx2);align-items:baseline}
 .iv-model-card-row>.iv-meta{flex-shrink:0;white-space:nowrap}
 .iv-model-card-row>span:last-child{min-width:0}
+/* 官方定价链接：带链图标的蓝色可点击文字，点击新窗直达服务商定价页 */
+.iv-model-card-pricing-link{display:inline-flex;align-items:center;gap:3px;min-width:0;color:var(--iv-info);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.iv-model-card-pricing-link:hover{opacity:.8}
 /* 模型卡价格表：三列（分辨率 / 输出每秒 / 输入每秒），浅底圆角块，与卡片其它行区分开 */
 .iv-model-card-pricing{display:grid;gap:var(--iv-sp-1);padding:6px 8px;border-radius:var(--iv-r);background:var(--iv-panel-3);font-size:var(--iv-fs-meta);color:var(--iv-tx2)}
 .iv-model-card-pricing-head,.iv-model-card-pricing-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--iv-sp-2);align-items:center}

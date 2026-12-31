@@ -206,6 +206,15 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                                 <span>{card.resolutionPricing.map(row => row.resolution).join('、')}</span>
                               </div>
                             )}
+                        {/* 视频卡：分辨率与价格之间的计费系数（宿主目录下发；未登记显示占位，值由用户按模型提供） */}
+                        {card.kinds.includes('video')
+                          ? (
+                            <div className="iv-model-card-row" data-model-coefficient={card.id}>
+                              <span className="iv-meta">{t('modelCardCoefficient')}：</span>
+                              <span>{card.coefficient ?? '—'}</span>
+                            </div>
+                          )
+                          : null}
                         {/* 图片卡价格表：按场景分组，每组小标题 + 两列（分辨率 / 元每张），组间横线 */}
                         {card.imagePricing === undefined || card.imagePricing.length === 0
                           ? null
@@ -263,7 +272,6 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                             <>
                               <div className="iv-model-card-row">
                                 <span className="iv-meta">{t('modelCardPrice')}：</span>
-                                <span className="iv-meta">{t('modelCardClipPriceUnit')}</span>
                               </div>
                               <div className="iv-model-card-pricing iv-model-card-image-pricing" data-model-clip-pricing={card.id}>
                                 <div className="iv-model-card-image-group">
@@ -302,6 +310,30 @@ export function ModelCardsPanel({ api, t }: ModelCardsPanelProps) {
                               </div>
                             </>
                           )}
+                        {/* 视频卡价格表下方的官方定价链接：点击新窗直达服务商定价页 */}
+                        {card.kinds.includes('video')
+                          && (card.resolutionPricing !== undefined && card.resolutionPricing.length > 0
+                            || card.clipPricing !== undefined)
+                          ? (
+                            <div className="iv-model-card-row" data-model-official-pricing={card.id}>
+                              <span className="iv-meta">{t('modelCardOfficialPricing')}</span>
+                              {card.officialPricingUrl === undefined
+                                ? null
+                                : (
+                                  <a
+                                    className="iv-model-card-pricing-link"
+                                    data-model-official-pricing-link={card.id}
+                                    href={card.officialPricingUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={card.officialPricingUrl}
+                                  >
+                                    <Icon name="link" size={11} />{t('modelCardOfficialPricingLink')}
+                                  </a>
+                                )}
+                            </div>
+                          )
+                          : null}
                         <div className="iv-model-card-features">
                           {card.kinds.includes('image') && !card.kinds.includes('video')
                             ? card.features.image === undefined

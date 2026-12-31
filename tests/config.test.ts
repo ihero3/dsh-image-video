@@ -60,12 +60,13 @@ describe('Config Schema', () => {
     expect(() => Config({ provider: 123 as unknown as string })).toThrow()
   })
 
-  it('defaultVideoDuration 范围校验：1 ≤ x ≤ 30', () => {
+  it('defaultVideoDuration 范围校验：1 ≤ x ≤ 45', () => {
     expect(Config({ defaultVideoDuration: 1 }).defaultVideoDuration).toBe(1)
     expect(Config({ defaultVideoDuration: 10 }).defaultVideoDuration).toBe(10)
     expect(() => Config({ defaultVideoDuration: 0 })).toThrow()
     expect(Config({ defaultVideoDuration: 30 }).defaultVideoDuration).toBe(30)
-    expect(() => Config({ defaultVideoDuration: 31 })).toThrow()
+    expect(Config({ defaultVideoDuration: 45 }).defaultVideoDuration).toBe(45)
+    expect(() => Config({ defaultVideoDuration: 46 })).toThrow()
     expect(() => Config({ defaultVideoDuration: '5' as unknown as number })).toThrow()
   })
 

@@ -494,6 +494,8 @@ export interface GenerationJobItem {
   readonly status: 'pending' | 'running' | 'succeeded' | 'failed'
   readonly episodeId?: string
   readonly error?: string
+  /** 非致命的局部降级告警（个别块未出精细分镜、已按规则补齐），成功也如实显示。 */
+  readonly warning?: string
   /** 已重试次数；超过上限进入失败清单。 */
   readonly attempts: number
 }

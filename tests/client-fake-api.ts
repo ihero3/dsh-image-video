@@ -48,6 +48,13 @@ export const OPTIONS = {
   imageStyles: ['photo', 'illustration', '3d', 'anime', 'ink'],
   videoAspectRatios: ['16:9', '9:16', '1:1'],
   videoDuration: { min: 1, max: 30 },
+  videoDurationOptions: {
+    'minimax-h3': { min: 4, max: 15 },
+    'seedance-2.5': { min: 4, max: 30 },
+    'seedance-2.0-mini': { min: 4, max: 15 },
+    happywan: { min: 2, max: 45 },
+    'wan3-video': { min: 2, max: 30 },
+  },
   videoResolutions: ['480P', '768P', '2K'],
   videoResolutionModels: ['minimax-h3'],
   videoResolutionOptions: {
@@ -107,7 +114,7 @@ export function fakeApi(options: {
   /** 提示词辅助 skill 选项（测试替身）；缺省给三个内置 skill。 */
   promptSkills?: readonly PromptSkillOption[]
   /** 默认值白名单（测试替身）；不给时 `defaults/options` 返回最小白名单。 */
-  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[], videoResolutionOptions?: Readonly<Record<string, readonly string[]>>, videoResolutionDefaults?: Readonly<Record<string, string>> }
+  defaultsOptions?: { imageProviders: readonly string[], videoProviders: readonly string[], imageSizes: readonly { id: string, label: string, size: string }[], imageStyles: readonly string[], videoAspectRatios: readonly string[], videoDuration: { min: number, max: number }, videoDurationOptions?: Readonly<Record<string, { min: number, max: number }>>, videoResolutions?: readonly string[], videoResolutionModels?: readonly string[], videoResolutionOptions?: Readonly<Record<string, readonly string[]>>, videoResolutionDefaults?: Readonly<Record<string, string>> }
   /** `A-5` 提示词库初始内容（B-10 测试替身）。 */
   prompts?: PromptRecord[]
   /** `B-11` 体检三端点的返回（测试替身）。 */
@@ -1990,6 +1997,13 @@ export function fakeApi(options: {
         imageStyles: ['photo'],
         videoAspectRatios: ['16:9'],
         videoDuration: { min: 1, max: 30 },
+        videoDurationOptions: {
+          'minimax-h3': { min: 4, max: 15 },
+          'seedance-2.5': { min: 4, max: 30 },
+          'seedance-2.0-mini': { min: 4, max: 15 },
+          happywan: { min: 2, max: 45 },
+          'wan3-video': { min: 2, max: 30 },
+        },
         videoResolutions: ['480P', '768P', '2K'],
         videoResolutionModels: ['minimax-h3'],
         videoResolutionOptions: {

@@ -173,7 +173,7 @@ export const Config: z<Config> = z.object({
   defaultVideoModel: z.string().default('').description('默认视频模型，留空使用服务商内置默认模型'),
   defaultVideoResolution: z.string().default('').description('默认视频分辨率档位，如 768P；留空使用当前模型默认档位'),
   defaultImageSize: z.string().default('3:4').description('默认图片尺寸/比例，如 3:4（qwen/wan 系自动换算为宽*高，threevideo/方舟换算为宽x高）'),
-  defaultVideoDuration: z.number().default(5).min(1).max(30).description('默认视频时长（秒），上限 30，由上游模型校验具体能力'),
+  defaultVideoDuration: z.number().default(5).min(1).max(45).description('默认视频时长（秒），上限 45，各模型具体范围由能力卡校验'),
   imageTransport: z.union(['auto', 'async', 'sync']).default('auto').description('图片提交传输：auto 优先异步（幂等+超时找回）并按需降级，async 强制异步，sync 强制同步单次提交'),
   imageUnknownStatePolicy: z.union(['fail', 'resubmit-same-key']).default('fail').description('提交状态未知时的策略：fail 不重提（默认），resubmit-same-key 用同一幂等键重提一次（服务端按键去重）'),
   timeoutMs: z.number().default(60_000).min(1_000).description('单次 HTTP 请求超时（毫秒）'),

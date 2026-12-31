@@ -49,17 +49,19 @@ export function imageDataURI(data: Uint8Array, contentType: string): string {
   return `data:${contentType};base64,${btoa(binary)}`
 }
 
-/** 网关 429 限流时的短退避基数（毫秒）。服务端 Retry-After 可达 35 秒，
+/** 网关文本调用短退避基数（毫秒）。服务端 Retry-After 可达 35 秒，
  * 直接照等会把单个富化 RPC 拖到浏览器连接超时（failed to fetch），故这里限幅短退避。 */
-const GATEWAY_429_BACKOFF_MS = 1_500
-/** 网关 429 最多短退避重试次数。 */
-const GATEWAY_429_RETRIES = 2
+const GATEWAY_RETRY_BACKOFF_MS = 1_500
+/** 网关文本调用最多短退避重试次数（覆盖 429 / 5xx / 超时 / 网络抖动）。 */
+const GATEWAY_TEXT_RETRIES = 2
 
 /**
  * 发一次 OpenAI 兼容 chat/completions 请求并取 assistant 文本。
  *
- * 429 限流不按服务端的 Retry-After（实测 35 秒）长等，而是短退避、有限次重试；
- * 配合富化阶段的降并发与省掉二次定妆提示词，从调用量上避开限流。
+ * 对可重试错误（GenerationError.retryable：429 限流、5xx、超时、fetch failed 网络抖动）
+ * 统一短退避、有限次重试，让一次瞬时抖动自愈而不是整集直接规则兜底；
+ * 鉴权失败 / 额度不足 / 409 等不可自愈错误立即抛出，不放大调用量。
+ * 429 不按服务端的 Retry-After（实测 35 秒）长等，仍走同一套短退避。
  */
 async function postGatewayChat(
   credentials: GatewayTextCredentials,
@@ -82,14 +84,16 @@ async function postGatewayChat(
     signal,
   }
   for (let attempt = 0; ; attempt += 1) {
+    if (signal?.aborted === true) throw new DOMException('Aborted', 'AbortError')
     let result
     try {
       result = await requestFull(opts)
     } catch (err) {
-      // 仅对 429 做短退避重试；其它错误按 requestFull 既有分类抛出。
-      const isQuota = err instanceof GenerationError && err.status === 429
-      if (!isQuota || attempt >= GATEWAY_429_RETRIES) throw err
-      await new Promise(resolve => setTimeout(resolve, GATEWAY_429_BACKOFF_MS * (attempt + 1)))
+      // 仅对可重试错误短退避重试；不可自愈错误（鉴权 / 额度不足 / 409）按原样抛出。
+      // retryTimes: 0 让 requestFull 不重试，重试只在这一层做，单一真源、不会叠加放大调用量。
+      const retryable = err instanceof GenerationError && err.retryable
+      if (!retryable || attempt >= GATEWAY_TEXT_RETRIES) throw err
+      await new Promise(resolve => setTimeout(resolve, GATEWAY_RETRY_BACKOFF_MS * (attempt + 1)))
       continue
     }
     const data = result.data as { choices?: readonly { message?: { content?: unknown } }[] }

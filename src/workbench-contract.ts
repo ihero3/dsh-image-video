@@ -37,6 +37,8 @@ export interface WorkbenchOptions {
   videoAspectRatios: readonly string[]
   /** 视频时长范围（秒，闭区间）。 */
   videoDuration: { readonly min: number; readonly max: number }
+  /** 每个视频模型的时长范围（秒，闭区间）；模型不在表中时回退全局 videoDuration。 */
+  videoDurationOptions?: Readonly<Record<string, { readonly min: number; readonly max: number }>>
   /** 视频分辨率档位并集（兼容旧调用方；不含空串「跟随默认」）。 */
   videoResolutions?: readonly string[]
   /** 支持分辨率选择的视频模型名单（旧字段；新界面优先看 videoResolutionOptions）。 */

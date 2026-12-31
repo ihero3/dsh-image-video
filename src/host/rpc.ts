@@ -29,7 +29,7 @@ import {
 import type { ReviewManifest, ReviewShare } from '../workbench/review-package.ts'
 import { DEFAULT_REVIEW_BASE_URL, uploadReviewPackage } from '../workbench/review-upload.ts'
 import { hasExportSelection, resolveExportFormat, sameExportFormat, type ExportSelection } from '../workbench/export-selection.ts'
-import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, providerModelKind, providerModelsFromIds } from '../media/model-catalog.ts'
+import { catalogConsistencyIssues, cardsForProviderCatalog, isRetiredModel, isTextModelEntry, modelCards, providerModelKind, providerModelsFromIds } from '../media/model-catalog.ts'
 import { compareCardsAgainstRegistry, type ModelRegistryProbe } from '../media/model-health.ts'
 import { assertPromptAllowed, scanPrompt } from '../media/prompt-safety.ts'
 import { TtsNotReadyError, type TtsAudioFormat, type TtsAvailability, type TtsRequest, type TtsService } from '../media/tts.ts'
@@ -159,16 +159,17 @@ import {
   DEFAULT_PLAN_SHOT_SEC, MIN_AI_SHOT_SEC, MAX_AI_SHOT_SEC,
   buildCountSuggestionPrompt, buildEpisodePlanPrompt, parseCountSuggestion,
   parseEpisodePlan, planEpisodesByRules, type EpisodePlanEpisode,
-  type EpisodePlanRequest, type EpisodePlanShot, MAX_PLAN_EPISODES,
+  type EpisodePlanRequest, type EpisodePlanSegment, type EpisodePlanShot,
+  MAX_PLAN_EPISODES, MAX_PLAN_SEGMENTS, MAX_PLAN_SHOTS,
   autoCountsForScript, buildOutlinePrompt, buildGapPatchPrompt,
   normalizeEpisodeTargetSec, outlineEpisodesByRules, parseEpisodeOutline,
-  sliceScriptByOutline, type EpisodeOutlineItem,
+  sliceScriptByOutline, splitScriptForPlanning, type EpisodeOutlineItem,
 } from '../workbench/episode-plan.ts'
 import { dedupeSegmentsByCoverage, freshPatchSegments, highlightsRule, inspectEpisodeMarkers, isHighlightClaimed, missingParagraphs, missingStoryCoverage, paragraphCoverageRule, sliceScriptByEpisodes, titleWithEpisodeNumber } from '../workbench/episode-slice.ts'
 import { enforceRoleAppearance, inferRoleAppearanceFromPlan } from '../workbench/role-appearance.ts'
 import { buildSceneAnchors, enforceSceneAnchors, resolveSceneNames, sceneAnchorRule, sceneManifestRule } from '../workbench/scene-anchor.ts'
 import {
-  buildExtractPrompt, parseExtractItems, type ExtractCategory,
+  buildExtractPrompt, parseExtractItems, sceneKey, type ExtractCategory,
   type ExtractItem,
 } from '../workbench/entity-extract.ts'
 import { mapWithConcurrency } from '../workbench/concurrency.ts'
@@ -365,6 +366,12 @@ export interface WorkbenchRpcDeps {
  * @returns 与协议层校验同源的下拉选项。
  */
 export function workbenchOptions(): WorkbenchOptions {
+  // 每模型时长范围取自能力卡（单一真源），前端快速生成/默认值的时长下拉随所选模型切换
+  const videoDurationOptions: Record<string, { min: number; max: number }> = {}
+  for (const card of modelCards('video')) {
+    if (card.duration === undefined) continue
+    videoDurationOptions[card.id] = { min: card.duration.minSec, max: card.duration.maxSec }
+  }
   return {
     // minimax 只有视频能力，不作为图片服务商选项
     imageProviders: PROVIDERS.filter(provider => provider !== 'minimax'),
@@ -373,6 +380,7 @@ export function workbenchOptions(): WorkbenchOptions {
     imageStyles: IMAGE_STYLE_OPTIONS.filter(option => option.id !== '').map(option => option.id),
     videoAspectRatios: [...VIDEO_ASPECT_RATIOS],
     videoDuration: { min: MIN_VIDEO_DURATION, max: MAX_VIDEO_DURATION },
+    videoDurationOptions,
     // 分辨率：每模型三档 + 默认值，都从宿主事实推导，浏览器包不内置模型名（T2-11）。
     // 旧字段 videoResolutions/videoResolutionModels 保留给旧调用方；新界面优先按模型查 map。
     videoResolutions: [...VIDEO_RESOLUTIONS],
@@ -1167,6 +1175,14 @@ const STORYBOARD_STEP_MAX_TOKENS = 4096
 /** 「剧本 → 集 → 分段 → 分镜」整棵结构的模型输出上限（多集多段时体积最大）。 */
 const EPISODE_PLAN_MAX_TOKENS = 16_384
 
+/**
+ * 单次分镜规划调用允许的最大原文字符数。
+ * 超过就按句边界切块、逐块调用再合并，让单次输出不随单集字数膨胀而撑爆 16384 token。
+ * 取 2400 字：约 10~16 镜、每镜十几个字段，输出约 4~6k token，留足余量；
+ * 短剧常见 200~1500 字/集，不会触发分块，行为与原来一致。
+ */
+const PLAN_CHUNK_CHARS = 2400
+
 /** 逐集生成时的并发上限：再高容易撞文本模型限流，2 集同时足够快。 */
 const EPISODE_PLAN_CONCURRENCY = 2
 
@@ -1479,60 +1495,124 @@ async function draftEpisodePlan(
         }
         try {
           // 重点清单 + 段落覆盖清单一并下发：前者护引号内容，后者护无引号的叙事段落。
-          const coverage = [
+          // 按句边界把本集切成若干块、每块单独调用一次模型，让单次输出不随单集字数膨胀而撑爆
+          // 16384 token；短集（≤ PLAN_CHUNK_CHARS）只有一块，行为与原来逐字节一致。
+          // 各块产出的是本块的分段与分镜，按原文顺序拼回一集，再走下面原有的覆盖 / 补镜 / 校验。
+          const chunks = splitScriptForPlanning(slice.script, PLAN_CHUNK_CHARS)
+          // 解析单块输出时放宽段数上限（整集由多块拼成，每块都该被完整解析，不被默认段数截断）。
+          const parseChunkRequest: EpisodePlanRequest = {
+            ...sliceRequest,
+            segments: MAX_PLAN_SEGMENTS,
+            shots: MAX_PLAN_SHOTS,
+            manualOverride: true,
+          }
+          const coverageOf = (chunk: string): string => [
             highlightsRule(slice.highlights),
-            paragraphCoverageRule(slice.script),
+            paragraphCoverageRule(chunk),
           ].filter(text => text !== '').join('\n')
-          let raw = await callPlanModel(buildEpisodePlanPrompt(
-            sliceRequest, planSkillPrompt, coverage, roleCardsText,
-          ))
+          // 规则兜底所需的资源视图，供个别块降块仍失败时按真实画面句局部补齐。
+          const ruleResources = resources.map(resource => ({
+            id: resource.id, kind: resource.kind, name: resource.name,
+            ...resource.note === undefined ? {} : { note: resource.note },
+          }))
+          // 规划一段文本对应的分镜（一次模型调用 + 解析）；解析失败返回 undefined，绝不静默造假。
+          const planText = async (text: string, coverage: string): Promise<EpisodePlanEpisode | undefined> => {
+            // 目标时长是整集口径，分块不套用，避免每块都按整集时长凑镜头；
+            // 合并后由 warnTargetDeviation 对整集统一判断偏差。
+            const chunkRequest: EpisodePlanRequest = {
+              ...sliceRequest,
+              script: text,
+              episodeTargetSec: undefined,
+            }
+            const raw = await callPlanModel(buildEpisodePlanPrompt(
+              chunkRequest, planSkillPrompt, coverage, roleCardsText,
+            ))
+            try { return parseEpisodePlan(raw, parseChunkRequest)[0] } catch { return undefined }
+          }
+          // 规划一个块：原样重试一次；仍失败则按句边界降块重切（约减半），逐子块独立规划后拼回。
+          // 降块降低单次输出体积，规避超 16384 token 截断或格式跑偏，成功块不因邻块失败而作废。
+          const planChunk = async (chunk: string, extraRule: string): Promise<{
+            readonly segments: readonly EpisodePlanSegment[]
+            readonly title: string
+          } | undefined> => {
+            const coverage = [coverageOf(chunk), extraRule].filter(text => text !== '').join('\n')
+            let entry = await planText(chunk, coverage)
+            if (entry === undefined || entry.segments.length === 0) entry = await planText(chunk, coverage)
+            if (entry !== undefined && entry.segments.length > 0) return { segments: entry.segments, title: entry.title }
+            if (chunk.length <= 2) return undefined
+            const halves = splitScriptForPlanning(chunk, Math.max(400, Math.floor(chunk.length / 2)))
+            if (halves.length < 2) return undefined
+            const merged: EpisodePlanSegment[] = []
+            let halfTitle = ''
+            for (const half of halves) {
+              const halfCoverage = [coverageOf(half), extraRule].filter(text => text !== '').join('\n')
+              const halfEntry = await planText(half, halfCoverage)
+              if (halfEntry !== undefined && halfEntry.segments.length > 0) {
+                merged.push(...halfEntry.segments)
+                if (halfTitle === '' && halfEntry.title !== '') halfTitle = halfEntry.title
+              }
+            }
+            return merged.length > 0 ? { segments: merged, title: halfTitle } : undefined
+          }
+          const planEpisode = async (extraRule: string): Promise<EpisodePlanEpisode | undefined> => {
+            const segments: EpisodePlanSegment[] = []
+            let title = ''
+            let degradedChunks = 0
+            for (const [chunkIndex, chunk] of chunks.entries()) {
+              const planned = await planChunk(chunk, extraRule)
+              if (planned !== undefined && planned.segments.length > 0) {
+                if (title === '' && planned.title !== '') title = planned.title
+                segments.push(...planned.segments)
+                continue
+              }
+              // 降块重切仍失败：只对这一块按规则拆真实画面句补齐，如实告警、不整集作废，
+              // 绝不用原文冒充画面；用户可对这一块单独重算。
+              let ruleSegments: readonly EpisodePlanSegment[] = []
+              try {
+                const rulePlan = planEpisodesByRules(
+                  { ...sliceRequest, script: chunk, episodes: 1, minEpisodes: 1 },
+                  ruleResources,
+                )
+                ruleSegments = rulePlan[0]?.segments ?? []
+              } catch {
+                ruleSegments = []
+              }
+              if (ruleSegments.length > 0) {
+                segments.push(...ruleSegments)
+                degradedChunks += 1
+                warnings?.push(`[局部兜底] 第 ${slice.no} 集第 ${chunkIndex + 1} 块未出精细分镜，已按规则拆真实画面句补齐（${chunk.length} 字），可手动重算`)
+              } else {
+                warnings?.push(`[局部兜底] 第 ${slice.no} 集第 ${chunkIndex + 1} 块无可用画面（${chunk.length} 字），已跳过`)
+              }
+            }
+            if (degradedChunks > 0) warnings?.push(`[局部降级] 第 ${slice.no} 集有 ${degradedChunks}/${chunks.length} 块未出精细分镜，已按规则补齐，可在该集手动重算`)
+            return segments.length === 0 ? undefined : { title, script: slice.script, segments }
+          }
           // 模型偶发只吐 1 个敷衍镜头（如「花果山之日」4 秒），解析仍算合法但内容废了。
           // 这种"明显过薄"的输出不能再照单全收：重试一次，仍过薄才走规则兜底。
-          const tooThin = (text: string): boolean => {
-            let plan: readonly EpisodePlanEpisode[]
-            try { plan = parseEpisodePlan(text, sliceRequest) } catch { return true }
-            const first = plan[0]
-            if (first === undefined) return true
-            const shots = first.segments.flatMap(segment => segment.shots)
+          const tooThin = (episode: EpisodePlanEpisode | undefined): boolean => {
+            if (episode === undefined) return true
+            const shots = episode.segments.flatMap(segment => segment.shots)
             const totalSec = shots.reduce((sum, shot) => sum + shot.durationSec, 0)
             const target = targetSec
             return shots.length < 2 || (target !== undefined && totalSec < target * 0.5)
           }
-          if (tooThin(raw)) {
+          let episode = await planEpisode('')
+          if (tooThin(episode)) {
             warnings?.push(`第 ${slice.no} 集模型只给了过薄的分镜，已重试一次`)
-            raw = await callPlanModel(buildEpisodePlanPrompt(
-              sliceRequest, planSkillPrompt, coverage, roleCardsText,
-            ))
+            episode = await planEpisode('')
           }
           // 剧情级覆盖校验：正文由代码用原文覆盖后 missingParagraphs 永远为空，
           // 真正决定画面的是 segments 与 shots。missingStoryCoverage 同时抓「引号金句没镜头」
-          // 与「无引号叙事整段没镜头」（如杭州结义、东京受封）。检出漏镜时，先用清单重试一次；
-          // 仍漏则针对漏掉的剧情原文单独发一次定向补镜调用，让模型真正补出带画面的分镜。
+          // 与「无引号叙事整段没镜头」（如杭州结义、东京受封）。检出漏镜直接走下面的定向补镜，
+          // 不再整集从头重跑所有块（那样既成倍放大调用量，也可能把已覆盖的剧情重排乱）。
           // 补不出只如实告警，绝不把原文贴进 imagePrompt 制造念白式假镜头。
           const uncoveredGaps = (episode: EpisodePlanEpisode): readonly string[] =>
             missingStoryCoverage(slice.script, episode)
-          const parsedEpisode = (text: string): EpisodePlanEpisode | undefined => {
-            try { return parseEpisodePlan(text, sliceRequest)[0] } catch { return undefined }
-          }
-          let gaps = parsedEpisode(raw) === undefined ? [] : uncoveredGaps(parsedEpisode(raw)!)
-          if (gaps.length > 0) {
-            warnings?.push(`第 ${slice.no} 集分镜漏了 ${gaps.length} 处剧情，已重试补镜`)
-            const patchRule = [
-              '上一版分镜漏掉了剧本的以下剧情，本次必须为每处剧情补上具体可见的镜头（场景 / 动作 / 出场人物），不许把原文直接当画面：',
-              ...gaps.map((gap, index) => `${index + 1}. ${gap}`),
-            ].join('\n')
-            raw = await callPlanModel(buildEpisodePlanPrompt(
-              sliceRequest, planSkillPrompt, [coverage, patchRule].filter(t => t !== '').join('\n'),
-              roleCardsText,
-            ))
-            gaps = parsedEpisode(raw) === undefined ? [] : uncoveredGaps(parsedEpisode(raw)!)
-          }
-          const planned = parseEpisodePlan(raw, sliceRequest)
-          let episode = planned[0]
           if (episode === undefined) return fallbackForSlice('模型没有返回可用镜头')
-          if (tooThin(raw)) return fallbackForSlice('模型分镜过薄（镜头数或时长明显不足）')
-          // 重试后仍漏：针对漏掉的剧情原文发一次定向补镜，模型输出 segments 后合并进本集。
-          gaps = uncoveredGaps(episode)
+          if (tooThin(episode)) return fallbackForSlice('模型分镜过薄（镜头数或时长明显不足）')
+          // 针对漏掉的剧情原文发一次定向补镜，模型输出 segments 后合并进本集。
+          let gaps = uncoveredGaps(episode)
           if (gaps.length > 0) {
             try {
               const patchRaw = await callPlanModel(buildGapPatchPrompt(
@@ -1745,6 +1825,17 @@ async function startGenerationJob(deps: WorkbenchRpcDeps, payload: unknown): Pro
   return deps.store.saveGenerationJob(job)
 }
 
+/**
+ * 从本集告警里提取「局部兜底 / 局部降级」的非致命提示，挂到任务项上如实显示。
+ * 与 `[规则兜底]`（整集失败）区分：局部降级集照常落库成功，但用户仍该知道哪几块是规则补齐的。
+ */
+export function localDegradationWarning(warnings: readonly string[]): string | undefined {
+  const summary = warnings.find(warning => warning.startsWith('[局部降级]'))
+  if (summary !== undefined) return summary.slice(0, 400)
+  const detail = warnings.find(warning => warning.startsWith('[局部兜底]'))
+  return detail === undefined ? undefined : detail.slice(0, 400)
+}
+
 /** 处理一集：模型出分段分镜 → 落库 → 写回任务状态。一次 RPC 只跑一集。 */
 async function runGenerationJobStep(
   deps: WorkbenchRpcDeps,
@@ -1815,7 +1906,11 @@ async function runGenerationJobStep(
     const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!], undefined, warnings, signal)
     const episodeId = records[0]?.id
     if (episodeId === undefined) throw new Error('本集落库失败')
-    return mark({ status: 'succeeded', episodeId, error: undefined })
+    return mark({
+      status: 'succeeded', episodeId, error: undefined,
+      ...localDegradationWarning(warnings) === undefined ? {}
+        : { warning: localDegradationWarning(warnings) },
+    })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return mark({ status: 'failed', error: message })
@@ -1873,6 +1968,8 @@ async function generateClaimedEpisode(
     if (episodeId === undefined) throw new Error('本集落库失败')
     await deps.store.patchGenerationJobItem(job.id, item.no, {
       status: 'succeeded', episodeId, error: undefined,
+      ...localDegradationWarning(warnings) === undefined ? {}
+        : { warning: localDegradationWarning(warnings) },
     }, 'running')
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -1892,12 +1989,68 @@ async function generateClaimedEpisode(
  *
  * @returns 是否真的启动了一个 worker（false 表示这个 job 已有 worker 在跑，避免重复）。
  */
+/**
+ * 后台 worker 开跑前的场景清单前置。
+ *
+ * 逐集队列路径原本不调富化，场景库在规划时为空，导致 sceneManifestRule 无清单可喂、
+ * 模型在 scenesPresent 里自由发挥、落库精确挂接全落空，只能等整批完成后 enrichEpisodeAssets
+ * 回填（名字对不上，场景引用大面积缺失）。
+ *
+ * 这里在 claim 第一集前建齐场景资源（categories:['scene']），让每集规划都能从清单封闭选择、
+ * 落库精确挂接。长剧本按 SCENE_EXTRACT_CHUNK_CHARS 分块提取、跨块按 sceneKey 归一去重，
+ * 每块单独送模型避免一次读整本漏场景 / 撞 4096 输出上限，单块失败只写 warning 不阻断。
+ * 只在场景库为空时执行（重生成不重复建）；角色 / 服装 / 道具仍由收尾富化按原节奏处理。
+ */
+async function preseedSceneAssetsForWorker(
+  deps: WorkbenchRpcDeps,
+  job: GenerationJob,
+  payload: unknown,
+  signal: AbortSignal,
+): Promise<void> {
+  const rawPayload = payload as Record<string, unknown>
+  const provider = optionalText(rawPayload, 'provider') ?? job.provider
+  const model = optionalText(rawPayload, 'model') ?? job.model
+  if (provider === undefined || model === undefined || deps.llm === undefined) return
+  const existing = await deps.store.listResources(job.projectId)
+  if (existing.some(resource => resource.kind === 'scene')) return
+  const script = job.slices.map(slice => slice.script).join('\n').trim()
+  if (script === '') return
+  const warnings: string[] = []
+  try {
+    const enriched = await createEpisodeAssetsFromScript(deps, {
+      projectId: job.projectId,
+      script,
+      choice: { provider, model },
+      categories: ['scene'],
+      sceneChunkChars: SCENE_EXTRACT_CHUNK_CHARS,
+      signal,
+    })
+    warnings.push(...enriched.warnings)
+  } catch (error) {
+    warnings.push(`场景清单预提取失败（${error instanceof Error ? error.message : String(error)}），本批场景引用可能偏少，可在生成后手动补选`)
+  }
+  if (warnings.length === 0) return
+  const latest = await deps.store.getGenerationJob(job.id)
+  if (latest !== undefined && latest.status === 'running') {
+    await deps.store.saveGenerationJob({
+      ...latest,
+      warnings: [...latest.warnings ?? [], ...warnings],
+      updatedAt: new Date().toISOString(),
+    }).catch(() => undefined)
+  }
+}
+
 export function runGenerationWorker(deps: WorkbenchRpcDeps, jobId: string, payload: unknown): boolean {
   if (runningGenerationWorkers.has(jobId)) return false
   const controller = new AbortController()
   runningGenerationWorkers.set(jobId, controller)
   void (async () => {
     try {
+      // 场景清单前置：claim 第一集前先建场景资源，让逐集规划与落库挂引用同源。
+      const kickoff = await deps.store.getGenerationJob(jobId)
+      if (kickoff !== undefined && kickoff.status === 'running' && !controller.signal.aborted) {
+        await preseedSceneAssetsForWorker(deps, kickoff, payload, controller.signal)
+      }
       // 每批 claim 最多 WORKER_CONCURRENCY 个 pending 集并发跑；失败集是死信，不自动重试。
       for (let guard = 0; guard < 1000; guard += 1) {
         if (controller.signal.aborted) break
@@ -2424,6 +2577,67 @@ function readEnrichCategories(payload: unknown): readonly ExtractCategory[] {
   return picked
 }
 
+/** 分块提取场景的块大小与块数上限：兼顾网关限流（连续 6 次即 429）与长剧本覆盖。 */
+const SCENE_EXTRACT_CHUNK_CHARS = 3200
+const SCENE_EXTRACT_MAX_CHUNKS = 6
+
+/**
+ * 长剧本场景清单分块提取：按句边界切块，每块单独送模型、并传本块文本做证据校验，
+ * 跨块按 sceneKey 归一去重（「花果山·山巅」与「花果山山巅」只建一条），
+ * 单块失败只进 warnings 不阻断其余块。串行发送，避免放大网关限流撞 429。
+ */
+async function extractSceneItemsChunked(
+  deps: WorkbenchRpcDeps,
+  input: {
+    script: string
+    choice: { provider: string; model: string }
+    skillPrompt?: string
+    signal?: AbortSignal
+    chunkChars: number
+  },
+): Promise<{ items: ExtractItem[]; warnings: string[] }> {
+  const rawChunks = splitScriptForPlanning(input.script, input.chunkChars)
+  // 块数超上限时把尾部并入最后一块：调用次数有界、内容不丢。
+  const chunks = rawChunks.length <= SCENE_EXTRACT_MAX_CHUNKS
+    ? rawChunks
+    : [
+        ...rawChunks.slice(0, SCENE_EXTRACT_MAX_CHUNKS - 1),
+        rawChunks.slice(SCENE_EXTRACT_MAX_CHUNKS - 1).join(''),
+      ]
+  const warnings: string[] = []
+  const seen = new Set<string>()
+  const items: ExtractItem[] = []
+  for (let index = 0; index < chunks.length; index += 1) {
+    if (input.signal?.aborted === true) throw new DOMException('Aborted', 'AbortError')
+    const chunk = chunks[index]!
+    try {
+      const result = await extractEntities(deps, {
+        script: chunk,
+        category: 'scene',
+        provider: input.choice.provider,
+        model: input.choice.model,
+        ...input.skillPrompt === undefined ? {} : { skillPrompt: input.skillPrompt },
+      }, input.signal)
+      for (const item of result.items) {
+        const key = sceneKey(item.name)
+        if (seen.has(key)) continue
+        seen.add(key)
+        items.push(item)
+      }
+    } catch (error) {
+      // 单块没有提到任何场景是合法结果（模型按约定返回空数组），
+      // parseExtractItems 对空数组会报「模型没有返回可用的条目」——不算失败、不告警。
+      if (messageOf(error).includes('模型没有返回可用的条目')) continue
+      if (input.signal?.aborted) throw error
+      warnings.push(`场景提取失败（第 ${index + 1}/${chunks.length} 块）：${messageOf(error)}`)
+    }
+  }
+  if (items.length === 0 && warnings.length === 0 && chunks.length > 0) {
+    warnings.push('场景提取失败：未从剧本中提取到任何场景')
+  }
+  return { items, warnings }
+}
+
 /**
  * 剧本文本 → 资产：按分区提取实体、同名资源跳过、其余新建并把提示词写进 `note`。
  *
@@ -2441,6 +2655,8 @@ async function createEpisodeAssetsFromScript(
     /** 已解析的技能栈；`prompt` 是合成正文，内部步骤不再各自读库。 */
     skillStack?: SkillStackResolution
     categories?: readonly ExtractCategory[]
+    /** 显式传入时对 scene 分区按此字数分块提取；缺省仍是整本一次，调用点行为不变。 */
+    sceneChunkChars?: number
     signal?: AbortSignal
   },
 ): Promise<{
@@ -2460,7 +2676,21 @@ async function createEpisodeAssetsFromScript(
   const concurrency = isGateway ? 1 : ENRICH_CONCURRENCY
 
   // 第一层：四类实体提取。四类彼此独立，结果按类别下标收集，warnings 顺序仍然稳定。
+  // 仅当调用点显式给了 sceneChunkChars 且本批含 scene 时，scene 走分块提取；
+  // 其余分区与其余调用点仍是整本一次，逐字节不变。
+  const sceneChunkChars = input.sceneChunkChars
   const extracted = await mapWithConcurrency(categories, concurrency, async category => {
+    if (category === 'scene' && sceneChunkChars !== undefined) {
+      const chunked = await extractSceneItemsChunked(deps, {
+        script,
+        choice,
+        ...skillStack?.prompt === undefined ? {} : { skillPrompt: skillStack.prompt },
+        signal,
+        chunkChars: sceneChunkChars,
+      })
+      warnings.push(...chunked.warnings)
+      return chunked.items
+    }
     return (await extractEntities(deps, {
       script,
       category,

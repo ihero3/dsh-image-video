@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_PLAN_EPISODES, autoCountsForScript, buildEpisodeExpandPrompt, buildEpisodePlanPrompt, buildGapPatchPrompt,
   composeStageText, normalizeEpisodeTargetSec, parseEpisodePlan, planEpisodesByRules, shotsForEpisodeTarget,
-  splitScriptIntoSegments, type EpisodePlanRequest,
+  splitScriptForPlanning, splitScriptIntoSegments, type EpisodePlanRequest,
 } from '../src/workbench/episode-plan.ts'
 import { MAX_SCRIPT_LENGTH, normalizeScriptText } from '../src/workbench/episodes.ts'
 import { highlightsRule } from '../src/workbench/episode-slice.ts'
@@ -39,8 +39,9 @@ describe('episode plan', () => {
     for (const field of ['shotSize', 'lighting', 'dialogue', 'sound', 'camera', 'stage', 'finalPrompt']) {
       expect(prompt).toContain(field)
     }
-    // 事实链：正文逐字保留，分集分镜只分层，不改写
-    expect(prompt).toContain('逐字保留输入剧本原文')
+    // 事实链：分镜只分层、不改写剧情；正文由系统填原文，模型不再逐字复述 script
+    expect(prompt).toContain('不改写、不压缩、不补写剧情')
+    expect(prompt).toContain('不要输出 script 字段')
     const raw = JSON.stringify({
       episodes: [{
         title: '雨夜', script: '正文', segments: [{
@@ -562,5 +563,60 @@ describe('episode plan', () => {
     // 剧情可见画面、不造念白、道具按阶段出现
     expect(prompt).toContain('严禁把剧本原文或金句直接贴进 imagePrompt')
     expect(prompt).toContain('关键道具与装扮按剧情阶段首次出现')
+  })
+})
+
+describe('splitScriptForPlanning：超长单集按句边界切块，控制单次输出规模', () => {
+  it('短剧本原样返回单块，与未分块行为一致', () => {
+    const text = '林夏推门而入。他抬头看霓虹。'
+    expect(splitScriptForPlanning(text, 2400)).toEqual([text])
+  })
+
+  it('超长剧本按句边界切块，逐字拼回等于原文、每块不超上限', () => {
+    const sentences = Array.from({ length: 40 }, (_, i) => `第${i + 1}句，林夏在长街缓步向前，雨水顺着伞沿滑落。`)
+    const text = sentences.join('')
+    const blocks = splitScriptForPlanning(text, 240)
+    expect(blocks.length).toBeGreaterThan(3)
+    expect(blocks.join('')).toBe(text)
+    for (const block of blocks) expect(block.length).toBeLessThanOrEqual(240)
+    // 每块都落在句末标点上，没有把句子劈开
+    for (const block of blocks.slice(0, -1)) expect(block.endsWith('。')).toBe(true)
+  })
+
+  it('单句超过上限时按上限硬切，不丢字、不越界', () => {
+    const text = '甲'.repeat(700)
+    const blocks = splitScriptForPlanning(text, 240)
+    expect(blocks.join('')).toBe(text)
+    for (const block of blocks) expect(block.length).toBeLessThanOrEqual(240)
+  })
+
+  it('空串返回空数组', () => {
+    expect(splitScriptForPlanning('   ', 2400)).toEqual([])
+  })
+})
+
+describe('parseEpisodePlan 的 JSON 提取有界且容错', () => {
+  const oneEpisode = JSON.stringify({
+    episodes: [{
+      title: '第一集',
+      segments: [{ promptText: '雨夜', shots: [{ shot: '镜头', imagePrompt: '林夏撑伞', durationSec: 5 }] }],
+    }],
+  })
+
+  it('围栏 + 前后说明文字 + 末尾解释文字仍能解析出正确分段', () => {
+    const raw = `好的，这是分镜：\n\`\`\`json\n${oneEpisode}\n\`\`\`\n以上供参考。`
+    const parsed = parseEpisodePlan(raw, request)
+    expect(parsed[0]?.segments[0]?.promptText).toBe('雨夜')
+  })
+
+  it('字符串值里未转义的英文双引号修复后可解析', () => {
+    const raw = oneEpisode.replace('林夏撑伞', '林夏说"你来了"撑伞')
+    const parsed = parseEpisodePlan(raw, request)
+    expect(parsed[0]?.segments[0]?.shots[0]?.imagePrompt).toContain('你来了')
+  })
+
+  it('大量不配对花括号不引发 O(n²) 候选爆炸，仍如实报错', () => {
+    const garbage = '没有 JSON：' + '{'.repeat(400) + '收尾'
+    expect(() => parseEpisodePlan(garbage, request)).toThrow(/没有返回可解析的 JSON 结构/)
   })
 })
