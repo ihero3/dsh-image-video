@@ -12,10 +12,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { Workbench } from '../src/client/Workbench.tsx'
 import { en } from '../src/client/locales.ts'
+import { sanitizeFileNamePart } from '../src/workbench/publish-spec.ts'
 import { clientProps, cleanup, fakeApi, render } from './client-fake-api.ts'
 import type { TimelineRecord } from '../src/workbench/timeline.ts'
 
 afterEach(cleanup)
+
+/** 英文界面的默认时间轴名由 `en.timelineDefaultName` 生成，交付文件名据此派生。 */
+const timelineName = en.timelineDefaultName.replace('{name}', '霓虹雨夜')
+const bundleBase = sanitizeFileNamePart(timelineName)
 
 async function renderTimeline() {
   const host = fakeApi({
@@ -63,13 +68,14 @@ describe('publish spec panel (P2-4)', () => {
 
     // 交付清单在点导出前就摆出来（成片/封面/清单三件；无字幕轨所以没有 srt）
     const files = view.container.querySelector('[data-timeline-publish-files]')
-    // 时间轴默认名是「<项目>-成片」：文件名会把重复的项目前缀去掉
-    expect(files?.textContent).toContain('霓虹雨夜-成片-douyin.mp4')
-    expect(files?.textContent).toContain('霓虹雨夜-成片-douyin.jpg')
-    expect(files?.textContent).toContain('霓虹雨夜-成片-douyin.json')
-    // 占位符要当场替换成真值（标题计数按替换后的字符数算）
-    // 「霓虹雨夜 · 霓虹雨夜-成片」= 14 字（占位符已替换，不是拿模板原文计数）
-    expect(view.container.querySelector('[data-timeline-publish-title-count]')?.textContent).toBe('14/55')
+    // 英文界面默认名是 `{name} Final Cut`：文件名会把重复的项目前缀去掉、空格折成横线
+    expect(files?.textContent).toContain(`${bundleBase}-douyin.mp4`)
+    expect(files?.textContent).toContain(`${bundleBase}-douyin.jpg`)
+    expect(files?.textContent).toContain(`${bundleBase}-douyin.json`)
+    // 占位符要当场替换成真值（标题计数按替换后的字符数算，不是拿模板原文计数）
+    const resolvedTitle = `霓虹雨夜 · ${timelineName}`
+    expect(view.container.querySelector('[data-timeline-publish-title-count]')?.textContent)
+      .toBe(`${[...resolvedTitle].length}/55`)
 
     fireEvent.click(view.container.querySelector('[data-timeline-export]') as HTMLButtonElement)
     await waitFor(() => { expect(host.calls).toContain('timelines/render') })
@@ -109,8 +115,8 @@ describe('publish spec panel (P2-4)', () => {
     })
     // 交付清单当场多出两个切片文件（文件名带画幅后缀），不用等导出
     const files = view.container.querySelector('[data-timeline-publish-files]')?.textContent ?? ''
-    expect(files).toContain('霓虹雨夜-成片-douyin-1x1.mp4')
-    expect(files).toContain('霓虹雨夜-成片-douyin-4x3.mp4')
+    expect(files).toContain(`${bundleBase}-douyin-1x1.mp4`)
+    expect(files).toContain(`${bundleBase}-douyin-4x3.mp4`)
 
     fireEvent.click(view.container.querySelector('[data-timeline-export]') as HTMLButtonElement)
     await waitFor(() => { expect(host.calls).toContain('timelines/render-ratios') })

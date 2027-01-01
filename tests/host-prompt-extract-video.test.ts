@@ -68,6 +68,12 @@ if (args[0] === 'decompose') {
 }
 process.exit(1)
 `)
+  if (process.platform === 'win32') {
+    // Windows 不能直接 spawn 带 shebang 的 .cjs，交给 .cmd 转发给 node。
+    const shim = join(directory, 'fake-rea-video.cmd')
+    await writeFile(shim, `@echo off\r\nnode "${script}" %*\r\nexit /b %ERRORLEVEL%\r\n`)
+    return shim
+  }
   await chmod(script, 0o755)
   return script
 }

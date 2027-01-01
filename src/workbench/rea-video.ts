@@ -230,10 +230,17 @@ async function runProcess(
   return await new Promise<ProcessResult>((resolveCall, rejectCall) => {
     const pathParts = [process.env.PATH, join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
       .filter((part): part is string => part !== undefined && part !== '')
-    const child = spawn(command, [...args], {
+    // Windows 下 .cmd/.bat（如 Python venv 的 rea-video.cmd）必须走 cmd.exe shell，
+    // 否则 Node 直接 CreateProcess 会报 EINVAL/EFTYPE；含空格的参数由调用方按 cmd 口径加引号。
+    const windowsScript = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command)
+    const spawnArgs = windowsScript
+      ? args.map(arg => /\s/u.test(arg) ? `"${arg.replace(/"/gu, '""')}"` : arg)
+      : [...args]
+    const child = spawn(command, spawnArgs, {
       cwd: options.cwd,
       env: { ...process.env, PATH: pathParts.join(delimiter), ...options.env },
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...windowsScript ? { shell: true } : {},
       windowsHide: true,
       detached: process.platform !== 'win32',
     })

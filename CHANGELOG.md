@@ -1,3 +1,12 @@
+## 全量回归 8 例清零（2027-01-01）
+
+- 全量 `vitest` 首轮 3030 通过 / 8 失败（4 文件），逐项归因并修复：
+  - 2 例 `client-publish-panel`：R5 第二批把英文默认时间轴名改为 `{name} Final Cut` 后，测试仍硬编码中文「成片」。改为由 `en.timelineDefaultName` + `sanitizeFileNamePart` 派生交付名与标题字数，消除中英用例的隐性语言耦合。
+  - 1 例 `client-design-system`：定价链接裸 `gap:3px` 违反令牌化契约（源自 `b46e995`），改 `var(--iv-sp-1)`，样式版本 `2027-01-01.1`。
+  - 4 例 `host-episode-expand`：F1 清理已删除 `episodes/expand` 端点，测试文件遗留未删，直接移除（`buildEpisodeExpandPrompt` 仍有独立测试覆盖）。
+  - 1 例 `host-prompt-extract-video`：Windows 下 `spawn` 带 shebang 的 `.cjs` 报 EFTYPE，CLI 回退到均匀抽帧导致图片数不符。生产 `rea-video.ts` 对 Windows `.cmd`/`.bat` 启用 shell 并给含空格参数加引号（虚拟环境包装脚本的真实启动 bug），测试假 CLI 在 Win32 生成 `.cmd` 转发给 node。
+- 验收：`typecheck` 0 错；`client-design-system` / `client-publish-panel` / `host-prompt-extract-video` / `client-style-injection` 4 文件 78 例全过。
+
 ## [1.1.14] - 2027-01-01
 
 本版汇总 1.1.13 之后的改动：一键发布五平台收口——小红书/抖音接入发布配置封面取帧（小红书经封面弹窗上传、抖音经设置封面弹窗上传，失败沿用平台默认不阻断）、小红书授权后穿透 closed shadow DOM 自动点发布、抖音终态改 CDP 真实鼠标点击并早停无响应、抖音「作品上传中」不误报成功、B 站必填封面/创作声明自动选择与即时校验识别、YouTube 多步向导自动推进与频道信息中心图标入口命中、结果卡同义预填提示去重、宿主文案双语化；发布执行清空旧历史与超时真实归因；生成就绪包进度条（阶段/真实渲染百分比/步骤清单/可关闭）；长剧本生成稳定性、模型卡信息与视频时长/定价链接修复；五个顶层模式页签加托盘与功能色突出。
