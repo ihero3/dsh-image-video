@@ -9,6 +9,7 @@
  */
 import { useRef, useState } from 'react'
 import type { WorkbenchApi } from '../api.ts'
+import { clientErrorKey } from '../client-error-locale.ts'
 import type { WorkbenchLocaleKey } from '../locales.ts'
 import { Icon } from '../icons.tsx'
 import { importScriptFilesShared } from '../script-import-shared.ts'
@@ -125,7 +126,10 @@ export function SharedScriptInput(props: SharedScriptInputProps) {
                     key={file.name}
                     data-pipeline-imported-item={file.name}
                     data-pipeline-imported-status={file.status}
-                    title={file.error ?? file.name}
+                    title={(() => {
+                      const key = clientErrorKey(file)
+                      return key === undefined ? (file.error ?? file.name) : t(key)
+                    })()}
                   >
                     <span style={{ marginRight: '2px' }}>
                       {file.name}

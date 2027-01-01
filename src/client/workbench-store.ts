@@ -53,6 +53,7 @@ export interface PipelineImportedFile {
   readonly text: string
   readonly status: 'importing' | 'done' | 'failed'
   readonly error?: string
+  readonly errorCode?: string
 }
 
 /** 角色提取列表里的一张角色卡（按剧集保存在共享 store）。 */
@@ -321,7 +322,7 @@ function parseScriptDraft(raw: string): ScriptDraft | undefined {
           name: file.name,
           text: file.text,
           status: file.status === 'importing' ? 'failed' : file.status,
-          ...file.status === 'importing' ? { error: '导入中断，请重新导入' } : {},
+          ...file.status === 'importing' ? { error: '导入中断，请重新导入', errorCode: 'DRAFT_IMPORT_INTERRUPTED' } : {},
           ...file.error === undefined ? {} : { error: file.error },
         }))
         : [],

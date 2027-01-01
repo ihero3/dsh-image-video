@@ -348,6 +348,21 @@ export type WorkbenchLocaleKey =
   | 'roleCardRefPathPlaceholder'
   | 'framesNoneGenerated'
   | 'cloudRevisionLoadFailed'
+  | 'timelineDefaultName'
+  | 'workflowDefaultName'
+  | 'workflowEpisodeDefaultName'
+  | 'publishExitsNeedSignIn'
+  | 'workflowInvalidJson'
+  | 'workflowMustBeObject'
+  | 'workflowUnsupportedVersion'
+  | 'workflowNeedsNodesEdges'
+  | 'pipelineFallbackShot'
+  | 'pipelineDeliverName'
+  | 'voiceLongTaskTimeout'
+  | 'voiceTaskStatus'
+  | 'voiceSampleReadFailed'
+  | 'draftImportInterrupted'
+  | 'skillPackDefaultName'
   | 'defaultsEditHint'
   | 'defaultsStripHint'
   | 'defaultsGroupMode'
@@ -2483,6 +2498,21 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   roleCardRefPathPlaceholder: '/outputs/... or drag an asset from the right',
   framesNoneGenerated: 'No per-second frames generated',
   cloudRevisionLoadFailed: 'Failed to read that revision',
+  timelineDefaultName: '{name} Final Cut',
+  workflowDefaultName: '{name} Workflow',
+  workflowEpisodeDefaultName: '{name} · Episode Workflow',
+  publishExitsNeedSignIn: 'Not signed in — cloud deliverables and review link outlets are unavailable',
+  workflowInvalidJson: 'Not a valid JSON file',
+  workflowMustBeObject: 'Workflow file must be a JSON object',
+  workflowUnsupportedVersion: 'Unsupported workflow file version: {version}',
+  workflowNeedsNodesEdges: 'Workflow file requires nodes and edges arrays',
+  pipelineFallbackShot: 'Shot {n}',
+  pipelineDeliverName: '{name} · Final Cut',
+  voiceLongTaskTimeout: 'Long-sentence async synthesis timed out (task {taskId}): query with the same task_id later; do not resubmit',
+  voiceTaskStatus: 'Voice task status: {status}',
+  voiceSampleReadFailed: 'Failed to read the sample file',
+  draftImportInterrupted: 'Import was interrupted — please import again',
+  skillPackDefaultName: 'Skill Pack',
   defaultsEditHint: 'Leave "Not set" to follow settings',
   defaultsStripHint: 'Applied automatically on generation',
   defaultsGroupMode: 'Media type',
@@ -4611,6 +4641,21 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   roleCardRefPathPlaceholder: '/outputs/... 或从右侧素材拖入',
   framesNoneGenerated: '没有生成逐秒帧',
   cloudRevisionLoadFailed: '读取该历史版本失败',
+  timelineDefaultName: '{name} 成片',
+  workflowDefaultName: '{name} 工作流',
+  workflowEpisodeDefaultName: '{name} · 本集工作流',
+  publishExitsNeedSignIn: '尚未登录：云端成片库 / 审片链接出口暂不可用',
+  workflowInvalidJson: '不是合法的 JSON 文件',
+  workflowMustBeObject: '工作流文件必须是 JSON 对象',
+  workflowUnsupportedVersion: '不支持的工作流文件版本：{version}',
+  workflowNeedsNodesEdges: '工作流文件需要 nodes 与 edges 数组',
+  pipelineFallbackShot: '镜头 {n}',
+  pipelineDeliverName: '{name} · 成片',
+  voiceLongTaskTimeout: '长句异步合成超时（task {taskId}）：稍后用同一 task_id 查询，不要重新提交',
+  voiceTaskStatus: '语音任务状态：{status}',
+  voiceSampleReadFailed: '读取样本文件失败',
+  draftImportInterrupted: '导入中断，请重新导入',
+  skillPackDefaultName: '技能包',
   defaultsEditHint: '选「未设置」= 跟随设置',
   defaultsStripHint: '生成时自动套用',
   defaultsGroupMode: '媒体类型',

@@ -73,7 +73,7 @@ export function SkillLibraryPanel(props: SkillLibraryPanelProps) {
   const [draftDescription, setDraftDescription] = useState('')
   const [draftPrompt, setDraftPrompt] = useState('')
   /** 技能包：导出参数、导出结果、导入源、预检结果与导入结果。 */
-  const [packName, setPackName] = useState('技能包')
+  const [packName, setPackName] = useState(t('skillPackDefaultName'))
   const [packVersion, setPackVersion] = useState('1.0.0')
   const [packAuthor, setPackAuthor] = useState('')
   const [packBuiltins, setPackBuiltins] = useState(false)

@@ -1425,7 +1425,7 @@ function CanvasSurface({
   /** 导入工作流 JSON：先做结构校验，通过才替换整张图（可撤销；图非空时先确认）。 */
   const importWorkflowTextNow = useCallback(async (text: string): Promise<void> => {
     try {
-      const parsed = parseWorkflowFile(text)
+      const parsed = parseWorkflowFile(text, t)
       const graph: WorkflowRecord = { ...record, nodes: [...parsed.nodes], edges: [...parsed.edges] }
       applyGraph({ nodes: toCanvasNodes(graph, referenceSources), edges: toCanvasEdges(graph) }, `import:${Date.now().toString(36)}`)
       setSelectedIds([])

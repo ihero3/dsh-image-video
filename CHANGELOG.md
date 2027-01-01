@@ -2,6 +2,16 @@
 
 本版汇总 1.1.13 之后的改动：一键发布五平台收口——小红书/抖音接入发布配置封面取帧（小红书经封面弹窗上传、抖音经设置封面弹窗上传，失败沿用平台默认不阻断）、小红书授权后穿透 closed shadow DOM 自动点发布、抖音终态改 CDP 真实鼠标点击并早停无响应、抖音「作品上传中」不误报成功、B 站必填封面/创作声明自动选择与即时校验识别、YouTube 多步向导自动推进与频道信息中心图标入口命中、结果卡同义预填提示去重、宿主文案双语化；发布执行清空旧历史与超时真实归因；生成就绪包进度条（阶段/真实渲染百分比/步骤清单/可关闭）；长剧本生成稳定性、模型卡信息与视频时长/定价链接修复；五个顶层模式页签加托盘与功能色突出。
 
+## R5 第二批：英文界面剩余硬编码中文收口（2027-01-01）
+
+- 接上一批继续清理客户端用户可见硬编码中文：新增 15 条 key（type union / en / zh 三处同步，zh 值与原文一字不差，占位符 0 错配）。
+- Workbench：新时间轴/工作流默认名称（`timelineDefaultName` / `workflowDefaultName` / `workflowEpisodeDefaultName`）随语言生成；审片链接出口 tooltip 复用 `reviewLinkNeedSignIn`；出口不可用提示 `publishExitsNeedSignIn`。
+- `workflow-io.ts`：`parseWorkflowFile(text, t?)` 加可选翻译参数（默认中文兜底，既有调用与测试零变化），WorkflowCanvas 传入当前 `t`；4 条导入校验错误进字典。
+- PipelinePlanPanel 补镜标签与交付时间轴名、VoiceCard 异步合成超时/任务状态、VoicePanel 样本读取失败、SkillLibraryPanel 默认技能包名全部进字典。
+- 草稿恢复中断提示：`PipelineImportedFile` 增 `errorCode`，`clientErrorKey` 兼容 `code` / `errorCode`，SharedScriptInput 按语言显示。
+- 明确不改的内容：demo-data 演示内容、已双语化的发布指引、提示词默认值与标签（shot-fields 与 workbench/episodes.ts 对拍）、云端技能库中文标签与宿主返回中文正则匹配（协议契约）、内部调用方 bug 诊断。
+- 验收：`typecheck` 0 错；新增 `client-i18n-batch2`(3) + 定向 6 文件 40 例 + 9 文件 111 例全过；占位符 0 错配。
+
 ## 体检收口：A86 时间轴复制接回 UI、后台任务重试、契约守护正则修复与英文界面文案（2027-01-01）
 
 - 背景：`docs/软件体检报告-2027-01-01.md`（本地）五项发现 R1–R5 全部收口。

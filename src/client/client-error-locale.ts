@@ -26,11 +26,15 @@ export const CLIENT_ERROR_LOCALE_KEYS = {
   MEDIA_TASK_MISSING: 'errMediaTaskMissing',
   /** `media-task-wait.ts`：宿主任务 failed 且没带 error message 时的兜底。 */
   MEDIA_TASK_FAILED: 'errMediaTaskFailed',
+  /** `workbench-store.ts`：草稿恢复时仍处于 importing 的导入文件被标失败。 */
+  DRAFT_IMPORT_INTERRUPTED: 'draftImportInterrupted',
 } as const satisfies Record<string, WorkbenchLocaleKey>
 
 /** 认得的 code 给文案 key；不认得（含 undefined）返回 undefined，调用方回落原 message。 */
 export function clientErrorKey(error: unknown): WorkbenchLocaleKey | undefined {
-  const code = (error as { code?: unknown } | null | undefined)?.code
+  // 抛错统一带 `code`；草稿落库对象已有 `error` 文本，故用 `errorCode` 免得字段撞名。
+  const holder = error as { code?: unknown; errorCode?: unknown } | null | undefined
+  const code = holder?.code ?? holder?.errorCode
   if (typeof code !== 'string') return undefined
   const table: Record<string, WorkbenchLocaleKey> = CLIENT_ERROR_LOCALE_KEYS
   return table[code]

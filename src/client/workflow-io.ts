@@ -13,6 +13,7 @@
  */
 import { normalizeGraph, type WorkflowEdge, type WorkflowNode, type WorkflowRecord } from '../workbench/workflow.ts'
 import { adaptExternalWorkflow, detectExternalFormat, type AdapterReport } from '../workbench/workflow-adapters.ts'
+import { zh, type WorkbenchLocaleKey } from './locales.ts'
 
 /** 文件标识与版本（写进导出文件，导入时校验）。 */
 export const WORKFLOW_FILE_FORMAT = 'dsh-image-video-workflow'
@@ -54,14 +55,18 @@ export function serializeWorkflow(record: WorkflowRecord): string {
  * @returns 节点 / 连线 / 可选名称。
  * @throws {Error} JSON 非法、格式不符、节点或连线结构不合法时。
  */
-export function parseWorkflowFile(text: string): WorkflowImportFile {
+/** 默认中文兜底：纯函数与既有测试不传 `t` 时中文不变；UI 传入当前语言的 `t`。 */
+export function parseWorkflowFile(
+  text: string,
+  t: (key: WorkbenchLocaleKey) => string = key => zh[key],
+): WorkflowImportFile {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
-    throw new Error('不是合法的 JSON 文件')
+    throw new Error(t('workflowInvalidJson'))
   }
-  if (!isObject(raw)) throw new Error('工作流文件必须是 JSON 对象')
+  if (!isObject(raw)) throw new Error(t('workflowMustBeObject'))
 
   // 自动识别外部格式：ComfyUI UI/LiblibAI（nodes+links）与 ComfyUI API（class_type）。
   const detected = detectExternalFormat(raw)
@@ -69,13 +74,13 @@ export function parseWorkflowFile(text: string): WorkflowImportFile {
 
   const version = raw['version']
   if (version !== undefined && version !== WORKFLOW_FILE_VERSION) {
-    throw new Error(`不支持的工作流文件版本：${String(version)}`)
+    throw new Error(t('workflowUnsupportedVersion').replace('{version}', String(version)))
   }
   const rawNodes = raw['nodes']
   // ComfyUI UI 格式用 links 命名；字段名兼容，节点结构仍走白名单校验。
   const rawEdges = raw['edges'] ?? raw['links']
   if (!Array.isArray(rawNodes) || !Array.isArray(rawEdges)) {
-    throw new Error('工作流文件需要 nodes 与 edges 数组')
+    throw new Error(t('workflowNeedsNodesEdges'))
   }
   const graph = normalizeGraph(rawNodes, rawEdges)
   const rawName = raw['name']

@@ -801,10 +801,10 @@ function RefPickField(props: {
  * @param project - 文档归属的项目。
  * @returns 尚未落库的时间轴记录。
  */
-function emptyTimeline(project: ProjectRecord): TimelineRecord {
+function emptyTimeline(project: ProjectRecord, t: (key: WorkbenchLocaleKey) => string): TimelineRecord {
   const stamp = new Date().toISOString()
   return {
-    schemaVersion: 1, id: newWorkbenchId('tml'), projectId: project.id, name: `${project.name} 成片`,
+    schemaVersion: 1, id: newWorkbenchId('tml'), projectId: project.id, name: t('timelineDefaultName').replace('{name}', project.name),
     frameRate: 30,
     tracks: [
       { id: 'track-video', kind: 'video', clips: [] },
@@ -2539,7 +2539,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
           const stamp = new Date().toISOString()
           return {
             schemaVersion: 1, id: targetId ?? newWorkbenchId('wfl'), projectId: project.id,
-            name: targetId === undefined ? `${project.name} 工作流` : `${project.name} · 本集工作流`,
+            name: targetId === undefined
+              ? t('workflowDefaultName').replace('{name}', project.name)
+              : t('workflowEpisodeDefaultName').replace('{name}', project.name),
             nodes: [], edges: [], createdAt: stamp, updatedAt: stamp,
           }
         })
@@ -2610,7 +2612,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         const reused = cached !== undefined && cached.projectId === project.id
         setTimeline(current => current !== undefined && current.projectId === project.id
           ? current
-          : reused ? cached : emptyTimeline(project))
+          : reused ? cached : emptyTimeline(project, t))
         setTimelineState(reused && lastTimelineDirtyRef.current ? 'dirty' : 'saved')
       } catch (error) {
         if (!stale) setNotice({ text: error instanceof Error ? error.message : String(error), tone: 'error' })
@@ -3119,7 +3121,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       let doc = timeline !== undefined && timeline.projectId === project.id ? timeline : undefined
       if (doc === undefined) {
         const rows = await apiRef.current.listTimelines(project.id)
-        doc = rows[0] ?? emptyTimeline(project)
+        doc = rows[0] ?? emptyTimeline(project, t)
       }
       const videoTrack = doc.tracks.find(track => track.kind === 'video')
       const end = videoTrack?.clips.reduce(
@@ -3168,7 +3170,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       let doc = timeline !== undefined && timeline.projectId === project.id ? timeline : undefined
       if (doc === undefined) {
         const rows = await apiRef.current.listTimelines(project.id)
-        doc = rows[0] ?? emptyTimeline(project)
+        doc = rows[0] ?? emptyTimeline(project, t)
       }
       const plan = planEpisodeTimeline({ shots, tracks: doc.tracks, videoByShot, audioByShot })
       if (plan.addedVideo === 0 && plan.addedAudio === 0) {
@@ -6640,7 +6642,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                   const exitReason = kind === 'cloud-library'
                     ? publishCloudNote
                     : kind === 'review-link'
-                      ? authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接'
+                      ? authLabel?.signedIn !== true ? t('reviewLinkNeedSignIn')
                         : reviewShares.length >= 10 ? t('reviewShareLimitReached') : undefined
                       : undefined
                   return (
@@ -6661,7 +6663,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                 })}
               </div>
               {publishCloudNote === undefined && authLabel?.signedIn === true ? null
-                : <p className="iv-hint" data-publish-exit-note="true">{publishCloudNote ?? '尚未登录：云端成片库 / 审片链接出口暂不可用'}</p>}
+                : <p className="iv-hint" data-publish-exit-note="true">{publishCloudNote ?? t('publishExitsNeedSignIn')}</p>}
               <label className="iv-field iv-publish-field">
                 <span className="iv-field-label">{t('deskPlannedAt')}</span>
                 <input type="datetime-local" className="iv-input" data-publish-planned-at="true"

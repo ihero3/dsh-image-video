@@ -56,7 +56,10 @@ function sanitizeVoiceId(name: string): string | undefined {
 }
 
 /** 浏览器文件 → base64（去掉 data URL 前缀），供宿主上传后克隆。 */
-function readFileAsBase64(file: File): Promise<string> {
+function readFileAsBase64(
+  file: File,
+  t: (key: WorkbenchLocaleKey) => string,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
@@ -68,7 +71,7 @@ function readFileAsBase64(file: File): Promise<string> {
       const comma = result.indexOf(',')
       resolve(comma >= 0 ? result.slice(comma + 1) : result)
     }
-    reader.onerror = () => { reject(reader.error ?? new Error('读取样本文件失败')) }
+    reader.onerror = () => { reject(reader.error ?? new Error(t('voiceSampleReadFailed'))) }
     reader.readAsDataURL(file)
   })
 }
@@ -235,7 +238,7 @@ export function VoicePanel(props: VoicePanelProps) {
     if (file === undefined) return
     setError(undefined)
     try {
-      const base64 = await readFileAsBase64(file)
+      const base64 = await readFileAsBase64(file, t)
       if (base64 === '') throw new Error(t('voiceClonePickFile'))
       setCloneSample({ name: file.name, base64 })
     } catch (cause) {
@@ -579,7 +582,7 @@ export function VoicePanel(props: VoicePanelProps) {
                         onChange={event => {
                           const file = event.target.files?.[0]
                           event.target.value = ''
-                          if (file !== undefined) void readFileAsBase64(file).then(base64 => {
+                          if (file !== undefined) void readFileAsBase64(file, t).then(base64 => {
                             if (base64 === '') { onNotice(t('voiceClonePickFile'), 'error'); return }
                             // 卡片仍只存宿主路径；文件本身留在本面板状态里，复刻时直接上传
                             setRefSamples(current => ({ ...current, [card.id]: { name: file.name, base64 } }))

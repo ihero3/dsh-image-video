@@ -41,10 +41,13 @@ function failedNodeIds(run: WorkflowRunRecord): readonly string[] {
 }
 
 /** 旧宿主没回传 `shotDetails` 时按镜数补一份，供铺轨阶段拿时长；不猜提示词。 */
-function fallbackShots(plan: PipelineResult): readonly PipelineShot[] {
+function fallbackShots(
+  plan: PipelineResult,
+  t: (key: WorkbenchLocaleKey) => string,
+): readonly PipelineShot[] {
   return plan.shotDetails ?? Array.from({ length: plan.shots }, (_, index) => ({
     index: index + 1,
-    shot: `镜头 ${index + 1}`,
+    shot: t('pipelineFallbackShot').replace('{n}', String(index + 1)),
     duration: 6,
     imagePrompt: '',
     videoPrompt: '',
@@ -165,13 +168,13 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
    */
   const deliver = async (): Promise<void> => {
     if (plan === undefined || projectId === undefined || projectId === '') return
-    const next = planPipelineDelivery({ shots: fallbackShots(plan), runs })
+    const next = planPipelineDelivery({ shots: fallbackShots(plan, t), runs })
     if (next.attached === 0) { onNotice(t('pipelinePlanDeliverNoOutput'), 'error'); return }
     setDelivering(true)
     try {
       const timeline = await api.saveTimeline({
         projectId,
-        name: `${plan.name} · 成片`,
+        name: t('pipelineDeliverName').replace('{name}', plan.name),
         tracks: next.tracks,
       })
       const render = await api.renderTimeline(timeline.id, projectId)
@@ -188,7 +191,7 @@ export function PipelinePlanPanel(props: PipelinePlanPanelProps) {
   }
 
   const budget = estimatePipelineBudget(params?.mode, plan?.shots ?? 0)
-  const delivery = plan === undefined ? undefined : planPipelineDelivery({ shots: fallbackShots(plan), runs })
+  const delivery = plan === undefined ? undefined : planPipelineDelivery({ shots: fallbackShots(plan, t), runs })
 
   return (
     <details className="iv-plan-details" data-pipeline-plan-details="true">

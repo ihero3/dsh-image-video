@@ -161,13 +161,13 @@ export function VoiceCard(props: VoiceCardProps) {
     const deadline = Date.now() + ASYNC_TIMEOUT_MS
     while (task.status === 'submitted' || task.status === 'running') {
       if (Date.now() > deadline) {
-        throw new Error(`长句异步合成超时（task ${task.taskId}）：稍后用同一 task_id 查询，不要重新提交`)
+        throw new Error(t('voiceLongTaskTimeout').replace('{taskId}', task.taskId))
       }
       await new Promise<void>(resolve => { setTimeout(resolve, ASYNC_POLL_MS) })
       task = (await api.voiceAsyncStatus({ taskId: task.taskId, text: line.text })).task
     }
     if (task.status !== 'succeeded' || task.audio === undefined) {
-      throw new Error(task.error ?? `语音任务状态：${task.status}`)
+      throw new Error(task.error ?? t('voiceTaskStatus').replace('{status}', task.status))
     }
     return task.audio
   }
