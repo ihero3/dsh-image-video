@@ -314,6 +314,7 @@ export function fakeApi(options: {
     ...(options.exportPresets ?? []).map(preset => ({ ...preset, custom: true })),
   ]
   let exportPresetSequence = options.exportPresets?.length ?? 0
+  let duplicateSequence = 0
   let counter = 0
   const api: WorkbenchApi = {
   // `A152`：批量登记 / 批量导入（测试替身）
@@ -1781,6 +1782,28 @@ export function fakeApi(options: {
       if (index < 0) return false
       timelines.splice(index, 1)
       return true
+    },
+    // R1 / A86：整条复制为副本——替身仿真宿主 store：片段 id 重生成、素材路径共享、名字去重
+    duplicateTimeline: async (input) => {
+      calls.push('timelines/duplicate')
+      const source = timelines.find(row => row.id === input.timelineId)
+      if (source === undefined) throw new Error(`找不到时间轴 ${input.timelineId}`)
+      const baseName = input.name !== undefined && input.name.trim() !== '' ? input.name.trim() : `${source.name} 副本`
+      const taken = new Set(timelines.filter(row => row.projectId === source.projectId).map(row => row.name))
+      let uniqueName = baseName
+      for (let index = 2; taken.has(uniqueName); index += 1) uniqueName = `${baseName} ${index}`
+      const record: TimelineRecord = {
+        schemaVersion: 1, id: `tml-dup-${++duplicateSequence}`, projectId: source.projectId,
+        name: uniqueName, frameRate: source.frameRate, burnSubtitles: source.burnSubtitles,
+        tracks: source.tracks.map(track => ({
+          ...track, clips: track.clips.map(clip => ({ ...clip, id: `dup-${clip.id}` })),
+        })),
+        createdAt: '2026-10-16T00:00:00.000Z', updatedAt: '2026-10-16T00:00:00.000Z',
+        ...source.exportFormat === undefined ? {} : { exportFormat: source.exportFormat },
+        ...source.normalizeLoudness === undefined ? {} : { normalizeLoudness: source.normalizeLoudness },
+      }
+      timelines.push(record)
+      return record
     },
     listExportPresets: async () => {
       calls.push('presets/list')

@@ -2,6 +2,15 @@
 
 本版汇总 1.1.13 之后的改动：一键发布五平台收口——小红书/抖音接入发布配置封面取帧（小红书经封面弹窗上传、抖音经设置封面弹窗上传，失败沿用平台默认不阻断）、小红书授权后穿透 closed shadow DOM 自动点发布、抖音终态改 CDP 真实鼠标点击并早停无响应、抖音「作品上传中」不误报成功、B 站必填封面/创作声明自动选择与即时校验识别、YouTube 多步向导自动推进与频道信息中心图标入口命中、结果卡同义预填提示去重、宿主文案双语化；发布执行清空旧历史与超时真实归因；生成就绪包进度条（阶段/真实渲染百分比/步骤清单/可关闭）；长剧本生成稳定性、模型卡信息与视频时长/定价链接修复；五个顶层模式页签加托盘与功能色突出。
 
+## 体检收口：A86 时间轴复制接回 UI、后台任务重试、契约守护正则修复与英文界面文案（2027-01-01）
+
+- 背景：`docs/软件体检报告-2027-01-01.md`（本地）五项发现 R1–R5 全部收口。
+- R1 `timelines/duplicate`（A86 整条复制为副本）接回 UI：此前宿主端点、store、纯函数、文档、测试五层齐全但 UI/agent 零调用。`api.ts` 补 `duplicateTimeline` 封装；时间轴面板头部加时间轴下拉切换器（`data-timeline-select`）与「复制为副本」按钮（`data-timeline-duplicate`），复制前 flush 未落库剪辑、副本片段 id 重生成、素材共享、视图自动切到副本，原时间轴不动；文案 `timelineSelect` / `timelineDuplicate` / `timelineDuplicateDone` 三处同步。
+- R2 后台任务失败行可重试：任务中心 failed / cancelled 行加「重试」按钮（`data-background-job-retry`）接 `background/retry`，载荷未保留时宿主回 undefined 如实提示（`retryTaskUnavailable`）。
+- R3/R4 `rpc-contract-drift` 守护修复：CALL_PATTERN 放宽为 `call` / `callBackground` / `rawCall` 三种封装并支持一层嵌套泛型（`Omit<...>` / 多行对象泛型此前漏检，噪音清单 78→22），孤儿检测正则 `.name(` → `.name\b`（别名调用 `apiRef.current.xxx` 先取引用再调用不再误报）；`KNOWN_FACADE_ONLY` 16 条与 `KNOWN_ORPHANS` 17 条逐条理由分级输出，新增未复核项单独 ⚠️ 告警。
+- R5 英文界面文案（第一批 24 key）：客户端自产错误按「错误码 → 文案」翻译——`api.ts` 后台任务等待与 `media-task-wait.ts` 抛错带稳定 code，新增 `src/client/client-error-locale.ts` 映射表，`hostErrorMessage` 先查表翻译再回落原 message；PipelineCard 批量进度/引用提示、Workbench 云端成片库/审片出口提示、RoleCardsPanel、EpisodeWorkspace、ProjectCloudPanel 的硬编码中文全部进字典（zh 值与原文一致零行为变化）。
+- 验收：`typecheck` 0 错；定向 `client-timeline-duplicate`(5) + `client-background-survives-switch`(4) + `client-background-wait`(2) + `client-pipeline-card`(26) + `rpc-contract-drift`(2) + `client-role-cards` / `client-episode-workspace` / `client-project-cloud-panel` / `client-export-presets` / `client-generate-progress` / `client-integrity-panel` / `generation-queue` 合计 118 全过。
+
 ## 小红书接入发布配置「封面取帧」，并核查五平台封面覆盖（2026-12-31）
 
 - 用户追问「其他几个平台是不是存在类似问题」：核查五平台配方后确认，`coverAtMs` 此前只接了 B 站与抖音；小红书、视频号、YouTube 均未接。

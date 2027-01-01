@@ -23,6 +23,8 @@ afterEach(() => {
 })
 
 const t = (key: WorkbenchLocaleKey): string => en[key]
+/** 批量完成提示的稳定前缀（占位符之前的字面量）：断言不含未替换的 {done}。 */
+const batchDonePrefix = en.pipelineBatchDoneSummary.split('{done}')[0]
 
 /** 假宿主：只实现本卡片会走到的端点。 */
 function makeApi(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
@@ -231,7 +233,7 @@ describe('PipelineCard · 只生成剧本', () => {
     // 后台 worker 模式：轮询看到有集落库时刷新、队列完成刷新、富化后再刷新。
     // mock 的 worker 一次性跑完 2 集，轮询只看到一次状态变化 → 共 3 次。
     await waitFor(() => { expect(onEpisodesGenerated).toHaveBeenCalledTimes(3) })
-    expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成：成功 2 集')
+    expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(en.pipelineBatchDoneSummary.replace('{done}', '2').replace('{failed}', '0'))
   })
 
   it('队列完成只把本次新生成的集交回外层，不给旧的空「第 0 集」机会被选中', async () => {
@@ -258,7 +260,7 @@ describe('PipelineCard · 只生成剧本', () => {
     )
     fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
     fireEvent.click(generateButton(container))
-    await waitFor(() => { expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成') })
+    await waitFor(() => { expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix) })
     // 「完成时」那次回调（不带 selectFirst:false）只含本次生成的两集，没有旧 ep-0
     const calls = onEpisodesGenerated.mock.calls as unknown as Array<[readonly { id: string }[], { selectFirst?: boolean }?]>
     const completionCall = calls.find(call => call[1] === undefined)
@@ -461,7 +463,7 @@ describe('PipelineCard · 只生成剧本', () => {
     resolveOutline({ episodes: [{ title: '第一集' }, { title: '第二集' }], warnings: [], source: 'rules' })
     // outline 完成后还要逐集跑完队列，按钮才恢复可点
     await waitFor(() => {
-      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix)
       expect(generateButton(container).disabled).toBe(false)
     })
 
@@ -548,7 +550,7 @@ describe('PipelineCard · 只生成剧本', () => {
     fireEvent.click(generateButton(view.container))
     // 等生成完成，确认旧项目有进度和批量完成提示
     await waitFor(() => {
-      expect(view.container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+      expect(view.container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix)
     })
     expect(view.container.querySelector('[data-pipeline-batch-progress]')).not.toBeNull()
     // 切到新项目：进度条与完成回执都应清空
@@ -569,7 +571,7 @@ describe('PipelineCard · 只生成剧本', () => {
     fireEvent.change(scriptInput(container), { target: { value: '雨夜街头。' } })
     fireEvent.click(generateButton(container))
     await waitFor(() => {
-      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('引用已补 5 镜')
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(en.pipelineRefsLinked.replace('{n}', '5'))
     })
   })
 
@@ -582,7 +584,7 @@ describe('PipelineCard · 只生成剧本', () => {
     fireEvent.click(generateButton(container))
     await waitFor(() => {
       const notice = container.querySelector('[data-pipeline-notice]')?.textContent ?? ''
-      expect(notice).toContain('引用未自动补')
+      expect(notice).toContain(en.pipelineRefsNotLinked)
       expect(notice).toContain('模型额度不足')
     })
   })
@@ -607,7 +609,7 @@ describe('PipelineCard · 只生成剧本', () => {
     fireEvent.click(generateButton(container))
     // 第一次轮询失败被吞掉，第二次成功 → 正常显示批量完成，不报 Failed to fetch
     await waitFor(() => {
-      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix)
     }, { timeout: 5000 })
     expect(container.querySelector('[data-pipeline-error]')?.textContent ?? '').not.toContain('Failed to fetch')
   })
@@ -644,7 +646,7 @@ describe('PipelineCard · 只生成剧本', () => {
     })
     // 继续轮询到完成：宿主 worker 幂等重启后集跑完，界面显示批量完成回执
     await waitFor(() => {
-      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix)
     }, { timeout: 5000 })
     // 未因「剧本为空」报错（resume 分支跳过剧本检查）
     expect(container.querySelector('[data-pipeline-error]')).toBeNull()
@@ -718,7 +720,7 @@ describe('PipelineCard · 只生成剧本', () => {
     // 放行 worker 跑完，收尾 notice 只报批量完成与引用，不再重复分集说明
     releaseWorker?.()
     await waitFor(() => {
-      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain('批量完成')
+      expect(container.querySelector('[data-pipeline-notice]')?.textContent).toContain(batchDonePrefix)
     }, { timeout: 8000 })
     expect(container.querySelector('[data-pipeline-notice]')?.textContent)
       .not.toContain(en.pipelineAutoSplit.replace('{count}', '2'))

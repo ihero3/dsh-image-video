@@ -18,9 +18,20 @@ export const MEDIA_TASK_POLL_MS = 600
 
 /** 宿主账本里这条任务被显式取消；队列据此落 cancelled 而不是 failed。 */
 export class MediaTaskCancelledError extends Error {
+  /** 稳定错误码：UI 层按语言翻译（client-error-locale.ts），message 是中文兜底。 */
+  readonly code = 'MEDIA_TASK_CANCELLED'
+
   constructor(message = '生成已取消') {
     super(message)
     this.name = 'MediaTaskCancelledError'
+  }
+}
+
+/** 媒体任务的非取消失败（任务不存在 / 生成失败兜底）：带稳定 code 供 UI 层翻译。 */
+export class MediaTaskError extends Error {
+  constructor(readonly code: 'MEDIA_TASK_MISSING' | 'MEDIA_TASK_FAILED', message: string) {
+    super(message)
+    this.name = 'MediaTaskError'
   }
 }
 
@@ -33,9 +44,11 @@ export async function waitForMediaTask(
   const interval = options.intervalMs ?? MEDIA_TASK_POLL_MS
   for (;;) {
     const task = await api.getTask(taskId)
-    if (task === undefined) throw new Error(`生成任务已不存在（${taskId}）`)
+    if (task === undefined) throw new MediaTaskError('MEDIA_TASK_MISSING', `生成任务已不存在（${taskId}）`)
     if (task.status === 'succeeded') return task
-    if (task.status === 'failed') throw new Error(task.error ?? '生成失败')
+    if (task.status === 'failed') throw task.error !== undefined
+      ? new Error(task.error)
+      : new MediaTaskError('MEDIA_TASK_FAILED', '生成失败')
     if (task.status === 'cancelled') throw new MediaTaskCancelledError(task.error ?? '生成已取消')
     await new Promise<void>(resolve => { setTimeout(resolve, interval) })
   }

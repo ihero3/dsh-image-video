@@ -342,7 +342,7 @@ export function ProjectCloudPanel(props: ProjectCloudPanelProps) {
         const historical = await api.pullCloudProjectSync({
           projectId: cloud.id, revision: exactRevision, exactRevision: true,
         })
-        if (!historical.modified || historical.snapshot === undefined) throw new Error('读取该历史版本失败')
+        if (!historical.modified || historical.snapshot === undefined) throw new Error(t('cloudRevisionLoadFailed'))
         syncJson = historical.snapshot.syncJson
       } else {
         if (snapshot === undefined) return

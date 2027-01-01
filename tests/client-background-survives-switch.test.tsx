@@ -89,6 +89,48 @@ describe('切页后任务仍在（宿主账本 + 模块级状态）', () => {
     expect(screen.getAllByText(en.backgroundJobsSection)).toHaveLength(1)
   })
 
+  it('R2：失败/被取消的后台任务行可一键重试；载荷未保留时如实提示', async () => {
+    const host = fakeApi({})
+    host.projects.push(project() as never)
+    const failedJob = {
+      schemaVersion: 1, id: 'bg-f', kind: 'text', lane: 'text', origin: 'panel',
+      endpoint: 'episodes/outline', summary: '分集表', status: 'failed', error: '超时',
+      createdAt: STAMP, updatedAt: STAMP,
+    }
+    const cancelledJob = { ...failedJob, id: 'bg-c', status: 'cancelled', payloadOmitted: true }
+    let jobs = [failedJob, cancelledJob]
+    host.api.listBackgroundJobs = async () => [...jobs]
+    const retrySpy = vi.fn(async (id: string) => {
+      if (id === 'bg-c') return undefined
+      const next = { ...failedJob, id: 'bg-f2', status: 'queued' }
+      jobs = [next, cancelledJob]
+      return next
+    })
+    ;(host.api as unknown as { retryBackgroundJob: typeof retrySpy }).retryBackgroundJob = retrySpy
+
+    const view = render(<Workbench {...clientProps({ api: host.api })} />)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-background-job="bg-f"]')).toBeTruthy()
+    })
+
+    // failed / cancelled 两行都有重试按钮；succeeded 行没有
+    expect(view.container.querySelector('[data-background-job-retry="bg-f"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-background-job-retry="bg-c"]')).toBeTruthy()
+
+    // 重试失败任务：打到 retryBackgroundJob('bg-f')，列表刷出新任务行
+    fireEvent.click(view.container.querySelector('[data-background-job-retry="bg-f"]') as HTMLElement)
+    await waitFor(() => { expect(retrySpy).toHaveBeenCalledWith('bg-f') })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-background-job="bg-f2"]')).toBeTruthy()
+    })
+
+    // 载荷未保留（payloadOmitted）时宿主回 undefined：不静默，如实弹提示
+    fireEvent.click(view.container.querySelector('[data-background-job-retry="bg-c"]') as HTMLElement)
+    await waitFor(() => {
+      expect(document.querySelector('.iv-notice')?.textContent ?? '').toContain(en.retryTaskUnavailable)
+    })
+  })
+
   it('本集工作区：卸载后队列仍观察宿主任务，切回看到本批计数与服务商', async () => {
     const segment: SegmentRecord = {
       schemaVersion: 1, id: 'seg-1', episodeId: 'ep-1', order: 1, durationSec: 5,

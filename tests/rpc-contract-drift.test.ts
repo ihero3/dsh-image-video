@@ -26,8 +26,12 @@ const hasApiDoc = existsSync(API_DOC)
 
 /** 端点字面量：两段，段内允许驼峰 / 数字 / 连字符（F4：`suggestCounts` 曾被旧正则漏掉）。 */
 const ENDPOINT_PATTERN = /^ {4}case '([a-z][A-Za-z0-9-]*\/[A-Za-z][A-Za-z0-9-]*)':/gm
-/** `call('endpoint')` 形式（含泛型参数）。 */
-const CALL_PATTERN = /call(?:<[^>]*>)?\('([a-z][A-Za-z0-9-]*\/[A-Za-z][A-Za-z0-9-]*)'/g
+/**
+ * 客户端调用形式（R3 / 2027-01-01）：`call` / `callBackground` / `rawCall` 三种封装都算
+ * 调用方——`callBackground` 曾被旧正则漏掉，后台任务机制铺开后 facadeOnly 噪音清单
+ * 从 19 个涨到 78 个，真孤儿（timelines/duplicate）淹没在噪音里无人复核。
+ */
+const CALL_PATTERN = /\b(?:rawCall|callBackground|call)(?:<[^<>]*(?:<[^<>]*>)*[^<>]*>)?\(\s*'([a-z][A-Za-z0-9-]*\/[A-Za-z][A-Za-z0-9-]*)'/g
 
 /**
  * N3 逐条复核后确认「有意保留」的孤儿封装：UI 零调用是真的，但不是断链。
@@ -58,6 +62,33 @@ const KNOWN_ORPHANS: Readonly<Record<string, string>> = {
   removeResource: '资源删除：store 能力被 package.ts 导入清理使用，端点 workbench-rpc-endpoints.test.ts 覆盖',
   listResourceUsage: '资源使用记录：store 能力被 package.ts 打包导出使用，resources/usage 端点登记',
   listResourcesWithFolders: '带分类的资源列表：12-02 资源面板精简有意移除 UI，端点保留',
+  // R2 复核（2027-01-01）：retryBackgroundJob 已接进任务中心失败行；单条读取仍是通用面
+  getBackgroundJob: '后台任务单条读取：任务中心走列表轮询已够用；宿主账本内部消费（background-job-manager），端点保留',
+}
+
+/**
+ * 「仅宿主实现、无客户端封装」的已知端点（R3 复核 / 2027-01-01）：
+ * 宿主端点 + host 契约测试 + API-SURFACE 登记齐全，但 api.ts 无封装、UI/agent 无调用。
+ * 分类与 N3 同法：通用 API 面 / agent-only / 白名单成员，均非断链。
+ * 新增未复核项仍会单独 ⚠️ 告警；某条真接回 UI 后从本表移除即可。
+ */
+const KNOWN_FACADE_ONLY: Readonly<Record<string, string>> = {
+  'assets/quick-add': '素材入库/入时间轴 UI 走本地 asset 通道；通用面，workbench-rpc-endpoints.test.ts 覆盖',
+  'timelines/validate': '宿主诊断修复指引（media/diagnose.ts）指向；导出 preflight 复用同一校验；host 测试覆盖',
+  'assets/usage': 'BACKGROUND_ENDPOINTS 白名单成员；store 能力被 package.ts 打包清理使用',
+  'packages/export': 'BACKGROUND_ENDPOINTS 白名单成员，host 测试覆盖；UI 项目包导出入口未接（待产品确认）',
+  'packages/export-resources': '同 packages/export：白名单成员 + host 测试覆盖',
+  'packages/import-resources': '同 packages/export：白名单成员 + host 测试覆盖',
+  'subtitles/export': '字幕在时间轴渲染/导出管线内直接产出；通用面，rpc-new-endpoints.test.ts 覆盖',
+  'subtitles/import': '字幕导入 UI 未接（待产品确认）；host 测试覆盖',
+  'prompts/check': 'N2 复核：UI 风控条是用户明确删除的；端点是 media/generate 提交前的宿主安全网，必须保留',
+  'timelines/split-clip': 'UI/agent 剪辑走本地 edits 纯函数（splitClipAt）；端点为通用面，host 测试覆盖',
+  'timelines/copy-clip': '同 split-clip：本地 edits 纯函数（duplicateClip）；host 测试覆盖',
+  'timelines/estimate': 'BACKGROUND_ENDPOINTS 白名单成员；导出预估 UI 走本地计算',
+  'timelines/render-retry': 'agent 重试走 in-process renders.start；端点为通用面，host 测试覆盖',
+  'renders/overview': '渲染进度 UI 走 renders 轮询通道；概览为通用面，rpc-new-endpoints.test.ts 覆盖',
+  'maintenance/archive': 'BACKGROUND_ENDPOINTS 白名单成员，host 测试覆盖；UI 归档入口未接（待产品确认）',
+  'maintenance/retention': '同 archive：白名单成员 + host 测试覆盖；UI 保留策略入口未接（待产品确认）',
 }
 
 function collectClientFiles(dir: string): Promise<string[]> {
@@ -96,7 +127,16 @@ describe.skipIf(!hasApiDoc)('rpc endpoints are documented (A71 / F4)', () => {
     const toolMentions = (endpoint: string): boolean => toolsSource.includes(endpoint)
     const facadeOnly = endpoints.filter(endpoint => !called.has(endpoint) && !toolMentions(endpoint))
     if (facadeOnly.length > 0) {
-      console.warn(`[contract-drift] 仅宿主实现、无客户端封装的端点 ${facadeOnly.length} 个：${facadeOnly.join('、')}`)
+      // R3 复核（2027-01-01）：逐条理由记在 KNOWN_FACADE_ONLY（与 KNOWN_ORPHANS 同法），
+      // 新增未复核项单独告警——噪音会淹没真孤儿（timelines/duplicate 曾这样隐身）。
+      const knownFacade = facadeOnly.filter(endpoint => endpoint in KNOWN_FACADE_ONLY)
+      const novelFacade = facadeOnly.filter(endpoint => !(endpoint in KNOWN_FACADE_ONLY))
+      if (knownFacade.length > 0) {
+        console.warn(`[contract-drift] 已知仅宿主实现的端点 ${knownFacade.length} 个（理由见 KNOWN_FACADE_ONLY）：${knownFacade.join('、')}`)
+      }
+      if (novelFacade.length > 0) {
+        console.warn(`[contract-drift] ⚠️ 新增仅宿主实现端点 ${novelFacade.length} 个（未复核，可能是断链）：${novelFacade.join('、')}`)
+      }
     }
 
     // api.ts 暴露的方法，在 src/client（除 api.ts 自身）零调用 → 断链候选
@@ -107,7 +147,10 @@ describe.skipIf(!hasApiDoc)('rpc endpoints are documented (A71 / F4)', () => {
     const clientFiles = (await collectClientFiles(CLIENT_DIR)).filter(path => !path.endsWith('api.ts'))
     const clientTexts = await Promise.all(clientFiles.map(path => readFile(path, 'utf8')))
     const clientText = clientTexts.join('\n')
-    const uiOrphans = methods.filter(name => !new RegExp(`\\.${name}\\s*\\(`).test(clientText))
+    // R4 / 2027-01-01：只要求「方法名被引用」即算消费——`apiRef.current.xxx` 先取引用
+    // 再调用的别名写法（如 Workbench 的 loadBackgroundJobs）也是真实调用方，
+    // 旧正则 `.xxx\(` 会把它误报成孤儿。
+    const uiOrphans = methods.filter(name => !new RegExp(`\\.${name}\\b`).test(clientText))
     if (uiOrphans.length > 0) {
       // N3 逐条复核（2026-12-22）：以下封装的"UI 零调用"是已知且有意的状态，不是断链。
       // 逐条理由记在 KNOWN_ORPHANS 里（测试源码），避免这份清单变成每次刷屏的噪音——

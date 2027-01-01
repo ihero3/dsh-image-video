@@ -325,7 +325,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
         const final = await waitForMediaTask(api, pendingTaskId)
         path = final.outputPath
       }
-      if (path === undefined) throw new Error('生成结果里没有图片路径')
+      if (path === undefined) throw new Error(t('roleCardNoImagePath'))
       // 用户先设了主参考、再出图时也要生效：把主参考排在生成图前面，
       // 否则 resource 只有 assetPath=新图，"主参考"这块设置等于没填。
       const primary = card.primaryView?.trim() ?? ''
@@ -608,7 +608,7 @@ export function RoleCardsPanel(props: RoleCardsPanelProps) {
                             className="iv-input"
                             data-role-card-primary-view={card.id}
                             value={card.primaryView ?? ''}
-                            placeholder="/outputs/... 或从右侧素材拖入"
+                            placeholder={t('roleCardRefPathPlaceholder')}
                             onChange={event => { patch(card.id, { primaryView: event.target.value }) }}
                             onBlur={event => { commitPrimaryView(card, event.target.value) }}
                             onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}

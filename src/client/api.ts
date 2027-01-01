@@ -1804,6 +1804,8 @@ export interface WorkbenchApi {
   }) => Promise<TimelineRecord>
   /** Remove one timeline document. */
   removeTimeline: (id: string) => Promise<boolean>
+  /** `A86` 整条复制为副本：片段 id 重新生成、素材共享不复制文件、名字自动去重（原时间轴不动）。 */
+  duplicateTimeline: (input: { timelineId: string; name?: string }) => Promise<TimelineRecord>
   /** 导出预设（内置 + 自定义）：导出条展示与应用。 */
   listExportPresets: () => Promise<readonly ExportPresetView[]>
   /** 新建/覆盖自定义导出预设；传 id 表示更新（宿主找不到会明确报错）。 */
@@ -2043,7 +2045,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
     for (;;) {
       if (aborted()) {
         await rawCall('background/cancel', { id: jobId }).catch(() => undefined)
-        throw new WorkbenchRpcError('后台任务已取消')
+        // R5：message 保持中文兜底，code 供 UI 层按语言翻译（client-error-locale.ts）
+        throw new WorkbenchRpcError('后台任务已取消', 'BACKGROUND_JOB_CANCELLED')
       }
       let job: BackgroundJobRecord | undefined
       try {
@@ -2059,13 +2062,13 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
         await sleep(BACKGROUND_POLL_MS)
         continue
       }
-      if (job === undefined) throw new WorkbenchRpcError('后台任务不存在（可能已被清理）')
+      if (job === undefined) throw new WorkbenchRpcError('后台任务不存在（可能已被清理）', 'BACKGROUND_JOB_MISSING')
       if (job.status === 'succeeded') return job.result as T
       if (job.status === 'failed') {
-        throw new WorkbenchRpcError(job.error ?? '后台任务失败', job.errorCode, job.errorDetails)
+        throw new WorkbenchRpcError(job.error ?? '后台任务失败', job.errorCode ?? 'BACKGROUND_JOB_FAILED', job.errorDetails)
       }
       if (job.status === 'cancelled') {
-        throw new WorkbenchRpcError(job.error ?? '后台任务已取消', job.errorCode, job.errorDetails)
+        throw new WorkbenchRpcError(job.error ?? '后台任务已取消', job.errorCode ?? 'BACKGROUND_JOB_CANCELLED', job.errorDetails)
       }
       await sleep(BACKGROUND_POLL_MS)
     }
@@ -2378,6 +2381,8 @@ export function createWorkbenchApi(connection: ConnectionHandle): WorkbenchApi {
       (await call<{ timelines: TimelineRecord[] }>('timelines/list', { projectId })).timelines,
     saveTimeline: async input => (await call<{ timeline: TimelineRecord }>('timelines/save', input)).timeline,
     removeTimeline: async id => (await call<{ removed: boolean }>('timelines/remove', { id })).removed,
+    duplicateTimeline: async input =>
+      (await call<{ timeline: TimelineRecord }>('timelines/duplicate', input)).timeline,
     listExportPresets: async () => (await call<{ presets: ExportPresetView[] }>('presets/list', {})).presets,
     saveExportPreset: async input => ({
       ...(await call<{ preset: Omit<ExportPresetView, 'custom'> }>('presets/save', input)).preset,

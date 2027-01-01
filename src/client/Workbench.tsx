@@ -102,6 +102,7 @@ import {
 } from '../workbench/storyboard-grid.ts'
 import type { BrowserAssistStatusView, CoverCandidateView, ExportPresetView, ExportRecord, MediaReference, OneClickProgressView, OneClickPublishView, PromptSkillOption, PublishCdpStatusView, RunningGeneration, TextModelOption, TimelinePreflightView, WorkbenchApi, WorkbenchDiagnostics } from './api.ts'
 import { en, zh, promptSkillLabel, subtitlePositionLabel, type WorkbenchLocaleKey } from './locales.ts'
+import { clientErrorKey } from './client-error-locale.ts'
 import { NS } from './locale-ns.ts'
 import { BrandMark, Icon, type IconName } from './icons.tsx'
 import { useWorkbenchStyle } from './workbench-style.ts'
@@ -1085,6 +1086,13 @@ export function Workbench(props: WorkbenchProps): ReactNode {
   const lastTimelineRef = useRef<TimelineRecord | undefined>(undefined)
   const lastTimelineDirtyRef = useRef(false)
   const [timelineState, setTimelineState] = useState<'saved' | 'dirty' | 'saving' | 'failed'>('saved')
+  /** 项目全部时间轴文档（R1 / A86）：进入时间轴/发布模式时随加载刷新，供切换器与复制用。 */
+  const [projectTimelines, setProjectTimelines] = useState<TimelineRecord[]>([])
+  /**
+   * 显式选择的时间轴 id：undefined = 跟随 rows[0]（既有行为不变）；复制/切换后指向目标。
+   * 跨项目残留的旧 id 在新项目里 find 不到，自然回落 rows[0]，无需额外清理。
+   */
+  const [requestedTimelineId, setRequestedTimelineId] = useState<string | undefined>(undefined)
   if (timeline !== undefined) {
     lastTimelineRef.current = timeline
     if (mode === 'timeline' || mode === 'publish') {
@@ -1560,11 +1568,11 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       ? authLabel?.signedIn === true && publishCloudProject !== undefined
       : undefined,
     cloudReason: publishCloudNote
-      ?? (authLabel?.signedIn === true ? '当前项目尚未同步到云端，先在「云端同步」面板提交' : '尚未登录，云端成片库出口不可用'),
+      ?? (authLabel?.signedIn === true ? t('cloudExportNeedSync') : t('cloudExportNotSignedIn')),
     reviewReady: publishPlan?.exits.includes('review-link') === true
       ? authLabel?.signedIn === true && reviewShares.length < 10
       : undefined,
-    reviewReason: authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接' : undefined,
+    reviewReason: authLabel?.signedIn !== true ? t('reviewLinkNeedSignIn') : undefined,
     reviewShareCount: reviewShares.length,
     pendingReviewNotes: reviewNotes.length === 0 || timeline === undefined
       ? undefined
@@ -1585,8 +1593,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
     if (authLabel?.signedIn !== true || activeId === undefined) {
       setPublishCloudProject(undefined)
       setPublishCloudNote(authLabel?.signedIn === true
-        ? '当前项目尚未同步到云端，先在「云端同步」面板提交'
-        : '尚未登录，云端成片库出口不可用')
+        ? t('cloudExportNeedSync')
+        : t('cloudExportNotSignedIn'))
       return undefined
     }
     let cancelled = false
@@ -1595,12 +1603,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         if (cancelled) return
         const found = list.find(item => item.clientKey === activeId)
         setPublishCloudProject(found)
-        setPublishCloudNote(found === undefined ? '当前项目尚未同步到云端，先在「云端同步」面板提交' : undefined)
+        setPublishCloudNote(found === undefined ? t('cloudExportNeedSync') : undefined)
       })
       .catch(() => {
         if (!cancelled) {
           setPublishCloudProject(undefined)
-          setPublishCloudNote('云端项目列表读取失败，云端成片库出口暂不可用')
+          setPublishCloudNote(t('cloudExportListFailed'))
         }
       })
     return () => { cancelled = true }
@@ -2589,7 +2597,12 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       try {
         const rows = await apiRef.current.listTimelines(project.id)
         if (stale) return
-        const existing = rows[0]
+        setProjectTimelines(rows)
+        // R1 / A86：显式选择优先（复制/切换后指向目标），否则保持旧行为取第一条
+        const requested = requestedTimelineId !== undefined
+          ? rows.find(row => row.id === requestedTimelineId)
+          : undefined
+        const existing = requested ?? rows[0]
         if (existing !== undefined) { setTimeline(existing); setTimelineState('saved'); return }
         // 落库去抖还没到就切回来：复用离开前那一份（同一 id + 同一未保存轨道），
         // 否则换 id 会让按时间轴存的发布草稿凭空消失、未保存剪辑也会丢。
@@ -2604,7 +2617,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       }
     })()
     return () => { stale = true }
-  }, [mode, activeProject])
+  }, [mode, activeProject, requestedTimelineId])
 
   // 时间轴模式下探测一次 ffmpeg（导出能力的前置条件，`T5-4`）
   const recheckFfmpeg = useCallback(async (): Promise<void> => {
@@ -4269,6 +4282,9 @@ export function Workbench(props: WorkbenchProps): ReactNode {
    * 直接给可操作的提示，别把 transport failure 原文甩给用户。
    */
   const hostErrorMessage = useCallback((error: unknown): string => {
+    // R5：客户端自产错误（后台任务/媒体任务等待）按 code 翻译，认不得回落原 message
+    const clientKey = clientErrorKey(error)
+    if (clientKey !== undefined) return t(clientKey)
     const raw = error instanceof Error ? error.message : String(error)
     return /HTTP 405/.test(raw) ? t('hostRpcNotReady') : raw
   }, [t])
@@ -4285,6 +4301,38 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       setBusy(false)
     }
   }, [hostErrorMessage])
+
+  /** 把当前未落库的剪辑改动立即刷给宿主（切时间轴/复制副本前调用，避免副本缺最新内容）。 */
+  const flushTimelineSave = useCallback(async (): Promise<void> => {
+    const current = timelineRef.current
+    if (current === undefined) return
+    await apiRef.current.saveTimeline({
+      id: current.id, projectId: current.projectId, name: current.name,
+      tracks: current.tracks, frameRate: current.frameRate, burnSubtitles: current.burnSubtitles,
+      exportFormat: current.exportFormat, normalizeLoudness: current.normalizeLoudness,
+    })
+    setTimelineState('saved')
+  }, [])
+
+  /** R1 / A86：切到项目里另一条时间轴（复制出来的副本、多比例切片产物都从这里回看）。 */
+  const switchTimeline = useCallback((timelineId: string): void => {
+    const current = timelineRef.current
+    if (current !== undefined && current.id !== timelineId) {
+      // 800ms 去抖在途：切走前先刷一次盘，不 await（失败不打断切换，自动保存仍会兜底）
+      void flushTimelineSave().catch(() => undefined)
+    }
+    setRequestedTimelineId(timelineId)
+  }, [flushTimelineSave])
+
+  /** R1 / A86：整条复制为副本并把视图切到副本——原时间轴保留未动，随便改副本试错。 */
+  const duplicateActiveTimeline = useCallback((): Promise<void> => run(async () => {
+    const current = timelineRef.current
+    if (current === undefined) return
+    await flushTimelineSave()
+    const copy = await apiRef.current.duplicateTimeline({ timelineId: current.id })
+    setRequestedTimelineId(copy.id)
+    setNotice({ text: t('timelineDuplicateDone').replace('{name}', copy.name), tone: 'info' })
+  }), [run, flushTimelineSave, t])
 
   /** `P2-5.4`：只读探测宿主 browser-use 服务；不碰 busy/notice，避免挂载期扰动草稿状态。 */
   const loadBrowserAssistStatus = (): void => {
@@ -4493,7 +4541,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
       if (found !== undefined && found.status !== 'running') return found
       await new Promise<void>(resolve => { window.setTimeout(resolve, 1000) })
     }
-    throw new Error('等待审片包渲染超时')
+    throw new Error(t('reviewRenderTimeout'))
   }
 
   /** 渲染终态落账后，按出口顺序逐条执行后续步骤（每步独立落库，失败不连坐）。 */
@@ -4667,8 +4715,8 @@ export function Workbench(props: WorkbenchProps): ReactNode {
         }
         const cloud = publishCloudProject
           ?? (await apiRef.current.listCloudProjects().catch(() => [])).find(item => item.clientKey === current.projectId)
-        if (cloud === undefined) throw new Error('UNAUTHORIZED: 当前项目尚未同步到云端')
-        if (current.artifacts.outputPath === undefined) throw new Error('ENOENT: 主成片尚未生成，先重跑渲染步')
+        if (cloud === undefined) throw new Error(t('cloudExportNeedSync'))
+        if (current.artifacts.outputPath === undefined) throw new Error(t('cloudExportNoVideo'))
         const media = await apiRef.current.uploadCloudProjectMedia({
           projectId: cloud.id, path: current.artifacts.outputPath, revision: cloud.latestRevision,
         })
@@ -6593,7 +6641,7 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                     ? publishCloudNote
                     : kind === 'review-link'
                       ? authLabel?.signedIn !== true ? '尚未登录，无法生成审片链接'
-                        : reviewShares.length >= 10 ? '审片链接已达 10 条上限' : undefined
+                        : reviewShares.length >= 10 ? t('reviewShareLimitReached') : undefined
                       : undefined
                   return (
                     <label key={kind} className={`iv-check${exitReady ? '' : ' iv-check--off'}`}
@@ -9458,6 +9506,30 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                           </button>
                         </div>
                       </details>
+                      {/* R1 / A86：项目可有多条时间轴（复制副本 / 多比例切片产物）——下拉切换 + 一键复制为副本。
+                          原时间轴不被改动；切走前 flush 未落库剪辑，副本才包含最新内容。 */}
+                      {projectTimelines.length > 0 ? (
+                        <>
+                          <select
+                            className="iv-select iv-select--sm"
+                            data-timeline-select="true"
+                            aria-label={t('timelineSelect')}
+                            value={timeline.id}
+                            onChange={event => switchTimeline(event.target.value)}>
+                            {projectTimelines.map(row => (
+                              <option key={row.id} value={row.id}>{row.name}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="iv-btn iv-btn--ghost iv-btn--sm"
+                            data-timeline-duplicate="true"
+                            title={t('timelineDuplicate')}
+                            onClick={() => { void duplicateActiveTimeline() }}>
+                            <Icon name="copy" size={11} />{t('timelineDuplicate')}
+                          </button>
+                        </>
+                      ) : null}
                       <span className={saveChipClass(timelineState)} data-timeline-save={timelineState} role="status">
                         <i className="iv-dot" aria-hidden="true" />
                         {t(timelineState === 'dirty' ? 'saveDirty' : timelineState === 'saving' ? 'saveSaving' : timelineState === 'failed' ? 'saveFailed' : 'saveSaved')}
@@ -12407,7 +12479,28 @@ export function Workbench(props: WorkbenchProps): ReactNode {
                                   {t('cancelTask')}
                                 </button>
                               )
-                              : null}
+                              : job.status === 'failed' || job.status === 'cancelled'
+                                ? (
+                                  /* R2：失败/被取消的后台任务可一键重试（宿主 background/retry，
+                                      用原载荷重开一条新任务；载荷没保留时宿主回 undefined，如实提示）。 */
+                                  <button
+                                    type="button"
+                                    className="iv-btn iv-btn--sm"
+                                    data-background-job-retry={job.id}
+                                    onClick={() => {
+                                      void run(async () => {
+                                        const next = await apiRef.current.retryBackgroundJob(job.id)
+                                        await loadBackgroundJobs()
+                                        if (next === undefined) {
+                                          setNotice({ text: t('retryTaskUnavailable'), tone: 'error' })
+                                        }
+                                      })
+                                    }}
+                                  >
+                                    {t('retryTask')}
+                                  </button>
+                                )
+                                : null}
                           </li>
                         ))}
                       </ul>

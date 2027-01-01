@@ -277,7 +277,7 @@ export function PipelineCard(props: PipelineCardProps) {
           // 当前选中的集：宿主只在它确实是空壳时才把第一集填进去，避免留下无用的「第0集」。
           ...props.episodeId === undefined || props.episodeId === '' ? {} : { episodeId: props.episodeId },
         })
-        : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error('任务不存在') })()
+        : (await api.getGenerationJob(resumeJobId)) ?? (() => { throw new Error(t('pipelineJobMissing')) })()
       setBatchJob(job)
       // 分集结果前置告知：AI 分集一完成就正向告诉用户分了几集，进度交给进度条，
       // 不再等到整批结束才和「尚有 N 集进行中」拼成一条像报错的提示。
@@ -378,7 +378,7 @@ export function PipelineCard(props: PipelineCardProps) {
           } catch (cause) {
             if (controller.signal.aborted) throw cause
             enrichFailed = true
-            enrichWarnings.push(`资产自动富化失败：${cause instanceof Error ? cause.message : String(cause)}；引用未自动补，可在镜头里手动选`)
+            enrichWarnings.push(t('pipelineEnrichFailed').replace('{cause}', cause instanceof Error ? cause.message : String(cause)))
           }
           // 关键：最终列表刷新要在「完成」前进行，让镜头卡片带上引用。
           // 但刷新失败不能当成生成失败——数据已落库，只是界面没刷到；
@@ -387,19 +387,19 @@ export function PipelineCard(props: PipelineCardProps) {
             const refreshed = await api.listEpisodes(projectId)
             await props.onEpisodesGenerated?.(refreshed, { selectFirst: false, jump: false })
           } catch {
-            enrichWarnings.push('界面刷新失败（数据已保存，切项目或重开可见）')
+            enrichWarnings.push(t('pipelineRefreshFailedNotice'))
           }
         }
       }
       // 只有整批全部终态（无 pending / running）才称「批量完成」，避免半途旧汇总误导用户
       const unfinished = settled.items.filter(item => item.status === 'pending' || item.status === 'running').length
       const summary = unfinished > 0
-        ? `已生成 ${done} 集，失败 ${failed} 集，尚有 ${unfinished} 集进行中`
-        : `批量完成：成功 ${done} 集，失败 ${failed} 集`
+        ? t('pipelineBatchDonePartial').replace('{done}', String(done)).replace('{failed}', String(failed)).replace('{unfinished}', String(unfinished))
+        : t('pipelineBatchDoneSummary').replace('{done}', String(done)).replace('{failed}', String(failed))
       // 如实报数：引用补了几镜一眼可见；富化失败不假装完成。
       const refsNote = enrichFailed
-        ? '引用未自动补（可手动选）'
-        : linkedShots > 0 ? `引用已补 ${linkedShots} 镜` : '引用无需补'
+        ? t('pipelineRefsNotLinked')
+        : linkedShots > 0 ? t('pipelineRefsLinked').replace('{n}', String(linkedShots)) : t('pipelineRefsNoNeed')
       // 个别集有块按规则补齐时，把「第 N 集…」如实并进收尾提示（不静默降级）。
       const degradedNotes = settled.items
         .filter(item => item.warning !== undefined && item.warning !== '')

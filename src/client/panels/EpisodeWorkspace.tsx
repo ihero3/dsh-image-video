@@ -1418,7 +1418,7 @@ export function EpisodeWorkspace(props: EpisodeWorkspaceProps) {
         ...framesModel === undefined ? {} : { provider: framesModel.provider, model: framesModel.id },
         ...storyboardStack.length === 0 ? {} : skillStackPayload(storyboardStack),
       })
-      if (result.frames.length === 0) throw new Error(result.warnings.join('；') || '没有生成逐秒帧')
+      if (result.frames.length === 0) throw new Error(result.warnings.join('；') || t('framesNoneGenerated'))
       updateStoryboard(segmentId, current => ({
         ...current,
         shots: current.shots.map(candidate => {

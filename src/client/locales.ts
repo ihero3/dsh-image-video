@@ -321,6 +321,33 @@ export type WorkbenchLocaleKey =
   | 'statusFailed'
   | 'statusCancelled'
   | 'cancelTask'
+  | 'retryTask'
+  | 'retryTaskUnavailable'
+  | 'errBackgroundJobCancelled'
+  | 'errBackgroundJobMissing'
+  | 'errBackgroundJobFailed'
+  | 'errMediaTaskCancelled'
+  | 'errMediaTaskMissing'
+  | 'errMediaTaskFailed'
+  | 'pipelineJobMissing'
+  | 'pipelineRefreshFailedNotice'
+  | 'pipelineBatchDonePartial'
+  | 'pipelineBatchDoneSummary'
+  | 'pipelineRefsNotLinked'
+  | 'pipelineRefsLinked'
+  | 'pipelineRefsNoNeed'
+  | 'pipelineEnrichFailed'
+  | 'cloudExportNeedSync'
+  | 'cloudExportNotSignedIn'
+  | 'cloudExportListFailed'
+  | 'cloudExportNoVideo'
+  | 'reviewLinkNeedSignIn'
+  | 'reviewShareLimitReached'
+  | 'reviewRenderTimeout'
+  | 'roleCardNoImagePath'
+  | 'roleCardRefPathPlaceholder'
+  | 'framesNoneGenerated'
+  | 'cloudRevisionLoadFailed'
   | 'defaultsEditHint'
   | 'defaultsStripHint'
   | 'defaultsGroupMode'
@@ -520,6 +547,9 @@ export type WorkbenchLocaleKey =
   | 'timelineClipUpdates'
   | 'timelineClipUpdatesApply'
   | 'timelineClipUpdatesDone'
+  | 'timelineSelect'
+  | 'timelineDuplicate'
+  | 'timelineDuplicateDone'
   | 'canvasCloseInspector'
   | 'canvasReplaceTemplate'
   | 'canvasReplaceImport'
@@ -2426,6 +2456,33 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   statusFailed: 'Failed',
   statusCancelled: 'Cancelled',
   cancelTask: 'Cancel task',
+  retryTask: 'Retry',
+  retryTaskUnavailable: 'This job cannot be retried (its payload was not kept).',
+  errBackgroundJobCancelled: 'Background job cancelled',
+  errBackgroundJobMissing: 'Background job not found (it may have been cleaned up)',
+  errBackgroundJobFailed: 'Background job failed',
+  errMediaTaskCancelled: 'Generation cancelled',
+  errMediaTaskMissing: 'Generation task no longer exists',
+  errMediaTaskFailed: 'Generation failed',
+  pipelineJobMissing: 'Task not found',
+  pipelineRefreshFailedNotice: 'UI refresh failed (data was saved; switch projects or reopen to see it)',
+  pipelineBatchDonePartial: 'Generated {done}; {failed} failed; {unfinished} still running',
+  pipelineBatchDoneSummary: 'Batch finished: {done} succeeded, {failed} failed',
+  pipelineRefsNotLinked: 'References not auto-linked (pick manually)',
+  pipelineRefsLinked: 'References linked for {n} shots',
+  pipelineRefsNoNeed: 'References not needed',
+  pipelineEnrichFailed: 'Asset enrichment failed: {cause}; references not linked — pick them in the shot',
+  cloudExportNeedSync: 'This project is not synced to the cloud yet — submit it from the Cloud Sync panel first',
+  cloudExportNotSignedIn: 'Not signed in — the cloud deliverables outlet is unavailable',
+  cloudExportListFailed: 'Failed to read cloud projects; the cloud deliverables outlet is temporarily unavailable',
+  cloudExportNoVideo: 'Final video not rendered yet — rerun the render step first',
+  reviewLinkNeedSignIn: 'Not signed in — cannot create a review link',
+  reviewShareLimitReached: 'Review link limit (10) reached',
+  reviewRenderTimeout: 'Timed out waiting for the review package render',
+  roleCardNoImagePath: 'No image path in the generation result',
+  roleCardRefPathPlaceholder: '/outputs/... or drag an asset from the right',
+  framesNoneGenerated: 'No per-second frames generated',
+  cloudRevisionLoadFailed: 'Failed to read that revision',
   defaultsEditHint: 'Leave "Not set" to follow settings',
   defaultsStripHint: 'Applied automatically on generation',
   defaultsGroupMode: 'Media type',
@@ -2629,6 +2686,9 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   timelineClipUpdates: '{n} clips can be updated',
   timelineClipUpdatesApply: 'Update these clips',
   timelineClipUpdatesDone: 'Updated {n} clips',
+  timelineSelect: 'Switch timeline',
+  timelineDuplicate: 'Duplicate as copy',
+  timelineDuplicateDone: 'Duplicated as "{name}"; the original timeline is untouched.',
   canvasCloseInspector: 'Close parameters',
   canvasReplaceTemplate: 'Replace the canvas with this template?',
   canvasReplaceImport: 'Replace the canvas with the imported workflow?',
@@ -4524,6 +4584,33 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   statusFailed: '失败',
   statusCancelled: '已取消',
   cancelTask: '取消任务',
+  retryTask: '重试',
+  retryTaskUnavailable: '该任务无法重试（原始载荷未保留）',
+  errBackgroundJobCancelled: '后台任务已取消',
+  errBackgroundJobMissing: '后台任务不存在（可能已被清理）',
+  errBackgroundJobFailed: '后台任务失败',
+  errMediaTaskCancelled: '生成已取消',
+  errMediaTaskMissing: '生成任务已不存在',
+  errMediaTaskFailed: '生成失败',
+  pipelineJobMissing: '任务不存在',
+  pipelineRefreshFailedNotice: '界面刷新失败（数据已保存，切项目或重开可见）',
+  pipelineBatchDonePartial: '已生成 {done} 集，失败 {failed} 集，尚有 {unfinished} 集进行中',
+  pipelineBatchDoneSummary: '批量完成：成功 {done} 集，失败 {failed} 集',
+  pipelineRefsNotLinked: '引用未自动补（可手动选）',
+  pipelineRefsLinked: '引用已补 {n} 镜',
+  pipelineRefsNoNeed: '引用无需补',
+  pipelineEnrichFailed: '资产自动富化失败：{cause}；引用未自动补，可在镜头里手动选',
+  cloudExportNeedSync: '当前项目尚未同步到云端，先在「云端同步」面板提交',
+  cloudExportNotSignedIn: '尚未登录，云端成片库出口不可用',
+  cloudExportListFailed: '云端项目列表读取失败，云端成片库出口暂不可用',
+  cloudExportNoVideo: '主成片尚未生成，先重跑渲染步',
+  reviewLinkNeedSignIn: '尚未登录，无法生成审片链接',
+  reviewShareLimitReached: '审片链接已达 10 条上限',
+  reviewRenderTimeout: '等待审片包渲染超时',
+  roleCardNoImagePath: '生成结果里没有图片路径',
+  roleCardRefPathPlaceholder: '/outputs/... 或从右侧素材拖入',
+  framesNoneGenerated: '没有生成逐秒帧',
+  cloudRevisionLoadFailed: '读取该历史版本失败',
   defaultsEditHint: '选「未设置」= 跟随设置',
   defaultsStripHint: '生成时自动套用',
   defaultsGroupMode: '媒体类型',
@@ -4727,6 +4814,9 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   timelineClipUpdates: '{n} 个片段可更新',
   timelineClipUpdatesApply: '更新这些片段',
   timelineClipUpdatesDone: '已更新 {n} 个片段',
+  timelineSelect: '切换时间轴',
+  timelineDuplicate: '复制为副本',
+  timelineDuplicateDone: '已复制为「{name}」，原时间轴保留未动',
   canvasCloseInspector: '关闭参数面板',
   canvasReplaceTemplate: '用这张模板替换当前画布？',
   canvasReplaceImport: '用导入的工作流替换当前画布？',
