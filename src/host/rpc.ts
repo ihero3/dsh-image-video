@@ -10,6 +10,7 @@
  * carries them without pulling in any host code.
  */
 import { planStoryboard } from '../workbench/storyboard.ts'
+import { WorkbenchHostError } from './error-codes.ts'
 import { DEFAULT_SHOT_DURATION, planPipeline, type PipelineOptions, type PipelineShot } from '../workbench/pipeline.ts'
 import { planDub } from '../workbench/voice.ts'
 import { buildComposePrompt, normalizeComposeCrop } from '../workbench/compose.ts'
@@ -475,7 +476,7 @@ async function composePipeline(
   if (choice !== undefined) {
     try {
       const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
-      if (caller === undefined) throw new Error('当前宿主未提供文本模型服务')
+      if (caller === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_SERVICE')
       const modelPlan = await planStoryboardWithModel(caller, {
         script,
         ...options.shots === undefined ? {} : { shots: options.shots },
@@ -596,7 +597,7 @@ function cloudBaseUrl(deps: WorkbenchRpcDeps): string {
 async function cloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
   const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
   if (bearer === undefined || bearer.trim() === '') {
-    throw new Error('还没登录 threevideo 网站：先登录再拉取云端技能库')
+    throw new WorkbenchHostError('HOST_NOT_SIGNED_IN_CLOUD_SKILLS')
   }
   return bearer
 }
@@ -642,7 +643,7 @@ async function cachedCloudDefinitions(
 async function projectCloudBearer(deps: WorkbenchRpcDeps): Promise<string> {
   const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
   if (bearer === undefined || bearer.trim() === '') {
-    throw new Error('还没登录 threevideo 网站：先登录再同步云端项目')
+    throw new WorkbenchHostError('HOST_NOT_SIGNED_IN_CLOUD_SYNC')
   }
   return bearer
 }
@@ -757,7 +758,7 @@ async function shareReview(deps: WorkbenchRpcDeps, input: {
   bearer?: string
 }): Promise<Record<string, unknown>> {
   const proxyPath = input.job.outputPath
-  if (proxyPath === undefined) throw new Error('渲染任务没有产物路径：先重新导出审片包')
+  if (proxyPath === undefined) throw new WorkbenchHostError('HOST_REVIEW_NO_PROXY_PATH')
   const notes = await deps.store.listReviewNotes(input.timeline.id)
   const warnings: string[] = []
   const sidecar = input.job.sidecarPath === undefined
@@ -897,7 +898,7 @@ const backgroundManagers = new WeakMap<WorkbenchRpcDeps, BackgroundJobManager>()
 /** 取 handler 的后台任务调度器；`background/*` 端点没有它时应报错而不是静默无效。 */
 function backgroundManagerOf(deps: WorkbenchRpcDeps): BackgroundJobManager {
   const manager = deps.background ?? backgroundManagers.get(deps)
-  if (manager === undefined) throw new Error('当前宿主未装配后台任务调度器')
+  if (manager === undefined) throw new WorkbenchHostError('HOST_BACKGROUND_SCHEDULER_MISSING')
   return manager
 }
 
@@ -992,10 +993,11 @@ export function createWorkbenchHandler(deps: WorkbenchRpcDeps): WorkbenchRpcHand
       // 云端项目的错误码要原样穿信封：服务端 message 是写死的中文，浏览器只能靠 code
       // 换成本地文案（409 冲突已经单独包成 WorkbenchEndpointError，这里不抢它的 details）。
       const projectCloud = error instanceof ProjectCloudError ? error : undefined
+      const hostError = error instanceof WorkbenchHostError ? error : undefined
       return {
         ok: false,
         error: {
-          code: explicit?.code ?? projectCloud?.code ?? (message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
+          code: explicit?.code ?? projectCloud?.code ?? hostError?.code ?? (message.startsWith('unknown workbench endpoint') ? 'workbench/unknown-endpoint'
             : message.startsWith('invalid workbench payload') ? 'workbench/invalid-payload'
             : 'workbench/failed'),
           message,
@@ -1073,7 +1075,7 @@ async function splitEpisode(
   signal?: AbortSignal,
 ): Promise<{ episode: EpisodeRecord, created: readonly SegmentRecord[]; warnings: readonly string[] }> {
   const llm = deps.llm
-  if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法自动拆段')
+  if (llm === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_SPLIT')
   const warnings: string[] = []
   const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, warnings)
   const episodeId = text(payload, 'episodeId')
@@ -1377,7 +1379,7 @@ async function draftEpisodePlan(
   const request = readEpisodePlanRequest(payload)
   const targetSec = normalizeEpisodeTargetSec(request.episodeTargetSec)
   if (request.script.trim() === '' && request.brief.trim() === '') {
-    throw new Error('请先写剧本，或写一句创意让模型生成剧本')
+    throw new WorkbenchHostError('HOST_SCRIPT_OR_BRIEF_FOR_PLAN')
   }
   const projectId = optionalText(payload, 'projectId') ?? ''
   const resources = projectId === '' ? [] : await deps.store.listResources(projectId)
@@ -1852,7 +1854,7 @@ async function runGenerationJobStep(
   const jobId = text(payload, 'jobId')
   const job = await deps.store.getGenerationJob(jobId)
   if (job === undefined) throw new Error(`任务 ${jobId} 不存在`)
-  if (job.status === 'cancelled') throw new Error('任务已取消')
+  if (job.status === 'cancelled') throw new WorkbenchHostError('HOST_TASK_CANCELLED')
   // 默认只取 pending 集；失败集进入"死信清单"，只有界面显式指定 retryNo 才重放，
   // 避免无限自动重试（对应死信队列的 redrive 语义）。
   const retryNo = optionalNumber(payload, 'retryNo')
@@ -1905,14 +1907,14 @@ async function runGenerationJobStep(
     }
     const warnings: string[] = []
     const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
-    if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    if (plan.length === 0) throw new WorkbenchHostError('HOST_MODEL_NO_EPISODE_PLAN')
     const fallbackWarning = warnings.find(warning => warning.startsWith('[规则兜底]'))
     if (fallbackWarning !== undefined) {
       return mark({ status: 'failed', error: `第 ${slice.no} 集分镜生成失败，已阻止用原文冒充画面，请重试（${fallbackWarning.slice(0, 120)}）` })
     }
     const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!], undefined, warnings, signal)
     const episodeId = records[0]?.id
-    if (episodeId === undefined) throw new Error('本集落库失败')
+    if (episodeId === undefined) throw new WorkbenchHostError('HOST_EPISODE_SAVE_FAILED')
     return mark({
       status: 'succeeded', episodeId, error: undefined,
       ...localDegradationWarning(warnings) === undefined ? {}
@@ -1956,7 +1958,7 @@ async function generateClaimedEpisode(
   try {
     const warnings: string[] = []
     const plan = await draftEpisodePlan(deps, singlePayload, signal, warnings)
-    if (plan.length === 0) throw new Error('模型没有返回可用的分段分镜')
+    if (plan.length === 0) throw new WorkbenchHostError('HOST_MODEL_NO_EPISODE_PLAN')
     // 规则兜底意味着模型分镜生成失败、只能把原文贴成画面。绝不静默冒充成功落库，
     // 而是把该集标记为 failed 并给出可操作的重试提示，让用户能在任务卡片看到。
     const fallbackWarning = warnings.find(warning => warning.startsWith('[规则兜底]'))
@@ -1972,7 +1974,7 @@ async function generateClaimedEpisode(
     if (latest === undefined || latest.status !== 'running' || signal?.aborted === true) return
     const records = await materializeEpisodePlan(deps, singlePayload, [plan[0]!], undefined, warnings, signal)
     const episodeId = records[0]?.id
-    if (episodeId === undefined) throw new Error('本集落库失败')
+    if (episodeId === undefined) throw new WorkbenchHostError('HOST_EPISODE_SAVE_FAILED')
     await deps.store.patchGenerationJobItem(job.id, item.no, {
       status: 'succeeded', episodeId, error: undefined,
       ...localDegradationWarning(warnings) === undefined ? {}
@@ -2183,7 +2185,7 @@ async function outlineEpisodes(
 }> {
   const script = optionalText(payload, 'script') ?? ''
   const brief = optionalText(payload, 'brief') ?? ''
-  if (script.trim() === '' && brief.trim() === '') throw new Error('请先写剧本，或写一句创意')
+  if (script.trim() === '' && brief.trim() === '') throw new WorkbenchHostError('HOST_SCRIPT_OR_BRIEF_REQUIRED')
   const requested = optionalNumber(payload, 'episodes')
   const warnings: string[] = []
   const skillStack = await resolveProductionSkillStack(deps, payload, warnings)
@@ -2199,7 +2201,7 @@ async function outlineEpisodes(
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
   if (choice === undefined || llm === undefined) {
-    if (script.trim() === '') throw new Error('请先选择一个文本模型')
+    if (script.trim() === '') throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL')
     warnings.push('未选择文本模型：分集表由规则按原文切分，目标 / 冲突 / 爽点 / 钩子未填写')
     return { episodes: ruleOutline(), warnings, source: 'rules', ...skillFields }
   }
@@ -2272,10 +2274,10 @@ async function suggestEpisodeCounts(
 ): Promise<{ episodes: number, segments: number, shots: number }> {
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
-  if (choice === undefined || llm === undefined) throw new Error('请先选择一个文本模型')
+  if (choice === undefined || llm === undefined) throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL')
   const script = optionalText(payload, 'script') ?? ''
   const brief = optionalText(payload, 'brief') ?? ''
-  if (script.trim() === '' && brief.trim() === '') throw new Error('请先写剧本，或写一句创意')
+  if (script.trim() === '' && brief.trim() === '') throw new WorkbenchHostError('HOST_SCRIPT_OR_BRIEF_REQUIRED')
   const raw = await callTextOnce(
     deps, choice, buildCountSuggestionPrompt(script, brief), { maxTokens: 512 }, signal,
   )
@@ -2805,7 +2807,7 @@ async function enrichEpisodeAssets(
   const episodeIds = stringArray(payload, 'episodeIds')
   if (episodeIds.length === 0) throw new Error('先选一集再自动生成角色 / 场景 / 道具')
   const choice = optionalModelChoice(payload)
-  if (choice === undefined) throw new Error('请选择文本模型后再自动生成角色 / 场景 / 道具')
+  if (choice === undefined) throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL_AUTO')
   const episodes = await Promise.all(episodeIds.map(id => deps.store.getEpisode(id)))
   const script = episodes
     .map(episode => episode.script.text.trim() === ''
@@ -2893,7 +2895,7 @@ async function extractEntities(
   const category = readExtractCategory(payload)
   const choice = optionalModelChoice(payload)
   const isGateway = deps.gatewayProvider !== undefined && choice?.provider === deps.gatewayProvider
-  if (choice === undefined || (deps.llm === undefined && !isGateway)) throw new Error('请选择文本模型后再提取')
+  if (choice === undefined || (deps.llm === undefined && !isGateway)) throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL_EXTRACT')
   // 实体提取：只用显式选择的技能；没选技能就只用基础提取要求，不套内置默认技能。
   const composed = precomposedSkillPrompt(payload)
   const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
@@ -2939,9 +2941,9 @@ async function callTextOnce(
   signal?: AbortSignal,
 ): Promise<string> {
   if (deps.gatewayProvider !== undefined && choice.provider === deps.gatewayProvider) {
-    if (deps.gatewayText === undefined) throw new Error('网关文本凭证不可用')
+    if (deps.gatewayText === undefined) throw new WorkbenchHostError('HOST_GATEWAY_CREDENTIALS_UNAVAILABLE')
     const credentials = await deps.gatewayText()
-    if (credentials === undefined) throw new Error('网关文本凭证不可用')
+    if (credentials === undefined) throw new WorkbenchHostError('HOST_GATEWAY_CREDENTIALS_UNAVAILABLE')
     return callGatewayText({ credentials, model: choice.model, prompt, maxTokens: opts.maxTokens, system: opts.system, signal })
   }
   const prepared = await deps.llm!.prepareCall(
@@ -3035,7 +3037,7 @@ async function generatePromptText(
   if (subject === '') throw new Error('先给一个主体名称（角色 / 场景 / 道具），再生成提示词')
   const choice = optionalModelChoice(payload)
   const llm = deps.llm
-  if (choice === undefined || llm === undefined) throw new Error('请选择文本模型后再生成提示词')
+  if (choice === undefined || llm === undefined) throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL_REWRITE')
   // 技能不可用时不阻断：生成提示词是纯文本任务，按内置口径也能出结果
   const composed = precomposedSkillPrompt(payload)
   const stack = composed === undefined ? await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS) : undefined
@@ -3102,7 +3104,7 @@ async function generateFramePrompts(
   const llm = deps.llm
   // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
   if (choice === undefined || llm === undefined) {
-    throw new Error('请先配置文本模型，再生成逐秒关键帧')
+    throw new WorkbenchHostError('HOST_CONFIGURE_TEXT_MODEL_FRAMES')
   }
   const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
   const brief = [buildFramePromptUserMessage(input), skill.prompt ?? '']
@@ -3157,7 +3159,7 @@ async function rewriteMediaPrompt(
   const skill = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS, undefined, '没有可用技能，无法按技能改写提示词')
   if (skill.prompt === undefined) throw new Error('技能不可用，无法改写提示词')
   const choice = optionalModelChoice(payload) ?? await pickDefaultTextModel(llm)
-  if (choice === undefined) throw new Error('当前没有可用的文本模型，无法按技能改写提示词')
+  if (choice === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_FOR_SKILL')
   // 客户端文本区可能还留着技能标记，改写前去掉，避免标记混进结果
   const prompt = rawPrompt.replace(/【@[^】]+】/gu, '').trim()
   return {
@@ -3416,7 +3418,7 @@ async function extractPromptByPath(
   if (llm === undefined) throw new Error('当前宿主未提供文本模型服务，无法提取提示词')
   const effectiveChoice = deepMode ? choice ?? await pickDefaultTextModel(llm) : choice
   if (effectiveChoice === undefined) {
-    throw new Error('深度逆向需要可用的文本模型：请先选择文本模型，或配置一个可用的文本模型服务')
+    throw new WorkbenchHostError('HOST_NO_MODEL_FOR_REVERSE')
   }
   const attachments = deps.attachments
   if (attachments === undefined) throw new Error('当前宿主未提供附件服务，无法把引用画面交给文本模型')
@@ -3479,9 +3481,9 @@ async function extractPromptByPath(
     if (isGateway) {
       // 网关 provider 走 OpenAI 兼容多模态 /chat/completions（图片转 data URI），
       // 不经过宿主 llm 的适配器注册表与附件通道。
-      if (deps.gatewayText === undefined) throw new Error('网关文本凭证不可用')
+      if (deps.gatewayText === undefined) throw new WorkbenchHostError('HOST_GATEWAY_CREDENTIALS_UNAVAILABLE')
       const credentials = await deps.gatewayText()
-      if (credentials === undefined) throw new Error('网关文本凭证不可用')
+      if (credentials === undefined) throw new WorkbenchHostError('HOST_GATEWAY_CREDENTIALS_UNAVAILABLE')
       const parts: GatewayContentPart[] = content
         .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
         .map(part => ({ type: 'text', text: part.text }))
@@ -3862,7 +3864,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const root = resolve(deps.outputsDir)
       const absolute = resolve(root, text(payload, 'path'))
       if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
-        throw new Error('只能上传 outputs 目录里的成片')
+        throw new WorkbenchHostError('HOST_CLOUD_MEDIA_OUTPUT_SCOPE')
       }
       const revision = Number(field(payload, 'revision'))
       try {
@@ -4218,7 +4220,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'jobs/run-worker': {
       const jobId = text(payload, 'jobId')
       const job = await deps.store.getGenerationJob(jobId)
-      if (job === undefined) throw new Error('任务不存在')
+      if (job === undefined) throw new WorkbenchHostError('HOST_TASK_NOT_FOUND')
       const started = runGenerationWorker(deps, jobId, payload)
       return { started, jobId }
     }
@@ -4229,7 +4231,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'jobs/stop': {
       const jobId = text(payload, 'jobId')
       const job = await deps.store.getGenerationJob(jobId)
-      if (job === undefined) throw new Error('任务不存在')
+      if (job === undefined) throw new WorkbenchHostError('HOST_TASK_NOT_FOUND')
       // 中断在途 worker 的模型调用，避免取消后本批仍落库。
       runningGenerationWorkers.get(jobId)?.abort()
       const stopped: GenerationJob = { ...job, status: 'cancelled', updatedAt: new Date().toISOString() }
@@ -4255,7 +4257,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 文本模型目录：剧本模块「模型」选择器的候选（宿主 ctx.llm，与图片/视频服务商无关）。
     case 'llm/models': {
       const llm = deps.llm
-      if (llm === undefined) throw new Error('当前宿主未提供文本模型服务')
+      if (llm === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_SERVICE')
       const models: Array<{ provider: string; providerName: string; id: string; name: string }> = []
       const failures: Array<{ provider: string; message: string }> = []
       for (const provider of llm.listProviders()) {
@@ -4350,7 +4352,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       try {
         manifest = JSON.parse(content)
       } catch {
-        throw new Error('导入失败：文件不是合法的 JSON')
+        throw new WorkbenchHostError('HOST_IMPORT_INVALID_JSON')
       }
       return { imported: await deps.store.importEpisode({ projectId, manifest }) }
     }
@@ -4629,7 +4631,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     // 原样带回去，让用户知道"这几条没投上去"。
     case 'skills/cloud-submit': {
       const teamId = Number(field(payload, 'teamId'))
-      if (!Number.isFinite(teamId) || teamId <= 0) throw new Error('投稿需要先选一个团队')
+      if (!Number.isFinite(teamId) || teamId <= 0) throw new WorkbenchHostError('HOST_SKILL_SUBMIT_NEEDS_TEAM')
       const raw = await readSkillPackPayload(payload)
       const inspection = inspectSkillPack(raw)
       if (!inspection.compatible) {
@@ -4638,7 +4640,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       // 空 existing：投稿不做"同 id 生成副本"——重命名是导入到本地库才需要的事。
       const plan = planSkillPackImport(raw, {})
       if (plan.skills.length === 0 && plan.prompts.length === 0 && plan.workflows.length === 0) {
-        throw new Error('这份包里没有可投稿的条目')
+        throw new WorkbenchHostError('HOST_SKILL_SUBMIT_EMPTY')
       }
       const submission = await submitCloudPack({
         baseUrl: cloudBaseUrl(deps),
@@ -4729,7 +4731,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
     case 'skills/cloud-review': {
       const decision = text(payload, 'decision')
       if (decision !== 'approve' && decision !== 'reject') {
-        throw new Error('审核决定只能是 approve 或 reject')
+        throw new WorkbenchHostError('HOST_SKILL_REVIEW_DECISION')
       }
       const note = optionalText(payload, 'note')
       const pack = await reviewCloudSubmission({
@@ -5123,7 +5125,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const promptRisk = scanPrompt(prompt)
       assertPromptAllowed(promptRisk, '融合生图提示词')
       const tool = deps.generate?.image
-      if (tool === undefined) throw new Error('生成能力未装配：此宿主没有注入图片生成适配器')
+      if (tool === undefined) throw new WorkbenchHostError('HOST_GENERATION_ADAPTER_MISSING')
       // Track B 的界面按角色/场景/物品分组传参；两套入参都接受，统一成 id 列表
       const collected: string[] = []
       for (const key of ['resourceIds', 'roles', 'scenes', 'props'] as const) {
@@ -5161,7 +5163,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (crop !== undefined) {
         const targetPath = sceneImage ?? images[0]
         if (targetPath === undefined) {
-          throw new Error('cropScene 需要至少一张场景/参考图：先给选中的场景资源挂参考图')
+          throw new WorkbenchHostError('HOST_CROP_NEEDS_REFERENCE')
         }
         cropped = await cropImage({ sourcePath: targetPath, crop, outputsDir: deps.outputsDir })
         const index = images.indexOf(targetPath)
@@ -5179,7 +5181,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const controller = new AbortController()
       const value = await tool.execute(args, { signal: controller.signal })
       const outcome = extractOutcome(value)
-      if (outcome.outputPath === undefined) throw new Error('生成工具没有返回产物路径')
+      if (outcome.outputPath === undefined) throw new WorkbenchHostError('HOST_GENERATION_NO_OUTPUT')
       const info = await stat(outcome.outputPath).catch(() => undefined)
       const attached = await deps.store.attachAsset({
         projectId, path: outcome.outputPath, kind: 'image',
@@ -5275,7 +5277,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       try {
         const value = await tool.execute(args, { signal: controller.signal })
         const outcome = extractOutcome(value)
-        if (outcome.outputPath === undefined) throw new Error('生成工具没有返回产物路径')
+        if (outcome.outputPath === undefined) throw new WorkbenchHostError('HOST_GENERATION_NO_OUTPUT')
         const generatedPath = outcome.outputPath
         // 命名规则：<剧集名>-E<集数>-<序号>；旧文件不改名，序号每集从 001 递增
         const naming = tracked ? await resolveOutputNaming(deps.store, projectId as string, taskEpisodeId) : undefined
@@ -5323,7 +5325,8 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
             ...cancelled ? {} : { error: message },
           }).catch(() => undefined)
         }
-        throw new Error(cancelled ? '生成已取消' : message)
+        if (cancelled) throw new WorkbenchHostError('HOST_GENERATION_CANCELLED')
+        throw new Error(message)
       } finally {
         deps.registry.release(generationId)
       }
@@ -5351,7 +5354,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (timeline === undefined) throw new Error(`unknown timeline: ${timelineId}`)
       const trackId = optionalText(payload, 'trackId')
       const tracks = timeline.tracks.filter(track => track.kind === 'subtitle' && (trackId === undefined || trackId === '' || track.id === trackId))
-      if (tracks.length === 0) throw new Error('这条时间轴没有字幕轨（或指定的轨不是字幕轨）')
+      if (tracks.length === 0) throw new WorkbenchHostError('HOST_NO_SUBTITLE_TRACK')
       const cues = tracks.flatMap(track => track.clips.map(clip => ({
         index: 0,
         startMs: clip.startMs,
@@ -5374,7 +5377,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const format = optionalText(payload, 'format') === 'vtt' ? 'vtt' : 'srt'
       const payloadText = typeof field(payload, 'text') === 'string' ? field(payload, 'text') as string : text(payload, 'srt')
       const parsed = format === 'vtt' ? parseVtt(payloadText) : parseSrt(payloadText)
-      if (parsed.cues.length === 0) throw new Error('SRT 里没有解析出任何字幕：检查时间码格式（如 00:00:01,000 --> 00:00:02,500）')
+      if (parsed.cues.length === 0) throw new WorkbenchHostError('HOST_SRT_NO_CUES')
       const offsetMs = optionalNumber(payload, 'offsetMs') ?? 0
       const newId = makeSubtitleIds('srt')
       const clips = parsed.cues.map(cue => ({
@@ -5476,7 +5479,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (choice !== undefined) {
         try {
           const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
-          if (caller === undefined) throw new Error('当前宿主未提供文本模型服务')
+          if (caller === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_SERVICE')
           const modelPlan = await planStoryboardWithModel(caller, {
             script,
             ...target === undefined ? {} : { shots: target },
@@ -5508,7 +5511,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
       // 已移除「无模型走规则」：没配置文本模型时明确报错，由界面弹出登录框引导配置。
       // 模型调用失败的规则回落（上方 catch）保留，那是异常兜底，不是「没配置模型」。
-      throw new Error('请先配置文本模型，再生成分镜表')
+      throw new WorkbenchHostError('HOST_CONFIGURE_TEXT_MODEL_STORYBOARD')
     }
     // `B-20`：剧本文件导入（txt / md / docx / pdf，宿主侧解析后回纯文本）
     case 'scripts/import': {
@@ -5524,7 +5527,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       const script = text(payload, 'script')
       const index = Math.round(optionalNumber(payload, 'index') ?? 0)
       const rawShots = field(payload, 'shots')
-      if (!Array.isArray(rawShots) || rawShots.length === 0) throw new Error('局部重拆需要先有分镜表')
+      if (!Array.isArray(rawShots) || rawShots.length === 0) throw new WorkbenchHostError('HOST_LOCAL_REPLAN_NEEDS_STORYBOARD')
       const shots = rawShots
         .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
         .map((entry, position) => ({
@@ -5539,9 +5542,9 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         }))
       if (index < 1 || index > shots.length) throw new Error(`镜号 ${index} 不在 1–${shots.length} 范围内`)
       const choice = optionalModelChoice(payload)
-      if (choice === undefined) throw new Error('局部重拆需要选择一个文本模型')
+      if (choice === undefined) throw new WorkbenchHostError('HOST_SELECT_TEXT_MODEL_REFINE')
       const caller = await createStoryboardCaller(deps, choice.provider, choice.model, signal)
-      if (caller === undefined) throw new Error('当前宿主未提供文本模型服务，无法局部重拆')
+      if (caller === undefined) throw new WorkbenchHostError('HOST_NO_TEXT_MODEL_REFINE')
       const entities = readEntityLibrary(field(payload, 'entities'))
       const stack = await resolveEndpointSkills(deps, payload, CREATIVE_SKILL_KINDS)
       const skill = stack
@@ -6018,7 +6021,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       }
       const detected = await detectBeatsFromFile(probe.path, resolve(deps.outputsDir, assetPath))
       if (detected === undefined) {
-        throw new Error('没听出稳定的节拍：换一段鼓点更清晰的 BGM 再试')
+        throw new WorkbenchHostError('HOST_NO_STABLE_BEAT')
       }
       return detected
     }
@@ -6242,7 +6245,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       if (project === undefined) throw new Error(`unknown project: ${timeline.projectId}`)
       // 没有画面片段就没有可审的东西：直接拒，别渲一个 0 秒的 proxy 让评审人对着黑屏
       if (planReviewTargets(timeline).length === 0) {
-        throw new Error('这条时间轴还没有画面片段，审片包无从生成：先铺画面再导出')
+        throw new WorkbenchHostError('HOST_REVIEW_NEEDS_VIDEO')
       }
       const fileName = buildReviewFileName({ projectName: project.name, timelineName: timeline.name })
       // 再导一次要把评审人已经写回来的意见带上，否则新一轮导出等于把上一轮的评论抹掉
@@ -6281,7 +6284,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       try {
         parsed = JSON.parse(content)
       } catch {
-        throw new Error('评论文件不是合法 JSON')
+        throw new WorkbenchHostError('HOST_REVIEW_NOTES_INVALID_JSON')
       }
       const existing = await deps.store.listReviewNotes(timelineId)
       // 校验用的是**本包清单**（锚点与时长），所以必须按当前时间轴重算一份，
@@ -6315,7 +6318,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
       // 不要发出去换一个 401 让用户猜是哪一步、为什么。
       const bearer = deps.reviewAuth === undefined ? undefined : await deps.reviewAuth()
       if (bearer === undefined) {
-        throw new Error('还没登录 threevideo 网站账号：审片要上传到主站，先在「登录」里登一次再上传')
+        throw new WorkbenchHostError('HOST_NOT_SIGNED_IN_REVIEW')
       }
       const timelineId = text(payload, 'timelineId')
       const timeline = await deps.store.findTimeline(timelineId)
@@ -6334,7 +6337,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         }
         // 普通成片不上传：它没有审片清单，硬发出去评审人就没有「这一镜」的留言入口
         if (job.sidecarPath === undefined || !job.sidecarPath.endsWith('.review.json')) {
-          throw new Error('这条渲染不是审片包：先点「审片包」导出，再上传')
+          throw new WorkbenchHostError('HOST_RENDER_NOT_REVIEW_PACKAGE')
         }
         return await shareReview(deps, {
           timeline, project, job, baseUrl: optionalText(payload, 'baseUrl'), bearer,
@@ -6353,7 +6356,7 @@ async function answer(deps: WorkbenchRpcDeps, endpoint: string, payload: unknown
         if (busy !== undefined) {
           throw new Error(`审片包还在渲染（${busy.percent}%）：等它完成再上传`)
         }
-        throw new Error('还没有导出完成的审片包：先点「审片包」导出，好了再上传')
+        throw new WorkbenchHostError('HOST_REVIEW_NO_FINISHED_PACKAGE')
       }
       return await shareReview(deps, {
         timeline, project, job: latest, baseUrl: optionalText(payload, 'baseUrl'), bearer,

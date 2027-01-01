@@ -2,6 +2,15 @@
 
 本版汇总 1.1.13 之后的改动：一键发布五平台收口——小红书/抖音接入发布配置封面取帧（小红书经封面弹窗上传、抖音经设置封面弹窗上传，失败沿用平台默认不阻断）、小红书授权后穿透 closed shadow DOM 自动点发布、抖音终态改 CDP 真实鼠标点击并早停无响应、抖音「作品上传中」不误报成功、B 站必填封面/创作声明自动选择与即时校验识别、YouTube 多步向导自动推进与频道信息中心图标入口命中、结果卡同义预填提示去重、宿主文案双语化；发布执行清空旧历史与超时真实归因；生成就绪包进度条（阶段/真实渲染百分比/步骤清单/可关闭）；长剧本生成稳定性、模型卡信息与视频时长/定价链接修复；五个顶层模式页签加托盘与功能色突出。
 
+## R5 收官：宿主中文错误码化与双语映射（2027-01-01）
+
+- 背景：`docs/软件体检报告-2027-01-01.md` R5 最后一块——宿主下发的中文报错。沿用 `auth.ts` `AuthFailure(code, message)` 与 `ProjectCloudError.code` 的既有模式，不引入新协议。
+- 宿主：新增 `src/host/error-codes.ts`（`HOST_ERROR_MESSAGES` 单一真源 + `WorkbenchHostError(code)`），把 `rpc.ts` / `script-import.ts` / `storyboard-llm.ts` 中 47 个静态、无动态插值的高频中文 throw（58 处）码化；`createWorkbenchHandler` 信封 code 优先级补 `WorkbenchHostError.code`，message 仍为中文原文（zh 用户与既有宿主测试零回归）。带路径/数字/ID 插值的报错保持普通 Error，避免字典丢信息。
+- 客户端：新增 `src/client/host-error-locale.ts`（47 码 → 文案 key，只类型导入宿主码表），`clientErrorKey` 合并客户端自产码与宿主码，`hostErrorMessage` 一个入口完成本地化；`locales.ts` 三处同步 +47 key（zh 逐字取自宿主原文，en 全英文可操作提示）。
+- 门禁：新增 `tests/host-error-codes-parity.test.ts` 钉住「宿主码集合 = 客户端码表 = locales 三处」，zh 原文逐字对拍、en 无中文、占位符一致、信封透出 code 与客户端按码取 key。
+- 体积：入口 44,125 / 14,191 B、总产物 2,768,024 / 648,578 B，对 2026-12-28 基线分别超 145 B / 8,024 B（累计三轮功能与文案增量，无新增依赖）。按既有「实测 + 约 1% 余量」惯例将 `scripts/bundle-budget.mjs` 基线上抬至入口 37,100 / 11,950、总产物 2,315,000 / 542,000，门禁通过。
+- 验收：`typecheck` 0 错；`tsdown` + `check:bundle` 通过；定向 10 文件 79 例全过（含新增 parity 3 例）。
+
 ## R5 第二批：英文界面剩余硬编码中文收口（2027-01-01）
 
 - 接上一批继续清理客户端用户可见硬编码中文：新增 15 条 key（type union / en / zh 三处同步，zh 值与原文一字不差，占位符 0 错配）。

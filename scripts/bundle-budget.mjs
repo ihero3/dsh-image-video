@@ -86,7 +86,12 @@
 // **2026-12-29 抬入口 raw 基线（36_600 → 36_650）**：P2-5.7b 新增
 // `publish/one-click-status` / `publish/one-click-cancel` 两条 API 转发，入口实测
 // 43,954 / 14,130（gzip 仍在原预算内），无新增依赖，按同一口径微抬。
-export const BUNDLE_BASELINE = Object.freeze({ raw: 36_650, gzip: 11_800 })
+// **2027-01-01 抬入口基线（36_650 → 37_100，gzip 11_800 → 11_950）**：
+// 2026-12-28 之后连续三轮（12-31 五平台一键发布、01-01 体检 R1–R5 两批文案与宿主
+// 47 组错误码双语化）累计的 API 转发与字典增量。入口实测 44,125 / 14,191，
+// 对上一条预算 raw 超 145 B、gzip 超 31 B；无新增依赖，增长是入口 API 转发与
+// `client-error-locale.ts` 汇总宿主码表，按同一「实测 + 约 1% 余量」口径抬。
+export const BUNDLE_BASELINE = Object.freeze({ raw: 37_100, gzip: 11_950 })
 // 2026-11-05 抬总产物基线（raw 905_920 → 915_000，gzip 194_780 → 200_000）：
 // 这一轮按产品清单砍掉一批界面（三步引导 / 风控预检 / 花费提示 / 产出统计 / 严格模式），
 // 但同时**新增**了「生成分镜可编辑」「生成画布」「就地生成」「视频生视频」「参考图缩略图预览」
@@ -236,7 +241,12 @@ export const BUNDLE_BASELINE = Object.freeze({ raw: 36_650, gzip: 11_800 })
 // 外加修复「800ms 落库去抖前切模式导致时间轴换 id、发布草稿丢失」的复用逻辑，
 // 实测 2,645,837 / 617,657，对上一条预算占 99% / 99%，入口 43,454 / 14,013 未变，
 // 无新增依赖；按同一「实测 + 约 1% 余量」口径抬（预算 2,760,000 / 648,000）。
-export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_300_000, gzip: 540_000 })
+// **2027-01-01 抬总产物基线（2_300_000 → 2_315_000，gzip 540_000 → 542_000）**：
+// 同上三轮累计增量，其中本轮宿主 47 组错误码化在客户端落 `host-error-locale.ts`
+// + 47×2 条中英文案，落在入口字典与懒加载 chunk；实测 2,768,024 / 648,578，
+// 对上一条预算 raw 超 8,024 B / gzip 超 578 B。没有新增依赖，属可解释的
+// i18n 与 API 功能增量，按同一「实测 + 约 1% 余量」口径抬。
+export const BUNDLE_TOTAL_BASELINE = Object.freeze({ raw: 2_315_000, gzip: 542_000 })
 export const BUNDLE_BUDGET = Object.freeze({
   raw: Math.round(BUNDLE_BASELINE.raw * 1.2),
   gzip: Math.round(BUNDLE_BASELINE.gzip * 1.2),

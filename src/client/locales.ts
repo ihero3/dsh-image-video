@@ -363,6 +363,53 @@ export type WorkbenchLocaleKey =
   | 'voiceSampleReadFailed'
   | 'draftImportInterrupted'
   | 'skillPackDefaultName'
+  | 'hostErrNotSignedInCloudSkills'
+  | 'hostErrNotSignedInCloudSync'
+  | 'hostErrNotSignedInReview'
+  | 'hostErrNoTextModelService'
+  | 'hostErrNoTextModelSplit'
+  | 'hostErrSelectTextModel'
+  | 'hostErrScriptOrBriefRequired'
+  | 'hostErrGatewayCredentialsUnavailable'
+  | 'hostErrNoTextModelForSkill'
+  | 'hostErrConfigureTextModelStoryboard'
+  | 'hostErrSelectTextModelRewrite'
+  | 'hostErrNoModelForReverse'
+  | 'hostErrSelectTextModelExtract'
+  | 'hostErrSelectTextModelAuto'
+  | 'hostErrSelectTextModelRefine'
+  | 'hostErrNoTextModelRefine'
+  | 'hostErrConfigureTextModelFrames'
+  | 'hostErrScriptOrBriefForPlan'
+  | 'hostErrEpisodeSaveFailed'
+  | 'hostErrModelNoEpisodePlan'
+  | 'hostErrTaskNotFound'
+  | 'hostErrTaskCancelled'
+  | 'hostErrModelNoStoryboard'
+  | 'hostErrModelNoShots'
+  | 'hostErrModelNoShot'
+  | 'hostErrLocalReplanNeedsStoryboard'
+  | 'hostErrReviewNoProxyPath'
+  | 'hostErrReviewNeedsVideo'
+  | 'hostErrRenderNotReviewPackage'
+  | 'hostErrReviewNoFinishedPackage'
+  | 'hostErrReviewNotesInvalidJson'
+  | 'hostErrImportInvalidJson'
+  | 'hostErrNoSubtitleTrack'
+  | 'hostErrSrtNoCues'
+  | 'hostErrNoStableBeat'
+  | 'hostErrCloudMediaOutputScope'
+  | 'hostErrBackgroundSchedulerMissing'
+  | 'hostErrGenerationCancelled'
+  | 'hostErrGenerationNoOutput'
+  | 'hostErrGenerationAdapterMissing'
+  | 'hostErrCropNeedsReference'
+  | 'hostErrSkillSubmitNeedsTeam'
+  | 'hostErrSkillSubmitEmpty'
+  | 'hostErrSkillReviewDecision'
+  | 'hostErrScriptImportDocxEmpty'
+  | 'hostErrScriptImportPdfNoText'
+  | 'hostErrScriptImportNoText'
   | 'defaultsEditHint'
   | 'defaultsStripHint'
   | 'defaultsGroupMode'
@@ -2513,6 +2560,53 @@ export const en: Record<WorkbenchLocaleKey, string> = {
   voiceSampleReadFailed: 'Failed to read the sample file',
   draftImportInterrupted: 'Import was interrupted — please import again',
   skillPackDefaultName: 'Skill Pack',
+  hostErrNotSignedInCloudSkills: 'Not signed in to threevideo — sign in first, then fetch the cloud skill library',
+  hostErrNotSignedInCloudSync: 'Not signed in to threevideo — sign in first, then sync cloud projects',
+  hostErrNotSignedInReview: 'Not signed in to threevideo — review uploads go to the main site; sign in first from "Sign In"',
+  hostErrNoTextModelService: 'The host does not provide a text model service',
+  hostErrNoTextModelSplit: 'The host does not provide a text model service; automatic splitting is unavailable',
+  hostErrSelectTextModel: 'Select a text model first',
+  hostErrScriptOrBriefRequired: 'Write a script or a one-line idea first',
+  hostErrGatewayCredentialsUnavailable: 'Gateway text credentials are unavailable',
+  hostErrNoTextModelForSkill: 'No text model is available to rewrite the prompt with a skill',
+  hostErrConfigureTextModelStoryboard: 'Configure a text model before generating the storyboard',
+  hostErrSelectTextModelRewrite: 'Select a text model before generating the prompt',
+  hostErrNoModelForReverse: 'Deep reverse engineering needs a text model — select one or configure a text model service',
+  hostErrSelectTextModelExtract: 'Select a text model before extracting',
+  hostErrSelectTextModelAuto: 'Select a text model before auto-generating roles / scenes / props',
+  hostErrSelectTextModelRefine: 'Select a text model for partial replanning',
+  hostErrNoTextModelRefine: 'The host does not provide a text model service; partial replanning is unavailable',
+  hostErrConfigureTextModelFrames: 'Configure a text model before generating per-second keyframes',
+  hostErrScriptOrBriefForPlan: 'Write a script or a one-line idea to let the model generate one',
+  hostErrEpisodeSaveFailed: 'Failed to save this episode',
+  hostErrModelNoEpisodePlan: 'The model returned no usable episode split',
+  hostErrTaskNotFound: 'Task not found',
+  hostErrTaskCancelled: 'Task cancelled',
+  hostErrModelNoStoryboard: 'The model returned no usable storyboard',
+  hostErrModelNoShots: 'Model decomposition produced no shots',
+  hostErrModelNoShot: 'The model returned no usable shot',
+  hostErrLocalReplanNeedsStoryboard: 'Partial replanning requires an existing storyboard',
+  hostErrReviewNoProxyPath: 'The render has no output path — re-export the review package first',
+  hostErrReviewNeedsVideo: 'This timeline has no video clips yet — add footage before exporting a review package',
+  hostErrRenderNotReviewPackage: 'This render is not a review package — export as "Review Package" first, then upload',
+  hostErrReviewNoFinishedPackage: 'No finished review package yet — export as "Review Package" first, then upload once ready',
+  hostErrReviewNotesInvalidJson: 'Review notes file is not valid JSON',
+  hostErrImportInvalidJson: 'Import failed: file is not valid JSON',
+  hostErrNoSubtitleTrack: 'This timeline has no subtitle track (or the selected track is not a subtitle track)',
+  hostErrSrtNoCues: 'No subtitle cues parsed from the SRT — check the timecode format (e.g. 00:00:01,000 --> 00:00:02,500)',
+  hostErrNoStableBeat: 'No steady beat detected — try a BGM with a clearer drum pattern',
+  hostErrCloudMediaOutputScope: 'Only final videos inside the outputs directory can be uploaded',
+  hostErrBackgroundSchedulerMissing: 'The host background job scheduler is not installed',
+  hostErrGenerationCancelled: 'Generation cancelled',
+  hostErrGenerationNoOutput: 'The generation tool returned no output path',
+  hostErrGenerationAdapterMissing: 'Generation capability is not installed: no image generation adapter is injected in this host',
+  hostErrCropNeedsReference: 'cropScene needs at least one scene/reference image — attach a reference to the selected scene asset first',
+  hostErrSkillSubmitNeedsTeam: 'Select a team before submitting',
+  hostErrSkillSubmitEmpty: 'This pack contains no submittable entries',
+  hostErrSkillReviewDecision: 'Review decision must be approve or reject',
+  hostErrScriptImportDocxEmpty: 'No readable body text in this docx (it may be encrypted or not a Word document)',
+  hostErrScriptImportPdfNoText: 'No readable text extracted from this PDF (it may be encrypted or damaged): use Word / txt instead, or run OCR first',
+  hostErrScriptImportNoText: 'No readable text in the file',
   defaultsEditHint: 'Leave "Not set" to follow settings',
   defaultsStripHint: 'Applied automatically on generation',
   defaultsGroupMode: 'Media type',
@@ -4656,6 +4750,53 @@ export const zh: Record<WorkbenchLocaleKey, string> = {
   voiceSampleReadFailed: '读取样本文件失败',
   draftImportInterrupted: '导入中断，请重新导入',
   skillPackDefaultName: '技能包',
+  hostErrNotSignedInCloudSkills: '还没登录 threevideo 网站：先登录再拉取云端技能库',
+  hostErrNotSignedInCloudSync: '还没登录 threevideo 网站：先登录再同步云端项目',
+  hostErrNotSignedInReview: '还没登录 threevideo 网站账号：审片要上传到主站，先在「登录」里登一次再上传',
+  hostErrNoTextModelService: '当前宿主未提供文本模型服务',
+  hostErrNoTextModelSplit: '当前宿主未提供文本模型服务，无法自动拆段',
+  hostErrSelectTextModel: '请先选择一个文本模型',
+  hostErrScriptOrBriefRequired: '请先写剧本，或写一句创意',
+  hostErrGatewayCredentialsUnavailable: '网关文本凭证不可用',
+  hostErrNoTextModelForSkill: '当前没有可用的文本模型，无法按技能改写提示词',
+  hostErrConfigureTextModelStoryboard: '请先配置文本模型，再生成分镜表',
+  hostErrSelectTextModelRewrite: '请选择文本模型后再生成提示词',
+  hostErrNoModelForReverse: '深度逆向需要可用的文本模型：请先选择文本模型，或配置一个可用的文本模型服务',
+  hostErrSelectTextModelExtract: '请选择文本模型后再提取',
+  hostErrSelectTextModelAuto: '请选择文本模型后再自动生成角色 / 场景 / 道具',
+  hostErrSelectTextModelRefine: '局部重拆需要选择一个文本模型',
+  hostErrNoTextModelRefine: '当前宿主未提供文本模型服务，无法局部重拆',
+  hostErrConfigureTextModelFrames: '请先配置文本模型，再生成逐秒关键帧',
+  hostErrScriptOrBriefForPlan: '请先写剧本，或写一句创意让模型生成剧本',
+  hostErrEpisodeSaveFailed: '本集落库失败',
+  hostErrModelNoEpisodePlan: '模型没有返回可用的分段分镜',
+  hostErrTaskNotFound: '任务不存在',
+  hostErrTaskCancelled: '任务已取消',
+  hostErrModelNoStoryboard: '模型没有给出可用的分镜',
+  hostErrModelNoShots: '模型拆解没有产出分镜',
+  hostErrModelNoShot: '模型没有给出可用的镜头',
+  hostErrLocalReplanNeedsStoryboard: '局部重拆需要先有分镜表',
+  hostErrReviewNoProxyPath: '渲染任务没有产物路径：先重新导出审片包',
+  hostErrReviewNeedsVideo: '这条时间轴还没有画面片段，审片包无从生成：先铺画面再导出',
+  hostErrRenderNotReviewPackage: '这条渲染不是审片包：先点「审片包」导出，再上传',
+  hostErrReviewNoFinishedPackage: '还没有导出完成的审片包：先点「审片包」导出，好了再上传',
+  hostErrReviewNotesInvalidJson: '评论文件不是合法 JSON',
+  hostErrImportInvalidJson: '导入失败：文件不是合法的 JSON',
+  hostErrNoSubtitleTrack: '这条时间轴没有字幕轨（或指定的轨不是字幕轨）',
+  hostErrSrtNoCues: 'SRT 里没有解析出任何字幕：检查时间码格式（如 00:00:01,000 --> 00:00:02,500）',
+  hostErrNoStableBeat: '没听出稳定的节拍：换一段鼓点更清晰的 BGM 再试',
+  hostErrCloudMediaOutputScope: '只能上传 outputs 目录里的成片',
+  hostErrBackgroundSchedulerMissing: '当前宿主未装配后台任务调度器',
+  hostErrGenerationCancelled: '生成已取消',
+  hostErrGenerationNoOutput: '生成工具没有返回产物路径',
+  hostErrGenerationAdapterMissing: '生成能力未装配：此宿主没有注入图片生成适配器',
+  hostErrCropNeedsReference: 'cropScene 需要至少一张场景/参考图：先给选中的场景资源挂参考图',
+  hostErrSkillSubmitNeedsTeam: '投稿需要先选一个团队',
+  hostErrSkillSubmitEmpty: '这份包里没有可投稿的条目',
+  hostErrSkillReviewDecision: '审核决定只能是 approve 或 reject',
+  hostErrScriptImportDocxEmpty: '这个 docx 里没有可读的正文（可能已加密或不是 Word 文档）',
+  hostErrScriptImportPdfNoText: '这份 PDF 提取不到可读文字（可能是扫描件或使用了嵌入字体编码）：请改用 Word / txt，或先做文字识别',
+  hostErrScriptImportNoText: '文件里没有可读的文字',
   defaultsEditHint: '选「未设置」= 跟随设置',
   defaultsStripHint: '生成时自动套用',
   defaultsGroupMode: '媒体类型',

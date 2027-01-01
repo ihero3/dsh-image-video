@@ -11,6 +11,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises'
+import { WorkbenchHostError } from './error-codes.ts'
 import { inflateRawSync } from 'node:zlib'
 import { extname } from 'node:path'
 
@@ -169,7 +170,7 @@ export async function extractScriptBytes(fileName: string, buffer: Buffer): Prom
   let text: string
   if (extension === '.docx') {
     const xml = readZipEntry(buffer, 'word/document.xml')
-    if (xml === undefined) throw new Error('这个 docx 里没有可读的正文（可能已加密或不是 Word 文档）')
+    if (xml === undefined) throw new WorkbenchHostError('HOST_SCRIPT_IMPORT_DOCX_EMPTY')
     text = extractDocxText(xml.toString('utf8'))
   } else if (extension === '.pdf') {
     try {
@@ -178,13 +179,13 @@ export async function extractScriptBytes(fileName: string, buffer: Buffer): Prom
       throw new Error(`这份 PDF 解析失败（可能已加密或文件损坏）：${cause instanceof Error ? cause.message : String(cause)}`)
     }
     if (text.trim().length < 20) {
-      throw new Error('这份 PDF 提取不到可读文字（可能是扫描件或使用了嵌入字体编码）：请改用 Word / txt，或先做文字识别')
+      throw new WorkbenchHostError('HOST_SCRIPT_IMPORT_PDF_NO_TEXT')
     }
   } else {
     text = buffer.toString('utf8').replace(/^\uFEFF/u, '')
   }
   const normalized = text.replace(/\r\n?/gu, '\n').trim()
-  if (normalized === '') throw new Error('文件里没有可读的文字')
+  if (normalized === '') throw new WorkbenchHostError('HOST_SCRIPT_IMPORT_NO_TEXT')
   if (normalized.length > MAX_IMPORTED_SCRIPT_CHARS) {
     throw new Error(`文件正文超过 ${MAX_IMPORTED_SCRIPT_CHARS} 字，请先拆分后再导入`)
   }

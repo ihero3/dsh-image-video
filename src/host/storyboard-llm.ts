@@ -9,6 +9,7 @@
  */
 
 import type { StoryboardShot } from '../workbench/storyboard.ts'
+import { WorkbenchHostError } from './error-codes.ts'
 import {
   assembleStoryboardShots,
   buildShotRewritePrompt,
@@ -101,11 +102,11 @@ export async function planStoryboardWithModel(
     else if (step === 'scenes') library = { ...library, scenes: parseStoryboardEntities('scenes', raw) }
     else {
       const shots = assembleStoryboardShots(library, parseStoryboardDrafts(raw))
-      if (shots.length === 0) throw new Error('模型没有给出可用的分镜')
+      if (shots.length === 0) throw new WorkbenchHostError('HOST_MODEL_NO_STORYBOARD')
       return { shots, library }
     }
   }
-  throw new Error('模型拆解没有产出分镜')
+  throw new WorkbenchHostError('HOST_MODEL_NO_SHOTS')
 }
 
 /**
@@ -148,7 +149,7 @@ export async function replanStoryboardShot(
     input.library ?? { roles: [], props: [], scenes: [] },
     [parseShotRewrite(raw)],
   )[0]
-  if (rewritten === undefined) throw new Error('模型没有给出可用的镜头')
+  if (rewritten === undefined) throw new WorkbenchHostError('HOST_MODEL_NO_SHOT')
   const shots = [...input.shots]
   shots[position] = { ...rewritten, index: input.index }
   return shots.map((shot, index) => ({ ...shot, index: index + 1 }))

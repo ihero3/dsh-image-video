@@ -7,10 +7,16 @@
  * 错误带上稳定 code，message 仍写中文兜底（zh 用户零变化），UI 层（`hostErrorMessage`）
  * 先按 code 查本表翻译，认不得再回落原 message。
  *
- * 约束：只 import `locales.ts` 的**类型**，不做任何值导入——本模块会被
- * 独立 chunk 引用，不允许拉进重依赖。
+ * 宿主静态中文报错另由 `host-error-locale.ts` 码化，`clientErrorKey` 一并查两张表，
+ * 让 `hostErrorMessage` 一个入口完成全部本地化。
+ *
+ * 约束：只 import `locales.ts` 的**类型**，不做任何重依赖值导入——本模块会被
+ * 独立 chunk 引用。
  */
+import { hostErrorKey } from './host-error-locale.ts'
 import type { WorkbenchLocaleKey } from './locales.ts'
+
+export { hostErrorKey } from './host-error-locale.ts'
 
 /** 客户端错误码 → 本地文案 key。 */
 export const CLIENT_ERROR_LOCALE_KEYS = {
@@ -37,5 +43,5 @@ export function clientErrorKey(error: unknown): WorkbenchLocaleKey | undefined {
   const code = holder?.code ?? holder?.errorCode
   if (typeof code !== 'string') return undefined
   const table: Record<string, WorkbenchLocaleKey> = CLIENT_ERROR_LOCALE_KEYS
-  return table[code]
+  return table[code] ?? hostErrorKey(code)
 }
